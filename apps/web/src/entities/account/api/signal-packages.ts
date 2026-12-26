@@ -18,7 +18,7 @@ export const signalsKeys = {
 };
 
 export async function fetchTodaySignals(params: {
-	readonly resolveLatest?: boolean;
+	readonly isLatestVisible?: boolean;
 	readonly asOfDate?: string | undefined;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly signalDate: string;
@@ -30,7 +30,7 @@ export async function fetchTodaySignals(params: {
 		params: {
 			query: {
 				signal_date: params.signalDate,
-				...(params.resolveLatest ? { resolve_latest: true } : {}),
+				...(params.isLatestVisible ? { is_latest_visible: true } : {}),
 				...(params.asOfDate ? { as_of_date: params.asOfDate, phase: params.phase ?? "POST_CLOSE" } : {}),
 				...(params.manualAccountId ? { manual_account_id: params.manualAccountId } : {}),
 				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),

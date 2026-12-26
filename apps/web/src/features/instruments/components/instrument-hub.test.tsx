@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
@@ -46,6 +47,52 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		window.localStorage.clear();
 		useQueryClockStore.getState().reset();
 		server.use(...instrumentsHandlers);
+	});
+
+	it("keeps an earlier signal clock local to the chart and header and locks writes", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
+		await upsertSignalPlan({
+			plan_id: "earlier",
+			signal_id: "earlier-s",
+			account_id: "manual-a",
+			signal_date: "2026-12-15",
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: "2026-12-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+			status: "pending",
+		});
+		const reads: URLSearchParams[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				reads.push(new URL(request.url).searchParams);
+			}),
+		);
+		const returnTo =
+			"/portfolio/signals?signal_id=earlier-s&account_id=manual-a&plan_id=earlier&plan_version=1&signal_date=2026-12-15&as_of_date=2026-12-15&phase=POST_CLOSE&historical=1";
+		render(
+			<InstrumentHubPage
+				search={{
+					tab: "chart",
+					source: "signals",
+					account_id: "manual-a",
+					plan_id: "earlier",
+					plan_version: 1,
+					observeDate: "2026-12-15",
+					returnTo,
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await screen.findByTestId("instrument-meta-plan-progress");
+		expect(reads.map((read) => [read.get("as_of_date"), read.get("phase")])).toEqual([["2026-12-15", "POST_CLOSE"]]);
+		expect(await screen.findByTestId("chart-decision-rail")).toHaveTextContent("历史只读");
+		expect(useQueryClockStore.getState().mode).toBe("live");
+		fireEvent.click(screen.getByTestId("chart-dual-object-switch-btn"));
+		expect(await screen.findByTestId("chart-save-observation-btn")).toBeDisabled();
 	});
 
 	it("renders controlled tabs with bidirectional ?tab= sync, naked K-line primary first, W watchlist toggle, and deduplicated PIT fundamentals tab", async () => {

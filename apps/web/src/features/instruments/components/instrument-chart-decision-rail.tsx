@@ -5,18 +5,19 @@ import { type DepthLevelItem, OrderBookDepthLadder, ShareConservationScale } fro
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanProgressResponse, signalPlanQueries } from "@/entities/account";
 import type { WatchlistItemResponse } from "@/entities/instrument";
-import { useQueryClockStore } from "@/features/shell";
 import { simulatePreTrade1R } from "@/lib/quant-decimal";
 import type {
 	DualContextPlanProgressResponse,
 	InstrumentDualContextResponse,
 	InstrumentObservationResponse,
 } from "../api/dual-context";
+import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 
 export interface InstrumentChartDecisionRailProps {
 	readonly reviewHref?: string | undefined;
 	readonly planError?: string | null | undefined;
 	readonly isHalted?: boolean | undefined;
+	readonly actionableShares?: number | undefined;
 	readonly allowManualTransfer?: boolean | undefined;
 	readonly numericInstrumentId: number;
 	readonly ticker: string;
@@ -100,16 +101,12 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	} = props;
 
 	const [sizingMode, setSizingMode] = useState<"auto" | "paper" | "hypothetical">("auto");
-	const isConfirmedPostClose = useQueryClockStore((s) =>
-		s.mode === "historical" ? s.phase === "POST_CLOSE" : s.liveDate !== null && s.livePhase === "POST_CLOSE",
-	);
-	const isPostCloseOrHistorical = isConfirmedPostClose;
+	const clock = useActiveQueryClockKey();
+	const isPostCloseOrHistorical = clock.asOfDate !== null && clock.phase === "POST_CLOSE";
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
-	const valuationDay = useQueryClockStore((s) =>
-		s.mode === "historical" ? s.asOfDate : (s.liveDate ?? anchoredEndDate),
-	);
-	const valuationPhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
+	const valuationDay = clock.asOfDate ?? anchoredEndDate;
+	const valuationPhase = clock.phase;
 	const capitalBasisQuery = useQuery(
 		signalPlanQueries.sizingCapitalBasis(
 			{
@@ -453,9 +450,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 									draft_target: activeTodayPlanMeta?.target_price
 										? Number(activeTodayPlanMeta.target_price)
 										: undefined,
-									draft_quantity: activeTodayPlanProgress
-										? activeTodayPlanProgress.remaining_shares || activeTodayPlanProgress.planned_shares
-										: undefined,
+									draft_quantity: props.actionableShares,
 								}}
 								data-testid="chart-transfer-manual-draft"
 								className="inline-flex w-full items-center justify-center rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-3 py-1.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"

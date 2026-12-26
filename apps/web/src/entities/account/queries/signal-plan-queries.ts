@@ -9,12 +9,16 @@ import {
 } from "../api/signal-plans";
 
 export const signalPlanQueries = {
-	list: (params: ListSignalPlansParams = {}, options?: { readonly enabled?: boolean | undefined }) =>
+	list: (
+		params: ListSignalPlansParams = {},
+		options?: { readonly enabled?: boolean | undefined; readonly isReopening?: boolean | undefined },
+	) =>
 		queryOptions({
 			queryKey: signalPlanKeys.list(params),
 			queryFn: () => listSignalPlans(params),
 			enabled: options?.enabled ?? true,
-			staleTime: 15_000,
+			staleTime: options?.isReopening ? 0 : 15_000,
+			refetchOnMount: options?.isReopening ? "always" : true,
 		}),
 	batches: (params: ListOrderDraftBatchesParams = {}, options?: { readonly enabled?: boolean | undefined }) =>
 		queryOptions({

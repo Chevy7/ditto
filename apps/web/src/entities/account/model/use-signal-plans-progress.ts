@@ -9,6 +9,7 @@ import { signalPlanQueries } from "../queries/signal-plan-queries";
 
 export interface UseSignalPlansProgressOptions extends ListSignalPlansParams {
 	readonly enabled?: boolean | undefined;
+	readonly isReopening?: boolean;
 }
 
 /**
@@ -27,8 +28,7 @@ export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = 
 		...(status ? { status } : {}),
 	};
 
-	const query = useQuery(signalPlanQueries.list(params, { enabled }));
-
+	const query = useQuery(signalPlanQueries.list(params, { enabled, isReopening: options.isReopening }));
 	const plans = query.data ?? [];
 
 	const byInstrumentId = useMemo(() => {

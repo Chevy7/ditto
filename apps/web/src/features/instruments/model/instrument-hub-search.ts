@@ -1,5 +1,37 @@
-import { parseDecisionContextSearch } from "@/entities/query-clock";
-import type { InstrumentHubSearch, InstrumentHubTab } from "../components/instrument-hub-page";
+import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
+import type { DecisionContextAnomaly } from "@/entities/query-clock";
+import { parseDecisionContextSearch, type QueryClockKey } from "@/entities/query-clock";
+import type { ChartBenchmarkKey, ChartLayoutMode } from "../components/instrument-chart-toolbar";
+import type { InstrumentDrillContext } from "../types";
+
+export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
+
+export type InstrumentChartEntrySource = "screener" | "signals" | "watchlist" | "calendar";
+
+export interface InstrumentHubSearch {
+	readonly tab?: InstrumentHubTab | "overview";
+	readonly drill?: InstrumentDrillContext | undefined;
+	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
+	readonly observeDate?: string | undefined;
+	/** 账户上下文（从信号页/风控页携带）。 */
+	readonly account_id?: string | undefined;
+	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
+	readonly plan_id?: string | undefined;
+	/** 计划版本。 */
+	readonly plan_version?: number | undefined;
+	/** 校验后的站内回跳路径。 */
+	readonly returnTo?: string | undefined;
+	/** URL 参数解析异常（显式提示，绝不静默退回当天）。 */
+	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
+	/** 进入来源（Screener 默认「明日候选」，Signals 默认「今日已有计划」）。 */
+	readonly source?: InstrumentChartEntrySource | undefined;
+	/** 图表周期深链。 */
+	readonly period?: BarPeriod | undefined;
+	/** 基准叠加对比深链。 */
+	readonly compare?: ChartBenchmarkKey | undefined;
+	/** 图表布局深链（单图 / 1+2 主从）。 */
+	readonly layout?: ChartLayoutMode | undefined;
+}
 
 function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -87,4 +119,13 @@ export function serializeInstrumentSearch(
 				}
 			: {}),
 	};
+}
+
+// Reopening a dated signal is local to the instrument. Do not move the shell clock.
+export function signalSourceClock(search: InstrumentHubSearch): QueryClockKey | null {
+	if (search.source !== "signals" || !search.returnTo?.startsWith("/portfolio/signals?")) return null;
+	const params = new URLSearchParams(search.returnTo.slice(search.returnTo.indexOf("?") + 1));
+	const ctx = parseDecisionContextSearch(Object.fromEntries(params));
+	if (!ctx.asOfDate || !ctx.phase || ctx.anomalies.length) return null;
+	return { mode: params.get("historical") === "1" ? "historical" : "live", asOfDate: ctx.asOfDate, phase: ctx.phase };
 }

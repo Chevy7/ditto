@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSignalPlansProgress } from "@/entities/account";
-import { useQueryClockStore } from "@/features/shell";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { instrumentQueries } from "../queries/instrument-queries";
+import { useActiveQueryClockKey } from "./use-instrument-workspace";
 
 export interface InstrumentPlanSource {
 	readonly source?: "screener" | "signals" | "watchlist" | "calendar" | undefined;
@@ -18,13 +18,12 @@ export function useInstrumentPlan(
 	instrumentId: number,
 	{ source, accountId, planId, planVersion, observeDate }: InstrumentPlanSource,
 ) {
-	const historical = useQueryClockStore((s) => s.mode === "historical");
-	const date = useQueryClockStore((s) => (s.mode === "historical" ? s.asOfDate : s.liveDate));
-	const phase = useQueryClockStore((s) => s.phase);
+	const { mode, asOfDate: date, phase } = useActiveQueryClockKey();
+	const historical = mode === "historical";
 	const valid = Number.isSafeInteger(instrumentId) && instrumentId > 0;
 	const anchor = observeDate && isValidIsoCalendarDate(observeDate) ? observeDate : undefined;
 	const asOfDate = historical ? date : anchor;
-	const { data: context } = useQuery(
+	const contextQuery = useQuery(
 		instrumentQueries.dualContext(
 			valid ? instrumentId : 0,
 			instrumentId,
@@ -32,11 +31,13 @@ export function useInstrumentPlan(
 			valid,
 		),
 	);
+	const context = contextQuery.data;
 	const exact = source === "signals" || Boolean(planId);
 	const linked = !exact || Boolean(planId && accountId && planVersion && (source !== "signals" || anchor));
 	const owner = accountId ?? context?.today_plan_object?.account_id ?? undefined;
 	const enabled = valid && linked && (!historical || Boolean(owner && date));
 	const progress = useSignalPlansProgress({
+		isReopening: exact,
 		accountId: owner,
 		instrumentId: valid ? instrumentId : undefined,
 		...(owner && date ? { valuation: { asOfDate: date, phase } } : {}),
@@ -54,10 +55,16 @@ export function useInstrumentPlan(
 					(!historical || (date && plan.signal_date <= date)),
 			)
 		: [];
-	const syncedPlan = rows.length === 1 ? rows[0] : undefined;
+	const failed = contextQuery.isError || (enabled && progress.query.isError);
+	const fetching = contextQuery.isFetching || (enabled && progress.query.isFetching);
+	const retry = () => {
+		if (contextQuery.isError) void contextQuery.refetch();
+		if (enabled && progress.query.isError) void progress.query.refetch();
+	};
+	const syncedPlan = !failed && rows.length === 1 ? rows[0] : undefined;
 	const dualContext =
-		context && exact && (!syncedPlan || context.today_plan_object?.plan_id !== syncedPlan.plan_id)
+		context && (failed || exact) && (!syncedPlan || context.today_plan_object?.plan_id !== syncedPlan.plan_id)
 			? { ...context, today_plan_object: null, has_both_objects: false }
 			: (context ?? null);
-	return { syncedPlan, dualContext, fetching: enabled && progress.query.isFetching, clockDate: date ?? anchor };
+	return { syncedPlan, dualContext, fetching, failed, retry, clockDate: date ?? anchor };
 }

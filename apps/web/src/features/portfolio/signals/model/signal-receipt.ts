@@ -16,6 +16,7 @@ export interface SignalReceipt {
 	readonly strategy?: string | undefined;
 	readonly netted?: boolean | undefined;
 	readonly auction?: boolean | undefined;
+	readonly reviewKey?: string | undefined;
 	readonly selectedIds?: readonly string[] | undefined;
 	readonly planId?: string | undefined;
 	readonly version?: number | undefined;
@@ -38,6 +39,7 @@ export function signalSearch(r: SignalReceipt) {
 		...(r.strategy ? { strategy: r.strategy } : {}),
 		...(r.netted ? { netted: 1 } : {}),
 		...(r.auction ? { auction: 1 } : {}),
+		...(r.reviewKey ? { review_key: r.reviewKey } : {}),
 		...(r.selectedIds?.length ? { basket: encodeSignalIds(r.selectedIds) } : {}),
 		...(r.planId ? { plan_id: r.planId } : {}),
 		...(r.version ? { plan_version: r.version } : {}),
@@ -92,6 +94,14 @@ export function parseSignalSearch(raw: Readonly<Record<string, unknown>>): Signa
 			"plan_version",
 			"basket",
 			"queue_count",
+			"review_key",
+			"as_of_date",
+			"phase",
+			"lake_generation_id",
+			"queue_preview",
+			"strategy",
+			"auction",
+			"netted",
 			"historical",
 			"invalid",
 			"returnTo",
@@ -101,6 +111,7 @@ export function parseSignalSearch(raw: Readonly<Record<string, unknown>>): Signa
 	const count = positiveCount(raw["queue_count"]);
 	const preview = selection(raw["queue_preview"]);
 	const invalidFlag = ["netted", "auction", "historical"].some((key) => raw[key] !== undefined && !enabled(raw[key]));
+	const reviewKey = raw["review_key"];
 	const selectedIds = selection(raw["basket"]);
 	return signalSearch({
 		signalId: id,
@@ -108,6 +119,7 @@ export function parseSignalSearch(raw: Readonly<Record<string, unknown>>): Signa
 		accountId: ctx.accountId,
 		mode,
 		selectedIds: selectedIds ?? [],
+		reviewKey: typeof reviewKey === "string" ? reviewKey : undefined,
 		queueCount: count,
 		queuePreview: preview ?? [],
 		strategy: typeof raw["strategy"] === "string" ? raw["strategy"] : undefined,
@@ -122,6 +134,14 @@ export function parseSignalSearch(raw: Readonly<Record<string, unknown>>): Signa
 		returnTo: ctx.returnTo?.startsWith("/portfolio/risk?") ? ctx.returnTo : undefined,
 		invalid:
 			!!ctx.anomalies.length ||
+			(reviewKey !== undefined && (typeof reviewKey !== "string" || !/^[a-f\d-]{36}$/.test(reviewKey))) ||
+			(raw["strategy"] !== undefined && (typeof raw["strategy"] !== "string" || !raw["strategy"].trim())) ||
+			(raw["lake_generation_id"] !== undefined && ctx.lakeGenerationId === undefined) ||
+			(raw["plan_version"] !== undefined && !ctx.planVersion) ||
+			(raw["plan_id"] !== undefined && !ctx.planId) ||
+			(raw["as_of_date"] !== undefined && !ctx.asOfDate) ||
+			(raw["phase"] !== undefined && !ctx.phase) ||
+			(raw["returnTo"] !== undefined && !ctx.returnTo?.startsWith("/portfolio/risk?")) ||
 			enabled(raw["invalid"]) ||
 			invalidFlag ||
 			!!ctx.asOfDate !== !!ctx.phase ||
@@ -146,6 +166,7 @@ export function signalReceipt(s: SignalsRouteSearch): SignalReceipt | undefined 
 		strategy: s.strategy,
 		netted: !!s.netted,
 		auction: !!s.auction,
+		reviewKey: s.review_key,
 		selectedIds: selection(s.basket) ?? [],
 		planId: s.plan_id,
 		version: s.plan_version,
@@ -184,6 +205,7 @@ export function signalComparison(
 	const receipt = signalReceipt(search);
 	if (
 		!receipt?.planId ||
+		!plan.signal_id ||
 		!clock ||
 		receipt.date !== clock.as_of_date ||
 		receipt.phase !== clock.phase ||

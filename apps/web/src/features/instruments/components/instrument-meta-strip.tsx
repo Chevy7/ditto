@@ -5,7 +5,6 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatPlanProgressShort } from "@/entities/account";
 import { resolvePricePrecision, useLiveQuotes } from "@/entities/instrument";
-import { useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import {
 	formatCnyCompact,
@@ -15,6 +14,7 @@ import {
 	splitCurrencyParts,
 } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
+import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import {
 	formatHolderTradeInterval,
 	formatHolderTradeStageLabel,
@@ -35,8 +35,7 @@ interface InstrumentMetaStripProps extends InstrumentPlanSource {
 export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...source }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
-	const clockMode = useQueryClockStore((s) => s.mode);
-	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const { mode: clockMode, asOfDate: clockAsOfDate } = useActiveQueryClockKey();
 	const numericId = Number(id);
 	const validNumericId = Number.isInteger(numericId) && numericId > 0;
 	const liveQuotes = useLiveQuotes({

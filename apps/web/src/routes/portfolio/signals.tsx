@@ -41,6 +41,7 @@ function SignalsRouteComponent() {
 				search.netted,
 				search.auction,
 				search.basket,
+				search.review_key,
 				search.queue_count,
 				search.queue_preview,
 			])}

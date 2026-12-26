@@ -1,6 +1,6 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	AuctionPrecheckBadge,
 	DittoTable,
@@ -46,6 +46,8 @@ export interface SignalsQuickChartSlotProps {
 		readonly ticker: string;
 		readonly name: string;
 		readonly observeDate?: string | null;
+		readonly onExpand?: () => void;
+		readonly snapshot?: { readonly date: string; readonly phase: "PRE_OPEN" | "POST_CLOSE" };
 	} | null;
 	readonly onClose: () => void;
 	readonly returnFocusEl: HTMLElement | null;
@@ -85,6 +87,23 @@ export function SignalsPage(props: SignalsPageProps = {}) {
 				? "live:initial"
 				: `live:${clockLiveDate ?? "init"}`;
 
+	if (
+		clockMode === "historical" &&
+		clockAsOfDate &&
+		props.receipt?.date &&
+		(props.receipt.date > clockAsOfDate ||
+			(props.receipt.date === clockAsOfDate && clockPhase === "PRE_OPEN" && props.receipt.phase === "POST_CLOSE"))
+	) {
+		return (
+			<div role="alert" className="p-4 text-sm">
+				来源回执超出当前历史时点，请返回来源页或
+				<a className="underline" href="/portfolio/signals">
+					按当前时点重新选择信号
+				</a>
+				。
+			</div>
+		);
+	}
 	return <SignalsPageSession key={sessionKey} {...props} />;
 }
 
@@ -199,6 +218,85 @@ function SignalsPageSession({
 		[diffStrategyId, nonPortfolioStrategyOptions, wb.strategyFilter],
 	);
 
+	const originFor = useCallback(
+		(row: TodaySignalRowResponse): SignalReceipt => {
+			const plan = getPlanForSignal(row);
+			return {
+				signalId: row.signal_id,
+				signalDate,
+				accountId: effectiveManualId,
+				planId: plan?.plan_id,
+				version: plan?.plan_version,
+				mode: wb.viewMode,
+				strategy: wb.strategyFilter,
+				netted: wb.nettedPortfolioOnly,
+				auction: wb.auctionAnomalyOnly,
+				queueCount: wb.pendingOnly ? receipt?.queueCount : undefined,
+				queuePreview: wb.pendingOnly ? receipt?.queuePreview : undefined,
+				selectedIds: batchSelectedIds,
+				reviewKey: wb.reviewKey,
+				date: wb.effectiveSimAsOfDate,
+				phase: wb.effectiveSimPhase,
+				generation: signalsQuery.data?.lake_generation_id ?? undefined,
+				historical: isHistoricalReadOnly,
+			};
+		},
+		[
+			getPlanForSignal,
+			signalDate,
+			effectiveManualId,
+			wb.viewMode,
+			wb.strategyFilter,
+			wb.nettedPortfolioOnly,
+			wb.auctionAnomalyOnly,
+			wb.pendingOnly,
+			receipt?.queueCount,
+			receipt?.queuePreview,
+			wb.reviewKey,
+			batchSelectedIds,
+			wb.effectiveSimAsOfDate,
+			wb.effectiveSimPhase,
+			signalsQuery.data?.lake_generation_id,
+			isHistoricalReadOnly,
+		],
+	);
+	const chartFor = useCallback(
+		(row: TodaySignalRowResponse) => {
+			const origin = originFor(row);
+			const from = signalSearch(origin);
+			const search = {
+				tab: "chart" as const,
+				source: "signals" as const,
+				returnTo: signalHref(from),
+				observeDate: origin.signalDate,
+				...(origin.accountId ? { account_id: origin.accountId } : {}),
+				...(origin.planId ? { plan_id: origin.planId, plan_version: origin.version } : {}),
+			};
+			const href = `/instruments/${row.instrument_id}?${new URLSearchParams(Object.entries(search).map(([key, value]) => [key, String(value)]))}`;
+			const open = () => {
+				wb.saveReview(origin);
+				if (!router) {
+					window.location.assign(href);
+					return;
+				}
+				useNavigationTrailStore.getState().pushFrame({
+					route: "/portfolio/signals",
+					destination: `/instruments/${row.instrument_id}`,
+					search: from,
+					label: "次日信号",
+					selectionKey: row.signal_id,
+					accountId: origin.accountId,
+					planId: origin.planId,
+					planVersion: origin.version,
+				});
+				void router
+					.navigate({ to: "/portfolio/signals", search: from, replace: true, resetScroll: false })
+					.then(() => router.navigate({ to: "/instruments/$id", params: { id: String(row.instrument_id) }, search }));
+			};
+			return { search, href, open };
+		},
+		[originFor, router, wb.saveReview],
+	);
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
 			{
@@ -237,40 +335,12 @@ function SignalsPageSession({
 							: plan?.confirmed_pending
 								? "simulated"
 								: "planned";
-					const from = signalSearch({
-						signalId: row.signal_id,
-						signalDate,
-						accountId: effectiveManualId,
-						planId: plan?.plan_id,
-						version: plan?.plan_version,
-						mode: wb.viewMode,
-						strategy: wb.strategyFilter,
-						netted: wb.nettedPortfolioOnly,
-						auction: wb.auctionAnomalyOnly,
-						queueCount: wb.pendingOnly ? receipt?.queueCount : undefined,
-						queuePreview: wb.pendingOnly ? receipt?.queuePreview : undefined,
-						selectedIds: batchSelectedIds,
-						date: wb.effectiveSimAsOfDate,
-						phase: wb.effectiveSimPhase,
-						generation: signalsQuery.data?.lake_generation_id ?? undefined,
-						historical: isHistoricalReadOnly,
-					});
-					const returnTo = signalHref(from);
-					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=signals&returnTo=${encodeURIComponent(returnTo)}&observeDate=${encodeURIComponent(signalDate)}${effectiveManualId ? `&account_id=${encodeURIComponent(effectiveManualId)}` : ""}${plan?.plan_id ? `&plan_id=${encodeURIComponent(plan.plan_id)}&plan_version=${plan.plan_version}` : ""}`;
+					const chart = chartFor(row);
 					const pushSignalsTrail = (e: ReactMouseEvent) => {
 						e.stopPropagation();
-						if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
-						useNavigationTrailStore.getState().pushFrame({
-							route: "/portfolio/signals",
-							destination: `/instruments/${row.instrument_id}`,
-							search: from,
-							label: "次日信号",
-							selectionKey: row.signal_id,
-							focusSelector: `[data-testid="signal-open-chart-${row.instrument_id}"]`,
-							accountId: effectiveManualId || undefined,
-							planId: plan?.plan_id,
-							planVersion: plan?.plan_version,
-						});
+						if (!router || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+						e.preventDefault();
+						chart.open();
 					};
 					return (
 						<div className="flex flex-col gap-0.5">
@@ -283,15 +353,7 @@ function SignalsPageSession({
 									<Link
 										to="/instruments/$id"
 										params={{ id: String(row.instrument_id) }}
-										search={{
-											tab: "chart",
-											source: "signals",
-											returnTo,
-											observeDate: signalDate,
-											...(effectiveManualId ? { account_id: effectiveManualId } : {}),
-											...(plan?.plan_id ? { plan_id: plan.plan_id } : {}),
-											...(plan?.plan_version !== undefined ? { plan_version: plan.plan_version } : {}),
-										}}
+										search={chart.search}
 										data-testid={`signal-open-chart-${row.instrument_id}`}
 										data-trail-selection-key={row.signal_id}
 										onClick={pushSignalsTrail}
@@ -302,7 +364,7 @@ function SignalsPageSession({
 									</Link>
 								) : (
 									<a
-										href={chartHref}
+										href={chart.href}
 										data-testid={`signal-open-chart-${row.instrument_id}`}
 										data-trail-selection-key={row.signal_id}
 										onClick={pushSignalsTrail}
@@ -512,7 +574,7 @@ function SignalsPageSession({
 							<Button
 								size="xs"
 								variant="default"
-								disabled={writesUnavailable}
+								disabled={writesUnavailable || wb.unresolved.has(row.signal_id)}
 								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 								data-testid={`signal-fill-btn-${row.signal_id}`}
 								onClick={() => openFillDraftFromRow(row)}
@@ -523,7 +585,7 @@ function SignalsPageSession({
 								<Button
 									size="xs"
 									variant="outline"
-									disabled={writesUnavailable || unvetoMutation.isPending}
+									disabled={writesUnavailable || wb.unresolved.has(row.signal_id) || unvetoMutation.isPending}
 									data-testid={`signal-unveto-btn-${row.signal_id}`}
 									onClick={() => unvetoMutation.mutate(row)}
 								>
@@ -533,7 +595,7 @@ function SignalsPageSession({
 								<Button
 									size="xs"
 									variant="secondary"
-									disabled={writesUnavailable || row.direction === "hold"}
+									disabled={writesUnavailable || wb.unresolved.has(row.signal_id) || row.direction === "hold"}
 									title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
 									data-testid={`signal-veto-btn-${row.signal_id}`}
 									onClick={() => openVetoForRow(row)}
@@ -551,6 +613,7 @@ function SignalsPageSession({
 			getPlanForSignal,
 			isHistoricalReadOnly,
 			writesUnavailable,
+			wb.unresolved,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
 			locallyVetoedSignalIds,
@@ -558,20 +621,9 @@ function SignalsPageSession({
 			openVetoForRow,
 			preOpenByInstrumentId,
 			router,
-			signalDate,
 			toggleBatchSelection,
 			unvetoMutation,
-			wb.viewMode,
-			wb.nettedPortfolioOnly,
-			wb.auctionAnomalyOnly,
-			wb.strategyFilter,
-			wb.pendingOnly,
-			receipt?.queueCount,
-			receipt?.queuePreview,
-			wb.effectiveSimAsOfDate,
-			wb.effectiveSimPhase,
-			signalsQuery.data?.lake_generation_id,
-			effectiveManualId,
+			chartFor,
 		],
 	);
 
@@ -585,6 +637,8 @@ function SignalsPageSession({
 					ticker: selectedSignal.ticker,
 					name: selectedSignal.name,
 					observeDate: signalDate,
+					onExpand: chartFor(selectedSignal).open,
+					...(isHistoricalReadOnly ? { snapshot: { date: wb.effectiveSimAsOfDate, phase: wb.effectiveSimPhase } } : {}),
 					planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : null,
 					stopPrice: stopPriceNum !== null && Number.isFinite(stopPriceNum) && stopPriceNum > 0 ? stopPriceNum : null,
 				};
@@ -712,6 +766,14 @@ function SignalsPageSession({
 					回执只读 · {wb.effectiveSimAsOfDate} · {wb.effectiveSimPhase === "PRE_OPEN" ? "盘前" : "盘后"}{" "}
 					<button type="button" onClick={wb.followClock} className="min-h-6 text-(--text-link)">
 						回到当前业务钟
+					</button>
+				</div>
+			)}
+			{wb.reviewError && (
+				<div role="alert" className="px-2 text-sm">
+					{wb.reviewError}{" "}
+					<button type="button" className="min-h-6 underline" onClick={wb.resetReview}>
+						清除旧试算并重选
 					</button>
 				</div>
 			)}
@@ -924,18 +986,8 @@ function SignalsPageSession({
 				) : null}
 				<div hidden={wb.factsPending || Boolean(wb.factsError)} inert={wb.factsPending || Boolean(wb.factsError)}>
 					<SignalPlanExecutionPanel
-						origin={{
-							signalId: selectedSignal.signal_id,
-							accountId: effectiveManualId,
-							signalDate,
-							mode: wb.viewMode,
-							strategy: wb.strategyFilter,
-							netted: wb.nettedPortfolioOnly,
-							auction: wb.auctionAnomalyOnly,
-							queueCount: wb.pendingOnly ? receipt?.queueCount : undefined,
-							queuePreview: wb.pendingOnly ? receipt?.queuePreview : undefined,
-							selectedIds: batchSelectedIds,
-						}}
+						origin={originFor(selectedSignal)}
+						onSaveReview={wb.saveReview}
 						key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
 						awaitingFacts={wb.factsPending || !!wb.factsError}
 						valuationDate={wb.effectiveSimAsOfDate}

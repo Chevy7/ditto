@@ -265,6 +265,61 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 
+	it.each(["stopped", "blocked", "available", "failure"] as const)(
+		"only transfers actionable quantity from a fresh plan for %s",
+		async (kind) => {
+			const saved = await upsertSignalPlan({
+				plan_id: "direct-chart",
+				account_id: "manual-a",
+				signal_date: "2026-12-15",
+				basis_close_date: "2026-12-14",
+				earliest_executable_date: "2026-12-15",
+				instrument_id: 1000001,
+				side: "sell",
+				planned_shares: 700,
+				plan_price: 60,
+				stop_price: 55,
+				status: kind === "blocked" ? "blocked" : "pending",
+			});
+			let down = kind === "failure";
+			server.use(
+				http.get("/api/v1/portfolio/signal-plans", () => {
+					if (down) return HttpResponse.json({ error: { message: "重读失败" } }, { status: 500 });
+					const stopped = kind === "stopped" ? 300 : 0;
+					const progress = {
+						...saved.progress,
+						booked_shares: 400,
+						remaining_shares: 300,
+						stopped_remaining_shares: stopped,
+						actionable_remaining_shares: 300 - stopped,
+					};
+					return HttpResponse.json({ data: { plans: [{ ...saved, progress }], ledger_hash: "checked" } });
+				}),
+			);
+			render(<InstrumentChartView id="1000001" observeDate="2026-12-15" accountId="manual-a" />, {
+				wrapper: createWrapper(),
+			});
+			if (down) {
+				const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
+				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+				down = false;
+				fireEvent.click(retry);
+			}
+			if (kind === "available" || kind === "failure") {
+				expect(await screen.findByTestId("chart-transfer-manual-draft")).toHaveAttribute(
+					"href",
+					expect.stringContaining("draft_quantity=300"),
+				);
+			} else {
+				await waitFor(() =>
+					expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
+						kind === "blocked" ? "已拦截" : "余量已停执",
+					),
+				);
+				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+			}
+		},
+	);
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
 		const user = userEvent.setup();
 		const fallbackTrailPop = vi.fn(() => true);

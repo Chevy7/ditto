@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import {
 	formatPlanProgressShort,
+	indexSignalPlans,
 	needsSignalReview,
-	resolveSignalPlan,
 	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
@@ -186,17 +186,21 @@ export function HomePage({
 			clockAsOfDate: queueDate,
 			phase,
 			manualAccountId: queueAccount,
-			resolveLatest: true,
+			isLatestVisible: true,
 		}),
 	);
 	const packageDate = packages.data?.has_package || packages.data?.signals.length ? packages.data.signal_date : null;
 	const signalPlansProgress = useSignalPlansProgress({
 		accountId: queueAccount,
-		signalDate: packageDate ?? undefined,
+
 		valuation: { asOfDate: queueDate, phase },
-		enabled: !!queueAccount && !!packageDate,
+		enabled: !!queueAccount && !!queueDate,
 	});
 	const plans = signalPlansProgress.query;
+	const links = useMemo(
+		() => indexSignalPlans(packages.data?.signals ?? [], signalPlansProgress.plans),
+		[packages.data?.signals, signalPlansProgress.plans],
+	);
 	const queue = buildSignalQueue({
 		paper: vm?.accountPnl?.accountKind === "paper",
 		accountId: queueAccount,
@@ -210,7 +214,7 @@ export function HomePage({
 		failed: packages.isError || (!!packageDate && plans.isError),
 		total: packages.data?.signals.length ?? 0,
 		pending: (packages.data?.signals ?? []).flatMap((row) => {
-			const plan = resolveSignalPlan(row, signalPlansProgress.plans);
+			const plan = links.bySignal.get(row.signal_id) ?? null;
 			return needsSignalReview(row, plan) ? [{ signalId: row.signal_id, name: row.name || row.ticker, plan }] : [];
 		}),
 	});
@@ -685,37 +689,53 @@ export function HomePage({
 							<span className="font-medium text-(--text-secondary)">
 								分批执行进度（{signalPlansProgress.plans.length}）：
 							</span>
-							{signalPlansProgress.plans.map((plan) => (
-								<Link
-									key={plan.plan_id}
-									to="/portfolio/signals"
-									search={{
-										signal_date: plan.signal_date,
-										signal_id:
-											plan.signal_id ??
-											packages.data?.signals.find(
-												(row) => resolveSignalPlan(row, signalPlansProgress.plans)?.plan_id === plan.plan_id,
-											)?.signal_id ??
-											plan.plan_id,
-										account_id: plan.account_id,
-										mode: "verify",
-									}}
-									data-testid={`today-plan-progress-${plan.plan_id}`}
-									data-trail-selection-key={`today-plan-${plan.plan_id}`}
-									onClick={() =>
-										useNavigationTrailStore.getState().pushFrame({
-											route: "/",
-											label: "今日驾驶舱",
-											selectionKey: plan.plan_id,
-											focusSelector: `[data-testid="today-plan-progress-${plan.plan_id}"]`,
-										})
-									}
-									className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
-								>
-									<span>#{plan.instrument_id}</span>
-									<span className="text-(--brand-accent)">{formatPlanProgressShort(plan.progress)}</span>
-								</Link>
-							))}
+							{signalPlansProgress.plans.map((plan) => {
+								const row = links.byPlan.get(plan.plan_id);
+								const signalId = row?.signal_id ?? (plan.signal_date !== packageDate ? plan.signal_id : null);
+								if (!signalId || plans.isFetching || plans.isError || packages.isFetching || packages.isError)
+									return (
+										<span key={plan.plan_id} data-testid={`today-plan-progress-${plan.plan_id}`}>
+											{plan.signal_date} · {plan.instrument_id} · {formatPlanProgressShort(plan.progress)} ·{" "}
+											{plans.isFetching || packages.isFetching ? "核对中" : "未能唯一匹配原信号"}
+										</span>
+									);
+								return (
+									<Link
+										key={plan.plan_id}
+										to="/portfolio/signals"
+										search={{
+											signal_date: plan.signal_date,
+											signal_id: signalId,
+											account_id: plan.account_id,
+											mode: "verify",
+											plan_id: plan.plan_id,
+											plan_version: plan.plan_version,
+											as_of_date: queueDate,
+											phase,
+											...(clockMode === "historical" ? { historical: 1 } : {}),
+											...(row && packages.data?.lake_generation_id != null
+												? { lake_generation_id: packages.data.lake_generation_id }
+												: {}),
+										}}
+										data-testid={`today-plan-progress-${plan.plan_id}`}
+										data-trail-selection-key={`today-plan-${plan.plan_id}`}
+										onClick={() =>
+											useNavigationTrailStore.getState().pushFrame({
+												route: "/",
+												label: "今日驾驶舱",
+												selectionKey: plan.plan_id,
+												focusSelector: `[data-testid="today-plan-progress-${plan.plan_id}"]`,
+											})
+										}
+										className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
+									>
+										<span>
+											{plan.signal_date.slice(5)} · {row ? `${row.name} ${row.ticker}` : `编号 ${plan.instrument_id}`}
+										</span>
+										<span className="text-(--brand-accent)">{formatPlanProgressShort(plan.progress)}</span>
+									</Link>
+								);
+							})}
 						</div>
 					)}
 				</>

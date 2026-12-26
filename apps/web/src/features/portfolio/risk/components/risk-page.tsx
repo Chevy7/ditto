@@ -9,7 +9,9 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
 	type BatchSimulateResponse,
 	formatPlanProgressShort,
+	indexSignalPlans,
 	type SignalPlanDetailResponse,
+	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
 import { type DecisionContextAnomaly, type QueryClockPhase, useQueryClockStore } from "@/entities/query-clock";
@@ -306,9 +308,36 @@ export function RiskPage({
 	);
 
 	const router = useRouter({ warn: false });
+	const legacy =
+		returnTo && focusedPlan && !focusedPlan.signal_id && !beyondSnapshot && !riskQuery.isError
+			? focusedPlan
+			: undefined;
+	const sourceSignals = useQuery(
+		signalPackageQuery({
+			signalDate: legacy?.signal_date ?? "",
+			manualAccountId: legacy?.account_id,
+			clockMode,
+			clockAsOfDate: asOfDate,
+			phase,
+		}),
+	);
+	const verifiedSignal =
+		legacy &&
+		sourceSignals.isSuccess &&
+		!sourceSignals.isFetching &&
+		sourceSignals.data.lake_generation_id === overview?.lake_generation_id
+			? indexSignalPlans(sourceSignals.data.signals, [legacy]).byPlan.get(legacy.plan_id)
+			: undefined;
+	const comparisonPlan = verifiedSignal && legacy ? { ...legacy, signal_id: verifiedSignal.signal_id } : focusedPlan;
 	const compareSearch =
-		plansReady && !planConflict && !stalePlanVersion && !contextAnomalies.length && !isRevaluedLatest
-			? signalComparison(returnTo, focusedPlan, overview)
+		plansReady &&
+		!planConflict &&
+		!stalePlanVersion &&
+		!contextAnomalies.length &&
+		!isRevaluedLatest &&
+		!beyondSnapshot &&
+		!riskQuery.isError
+			? signalComparison(returnTo, comparisonPlan, overview)
 			: null;
 	const useLinkDraft = focusedPlan?.plan_id === initialPlanId && acceptedPlanVersion === null;
 	const trade =

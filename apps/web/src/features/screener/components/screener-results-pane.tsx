@@ -5,7 +5,7 @@ import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
-import { useNavigationTrailStore } from "@/features/navigation";
+
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import type {
@@ -13,7 +13,7 @@ import type {
 	ScreenerChangeItemResponse,
 	ScreenerChangeSourceResponse,
 } from "../api/screener";
-import type { ScreenerChangeFilter, ScreenerViewTab } from "../model/screener-view-types";
+import type { ScreenerViewTab } from "../model/screener-view-types";
 
 function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
 	if (values.length < 2) return "neutral";
@@ -27,7 +27,6 @@ function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
 export interface ScreenerResultsPaneProps {
 	readonly restoredInstrument?: number | null;
 	readonly activeTab: ScreenerViewTab;
-	readonly changeFilter: ScreenerChangeFilter;
 	readonly observationDate: string;
 	readonly temporalContext?:
 		| {
@@ -52,6 +51,7 @@ export interface ScreenerResultsPaneProps {
 	readonly isHistoricalReadOnly: boolean;
 	readonly clockAsOfDate: string | null;
 	readonly screenerId: string;
+	readonly onOpenChart: (instrumentId: number, expanded: boolean) => void;
 	readonly onSelectInstrument: (instrumentId: number) => void;
 	readonly onToggleQuickChart: (instrumentId: number, rowEl: HTMLElement | null, forceOpen?: boolean) => void;
 	readonly onOpenPlanModal: (item: ScreenerChangeItemResponse, source: ScreenerChangeSourceResponse) => void;
@@ -59,7 +59,6 @@ export interface ScreenerResultsPaneProps {
 
 export function ScreenerResultsPane({
 	activeTab,
-	changeFilter,
 	observationDate,
 	temporalContext,
 	activeTodayPlansCount,
@@ -78,6 +77,7 @@ export function ScreenerResultsPane({
 	clockAsOfDate,
 	screenerId,
 	restoredInstrument,
+	onOpenChart,
 	onSelectInstrument,
 	onToggleQuickChart,
 	onOpenPlanModal,
@@ -201,30 +201,8 @@ export function ScreenerResultsPane({
 					const chartHref = `/instruments/${row.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
 					const pushScreenerTrail = (event: React.MouseEvent<HTMLAnchorElement>) => {
 						if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-						const search = {
-							tab: activeTab,
-							filter: changeFilter,
-							row: row.instrument_id,
-							detail: event.currentTarget.closest("tr")?.getAttribute("data-expanded") === "true",
-						};
-						useNavigationTrailStore.getState().pushFrame({
-							route: "/markets/screener",
-							destination: `/instruments/${row.instrument_id}`,
-							search,
-							label: "选股器",
-							selectionKey: String(row.instrument_id),
-							focusSelector: `[data-table-id="screener-changes"] [data-row-key="${row.instrument_id}"]`,
-						});
-						if (router) {
-							event.preventDefault();
-							void router.navigate({ to: "/markets/screener", search, replace: true, resetScroll: false }).then(() =>
-								router.navigate({
-									to: "/instruments/$id",
-									params: { id: String(row.instrument_id) },
-									search: { tab: "chart", source: "screener", observeDate: observationDate },
-								}),
-							);
-						}
+						if (router) event.preventDefault();
+						onOpenChart(row.instrument_id, event.currentTarget.closest("tr")?.dataset["expanded"] === "true");
 					};
 					return (
 						<div className="flex flex-col items-start gap-1">
@@ -258,8 +236,7 @@ export function ScreenerResultsPane({
 			},
 		],
 		[
-			activeTab,
-			changeFilter,
+			onOpenChart,
 			fixedCrossingThresholds.k1,
 			fixedCrossingThresholds.k2,
 			fixedCrossingThresholds.maxRank,
@@ -432,9 +409,7 @@ export function ScreenerResultsPane({
 						<DittoTable
 							tableId="screener-changes"
 							initialExpandedKey={restoredInstrument ? String(restoredInstrument) : undefined}
-							onEnterRow={(_, rowEl) =>
-								rowEl?.querySelector<HTMLAnchorElement>('[data-testid^="screener-open-chart-"]')?.click()
-							}
+							onEnterRow={(row) => onOpenChart(row.instrument_id, true)}
 							caption="选股器每日新增与退出变化清单"
 							tableAriaLabel="选股器每日新增与退出变化清单"
 							rows={filteredChangeItems}

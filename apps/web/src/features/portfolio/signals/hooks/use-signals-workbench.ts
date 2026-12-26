@@ -2,8 +2,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
 import {
+	indexSignalPlans,
 	needsSignalReview,
-	resolveSignalPlan,
 	type SignalPlanDetailResponse,
 	signalPackageQuery,
 	useSignalPlansProgress,
@@ -115,7 +115,7 @@ export function useSignalsWorkbench(
 		!isHistoricalReadOnly && effectiveManualId && clockPhase === "PRE_OPEN" && signalDate < effectiveSimAsOfDate,
 	);
 	const liveLedger = useQuery(
-		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE"),
+		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE", !!receipt),
 	);
 	const sameDayTrade =
 		reconcile &&
@@ -124,11 +124,19 @@ export function useSignalsWorkbench(
 		);
 	const effectiveSimPhase = sameDayTrade ? "POST_CLOSE" : clockPhase;
 	const manualLedgerQuery = useQuery(
-		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase),
+		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase, !!receipt),
 	);
 	const plansProgress = useSignalPlansProgress({
 		accountId: effectiveManualId || undefined,
-		enabled: Boolean(signalDate && effectiveManualId),
+		enabled: Boolean(
+			signalDate &&
+				effectiveManualId &&
+				(!receipt ||
+					(manualLedgerQuery.isSuccess &&
+						!manualLedgerQuery.isFetching &&
+						(!reconcile || (liveLedger.isSuccess && !liveLedger.isFetching)))),
+		),
+		isReopening: !!receipt,
 		valuation: {
 			asOfDate: effectiveSimAsOfDate,
 			phase: effectiveSimPhase,
@@ -137,6 +145,7 @@ export function useSignalsWorkbench(
 	});
 	const signalsQuery = useQuery(
 		signalPackageQuery({
+			isReopening: !!receipt,
 			signalDate,
 			manualAccountId: effectiveManualId || undefined,
 			paperAccountId: effectivePaperId || undefined,
@@ -182,9 +191,13 @@ export function useSignalsWorkbench(
 		return map;
 	}, [preOpenResult]);
 
+	const planIndex = useMemo(
+		() => indexSignalPlans(signalsQuery.data?.signals ?? [], plansProgress.plans),
+		[signalsQuery.data?.signals, plansProgress.plans],
+	);
 	const getPlanForSignal = useCallback(
-		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => resolveSignalPlan(row, plansProgress.plans),
-		[plansProgress.plans],
+		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => planIndex.bySignal.get(row.signal_id) ?? null,
+		[planIndex],
 	);
 	const [showAll, setShowAll] = useState(false);
 	const pendingOnly =
@@ -231,16 +244,22 @@ export function useSignalsWorkbench(
 		receipt.accountId === effectiveManualId;
 	const original = checkReceipt ? signals.find((row) => row.signal_id === receipt?.signalId) : undefined;
 	const settled =
+		manualLedgerQuery.isSuccess &&
+		!manualLedgerQuery.isFetching &&
+		(!reconcile || (liveLedger.isSuccess && !liveLedger.isFetching)) &&
 		signalsQuery.isSuccess &&
 		!signalsQuery.isFetching &&
 		plansProgress.query.isSuccess &&
 		!plansProgress.query.isFetching;
+	const focusedId = selectedSignalId ?? signals[0]?.signal_id;
 	const conflict =
-		checkReceipt && settled && receipt
-			? original
-				? receiptConflict(receipt, getPlanForSignal(original), signalsQuery.data?.lake_generation_id)
-				: "原信号已过期、不在筛选内或已处理"
-			: null;
+		focusedId && planIndex.unresolved.has(focusedId)
+			? "计划归属或方向不明"
+			: checkReceipt && settled && receipt
+				? original
+					? receiptConflict(receipt, getPlanForSignal(original), signalsQuery.data?.lake_generation_id)
+					: "原信号已过期、不在筛选内或已处理"
+				: null;
 	useEffect(() => {
 		if (checkReceipt && settled && !conflict) setReceiptChecked(true);
 	}, [checkReceipt, settled, conflict]);
@@ -298,6 +317,7 @@ export function useSignalsWorkbench(
 		for (const source of sources) void source.refetch();
 	};
 	const basket = useSignalsBatchBasket({
+		unresolved: planIndex.unresolved,
 		blockedInstruments: new Set(
 			[...preOpenByInstrumentId]
 				.filter(([, item]) => item.is_suspended || item.verdict === "halted_or_limit_blocked")
@@ -306,6 +326,7 @@ export function useSignalsWorkbench(
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		initialSelection: receipt?.selectedIds,
+		receipt,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
 		generation: signalsQuery.data?.lake_generation_id,
 		factsPending,
@@ -475,6 +496,7 @@ export function useSignalsWorkbench(
 		queueChanged,
 		conflict,
 		acceptLatest: () => setReceiptChecked(true),
+		unresolved: planIndex.unresolved,
 		useReceiptClock,
 		followClock: () => setFollowClock(true),
 		pendingOnly,
@@ -549,6 +571,10 @@ export function useSignalsWorkbench(
 		preOpenMutation,
 		lotDiagnostics: sizer.lotDiagnostics,
 		checkedMicrostructure,
+		reviewKey: basket.reviewKey,
+		reviewError: basket.reviewError,
+		saveReview: basket.saveReview,
+		resetReview: basket.resetReview,
 		activeProposal: basket.activeProposal,
 		changeProposal: basket.changeProposal,
 		staleProposal: basket.staleProposal,

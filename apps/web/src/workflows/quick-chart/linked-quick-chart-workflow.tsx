@@ -39,6 +39,8 @@ export interface LinkedQuickChartTarget {
 	readonly ticker: string;
 	readonly name: string;
 	readonly observeDate?: string | null;
+	readonly onExpand?: () => void;
+	readonly snapshot?: { readonly date: string; readonly phase: "PRE_OPEN" | "POST_CLOSE" };
 	readonly startDate?: string | null;
 	readonly markers?: readonly CockpitMarker[];
 	readonly priceZones?: readonly CockpitPriceZone[];
@@ -70,9 +72,9 @@ export function LinkedQuickChartWorkflow({
 	returnFocusEl,
 }: LinkedQuickChartWorkflowProps) {
 	const navigate = useNavigate();
-	const clockMode = useQueryClockStore((state) => state.mode);
-	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
-	const clockPhase = useQueryClockStore((state) => state.phase);
+	const clockMode = useQueryClockStore((state) => (target?.snapshot ? ("historical" as const) : state.mode));
+	const clockAsOfDate = useQueryClockStore((state) => target?.snapshot?.date ?? state.asOfDate);
+	const clockPhase = useQueryClockStore((state) => target?.snapshot?.phase ?? state.phase);
 	const [period, setPeriod] = useState<BarPeriod>("daily");
 	const [layoutMode, setLayoutMode] = useState<QuickChartLayoutMode>("single");
 	const [syncGroup, setSyncGroup] = useState<QuickChartSyncGroup>("A");
@@ -86,7 +88,9 @@ export function LinkedQuickChartWorkflow({
 
 	const effectiveEndDate = useMemo(() => {
 		if (clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate)) {
-			return clockAsOfDate;
+			return target?.observeDate && isValidIsoCalendarDate(target.observeDate) && target.observeDate < clockAsOfDate
+				? target.observeDate
+				: clockAsOfDate;
 		}
 		if (target?.observeDate && isValidIsoCalendarDate(target.observeDate)) {
 			return target.observeDate;
@@ -107,6 +111,7 @@ export function LinkedQuickChartWorkflow({
 		instrumentId,
 		{
 			adjustment: "none",
+			...(target?.snapshot ? { asOfDate: target.snapshot.date, phase: target.snapshot.phase } : {}),
 			startDate,
 			endDate: effectiveEndDate,
 			period: intradaySelected ? "daily" : period,
@@ -116,9 +121,12 @@ export function LinkedQuickChartWorkflow({
 
 	const syncedPlans = useSignalPlansProgress({
 		instrumentId: target?.instrumentId,
-		enabled: Boolean(open && target),
+		enabled: Boolean(open && target && !target.onExpand && clockMode === "live"),
 	});
-	const syncedPlan = target ? syncedPlans.byInstrumentId.get(target.instrumentId) : undefined;
+	const syncedPlan =
+		target && !target.onExpand && clockMode === "live"
+			? syncedPlans.byInstrumentId.get(target.instrumentId)
+			: undefined;
 
 	const activeOverlays = useMemo<readonly IntradayOverlayLiteral[]>(() => {
 		const list: IntradayOverlayLiteral[] = [];
@@ -308,6 +316,10 @@ export function LinkedQuickChartWorkflow({
 				target
 					? () => {
 							onClose();
+							if (target.onExpand) {
+								target.onExpand();
+								return;
+							}
 							const currentRoute = typeof window !== "undefined" ? window.location.pathname : "/";
 							useNavigationTrailStore.getState().pushFrame({
 								route: currentRoute,

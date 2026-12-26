@@ -13,6 +13,7 @@ import {
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
+import { readBasketReview, saveBasketReview } from "../model/basket-review";
 import { buildPlanComparisonMatrix } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
@@ -101,6 +102,146 @@ describe("Reopening a dated signal", () => {
 			}),
 		);
 
+	it("never assigns one unlabelled plan to two strategies after filtering", async () => {
+		await upsertSignalPlan({
+			plan_id: "lone-legacy",
+			account_id: origin.accountId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+			stop_price: 83,
+			status: "pending",
+		});
+		server.use(today([BUY_SMIC_SIGNAL, { ...BUY_SMIC_SIGNAL, strategy_id: "other", signal_id: "other-row" }]));
+		render(<SignalsPage receipt={{ ...origin, planId: "lone-legacy", version: 1 }} />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("归属");
+		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+	});
+
+	it.each(["auction", "netted"] as const)("can clear a restored %s filter after all matches disappear", async (key) => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		render(<SignalsPage receipt={{ ...origin, [key]: true, strategy: undefined }} />, { wrapper: createWrapper() });
+		await screen.findByTestId("signal-receipt-changed");
+		fireEvent.click(
+			screen.getByTestId(key === "auction" ? "signals-auction-anomaly-filter" : "signals-netted-only-toggle"),
+		);
+		expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("688981");
+	});
+	it.each(["2026-10-15", "2026-10-16"])("rejects a receipt beyond an active history boundary %s", async (date) => {
+		const reads: string[] = [];
+		useQueryClockStore.getState().enterHistorical("2026-10-15", "PRE_OPEN");
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				reads.push(request.url);
+			}),
+		);
+		render(<SignalsPage receipt={{ ...origin, date, phase: "POST_CLOSE", historical: true }} />, {
+			wrapper: createWrapper(),
+		});
+		expect(await screen.findByRole("alert")).toHaveTextContent("超出当前历史时点");
+		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+		expect(reads).toEqual([]);
+	});
+	it("always checks the latest plan after a second tab writes into a warm return", async () => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		const plan = {
+			plan_id: "warm",
+			signal_id: origin.signalId,
+			account_id: origin.accountId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy" as const,
+			planned_shares: 200,
+			plan_price: 95.64,
+			stop_price: 83,
+			status: "pending" as const,
+		};
+		await upsertSignalPlan(plan);
+		const wrapper = createWrapper();
+		const page = <SignalsPage receipt={{ ...origin, planId: "warm", version: 1 }} />;
+		const first = render(page, { wrapper });
+		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+		first.unmount();
+		await upsertSignalPlan({ ...plan, planned_shares: 400 });
+		render(page, { wrapper });
+		expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("版本");
+		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+	});
+	it("retains exclusions, guards unselected-version changes and never compares a filtered subset", async () => {
+		const peer = { ...EXIT_SIGNAL, strategy_id: BUY_SMIC_SIGNAL.strategy_id };
+		server.use(today([peer, BUY_SMIC_SIGNAL]));
+		const plan = {
+			plan_id: "peer",
+			signal_id: peer.signal_id,
+			account_id: "manual-a",
+			signal_date: peer.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: peer.signal_date,
+			instrument_id: peer.instrument_id,
+			side: "sell" as const,
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+			status: "pending" as const,
+		};
+		await upsertSignalPlan(plan);
+		const receipt = { ...origin, selectedIds: [peer.signal_id], reviewKey: crypto.randomUUID() };
+		const lines = [
+			{
+				signalId: peer.signal_id,
+				instrumentId: peer.instrument_id,
+				planId: plan.plan_id,
+				version: 1,
+				excluded: true,
+				proposal: null,
+			},
+		];
+		expect(saveBasketReview(receipt, lines)).toBe(true);
+		expect(readBasketReview(receipt)).toEqual(lines);
+		expect(readBasketReview({ ...receipt, accountId: "other" })).toBeNull();
+		expect(readBasketReview({ ...receipt, generation: 17 })).toBeNull();
+		const first = render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
+		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+		expect(screen.queryByText("清除旧试算并重选")).toBeNull();
+		first.unmount();
+		await upsertSignalPlan({ ...plan, planned_shares: 500 });
+		render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
+		const reset = await screen.findByRole("button", { name: "清除旧试算并重选" });
+		expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
+		fireEvent.click(reset);
+		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
+		expect(screen.queryByText("清除旧试算并重选")).toBeNull();
+	});
+	it("will not restore malformed, missing or crossed local trial values", () => {
+		const receipt = { ...origin, selectedIds: ["p"], reviewKey: crypto.randomUUID() };
+		const line = {
+			signalId: "p",
+			instrumentId: 1000001,
+			planId: "v",
+			version: 2,
+			proposal: { planId: "v", version: 2, stop: "83.14", shares: 200 },
+			excluded: false,
+		};
+		expect(saveBasketReview(receipt, [line])).toBe(true);
+		expect(readBasketReview(receipt)).toEqual([line]);
+		for (const edited of [
+			{ ...line, proposal: { ...line.proposal, version: 1 } },
+			{ ...line, proposal: { ...line.proposal, stop: "NaN" } },
+			{ ...line, signalId: "z" },
+			{ ...line, proposal: { ...line.proposal, shares: 0 } },
+		]) {
+			saveBasketReview(receipt, [edited]);
+			expect(readBasketReview(receipt)).toBeNull();
+		}
+		saveBasketReview(receipt, [line, line]);
+		expect(readBasketReview(receipt)).toBeNull();
+	});
 	it("shows a changed preview with the same count, keeps the original target and restores the batch", async () => {
 		server.use(today([EXIT_SIGNAL, BUY_SMIC_SIGNAL]));
 		render(

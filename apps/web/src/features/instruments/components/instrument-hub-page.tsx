@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,48 +11,17 @@ import {
 	upsertWatchlistItem,
 	watchlistItemsKeys,
 } from "@/entities/instrument";
-import type { DecisionContextAnomaly } from "@/entities/query-clock";
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { hasValidId, useInstrumentDetail } from "../hooks/use-instrument-workspace";
-import type { InstrumentDrillContext } from "../types";
+import { hasValidId, InstrumentSourceClock, useInstrumentDetail } from "../hooks/use-instrument-workspace";
+import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
 import { InstrumentCapitalView } from "./instrument-capital-view";
-import type { ChartBenchmarkKey, ChartLayoutMode } from "./instrument-chart-toolbar";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
 import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } from "./instrument-page-overlays";
 import { InstrumentTechnicalView } from "./instrument-technical-view";
-
-export type InstrumentHubTab = "chart" | "fundamentals" | "capital" | "technical";
-
-export type InstrumentChartEntrySource = "screener" | "signals" | "watchlist" | "calendar";
-
-export interface InstrumentHubSearch {
-	readonly tab?: InstrumentHubTab | "overview";
-	readonly drill?: InstrumentDrillContext | undefined;
-	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
-	readonly observeDate?: string | undefined;
-	/** 账户上下文（从信号页/风控页携带）。 */
-	readonly account_id?: string | undefined;
-	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
-	readonly plan_id?: string | undefined;
-	/** 计划版本。 */
-	readonly plan_version?: number | undefined;
-	/** 校验后的站内回跳路径。 */
-	readonly returnTo?: string | undefined;
-	/** URL 参数解析异常（显式提示，绝不静默退回当天）。 */
-	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
-	/** 进入来源（Screener 默认「明日候选」，Signals 默认「今日已有计划」）。 */
-	readonly source?: InstrumentChartEntrySource | undefined;
-	/** 图表周期深链。 */
-	readonly period?: BarPeriod | undefined;
-	/** 基准叠加对比深链。 */
-	readonly compare?: ChartBenchmarkKey | undefined;
-	/** 图表布局深链（单图 / 1+2 主从）。 */
-	readonly layout?: ChartLayoutMode | undefined;
-}
 
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
 	if (raw === "fundamentals" || raw === "capital" || raw === "technical") return raw;
@@ -245,112 +213,114 @@ export function InstrumentHubPage({
 					</Button>
 				</div>
 			)}
-			<Tabs value={activeTab} onValueChange={handleTabChange} className="h-full">
-				<ObjectHubLayout
-					meta={
-						<div data-info-level="l1" data-info-unit="instrument-meta">
-							<InstrumentMetaStrip
-								source={search.source}
-								accountId={search.account_id}
-								planId={search.plan_id}
-								planVersion={search.plan_version}
-								id={instrumentId}
-								observeDate={search.observeDate}
-								trailingActions={
-									activeTab === "chart" ? (
-										<div
-											data-testid="object-hub-tabs"
-											data-info-level="l1"
-											data-info-unit="instrument-tabs"
-											className="flex items-center gap-2"
-										>
-											<TabsList>
-												<TabsTrigger value="chart">行情</TabsTrigger>
-												<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
-												<TabsTrigger value="capital">资金</TabsTrigger>
-												<TabsTrigger value="technical">技术证据</TabsTrigger>
-											</TabsList>
-											{feedback && (
-												<span className="max-w-48 truncate text-xs text-(--color-foreground-secondary)">
-													{feedback}
-												</span>
-											)}
-											<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
-										</div>
-									) : undefined
-								}
-							/>
-						</div>
-					}
-					tabs={
-						activeTab === "chart" ? undefined : (
-							<div
-								className="hairline-band flex h-7 items-center justify-between gap-2 px-3"
-								data-info-level="l1"
-								data-info-unit="instrument-tabs"
-							>
-								<TabsList>
-									<TabsTrigger value="chart">行情</TabsTrigger>
-									<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
-									<TabsTrigger value="capital">资金</TabsTrigger>
-									<TabsTrigger value="technical">技术证据</TabsTrigger>
-								</TabsList>
+			<InstrumentSourceClock.Provider value={signalSourceClock(search)}>
+				<Tabs value={activeTab} onValueChange={handleTabChange} className="h-full">
+					<ObjectHubLayout
+						meta={
+							<div data-info-level="l1" data-info-unit="instrument-meta">
+								<InstrumentMetaStrip
+									source={search.source}
+									accountId={search.account_id}
+									planId={search.plan_id}
+									planVersion={search.plan_version}
+									id={instrumentId}
+									observeDate={search.observeDate}
+									trailingActions={
+										activeTab === "chart" ? (
+											<div
+												data-testid="object-hub-tabs"
+												data-info-level="l1"
+												data-info-unit="instrument-tabs"
+												className="flex items-center gap-2"
+											>
+												<TabsList>
+													<TabsTrigger value="chart">行情</TabsTrigger>
+													<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
+													<TabsTrigger value="capital">资金</TabsTrigger>
+													<TabsTrigger value="technical">技术证据</TabsTrigger>
+												</TabsList>
+												{feedback && (
+													<span className="max-w-48 truncate text-xs text-(--color-foreground-secondary)">
+														{feedback}
+													</span>
+												)}
+												<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
+											</div>
+										) : undefined
+									}
+								/>
 							</div>
-						)
-					}
-					main={
-						<>
-							<TabsContent value="chart" className="m-0 h-full min-h-0 overflow-y-auto">
-								<div data-info-level="l1" data-info-unit="instrument-chart">
-									<InstrumentChartView
-										id={instrumentId}
-										drill={search.drill}
-										observeDate={search.observeDate}
-										source={search.source}
-										accountId={search.account_id}
-										planId={search.plan_id}
-										planVersion={search.plan_version}
-										returnTo={search.returnTo}
-										contextAnomalies={search.contextAnomalies}
-										initialPeriod={search.period}
-										initialBenchmark={search.compare}
-										initialLayout={search.layout}
-									/>
+						}
+						tabs={
+							activeTab === "chart" ? undefined : (
+								<div
+									className="hairline-band flex h-7 items-center justify-between gap-2 px-3"
+									data-info-level="l1"
+									data-info-unit="instrument-tabs"
+								>
+									<TabsList>
+										<TabsTrigger value="chart">行情</TabsTrigger>
+										<TabsTrigger value="fundamentals">财务与事件</TabsTrigger>
+										<TabsTrigger value="capital">资金</TabsTrigger>
+										<TabsTrigger value="technical">技术证据</TabsTrigger>
+									</TabsList>
 								</div>
-							</TabsContent>
-							<TabsContent value="fundamentals" className="m-0 h-full min-h-0 overflow-y-auto">
-								<div data-info-level="l1" data-info-unit="instrument-fundamentals">
-									<InstrumentFundamentalsView id={instrumentId} observeDate={search.observeDate} />
+							)
+						}
+						main={
+							<>
+								<TabsContent value="chart" className="m-0 h-full min-h-0 overflow-y-auto">
+									<div data-info-level="l1" data-info-unit="instrument-chart">
+										<InstrumentChartView
+											id={instrumentId}
+											drill={search.drill}
+											observeDate={search.observeDate}
+											source={search.source}
+											accountId={search.account_id}
+											planId={search.plan_id}
+											planVersion={search.plan_version}
+											returnTo={search.returnTo}
+											contextAnomalies={search.contextAnomalies}
+											initialPeriod={search.period}
+											initialBenchmark={search.compare}
+											initialLayout={search.layout}
+										/>
+									</div>
+								</TabsContent>
+								<TabsContent value="fundamentals" className="m-0 h-full min-h-0 overflow-y-auto">
+									<div data-info-level="l1" data-info-unit="instrument-fundamentals">
+										<InstrumentFundamentalsView id={instrumentId} observeDate={search.observeDate} />
+									</div>
+								</TabsContent>
+								<TabsContent value="capital">
+									<div data-info-level="l1" data-info-unit="instrument-capital">
+										<InstrumentCapitalView id={instrumentId} />
+									</div>
+								</TabsContent>
+								<TabsContent value="technical" className="h-full min-h-0 overflow-hidden">
+									<div data-info-level="l1" data-info-unit="instrument-technical" className="h-full">
+										<InstrumentTechnicalView
+											id={instrumentId}
+											observeDate={search.observeDate}
+											onSnapshotIdentity={setTechnicalSnapshotId}
+										/>
+									</div>
+								</TabsContent>
+							</>
+						}
+						bottom={
+							activeTab === "chart" ? undefined : (
+								<div className="flex h-9 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-0) px-3">
+									<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-tertiary)">
+										{feedback ?? "按查询时钟严格截断 · 按 W 快速加入/移出自选"}
+									</span>
+									<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
 								</div>
-							</TabsContent>
-							<TabsContent value="capital">
-								<div data-info-level="l1" data-info-unit="instrument-capital">
-									<InstrumentCapitalView id={instrumentId} />
-								</div>
-							</TabsContent>
-							<TabsContent value="technical" className="h-full min-h-0 overflow-hidden">
-								<div data-info-level="l1" data-info-unit="instrument-technical" className="h-full">
-									<InstrumentTechnicalView
-										id={instrumentId}
-										observeDate={search.observeDate}
-										onSnapshotIdentity={setTechnicalSnapshotId}
-									/>
-								</div>
-							</TabsContent>
-						</>
-					}
-					bottom={
-						activeTab === "chart" ? undefined : (
-							<div className="flex h-9 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-0) px-3">
-								<span className="min-w-0 flex-1 truncate text-xs text-(--color-foreground-tertiary)">
-									{feedback ?? "按查询时钟严格截断 · 按 W 快速加入/移出自选"}
-								</span>
-								<PageActionBar ariaLabel="标的页面操作" actions={instrumentActions} onOpen={setActiveOverlay} />
-							</div>
-						)
-					}
-				/>
-			</Tabs>
+							)
+						}
+					/>
+				</Tabs>
+			</InstrumentSourceClock.Provider>
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}

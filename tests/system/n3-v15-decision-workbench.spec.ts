@@ -261,6 +261,32 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             else await page.getByRole("link",{name:label}).click();
         };
         await page.getByTestId("signals-strategy-filter").selectOption("strat-n3-alpha");
+        const smic=page.locator('[data-row-key="sig-n3-buy-smic"]');
+        const openChart=smic.getByRole("link",{name:"看图"});
+        const smicCheck=page.getByTestId("signal-batch-check-sig-n3-buy-smic");
+        await smicCheck.click();
+        await expect(smicCheck).toBeChecked();
+        for(const back of ["esc","browser","quick"]){
+          await smic.click();
+          await expect(panel).toContainText("688981");
+          if(back==="quick"){
+              await smic.focus();
+              await page.keyboard.press("Space");
+              await page.getByTestId("quick-chart-expand").click();
+          }else await openChart.click();
+          await expect(page.getByTestId("chart-decision-rail")).toHaveAttribute("data-object-mode","today_plan");
+          await expect(page.getByTestId("chart-review-plan")).toHaveAttribute("href",/sig-n3-buy-smic/);
+          await route(back==="quick"?"esc":back,"");
+          await expect(openChart).toBeFocused();
+          await expect(smicCheck).toBeChecked();
+          await expect(panel).toContainText("688981");
+          await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
+          await expect(page).toHaveURL(/signal_id=sig-n3-buy-smic/);
+          traces.push({back,chartOrigin:page.url()});
+        }
+        await panel.getByLabel("替代止损申报价").fill("83.14");
+        await panel.getByRole("button",{name:"按替代止损复算"}).click();
+        await expect(panel).toContainText("替代止损 ¥83.14");
         for(const [id,code,quantity,method] of [
             ["sig-n3-buy-smic","688981","201","esc"],
             ["sig-n3-exit-700","600519","300","button"],
@@ -281,6 +307,17 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(page.getByTestId("signals-layout-split")).toHaveAttribute("data-signals-layout","batch");
             await expect(panel).toContainText(code);
             await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
+            await expect(smicCheck).toBeChecked();
+            if(code==="688981")await expect(panel).toContainText("替代止损 ¥83.14");
+            const comparison=page.waitForRequest(r=>r.method()==="POST"&&r.url().includes("/batch-simulate")&&!r.postDataJSON().order_check);
+            await page.getByTestId("signals-batch-compare-btn").click();
+            const calculation=(await comparison).postDataJSON();
+            expect(calculation.items).toHaveLength(1);
+            expect(calculation.items[0]).toMatchObject({plan_id:"plan-n3-buy-smic"});
+            expect(Number(calculation.items[0].stop_price)).toBe(83.125);
+            expect(Number(calculation.items[0].proposed_stop)).toBe(83.14);
+            await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();
+            traces.push({id,method,calculation});
             const batch=page.url();
             if(method==="browser"){
                 await page.clock.setFixedTime(new Date("2026-12-26T08:10:00Z"));
@@ -293,6 +330,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(link).toBeFocused();
             await expect(panel).toContainText(code);
             await expect(panel.getByLabel("本笔成交股数")).toHaveValue(quantity);
+            if(code==="688981")await expect(panel).toContainText("替代止损 ¥83.14");
+            await expect(smicCheck).toBeChecked();
             await expect(page.getByTestId("signals-layout-split")).toHaveAttribute("data-signals-layout","verify");
             await expect(page.getByTestId("signals-strategy-filter")).toHaveValue("strat-n3-alpha");
             await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(top);
@@ -837,6 +876,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await page.keyboard.press("Escape");
         await expect(quick).toBeHidden();
         await expect(page).toHaveURL(/markets\/screener/);
+        await start.focus();
+        await page.keyboard.press("Space");
+        await page.getByTestId("quick-chart-expand").click();
+        await expect(page).toHaveURL(/source=screener/);
+        await expect(page.getByTestId("chart-decision-rail")).toHaveAttribute("data-object-mode","tomorrow_candidate");
+        await page.keyboard.press("Escape");
+        await expect(start).toBeFocused();
         await testInfo.attach("screener-keys",{body:JSON.stringify({startId,nextId,keys:["Enter","Escape","j","k","Space","Escape"],url:page.url()}),contentType:"application/json"});
         // 5. Direct URL without a return receipt. Esc exits focus, then stays on this chart.
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });

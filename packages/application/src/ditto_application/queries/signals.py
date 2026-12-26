@@ -165,7 +165,7 @@ class SignalsQueryFacade:
         *,
         signal_date: date,
         valuation_clock: QueryClock | None = None,
-        resolve_latest: bool = False,
+        is_latest_visible: bool = False,
         manual_account_id: str | None = None,
         paper_account_id: str | None = None,
         strategy_id: str | None = None,
@@ -198,7 +198,7 @@ class SignalsQueryFacade:
                 and p.data_lineage_summary.aligned_business_date < signal_date
             )
         # Only the Today queue opts in. A package with zero items closes the day.
-        if resolve_latest and not packages:
+        if is_latest_visible and not packages:
             prior = self._signal_store.previous_package_date(
                 signal_date, strategy_id=strategy_id
             )

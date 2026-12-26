@@ -9,7 +9,7 @@ import type {
 	CollisionPriceLabelSpec,
 } from "@/components/chart";
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
-import { resolveSignalPlan, signalPackageQuery } from "@/entities/account";
+import { indexSignalPlans, signalPackageQuery } from "@/entities/account";
 import {
 	INTRADAY_LABEL_PRIORITY,
 	type IntradayOverlayLiteral,
@@ -21,7 +21,6 @@ import {
 	useLiveMicrostructure,
 } from "@/entities/instrument";
 import { type DecisionContextAnomaly, PrivateResearchNotesPanel } from "@/entities/query-clock";
-import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
 import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -32,6 +31,7 @@ import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
 import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
 import { useInstrumentPlan } from "../hooks/use-instrument-plan";
+import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import {
 	buildDisplayBarsWithMissingSessions,
 	buildDualObjectChartOverlays,
@@ -242,9 +242,7 @@ export function InstrumentChartView({
 	};
 
 	const detail = useInstrumentDetail(id);
-	const clockMode = useQueryClockStore((state) => state.mode);
-	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
-	const clockPhase = useQueryClockStore((state) => state.phase);
+	const { mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase } = useActiveQueryClockKey();
 	const intradaySelected = isIntradayBarPeriod(period);
 	const numericInstrumentId = Number(id);
 	const validInstrumentId = Number.isInteger(numericInstrumentId) && numericInstrumentId > 0;
@@ -387,7 +385,14 @@ export function InstrumentChartView({
 	});
 	const activeMicroItem = liveMicrostructure.query.data?.items?.[0] ?? null;
 
-	const { syncedPlan, dualContext, fetching, clockDate } = useInstrumentPlan(numericInstrumentId, {
+	const {
+		syncedPlan,
+		dualContext,
+		fetching,
+		clockDate,
+		failed: sourceFailed,
+		retry: retrySource,
+	} = useInstrumentPlan(numericInstrumentId, {
 		source,
 		accountId,
 		planId,
@@ -734,10 +739,11 @@ export function InstrumentChartView({
 			clockAsOfDate: clockDate ?? effectiveEndDate,
 		}),
 	);
-	const matchingSignals = lookupPlan
-		? packageQuery.data?.signals.filter((row) => resolveSignalPlan(row, [lookupPlan])?.plan_id === lookupPlan.plan_id)
-		: [];
-	const targetId = syncedPlan?.signal_id ?? (matchingSignals?.length === 1 ? matchingSignals[0]?.signal_id : undefined);
+	const targetId =
+		syncedPlan?.signal_id ??
+		(lookupPlan
+			? indexSignalPlans(packageQuery.data?.signals ?? [], [lookupPlan]).byPlan.get(lookupPlan.plan_id)?.signal_id
+			: undefined);
 	const planHref =
 		syncedPlan && targetId
 			? `/portfolio/signals?${new URLSearchParams({
@@ -752,20 +758,26 @@ export function InstrumentChartView({
 						: {}),
 				})}`
 			: undefined;
-	const planError =
-		planId && !syncedPlan
-			? fetching
-				? "正在核对原计划"
-				: "原计划已过期或不属于该账户，请返回信号台重新核对"
-			: !activeTodayPlanMeta
-				? "未找到与来源匹配的计划"
-				: activeTodayPlanMeta.status === "vetoed"
-					? "该计划已否决，仅供核对"
-					: isHalted
-						? "停牌中，仅供核对"
-						: clockMode === "historical"
-							? "历史只读，仅供核对"
-							: null;
+	const actionable = syncedPlan?.progress.actionable_remaining_shares;
+	const planError = sourceFailed
+		? "计划或候选读取失败"
+		: fetching
+			? "正在核对原计划"
+			: activeTodayPlanMeta?.status === "blocked"
+				? "该计划已拦截，仅供核对"
+				: (syncedPlan?.progress.stopped_remaining_shares ?? 0) > 0 && actionable === 0
+					? "余量已停执，仅供核对"
+					: planId && !syncedPlan
+						? "原计划已过期或不属于该账户，请返回信号台重新核对"
+						: !activeTodayPlanMeta
+							? "未找到与来源匹配的计划"
+							: activeTodayPlanMeta.status === "vetoed"
+								? "该计划已否决，仅供核对"
+								: isHalted
+									? "停牌中，仅供核对"
+									: clockMode === "historical"
+										? "历史只读，仅供核对"
+										: null;
 	const reviewHref = source === "signals" && returnTo?.startsWith("/portfolio/signals?") ? returnTo : planHref;
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
@@ -785,14 +797,12 @@ export function InstrumentChartView({
 				planPrice: activeTodayPlanMeta?.plan_price,
 				stopPrice: activeTodayPlanMeta?.stop_price,
 				targetPrice: activeTodayPlanMeta?.target_price,
-				quantity: activeTodayPlanProgress
-					? activeTodayPlanProgress.remaining_shares || activeTodayPlanProgress.planned_shares
-					: undefined,
+				quantity: actionable,
 			}),
 		[
 			activeTodayPlanAccountId,
 			activeTodayPlanMeta,
-			activeTodayPlanProgress,
+			actionable,
 			detail.data?.name,
 			detail.data?.ticker,
 			dualContext?.name,
@@ -809,6 +819,14 @@ export function InstrumentChartView({
 			<section aria-label="行情图表" className="min-w-0">
 				<h2 className="sr-only">行情图表</h2>
 
+				{sourceFailed && (
+					<div role="alert" className="px-2 text-sm">
+						计划或候选读取失败，操作已暂停。{" "}
+						<button type="button" className="min-h-6 underline" onClick={retrySource}>
+							重新核对看图来源
+						</button>
+					</div>
+				)}
 				{contextAnomalies.length > 0 && (
 					<div
 						role="alert"
@@ -995,9 +1013,8 @@ export function InstrumentChartView({
 							reviewHref={reviewHref}
 							planError={planError}
 							isHalted={isHalted}
-							allowManualTransfer={
-								source === undefined && !planError && !!syncedPlan && !!activeTodayPlanProgress?.remaining_shares
-							}
+							actionableShares={actionable}
+							allowManualTransfer={source === undefined && !planError && !!syncedPlan && (actionable ?? 0) > 0}
 							numericInstrumentId={numericInstrumentId}
 							ticker={detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId)}
 							name={detail.data?.name ?? dualContext?.name ?? String(numericInstrumentId)}
@@ -1013,7 +1030,7 @@ export function InstrumentChartView({
 							observationNote={observationNote}
 							onObservationNoteChange={setObservationNote}
 							onSaveObservation={() => saveObservationMutation.mutate()}
-							savingObservation={saveObservationMutation.isPending}
+							savingObservation={saveObservationMutation.isPending || sourceFailed || fetching}
 							observationFeedback={observationFeedback}
 							observations={observationsQuery.data ?? []}
 							watchlistItems={watchlistItems}

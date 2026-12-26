@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { useSignalPlansProgress } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
+import { useNavigationTrailStore } from "@/features/navigation";
 
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -37,6 +39,7 @@ export interface ScreenerQuickChartSlotProps {
 		readonly ticker: string;
 		readonly name: string;
 		readonly observeDate?: string | null;
+		readonly onExpand?: () => void;
 	} | null;
 	readonly onClose: () => void;
 	readonly returnFocusEl: HTMLElement | null;
@@ -504,11 +507,37 @@ export function ScreenerPage({
 		[signalPlans.plans],
 	);
 
+	const router = useRouter({ warn: false });
+	const openChart = useCallback(
+		(instrumentId: number, expanded: boolean) => {
+			const search = { tab: activeTab, filter: changeFilter, row: instrumentId, detail: expanded };
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/markets/screener",
+				destination: `/instruments/${instrumentId}`,
+				search,
+				label: "选股器",
+				selectionKey: String(instrumentId),
+				focusSelector: `[data-row-key="${instrumentId}"]`,
+			});
+			if (router)
+				void router.navigate({ to: "/markets/screener", search, replace: true, resetScroll: false }).then(() =>
+					router.navigate({
+						to: "/instruments/$id",
+						params: { id: String(instrumentId) },
+						search: { tab: "chart", source: "screener", observeDate: observationDate },
+					}),
+				);
+		},
+		[activeTab, changeFilter, observationDate, router],
+	);
 	const quickChartTarget = useMemo(() => {
 		if (selectedInstrumentId === null) return null;
+		const onExpand = () =>
+			openChart(selectedInstrumentId, returnFocusEl?.closest("tr")?.dataset["expanded"] === "true");
 		const fromChanges = changeItems.find((item) => item.instrument_id === selectedInstrumentId);
 		if (fromChanges) {
 			return {
+				onExpand,
 				instrumentId: fromChanges.instrument_id,
 				ticker: fromChanges.ticker,
 				name: fromChanges.name,
@@ -518,6 +547,7 @@ export function ScreenerPage({
 		const fromRun = runCandidates.find((item) => item.instrument_id === selectedInstrumentId);
 		if (fromRun) {
 			return {
+				onExpand,
 				instrumentId: fromRun.instrument_id,
 				ticker: fromRun.ticker,
 				name: fromRun.name,
@@ -525,7 +555,7 @@ export function ScreenerPage({
 			};
 		}
 		return null;
-	}, [changeItems, observationDate, runCandidates, selectedInstrumentId]);
+	}, [changeItems, observationDate, runCandidates, selectedInstrumentId, openChart, returnFocusEl]);
 
 	const statusInfo = changesQuery.data ? (CHANGE_STATUS_COPY[changesQuery.data.status] ?? null) : null;
 	const activeRulesCount =
@@ -561,7 +591,6 @@ export function ScreenerPage({
 		<ScreenerResultsPane
 			restoredInstrument={initialDetail ? (initialInstrument ?? null) : null}
 			activeTab={activeTab}
-			changeFilter={changeFilter}
 			observationDate={observationDate}
 			temporalContext={temporalContext}
 			activeTodayPlansCount={activeTodayPlansCount}
@@ -581,6 +610,7 @@ export function ScreenerPage({
 			clockAsOfDate={clockAsOfDate}
 			screenerId={screenerId}
 			onSelectInstrument={setSelectedInstrumentId}
+			onOpenChart={openChart}
 			onToggleQuickChart={handleToggleQuickChart}
 			onOpenPlanModal={openPlanModalForSource}
 		/>

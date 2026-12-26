@@ -3,7 +3,8 @@ import type { QueryClockPhase } from "@/entities/query-clock";
 import { fetchTodaySignals, signalsKeys } from "../api/signal-packages";
 export const signalPackageQuery = (params: {
 	readonly signalDate: string;
-	readonly resolveLatest?: boolean;
+	readonly isLatestVisible?: boolean;
+	readonly isReopening?: boolean;
 	readonly manualAccountId?: string | undefined;
 	readonly paperAccountId?: string | undefined;
 	readonly strategyId?: string | undefined;
@@ -22,11 +23,11 @@ export const signalPackageQuery = (params: {
 			params.clockMode,
 			params.clockAsOfDate,
 			params.phase,
-			params.resolveLatest ?? false,
+			params.isLatestVisible ?? false,
 		] as const,
 		queryFn: () =>
 			fetchTodaySignals({
-				...(params.resolveLatest ? { resolveLatest: true } : {}),
+				...(params.isLatestVisible ? { isLatestVisible: true } : {}),
 				asOfDate: params.clockAsOfDate,
 				phase: params.phase,
 				signalDate: params.signalDate,
@@ -35,4 +36,5 @@ export const signalPackageQuery = (params: {
 				strategyId: params.strategyId,
 			}),
 		enabled: Boolean(params.signalDate),
+		refetchOnMount: params.isReopening ? "always" : true,
 	});

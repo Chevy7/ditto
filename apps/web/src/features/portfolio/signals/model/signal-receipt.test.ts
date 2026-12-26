@@ -53,12 +53,22 @@ describe("signal return receipt", () => {
 	});
 	it("does not reinterpret an incomplete identity, malformed basket or broken clock as a live entry", () => {
 		const valid = signalSearch(sample);
+		expect(parseSignalSearch({ as_of_date: sample.date, phase: "PRE_OPEN", lake_generation_id: 12 })).toEqual({
+			invalid: 1,
+		});
+		expect(parseSignalSearch({ queue_preview: "x" })).toEqual({ invalid: 1 });
+		expect(parseSignalSearch({ ...valid, lake_generation_id: 0 })).toMatchObject({ lake_generation_id: 0 });
+		expect(signalComparison(signalHref(valid), { ...plan, signal_id: null }, clock)).toBeNull();
 		expect(parseSignalSearch({ mode: "browse" })).toEqual({ mode: "browse" });
 		expect(parseSignalSearch({})).toEqual({});
 		for (const override of [
 			{ signal_date: "2026-02-29" },
 			{ signal_id: " " },
 			{ account_id: undefined },
+			{ lake_generation_id: true },
+			{ lake_generation_id: {} },
+			{ phase: false },
+			{ strategy: 5 },
 			{ plan_version: 0 },
 			{ plan_version: undefined },
 			{ basket: "s,s" },

@@ -1460,7 +1460,18 @@ class SQLiteEodSignalStore:
                ORDER BY signal_date DESC LIMIT 1""",
             (before.isoformat(), strategy_id, strategy_id),
         )
-        return date.fromisoformat(str(row["signal_date"])) if row else None
+        if row is None:
+            return None
+        value = row["signal_date"]
+        if not isinstance(value, str):
+            raise StrategySpecValidationError("invalid stored signal date")
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError as exc:
+            raise StrategySpecValidationError("invalid stored signal date") from exc
+        if parsed.isoformat() != value:
+            raise StrategySpecValidationError("expected canonical stored signal date")
+        return parsed
 
     def list_by_date(
         self,

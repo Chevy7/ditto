@@ -49,6 +49,7 @@ from ditto_strategy.specs.models import (
     MacroRegimeFilterV3,
     RegimeExitBlock,
     StrategySpec,
+    StrategySpecValidationError,
     UniverseMaskBlock,
 )
 from ditto_strategy.specs.store import (
@@ -734,7 +735,7 @@ def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
     )
     signal_day, zero_day, future = days[-5], days[-3], days[-1]
     _write_eq_bars_and_vals(writer, days)
-    empty = query.get_today_signals(signal_date=signal_day, resolve_latest=True)
+    empty = query.get_today_signals(signal_date=signal_day, is_latest_visible=True)
     assert empty.active_strategy_count == 0
     assert not empty.has_package
     strategy_store.save(
@@ -752,7 +753,7 @@ def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
     exact = query.get_today_signals(signal_date=zero_day, valuation_clock=clock)
     assert not exact.has_package
     latest = query.get_today_signals(
-        signal_date=zero_day, valuation_clock=clock, resolve_latest=True
+        signal_date=zero_day, valuation_clock=clock, is_latest_visible=True
     )
     assert latest.has_package
     assert latest.signal_date == signal_day
@@ -760,7 +761,7 @@ def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
     assert not query.get_today_signals(
         signal_date=signal_day,
         valuation_clock=QueryClock.pre_open(signal_day),
-        resolve_latest=True,
+        is_latest_visible=True,
     ).has_package
     signal_store.save_package(
         replace(
@@ -772,7 +773,7 @@ def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
         )
     )
     zero = query.get_today_signals(
-        signal_date=zero_day, valuation_clock=clock, resolve_latest=True
+        signal_date=zero_day, valuation_clock=clock, is_latest_visible=True
     )
     assert zero.has_package
     assert zero.signal_date == zero_day
@@ -780,7 +781,30 @@ def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
     still_prior = query.get_today_signals(
         signal_date=zero_day,
         valuation_clock=QueryClock.pre_open(zero_day),
-        resolve_latest=True,
+        is_latest_visible=True,
     )
     assert still_prior.signal_date == signal_day
     assert still_prior.signals == latest.signals
+
+
+@pytest.mark.parametrize("stored", ["2025-02-29", "20251231"])
+def test_latest_signal_day_rejects_noncanonical_or_invalid_storage(
+    tmp_path: Path, stored: str
+) -> None:
+    pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    try:
+        store = SQLiteEodSignalStore(pool)
+        store.init_schema()
+        pool.execute(
+            """INSERT INTO eod_signal_package
+               (package_id, strategy_id, strategy_version, signal_date,
+                intended_trade_date, spec_hash, created_at, payload_json)
+               VALUES ('a', 'q', 1, ?, '2026-01-06', 'h',
+                       '2026-01-05T20:00:00', '{}')""",
+            [stored],
+        )
+        pool.commit()
+        with pytest.raises(StrategySpecValidationError, match="stored signal date"):
+            store.previous_package_date(date(2026, 1, 6), strategy_id="q")
+    finally:
+        pool.close_all()

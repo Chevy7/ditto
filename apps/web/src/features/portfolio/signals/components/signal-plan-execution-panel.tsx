@@ -35,6 +35,7 @@ import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-re
 import { buildPlanComparisonMatrix, type OrderProposal, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
 export interface SignalPlanExecutionPanelProps {
+	readonly onSaveReview?: (source: SignalReceipt) => void;
 	readonly origin?: SignalReceipt | undefined;
 	readonly signal: TodaySignalRowResponse;
 	readonly plan: SignalPlanDetailResponse | null;
@@ -74,6 +75,7 @@ function fmtMoney(val: number): string {
  */
 export function SignalPlanExecutionPanel({
 	origin,
+	onSaveReview,
 	signal,
 	plan,
 	accountId,
@@ -701,6 +703,7 @@ export function SignalPlanExecutionPanel({
 						onClick={(event: React.MouseEvent<HTMLAnchorElement>) => {
 							if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 							event.preventDefault();
+							if (origin) onSaveReview?.(origin);
 							useNavigationTrailStore.getState().pushFrame({
 								route: "/portfolio/signals",
 								destination: "/portfolio/risk",
