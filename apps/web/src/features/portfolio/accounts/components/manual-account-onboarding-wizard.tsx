@@ -80,6 +80,16 @@ export function validateOnboardingLotRow(row: OnboardingLotDraftRow, cutoffDate:
 			errs["cumTaxableDivPerShare"] = "每股累计应税红利须为非负数字";
 		}
 	}
+	if (row.dividendBasisStatus === "verified") {
+		if (!row.acquiredDate.trim() && !errs["acquiredDate"]) {
+			errs["acquiredDate"] = "已核实税基必须填写真实取得日";
+		}
+		if (row.cumTaxableDivPerShare.trim() === "" && !errs["cumTaxableDivPerShare"]) {
+			errs["cumTaxableDivPerShare"] = "已核实税基须填每股累计应税红利（无分红填 0）";
+		}
+	} else if (row.dividendBasisStatus === "tier_only" && !row.holdingPeriodTier) {
+		errs["holdingPeriodTier"] = "仅期限档位须选择持有档位";
+	}
 	return errs;
 }
 
@@ -94,12 +104,18 @@ export function parsePastedLots(text: string): OnboardingLotDraftRow[] {
 		if (cols.length < 3) continue;
 		const first = (cols[0] ?? "").toLowerCase();
 		if (first === "ticker" || first === "证券" || first === "代码") continue;
+		const acquiredDate = cols[3] ?? "";
+		const rawCumDiv = cols[4] ?? "";
+		const parsedCumDiv = rawCumDiv === "" ? NaN : Number(rawCumDiv);
+		const hasValidCumDiv = rawCumDiv !== "" && Number.isFinite(parsedCumDiv) && parsedCumDiv >= 0;
 		out.push({
 			...emptyLotRow(crypto.randomUUID()),
 			ticker: cols[0] ?? "",
 			shares: cols[1] ?? "",
 			unitCost: cols[2] ?? "",
-			acquiredDate: cols[3] ?? "",
+			acquiredDate,
+			cumTaxableDivPerShare: rawCumDiv,
+			dividendBasisStatus: acquiredDate && hasValidCumDiv ? "verified" : "unknown",
 		});
 	}
 	return out;
@@ -202,16 +218,24 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 			if (res.errors.length > 0) {
 				const mapped: Record<string, Record<string, string>> = {};
 				const accountErrs: string[] = [];
+				const fieldKeyMap: Readonly<Record<string, string>> = {
+					unit_cost: "unitCost",
+					acquired_date: "acquiredDate",
+					holding_period_tier: "holdingPeriodTier",
+					holding_tier_as_of_date: "holdingTierAsOfDate",
+					cum_taxable_div_per_share: "cumTaxableDivPerShare",
+				};
 				for (const item of res.errors) {
 					if (item.row_index === null || item.row_index === undefined) {
 						accountErrs.push(`${item.field}: ${item.reason}`);
 						continue;
 					}
 					const targetRow = lots[item.row_index - 1];
+					const mappedField = fieldKeyMap[item.field] ?? item.field;
 					if (targetRow) {
 						mapped[targetRow.id] = {
 							...mapped[targetRow.id],
-							[item.field]: item.reason,
+							[mappedField]: item.reason,
 						};
 					} else {
 						accountErrs.push(`第 ${item.row_index} 行 ${item.field}: ${item.reason}`);
@@ -398,14 +422,15 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 				<div className="space-y-3">
 					<div className="space-y-1.5">
 						<label className="grid gap-1 text-(--text-secondary)">
-							批量粘贴持仓批次（每行：代码, 股数, 成本单价, 真实取得日 YYYY-MM-DD；支持逗号/制表符）
+							批量粘贴持仓批次（每行：代码, 股数, 成本单价, 真实取得日 YYYY-MM-DD,
+							可选每股累计应税红利；支持逗号/制表符）
 							<textarea
 								aria-label="粘贴持仓批次"
 								data-testid="onboarding-paste-textarea"
 								rows={3}
 								value={pasteText}
 								onChange={(e) => setPasteText(e.currentTarget.value)}
-								placeholder={"600519.SH,200,9.50,2026-11-20\n600519.SH,100,8.00,2025-09-01"}
+								placeholder={"600519.SH,200,9.50,2026-11-20,0\n600519.SH,100,8.00,2025-09-01"}
 								className="rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) p-2 font-data text-xs text-(--text-primary)"
 							/>
 						</label>
@@ -446,6 +471,7 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 									<th className="px-1.5 py-1.5 font-normal">股数</th>
 									<th className="px-1.5 py-1.5 font-normal">成本单价</th>
 									<th className="px-1.5 py-1.5 font-normal">真实取得日</th>
+									<th className="px-1.5 py-1.5 font-normal">每股累计应税红利</th>
 									<th className="px-1.5 py-1.5 font-normal">持有档位（无确日）</th>
 									<th className="px-1.5 py-1.5 font-normal">分红税基状态</th>
 									<th className="py-1.5 pl-1.5 font-normal">操作</th>
@@ -454,7 +480,7 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 							<tbody className="divide-y divide-(--border-subtle)/60">
 								{lots.length === 0 ? (
 									<tr>
-										<td colSpan={8} className="py-3 text-center text-(--text-tertiary)">
+										<td colSpan={9} className="py-3 text-center text-(--text-tertiary)">
 											暂无持仓批次（可纯现金建账或上方粘贴批次）。
 										</td>
 									</tr>
@@ -534,23 +560,79 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 													)}
 												</td>
 												<td className="px-1.5 py-1.5">
-													<select
-														aria-label={`第 ${idx + 1} 行持有期限档位`}
-														value={row.holdingPeriodTier}
-														onChange={(e) => {
-															const val = e.currentTarget.value;
-															updateRow(row.id, {
-																holdingPeriodTier:
-																	val === "lte_1m" || val === "gt_1m_lte_1y" || val === "gt_1y" ? val : "",
-															});
-														}}
-														className={INPUT_CLASS}
-													>
-														<option value="">有确日</option>
-														<option value="lte_1m">≤1 月</option>
-														<option value="gt_1m_lte_1y">1 月~1 年</option>
-														<option value="gt_1y">&gt;1 年</option>
-													</select>
+													<div className="flex items-center gap-1">
+														<input
+															aria-label={`第 ${idx + 1} 行每股累计应税红利`}
+															placeholder="无分红填 0"
+															inputMode="decimal"
+															value={row.cumTaxableDivPerShare}
+															onChange={(e) => updateRow(row.id, { cumTaxableDivPerShare: e.currentTarget.value })}
+															onBlur={() => blurValidateRow(row)}
+															className={`${INPUT_CLASS} w-20`}
+														/>
+														{row.acquiredDate.trim() !== "" && row.cumTaxableDivPerShare.trim() === "" && (
+															<button
+																type="button"
+																onClick={() => {
+																	const nextRow: OnboardingLotDraftRow = {
+																		...row,
+																		cumTaxableDivPerShare: "0",
+																		dividendBasisStatus: "verified",
+																	};
+																	updateRow(row.id, {
+																		cumTaxableDivPerShare: "0",
+																		dividendBasisStatus: "verified",
+																	});
+																	blurValidateRow(nextRow);
+																}}
+																className="shrink-0 rounded border border-(--border-subtle) px-1 py-0.5 text-xs text-(--text-secondary) hover:text-(--text-primary)"
+															>
+																填0核实
+															</button>
+														)}
+													</div>
+													{errs["cumTaxableDivPerShare"] && (
+														<p
+															className="mt-0.5 text-(--status-danger-fg)"
+															data-testid={`onboarding-lot-err-${idx + 1}-cum-div`}
+														>
+															{errs["cumTaxableDivPerShare"]}
+														</p>
+													)}
+												</td>
+												<td className="px-1.5 py-1.5">
+													<div className="flex flex-col gap-1">
+														<select
+															aria-label={`第 ${idx + 1} 行持有期限档位`}
+															value={row.holdingPeriodTier}
+															onChange={(e) => {
+																const val = e.currentTarget.value;
+																updateRow(row.id, {
+																	holdingPeriodTier:
+																		val === "lte_1m" || val === "gt_1m_lte_1y" || val === "gt_1y" ? val : "",
+																});
+															}}
+															className={INPUT_CLASS}
+														>
+															<option value="">有确日</option>
+															<option value="lte_1m">≤1 月</option>
+															<option value="gt_1m_lte_1y">1 月~1 年</option>
+															<option value="gt_1y">&gt;1 年</option>
+														</select>
+														{errs["holdingPeriodTier"] && (
+															<p className="text-(--status-danger-fg)">{errs["holdingPeriodTier"]}</p>
+														)}
+														{(row.dividendBasisStatus === "tier_only" || row.holdingPeriodTier !== "") && (
+															<input
+																aria-label={`第 ${idx + 1} 行档位观察日`}
+																placeholder={cutoffDate || "YYYY-MM-DD"}
+																value={row.holdingTierAsOfDate}
+																onChange={(e) => updateRow(row.id, { holdingTierAsOfDate: e.currentTarget.value })}
+																onBlur={() => blurValidateRow(row)}
+																className={`${INPUT_CLASS} w-28`}
+															/>
+														)}
+													</div>
 												</td>
 												<td className="px-1.5 py-1.5">
 													<select

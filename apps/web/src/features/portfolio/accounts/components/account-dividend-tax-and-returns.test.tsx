@@ -249,6 +249,79 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		expect(await screen.findByTestId("pending-ca-error")).toBeInTheDocument();
 	});
 
+	it("renders dividend_tax_manual_verify with inline actual tax input and 0-CNY closeout", async () => {
+		const postedBodies: Array<{ idempotencyKey: string; gross_amount: string }> = [];
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+				const body = (await request.json()) as { gross_amount: string };
+				postedBodies.push({
+					idempotencyKey: request.headers.get("Idempotency-Key") ?? "",
+					gross_amount: String(body.gross_amount),
+				});
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: "manual-1" },
+							event: { event_id: "ev-mv-1" },
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+		const { wrapper } = createTestClient();
+		const onBooked = vi.fn();
+		const item: PendingCorporateActionViewModel = {
+			actionId: "manual-ca:divtax:manual-1:101:2026-12-10:sell-1",
+			accountId: "manual-1",
+			accountName: "主实盘账本",
+			actionKind: "dividend_tax_manual_verify",
+			instrumentId: 101,
+			ticker: "600519.SH",
+			instrumentName: "贵州茅台",
+			assetClass: "stock",
+			eventDate: "2026-12-10",
+			suggestedEventType: "tax",
+			suggestedQuantity: "0",
+			suggestedGrossAmount: "0.00",
+			taxRate: null,
+			holdingPeriodBucket: "le_1m",
+			taxableBaseCny: null,
+			idempotencyKey: "manual-ca:divtax:manual-1:101:2026-12-10:sell-1",
+			explanation: "红利税基未核实 · 请按券商交割单实际代扣税额人工核对登记（系统不自动猜算 0 元）",
+		};
+		render(<PendingCorporateActionsCard items={[item]} asOfDate="2026-12-10" onBooked={onBooked} />, { wrapper });
+		const details = screen.getByTestId("pending-corporate-actions-card");
+		const summary = details.querySelector("summary");
+		if (summary) fireEvent.click(summary);
+		expect(screen.getByTestId("pending-ca-row-dividend_tax_manual_verify")).toHaveTextContent("红利税基待人工核实");
+		const bookBtn = screen.getByTestId(`pending-ca-book-${item.actionId}`);
+		expect(bookBtn).toBeDisabled();
+		// Sub-cent input must NOT enable positive booking (would silently round to "0.00")
+		fireEvent.change(screen.getByTestId(`pending-ca-manual-tax-input-${item.actionId}`), {
+			target: { value: "0.001" },
+		});
+		expect(bookBtn).toBeDisabled();
+		fireEvent.change(screen.getByTestId(`pending-ca-manual-tax-input-${item.actionId}`), {
+			target: { value: "40" },
+		});
+		expect(bookBtn).toBeEnabled();
+		fireEvent.click(bookBtn);
+		await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
+		expect(postedBodies[0]).toEqual({
+			idempotencyKey: item.idempotencyKey,
+			gross_amount: "40.00",
+		});
+
+		fireEvent.click(screen.getByTestId(`pending-ca-zero-close-${item.actionId}`));
+		await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(2));
+		expect(postedBodies[1]).toEqual({
+			idempotencyKey: item.idempotencyKey,
+			gross_amount: "0.00",
+		});
+	});
+
 	it("surfaces dual TWR/XIRR and 7-term conservation pill in ReviewHeader cash identity strip", () => {
 		render(
 			<ReviewHeader

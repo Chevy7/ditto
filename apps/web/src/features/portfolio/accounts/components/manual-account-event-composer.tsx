@@ -14,6 +14,7 @@ import {
 	uploadManualAttachment,
 } from "../../api/manual-accounts";
 import {
+	buildManualClockBucketKey,
 	fromManualDraftDirection,
 	type IncomingManualPlanDraft,
 	isManualDraftPopulated,
@@ -346,7 +347,9 @@ export function ManualAccountEventComposer({
 	const isCorrection = Boolean(correctionTarget);
 	const draftAccountKey = accountId ?? "__default__";
 	const storageUnprotected = useManualDraftsStore((state) => state.storageUnprotected);
-	const savedDraftsForAccount = useManualDraftsStore((state) => state.draftsByAccount[draftAccountKey]);
+	const savedDraftsForAccount = useManualDraftsStore(
+		(state) => state.draftsByScope[buildManualClockBucketKey(draftAccountKey, asOf)],
+	);
 	const getScopedDraft = useManualDraftsStore((state) => state.getScopedDraft);
 	const setStoredDraft = useManualDraftsStore((state) => state.setDraft);
 	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
@@ -386,7 +389,7 @@ export function ManualAccountEventComposer({
 	const [draftKey, setDraftKey] = useState<string>(() => idempotencyKey(keyPrefix));
 
 	const persistIfDirectionDraft = (next: EventFormState) => {
-		if (isCorrection) return;
+		if (isCorrection || isHistoricalReadOnly) return;
 		const dir = toManualDraftDirection(next.eventType);
 		if (dir) {
 			setStoredDraft(draftAccountKey, dir, next, asOf);
@@ -400,8 +403,11 @@ export function ManualAccountEventComposer({
 			return;
 		}
 		const currentDir = toManualDraftDirection(form.eventType);
-		if (currentDir) {
-			setStoredDraft(draftAccountKey, currentDir, form, asOf);
+		if (currentDir && !isHistoricalReadOnly) {
+			const existingCurrent = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, currentDir, asOf).draft;
+			if (isManualDraftPopulated(form) || isManualDraftPopulated(existingCurrent)) {
+				setStoredDraft(draftAccountKey, currentDir, form, asOf);
+			}
 		}
 		const targetDir = toManualDraftDirection(nextType);
 		if (targetDir) {
@@ -426,23 +432,37 @@ export function ManualAccountEventComposer({
 		const targetDir: ManualDraftDirection = incomingPlanDraft.side;
 		const currentDir = toManualDraftDirection(form.eventType);
 		const existingTargetDraft =
-			currentDir === targetDir ? form : useManualDraftsStore.getState().draftsByAccount[draftAccountKey]?.[targetDir];
+			currentDir === targetDir
+				? form
+				: useManualDraftsStore.getState().getScopedAccountDrafts(draftAccountKey, asOf)[targetDir];
 		if (isManualDraftPopulated(existingTargetDraft)) {
 			setPendingOverwrite(incomingPlanDraft);
 			return;
 		}
-		if (currentDir && currentDir !== targetDir) {
-			setStoredDraft(draftAccountKey, currentDir, form);
+		if (currentDir && currentDir !== targetDir && !isHistoricalReadOnly && isManualDraftPopulated(form)) {
+			setStoredDraft(draftAccountKey, currentDir, form, asOf);
 		}
 		const nextForm = buildIncomingDraftForm(asOf, incomingPlanDraft);
-		setStoredDraft(draftAccountKey, targetDir, nextForm);
+		if (!isHistoricalReadOnly) {
+			setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+		}
 		setForm(nextForm);
 		if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
 			setAdvancedOpen(true);
 		}
 		setDraftKey(idempotencyKey(keyPrefix));
 		onConsumeIncomingDraft?.();
-	}, [asOf, draftAccountKey, form, incomingPlanDraft, isCorrection, keyPrefix, onConsumeIncomingDraft, setStoredDraft]);
+	}, [
+		asOf,
+		draftAccountKey,
+		form,
+		incomingPlanDraft,
+		isCorrection,
+		isHistoricalReadOnly,
+		keyPrefix,
+		onConsumeIncomingDraft,
+		setStoredDraft,
+	]);
 
 	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) => {
 		if (key === "eventType") {
@@ -607,11 +627,13 @@ export function ManualAccountEventComposer({
 								onClick={() => {
 									const targetDir = pendingOverwrite.side;
 									const currentDir = toManualDraftDirection(form.eventType);
-									if (currentDir && currentDir !== targetDir) {
-										setStoredDraft(draftAccountKey, currentDir, form);
+									if (currentDir && currentDir !== targetDir && !isHistoricalReadOnly && isManualDraftPopulated(form)) {
+										setStoredDraft(draftAccountKey, currentDir, form, asOf);
 									}
 									const nextForm = buildIncomingDraftForm(asOf, pendingOverwrite);
-									setStoredDraft(draftAccountKey, targetDir, nextForm);
+									if (!isHistoricalReadOnly) {
+										setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+									}
 									setForm(nextForm);
 									if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
 										setAdvancedOpen(true);

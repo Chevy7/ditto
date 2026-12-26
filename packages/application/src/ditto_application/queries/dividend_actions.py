@@ -26,6 +26,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
+    DIVIDEND_TAX_IDEMPOTENCY_PREFIX,
     AccountDefinition,
     AccountEvent,
     AccountEventJournalPort,
@@ -54,10 +55,12 @@ from ditto_portfolio.account_returns import (
 from ditto_portfolio.accounting.dividend_tax import (
     AssetTaxClass,
     ExDateDistributionInput,
+    FifoSellDividendTaxResult,
     HoldingPeriodBucket,
     StatutoryDividendEvent,
     apply_ex_date_distribution_to_lots,
     compute_fifo_sell_dividend_tax,
+    holding_period_bucket,
 )
 from ditto_portfolio.accounting.lots import (
     LotLedgerEventInput,
@@ -80,6 +83,7 @@ type PendingCorporateActionKind = Literal[
     "cash_dividend",
     "stock_distribution",
     "dividend_tax_withholding",
+    "dividend_tax_manual_verify",
 ]
 
 _ZERO = Decimal("0")
@@ -365,7 +369,7 @@ def _index_booked_markers(
         elif et is AccountEventType.SPLIT:
             booked_split.add(key)
         elif et is AccountEventType.TAX:
-            if ev.idempotency_key.startswith("manual-ca:divtax:"):
+            if ev.idempotency_key.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
                 tax_idems.add(ev.idempotency_key)
             else:
                 unlinked_tax_counts[key] += 1
@@ -511,6 +515,87 @@ def _is_sell_tax_already_booked(
     return False
 
 
+def _unverified_lot_has_dividend_exposure(
+    *,
+    lot: PositionLot,
+    sell_dt: date,
+    iid_divs: Sequence[StatutoryDividendEvent],
+) -> bool:
+    if not lot.acquired_date_exact:
+        if lot.holding_period_tier == "gt_1y":
+            return False
+    elif holding_period_bucket(lot.acquired_date, sell_dt) == "gt_1y":
+        return False
+    if lot.cum_taxable_div_per_share > _ZERO:
+        return True
+    for div in iid_divs:
+        taxable_per_share = (
+            div.cash_div_per_share_pretax + div.bonus_share_ratio * div.par_value_cny
+        )
+        if taxable_per_share <= _ZERO or div.ex_date > sell_dt:
+            continue
+        if lot.acquired_date_exact:
+            if div.ex_date >= lot.acquired_date:
+                return True
+        elif holding_period_bucket(div.ex_date, sell_dt) != "gt_1y":
+            return True
+    return False
+
+
+def _build_unverified_tax_manual_verify_item(
+    *,
+    acct: AccountDefinition,
+    ev: AccountEvent,
+    iid: int,
+    ticker: str,
+    name: str,
+    sell_dt: date,
+    idem: str,
+    tax_res: FifoSellDividendTaxResult,
+    iid_divs: Sequence[StatutoryDividendEvent],
+) -> PendingCorporateActionItem | None:
+    exposed_indices = [
+        idx
+        for idx, lot in enumerate(tax_res.consumed_lots)
+        if (not lot.acquired_date_exact or lot.dividend_basis_status != "verified")
+        and _unverified_lot_has_dividend_exposure(
+            lot=lot, sell_dt=sell_dt, iid_divs=iid_divs
+        )
+    ]
+    if not exposed_indices:
+        return None
+    buckets = {tax_res.slices[idx].holding_bucket for idx in exposed_indices}
+    bucket: HoldingPeriodBucket | None = (
+        next(iter(buckets)) if len(buckets) == 1 else None
+    )
+    explanation = (
+        "红利税基未核实 · 请按券商交割单实际代扣税额人工核对登记 "
+        f"(系统不自动猜算 0 元; 卖出 {int(ev.quantity)} 股含未核实税基批次)"
+    )
+    suggested_amount = tax_res.total_tax_cny if tax_res.total_tax_cny > _ZERO else _ZERO
+    if suggested_amount > _ZERO:
+        explanation += f"; 已核实批次保底应补税额 {suggested_amount} 元"
+    return PendingCorporateActionItem(
+        action_id=idem,
+        account_id=acct.account_id,
+        account_name=acct.name,
+        action_kind="dividend_tax_manual_verify",
+        instrument_id=iid,
+        ticker=ticker,
+        instrument_name=name,
+        asset_class="stock",
+        event_date=sell_dt,
+        suggested_event_type="tax",
+        suggested_quantity=_ZERO,
+        suggested_gross_amount=suggested_amount,
+        tax_rate=None,
+        holding_period_bucket=bucket,
+        taxable_base_cny=None,
+        idempotency_key=idem,
+        explanation=explanation,
+    )
+
+
 def _process_day_events(
     *,
     acct: AccountDefinition,
@@ -520,7 +605,9 @@ def _process_day_events(
     markers: _BookedMarkers,
     inst_meta: Mapping[int, InstrumentMasterRow],
     pending: list[PendingCorporateActionItem],
+    divs_by_iid: Mapping[int, Sequence[StatutoryDividendEvent]] | None = None,
 ) -> tuple[PositionLot, ...]:
+    div_lookup = divs_by_iid if divs_by_iid is not None else {}
     updated = lots
     ordered_events = sorted(day_events, key=_day_event_sort_key)
     for ev in ordered_events:
@@ -533,25 +620,42 @@ def _process_day_events(
         asset_cls = _asset_tax_class(meta.asset_class if meta is not None else None)
         et = _effective_type(ev)
         if et is AccountEventType.SELL and ev.quantity > _ZERO:
+            sell_dt = date.fromisoformat(d_iso)
             try:
                 tax_res = compute_fifo_sell_dividend_tax(
                     updated,
                     instrument_id=iid,
                     asset_class=asset_cls,
                     shares_to_sell=ev.quantity,
-                    sell_date=date.fromisoformat(d_iso),
+                    sell_date=sell_dt,
                 )
             except ValueError:
                 continue
             updated = tax_res.remaining_lots
-            idem = f"manual-ca:divtax:{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
-            if (
-                tax_res.total_tax_cny > _ZERO
-                and not tax_res.has_unverified_tax_basis
-                and not _is_sell_tax_already_booked(
-                    idem=idem, iid=iid, d_iso=d_iso, markers=markers
-                )
+            idem = (
+                f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}"
+                f"{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
+            )
+            if _is_sell_tax_already_booked(
+                idem=idem, iid=iid, d_iso=d_iso, markers=markers
             ):
+                continue
+            mv_item: PendingCorporateActionItem | None = None
+            if tax_res.has_unverified_tax_basis and asset_cls == "stock":
+                mv_item = _build_unverified_tax_manual_verify_item(
+                    acct=acct,
+                    ev=ev,
+                    iid=iid,
+                    ticker=ticker,
+                    name=name,
+                    sell_dt=sell_dt,
+                    idem=idem,
+                    tax_res=tax_res,
+                    iid_divs=div_lookup.get(iid, ()),
+                )
+            if mv_item is not None:
+                pending.append(mv_item)
+            elif tax_res.total_tax_cny > _ZERO:
                 top_slice = max(tax_res.slices, key=lambda s: s.tax_cny)
                 pending.append(
                     PendingCorporateActionItem(
@@ -563,7 +667,7 @@ def _process_day_events(
                         ticker=ticker,
                         instrument_name=name,
                         asset_class=asset_cls,
-                        event_date=date.fromisoformat(d_iso),
+                        event_date=sell_dt,
                         suggested_event_type="tax",
                         suggested_quantity=_ZERO,
                         suggested_gross_amount=tax_res.total_tax_cny,
@@ -732,9 +836,11 @@ class AccountTrustQueryService:
             instrument_ids=touched_iids,
         )
         divs_by_date: dict[str, list[StatutoryDividendEvent]] = {}
+        divs_by_iid: dict[int, list[StatutoryDividendEvent]] = {}
         for div in to_statutory_dividend_events(div_records):
             if div.ex_date <= as_of_date:
                 divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
+                divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
         events_by_date, markers = _index_booked_markers(effective)
         lots: tuple[PositionLot, ...] = ()
@@ -757,6 +863,7 @@ class AccountTrustQueryService:
                 markers=markers,
                 inst_meta=inst_meta,
                 pending=pending,
+                divs_by_iid=divs_by_iid,
             )
         return pending
 

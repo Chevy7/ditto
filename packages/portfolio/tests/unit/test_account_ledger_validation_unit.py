@@ -186,6 +186,14 @@ def test_plain_business_event_cannot_carry_control_references() -> None:
         (replace(_draft(), gross_amount=Decimal("0")), "gross_amount must be positive"),
         (
             replace(
+                _draft(AccountEventType.TAX),
+                gross_amount=Decimal("0"),
+                idempotency_key="plain-tax-zero",
+            ),
+            "gross_amount must be positive",
+        ),
+        (
+            replace(
                 _draft(AccountEventType.SPLIT),
                 instrument_id=InstrumentId(600519),
                 quantity=Decimal("0"),
@@ -201,6 +209,20 @@ def test_business_economics_fail_closed(
 ) -> None:
     with pytest.raises(AccountLedgerError, match=message):
         _event(draft=draft)
+
+
+def test_zero_gross_tax_allowed_only_for_dividend_tax_manual_verify_closeout() -> None:
+    ev = _event(
+        draft=replace(
+            _draft(AccountEventType.TAX),
+            gross_amount=Decimal("0"),
+            idempotency_key="manual-ca:divtax:manual-1:101:2026-12-10:ev-sell-1",
+            note="Confirmed 0 actual withheld dividend tax per broker statement",
+        )
+    )
+    assert ev.event_type is AccountEventType.TAX
+    assert ev.gross_amount == Decimal("0.00")
+    assert ev.net_cash == Decimal("0.00")
 
 
 @pytest.mark.parametrize(

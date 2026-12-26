@@ -947,6 +947,7 @@ class PendingCorporateActionResponse(BaseModel):
         "cash_dividend",
         "stock_distribution",
         "dividend_tax_withholding",
+        "dividend_tax_manual_verify",
     ]
     instrument_id: int
     ticker: str

@@ -19,7 +19,11 @@ export interface TodayPendingCorporateActionViewModel {
 	readonly actionId: string;
 	readonly accountId: string;
 	readonly accountName: string;
-	readonly actionKind: "cash_dividend" | "stock_distribution" | "dividend_tax_withholding";
+	readonly actionKind:
+		| "cash_dividend"
+		| "stock_distribution"
+		| "dividend_tax_withholding"
+		| "dividend_tax_manual_verify";
 	readonly instrumentId: number;
 	readonly ticker: string;
 	readonly instrumentName: string;

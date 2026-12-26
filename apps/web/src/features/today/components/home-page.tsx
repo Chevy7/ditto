@@ -519,16 +519,27 @@ export function HomePage({
 											</strong>{" "}
 											· {item.eventDate} · {item.explanation}
 										</span>
-										<Button
-											type="button"
-											size="xs"
-											variant="outline"
-											data-testid={`today-pending-ca-book-${item.actionId}`}
-											disabled={bookingActionId !== null}
-											onClick={() => bookPendingActionMutation.mutate(item)}
-										>
-											{bookingActionId === item.actionId ? "入账中…" : "一键入账"}
-										</Button>
+										{item.actionKind === "dividend_tax_manual_verify" ? (
+											<Button
+												asChild
+												size="xs"
+												variant="outline"
+												data-testid={`today-pending-ca-verify-${item.actionId}`}
+											>
+												<Link to="/portfolio/accounts">前往账本人工核对</Link>
+											</Button>
+										) : (
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												data-testid={`today-pending-ca-book-${item.actionId}`}
+												disabled={bookingActionId !== null}
+												onClick={() => bookPendingActionMutation.mutate(item)}
+											>
+												{bookingActionId === item.actionId ? "入账中…" : "一键入账"}
+											</Button>
+										)}
 									</div>
 								))}
 							</div>

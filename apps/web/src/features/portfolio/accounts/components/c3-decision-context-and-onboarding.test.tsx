@@ -486,23 +486,89 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 		previewSpy.mockRestore();
 	});
 
-	it("validates RiskRoute multi-value duplicate keys and invalid signal_date via validateSearch", () => {
-		const prevSearch = window.location.search;
-		window.history.replaceState(
-			null,
-			"",
-			"/portfolio/risk?as_of_date=2026-06-05&as_of_date=2026-12-24&signal_date=2026-13-70&phase=POST_CLOSE",
+	it("parses optional 5th cumTaxableDivPerShare column and validates verified basis completeness in wizard", async () => {
+		const parsed5 = parsePastedLots("600519.SH,200,9.50,2026-11-20,0");
+		expect(parsed5[0]?.cumTaxableDivPerShare).toBe("0");
+		expect(parsed5[0]?.dividendBasisStatus).toBe("verified");
+
+		const parsed4 = parsePastedLots("600519.SH,200,9.50,2026-11-20");
+		expect(parsed4[0]?.cumTaxableDivPerShare).toBe("");
+		expect(parsed4[0]?.dividendBasisStatus).toBe("unknown");
+
+		const verifiedErrs = validateOnboardingLotRow(
+			{
+				id: "v1",
+				ticker: "600519.SH",
+				shares: "200",
+				unitCost: "9.50",
+				acquiredDate: "",
+				holdingPeriodTier: "",
+				holdingTierAsOfDate: "",
+				cumTaxableDivPerShare: "",
+				dividendBasisStatus: "verified",
+			},
+			"2026-11-30",
 		);
-		try {
-			const validate = RiskRoute.options.validateSearch;
-			if (typeof validate === "function") {
-				const out = validate({}) as RiskRouteSearch;
-				expect(out.signal_date).toBeUndefined();
-				expect(out.contextAnomalies?.some((a) => a.kind === "duplicate_param_conflict")).toBe(true);
-				expect(out.contextAnomalies?.some((a) => a.field === "signal_date" && a.kind === "invalid_date")).toBe(true);
+		expect(verifiedErrs["acquiredDate"]).toBeDefined();
+		expect(verifiedErrs["cumTaxableDivPerShare"]).toBeDefined();
+
+		const tierErrs = validateOnboardingLotRow(
+			{
+				id: "t1",
+				ticker: "600519.SH",
+				shares: "200",
+				unitCost: "9.50",
+				acquiredDate: "",
+				holdingPeriodTier: "",
+				holdingTierAsOfDate: "",
+				cumTaxableDivPerShare: "",
+				dividendBasisStatus: "tier_only",
+			},
+			"2026-11-30",
+		);
+		expect(tierErrs["holdingPeriodTier"]).toBeDefined();
+
+		const previewSpy = vi.spyOn(manualAccountsApi, "previewAccountOnboarding");
+		renderWithQuery(<ManualAccountOnboardingWizard defaultCutoffDate="2026-11-30" />);
+		fireEvent.change(screen.getByTestId("onboarding-account-name"), { target: { value: "E2Wizard" } });
+		fireEvent.click(screen.getByTestId("onboarding-next-step2"));
+		fireEvent.change(screen.getByTestId("onboarding-paste-textarea"), {
+			target: { value: "600519.SH,200,9.50,2026-11-20" },
+		});
+		fireEvent.click(screen.getByTestId("onboarding-parse-paste-btn"));
+		fireEvent.change(screen.getByLabelText("第 1 行分红税基状态"), { target: { value: "verified" } });
+		fireEvent.click(screen.getByTestId("onboarding-preview-btn"));
+		expect(previewSpy).not.toHaveBeenCalled();
+		expect(screen.getByTestId("onboarding-lot-err-1-cum-div")).toBeInTheDocument();
+
+		// Quick "填0核实" fills 0 and clears error
+		fireEvent.click(screen.getByRole("button", { name: "填0核实" }));
+		expect(screen.getByLabelText("第 1 行每股累计应税红利")).toHaveValue("0");
+		previewSpy.mockRestore();
+	});
+
+	it("validates RiskRoute multi-value duplicate keys and invalid signal_date via pure validateSearch", () => {
+		const validate = RiskRoute.options.validateSearch;
+		if (typeof validate === "function") {
+			const out = validate({
+				as_of_date: ["2026-06-05", "2026-12-24"],
+				signal_date: "2026-13-70",
+				phase: "POST_CLOSE",
+			}) as RiskRouteSearch;
+			expect(out.signal_date).toBeUndefined();
+			expect(out.contextAnomalies?.some((a) => a.kind === "duplicate_param_conflict")).toBe(true);
+			expect(out.contextAnomalies?.some((a) => a.field === "signal_date" && a.kind === "invalid_date")).toBe(true);
+
+			// Must ignore ambient window.location.search when validating a new target search object
+			const prevSearch = window.location.search;
+			window.history.replaceState(null, "", "/portfolio/risk?scenario=single&account_id=stale");
+			try {
+				const fresh = validate({ scenario: "all_pending", account_id: "manual-1" }) as RiskRouteSearch;
+				expect(fresh.scenario).toBe("all_pending");
+				expect(fresh.account_id).toBe("manual-1");
+			} finally {
+				window.history.replaceState(null, "", `/portfolio/risk${prevSearch}`);
 			}
-		} finally {
-			window.history.replaceState(null, "", `/portfolio/risk${prevSearch}`);
 		}
 	});
 
