@@ -122,7 +122,7 @@ export function SignalBatchSimulationPanel({
 						size="sm"
 						variant="outline"
 						data-testid="signals-save-batch-draft-btn"
-						disabled={selectedCount === 0 || isHistoricalReadOnly || saveBatchMutation.isPending}
+						disabled={selectedCount === 0 || isHistoricalReadOnly || isSimulating || saveBatchMutation.isPending}
 						onClick={() => saveBatchMutation.mutate()}
 					>
 						{saveBatchMutation.isPending ? "保存中…" : "保存批量草稿"}

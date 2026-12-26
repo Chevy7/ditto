@@ -250,8 +250,10 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "manual-a",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
+						account_id: new URL(request.url).searchParams.get("account_id") ?? "manual-a",
 						account_state: "ready",
 						total_equity: 248_000,
 						cash_weight: 0.2,

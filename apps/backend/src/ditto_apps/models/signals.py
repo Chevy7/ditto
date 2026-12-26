@@ -47,6 +47,7 @@ class TodaySignalRowResponse(BaseModel):
     strategy_name: str
     signal_date: date
     intended_trade_date: date
+    basis_close_date: date | None = None
     instrument_id: int
     ticker: str
     name: str
@@ -98,6 +99,7 @@ class TodaySignalsResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     signal_date: date
+    lake_generation_id: int | None = Field(default=None, ge=0)
     active_strategy_count: int
     signals: tuple[TodaySignalRowResponse, ...]
     veto_count: int

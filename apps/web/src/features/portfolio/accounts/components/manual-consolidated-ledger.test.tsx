@@ -167,7 +167,9 @@ describe("ManualAccountWorkspace Stage N4 — ALL_MANUAL Consolidated Read-Only 
 				seenRiskUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
 						account_id: "ALL_MANUAL",
 						account_state: "ready",
 						total_equity: 302_800,

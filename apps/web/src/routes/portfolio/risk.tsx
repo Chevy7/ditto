@@ -48,6 +48,8 @@ export interface RiskRouteSearch {
 	readonly account_id?: string | undefined;
 	readonly signal_date?: string | undefined;
 	readonly as_of_date?: string | undefined;
+	readonly earliest_executable_date?: string | undefined;
+	readonly lake_generation_id?: number | undefined;
 	readonly basis_close_date?: string | undefined;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly plan_version?: number | undefined;
@@ -96,6 +98,8 @@ export const Route = createFileRoute("/portfolio/risk")({
 			signal_date: signalCtx?.asOfDate,
 			as_of_date: ctx.asOfDate,
 			basis_close_date: ctx.basisCloseDate,
+			earliest_executable_date: ctx.earliestExecutableDate,
+			lake_generation_id: ctx.lakeGenerationId,
 			phase: ctx.phase,
 			plan_version:
 				ctx.planVersion ?? (hasPlanVersionAnomaly ? undefined : parseOptionalNumber(search["plan_version"])),
@@ -114,16 +118,47 @@ function PortfolioRiskRoute() {
 	const navigate = Route.useNavigate();
 	return (
 		<RiskPage
+			key={JSON.stringify([
+				search.plan_id,
+				search.account_id,
+				search.as_of_date,
+				search.phase,
+				search.signal_date,
+				search.plan_version,
+				search.lake_generation_id,
+			])}
 			initialPlanId={search.plan_id}
 			initialAccountId={search.account_id}
 			initialSignalDate={search.signal_date}
-			initialBasisCloseDate={search.basis_close_date ?? search.as_of_date}
+			initialBasisCloseDate={search.basis_close_date}
+			initialAsOfDate={search.as_of_date}
+			initialPhase={search.phase}
+			initialGeneration={search.lake_generation_id}
+			initialExecutionDate={search.earliest_executable_date}
 			initialPlanVersion={search.plan_version}
 			initialDraftShares={search.shares}
 			initialDraftPrice={search.price}
 			initialScenarioMode={search.scenario ?? "single"}
 			contextAnomalies={search.contextAnomalies}
 			returnTo={search.returnTo}
+			onSelectPlan={(plan, clock) => {
+				void navigate({
+					search: (prev: RiskRouteSearch) => ({
+						...prev,
+						plan_id: plan.plan_id,
+						account_id: plan.account_id,
+						signal_date: plan.signal_date,
+						basis_close_date: plan.basis_close_date,
+						earliest_executable_date: plan.earliest_executable_date,
+						as_of_date: clock.asOf,
+						phase: clock.phase,
+						lake_generation_id: clock.generation,
+						plan_version: plan.plan_version,
+						shares: undefined,
+						price: undefined,
+					}),
+				});
+			}}
 			onScenarioModeChange={(scenario) => {
 				void navigate({
 					search: (prev: RiskRouteSearch) => ({ ...prev, scenario }),

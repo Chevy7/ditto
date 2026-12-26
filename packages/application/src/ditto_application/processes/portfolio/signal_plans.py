@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -26,7 +25,11 @@ from ditto_execution.errors import SignalPlanConflictError
 from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoStorePort
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
-from ditto_portfolio.account_ledger import AccountEvent, AccountEventJournalPort
+from ditto_portfolio.account_ledger import (
+    AccountEvent,
+    AccountEventJournalPort,
+    ledger_hash,
+)
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     is_consolidated_manual_account_id,
@@ -42,6 +45,7 @@ from ditto_portfolio.signal_execution_plan import (
     SignalPlanFillLeg,
     SignalPlanProgress,
     SignalPlanSide,
+    SignalPlanStatus,
     book_confirmed_pending_leg,
     compute_plan_progress,
     confirm_pending_leg,
@@ -65,6 +69,7 @@ from ditto_risk.signal_batch_simulation import (
     simulate_signal_batch,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -481,7 +486,7 @@ class SignalExecutionPlanService:
         account_id: str | None = None,
         expected_plan_version: int | None = None,
     ) -> None:
-        if account_id is not None and account_id.strip():
+        if account_id is not None:
             _reject_consolidated_account(account_id.strip())
             if plan.account_id != account_id.strip():
                 raise AppConflictError(
@@ -504,14 +509,6 @@ class SignalExecutionPlanService:
                     "actual_plan_version": plan.plan_version,
                 },
             )
-
-    def _atomic_tx(self) -> AbstractContextManager[None]:
-        atomic_fn = getattr(self._store, "atomic", None)
-        if callable(atomic_fn):
-            ctx = atomic_fn()
-            if isinstance(ctx, AbstractContextManager):
-                return ctx
-        return nullcontext()
 
     def _save_and_view(
         self,
@@ -647,33 +644,34 @@ class SignalExecutionPlanService:
         self,
         plan_id: str,
         *,
-        account_id: str | None = None,
-        expected_plan_version: int | None = None,
+        account_id: str,
+        expected_plan_version: int,
     ) -> WithdrawConfirmationResult:
         """Clear ``confirmed_pending`` ONLY; zero Manual ledger mutations."""
-        plan = self._load_plan(plan_id)
-        _reject_consolidated_account(plan.account_id)
-        self._verify_plan_guard(
-            plan,
-            account_id=account_id,
-            expected_plan_version=expected_plan_version,
-        )
-        try:
-            updated, cleared = withdraw_pending_confirmation(
+        with self._store.atomic():
+            plan = self._load_plan(plan_id)
+            _reject_consolidated_account(plan.account_id)
+            self._verify_plan_guard(
                 plan,
-                updated_at=self._clock(),
+                account_id=account_id,
+                expected_plan_version=expected_plan_version,
             )
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
-        view = self._save_and_view(updated, expected_version=plan.plan_version)
-        return WithdrawConfirmationResult(
-            plan=view.plan,
-            progress=view.progress,
-            cleared_shares=cleared.shares,
-            cleared_price=cleared.price,
-            cleared_executed_at=cleared.executed_at,
-        )
+            try:
+                updated, cleared = withdraw_pending_confirmation(
+                    plan,
+                    updated_at=self._clock(),
+                )
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
+            return WithdrawConfirmationResult(
+                plan=view.plan,
+                progress=view.progress,
+                cleared_shares=cleared.shares,
+                cleared_price=cleared.price,
+                cleared_executed_at=cleared.executed_at,
+            )
 
     def stop_remaining(self, command: StopRemainingCommand) -> SignalPlanView:
         """Stop unconfirmed remaining shares without changing planned_shares."""
@@ -809,7 +807,7 @@ class SignalExecutionPlanService:
         self, command: BookConfirmedLegCommand
     ) -> BookConfirmedLegResult:
         """Book ``confirmed_pending`` to Manual ledger and append an active leg."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(command.plan_id)
             _reject_consolidated_account(plan.account_id)
             if command.account_id is not None and command.account_id.strip():
@@ -908,7 +906,7 @@ class SignalExecutionPlanService:
         Replays identical idempotency_key safely without reversing an earlier leg (R03).
         Refused when ``confirmed_pending`` is non-None (confirmation isolation).
         """
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(command.plan_id)
             _reject_consolidated_account(plan.account_id)
             if command.account_id is not None and command.account_id.strip():
@@ -1014,7 +1012,7 @@ class SignalExecutionPlanService:
         audit: VetoPlanAudit | None = None,
     ) -> SignalPlanView:
         """Whole-plan veto atomically persisted with optional ``signal_veto`` row."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(plan_id)
             _reject_consolidated_account(plan.account_id)
             self._verify_plan_guard(
@@ -1070,7 +1068,7 @@ class SignalExecutionPlanService:
         expected_plan_version: int | None = None,
     ) -> SignalPlanView:
         """Atomically restore a vetoed plan and clear its exact scoped signal veto."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(plan_id)
             _reject_consolidated_account(plan.account_id)
             self._verify_plan_guard(
@@ -1228,6 +1226,7 @@ class BatchSimulateAppRequest:
     single_risk_1r_budget_pct: float = 0.01
     max_industry_weight: float = 0.30
     starting_cash_includes_booked: bool | None = None
+    expected_ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1252,17 +1251,72 @@ class _HydratedAccountSnapshot:
     cash: Decimal
     equity: Decimal
     holdings: tuple[BatchHoldingInput, ...]
-    visible_active_event_ids: frozenset[str]
-    all_account_events_by_id: dict[str, AccountEvent]
+    ledger: _PlanLedger
 
 
 @dataclass(frozen=True, slots=True)
-class _CutoffPlanShares:
-    booked_shares: int
-    confirmed_pending_shares: int
-    confirmed_pending_price: float | None
-    remaining_shares: int
-    actionable_remaining_shares: int
+class _PlanLedger:
+    """One visible journal prefix shared by the cash ledger and plan legs."""
+
+    events: tuple[AccountEvent, ...]
+    active: frozenset[str]
+    future: frozenset[str]
+    revision: str
+
+    @classmethod
+    def at_clock(
+        cls, stream: tuple[AccountEvent, ...], clock: QueryClock | None
+    ) -> _PlanLedger:
+        events = stream
+        if clock is not None:
+            day = clock.as_of_date.isoformat()
+            events = tuple(
+                event
+                for event in stream
+                if event.trade_date < day
+                or (clock.phase != PRE_OPEN and event.trade_date == day)
+            )
+        visible = frozenset(e.event_id for e in events)
+        suppressed, _ = resolve_control_state(events)
+        return cls(
+            events,
+            visible.difference(suppressed),
+            frozenset(e.event_id for e in stream if e.event_id not in visible),
+            ledger_hash(events),
+        )
+
+    def project(self, plan: SignalExecutionPlan) -> SignalExecutionPlan:
+        if not plan.legs:
+            return plan
+        legs: list[SignalPlanFillLeg] = []
+        for leg in plan.legs:
+            if leg.manual_entry_id in self.future:
+                continue
+            if leg.manual_entry_id in self.active:
+                legs.append(replace(leg, status="active", reversal_entry_id=None))
+            elif leg.status == "reversed" and leg.reversal_entry_id not in self.future:
+                legs.append(leg)
+            else:
+                raise AppConflictError(
+                    "登记与计划未同步。请重新核对", code="SIGNAL_PLAN_LEDGER_CHANGED"
+                )
+        if tuple(legs) == plan.legs:
+            return plan
+        booked = sum(leg.shares for leg in legs if leg.status == "active")
+        status: SignalPlanStatus = "pending"
+        if booked == plan.planned_shares:
+            status = "fully_booked"
+        elif booked:
+            status = "partially_booked"
+        return replace(
+            plan,
+            legs=tuple(legs),
+            status=status,
+            confirmed_pending=None,
+            stopped_remaining_shares=0,
+            stopped_remaining_reason=None,
+            stopped_at=None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1273,8 +1327,7 @@ class _AccountSnapshotContext:
     total_equity: float
     holdings: tuple[BatchHoldingInput, ...]
     ind_map: dict[int, str]
-    visible_active_event_ids: frozenset[str] | None
-    all_account_events_by_id: dict[str, AccountEvent] | None
+    ledger: _PlanLedger | None
 
 
 class SignalBatchSimulationService:
@@ -1310,41 +1363,22 @@ class SignalBatchSimulationService:
                 code="ACCOUNT_NOT_FOUND",
             )
         all_events = tuple(self._journal.list_events(account_id))
-        all_by_id = {evt.event_id: evt for evt in all_events}
-        if not all_events:
-            return _HydratedAccountSnapshot(
-                Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
-            )
-        if as_of_date is not None:
-            settlement_as_of = as_of_date.isoformat()
-            events = tuple(
-                e
-                for e in all_events
-                if (
-                    e.trade_date < settlement_as_of
-                    if phase == PRE_OPEN
-                    else e.trade_date <= settlement_as_of
-                )
-            )
-            clock = QueryClock(as_of_date=as_of_date, phase=phase)
-            val_prices = load_close_prices_on(self._lake_query, clock)
-        else:
-            events = all_events
-            settlement_as_of = max(evt.trade_date for evt in events)
-            val_prices = {}
+        clock = QueryClock(as_of_date=as_of_date, phase=phase) if as_of_date else None
+        ledger = _PlanLedger.at_clock(all_events, clock)
+        events = ledger.events
         if not events:
             return _HydratedAccountSnapshot(
-                Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
+                Decimal("0.00"), Decimal("0.00"), (), ledger
             )
+        settlement_as_of = (
+            as_of_date.isoformat() if as_of_date else max(e.trade_date for e in events)
+        )
+        val_prices = load_close_prices_on(self._lake_query, clock) if clock else {}
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
             as_of=settlement_as_of,
             valuation_prices=val_prices,
-        )
-        suppressed, _ = resolve_control_state(events)
-        visible_active_ids = frozenset(
-            e.event_id for e in events if e.event_id not in suppressed
         )
         snap_holdings = tuple(
             BatchHoldingInput(
@@ -1360,8 +1394,7 @@ class SignalBatchSimulationService:
             snap.cash.available.quantize(Decimal("0.01")),
             snap.total_value.quantize(Decimal("0.01")),
             snap_holdings,
-            visible_active_ids,
-            all_by_id,
+            ledger,
         )
 
     @staticmethod
@@ -1451,8 +1484,7 @@ class SignalBatchSimulationService:
                 total_equity=float(hydrated.equity),
                 holdings=hydrated.holdings,
                 ind_map=ind_map,
-                visible_active_event_ids=hydrated.visible_active_event_ids,
-                all_account_events_by_id=hydrated.all_account_events_by_id,
+                ledger=hydrated.ledger,
             )
 
         resolved_holdings: tuple[BatchHoldingInput, ...] = (
@@ -1489,8 +1521,7 @@ class SignalBatchSimulationService:
             total_equity=final_equity,
             holdings=resolved_holdings,
             ind_map=ind_map,
-            visible_active_event_ids=None,
-            all_account_events_by_id=None,
+            ledger=None,
         )
 
     @staticmethod
@@ -1563,73 +1594,35 @@ class SignalBatchSimulationService:
                 code="INSUFFICIENT_SELLABLE_POSITION",
             )
 
-    @staticmethod
-    def _compute_cutoff_plan_shares(
+    def plans_at_clock(
+        self,
         *,
-        plan: SignalExecutionPlan,
-        progress: SignalPlanProgress,
-        as_of_date: date | None,
-        phase: Literal["PRE_OPEN", "POST_CLOSE"],
-        visible_active_event_ids: frozenset[str] | None,
-        all_account_events_by_id: Mapping[str, AccountEvent] | None,
-    ) -> _CutoffPlanShares:
-        if visible_active_event_ids is None or all_account_events_by_id is None:
-            confirmed_px = (
-                float(plan.confirmed_pending.price)
-                if plan.confirmed_pending is not None
-                else None
-            )
-            return _CutoffPlanShares(
-                progress.booked_shares,
-                progress.confirmed_pending_shares,
-                confirmed_px,
-                progress.remaining_shares,
-                progress.actionable_remaining_shares,
-            )
-        cutoff_iso = as_of_date.isoformat() if as_of_date is not None else None
-        cutoff_booked = 0
-        has_future_leg = False
-        for leg in plan.legs:
-            ev = all_account_events_by_id.get(leg.manual_entry_id)
-            if ev is not None:
-                is_booked = leg.manual_entry_id in visible_active_event_ids
-                is_future = cutoff_iso is not None and (
-                    ev.trade_date >= cutoff_iso
-                    if phase == PRE_OPEN
-                    else ev.trade_date > cutoff_iso
-                )
-            else:
-                is_future = (
-                    cutoff_iso is not None
-                    and cutoff_iso < plan.earliest_executable_date
-                )
-                is_booked = leg.status == "active" and not is_future
-            if is_booked:
-                cutoff_booked += leg.shares
-            if is_future:
-                has_future_leg = True
-        if has_future_leg:
-            cutoff_confirmed = 0
-            confirmed_px = None
-            raw_stopped = 0
-        else:
-            cutoff_confirmed = progress.confirmed_pending_shares
-            confirmed_px = (
-                float(plan.confirmed_pending.price)
-                if plan.confirmed_pending is not None
-                else None
-            )
-            raw_stopped = plan.stopped_remaining_shares
-        cutoff_remaining = plan.planned_shares - cutoff_booked - cutoff_confirmed
-        cutoff_stopped = min(max(0, raw_stopped), cutoff_remaining)
-        cutoff_actionable = cutoff_remaining - cutoff_stopped
-        return _CutoffPlanShares(
-            cutoff_booked,
-            cutoff_confirmed,
-            confirmed_px,
-            cutoff_remaining,
-            cutoff_actionable,
+        account_id: str,
+        clock: QueryClock,
+        signal_date: str | None,
+        instrument_id: int | None,
+        status: str | None,
+    ) -> tuple[tuple[SignalPlanView, ...], str]:
+        _reject_consolidated_account(account_id)
+        records = self._plan_store.list_plans(
+            account_id=account_id,
+            signal_date=signal_date,
+            instrument_id=instrument_id,
+            status=None,
         )
+        ledger = _PlanLedger.at_clock(
+            tuple(self._journal.list_events(account_id)), clock
+        )
+        views: list[SignalPlanView] = []
+        for rec in records:
+            if rec.signal_date > clock.as_of_date.isoformat():
+                continue
+            plan = ledger.project(_record_to_domain(rec))
+            if status is None or plan.status == status:
+                views.append(
+                    SignalPlanView(plan=plan, progress=compute_plan_progress(plan))
+                )
+        return tuple(views), ledger.revision
 
     def _hydrate_item(
         self,
@@ -1653,15 +1646,9 @@ class SignalBatchSimulationService:
                 )
             self._validate_plan_item_identity(item, rec, account_id)
             plan = _record_to_domain(rec)
-            progress = compute_plan_progress(plan)
-            cutoff = self._compute_cutoff_plan_shares(
-                plan=plan,
-                progress=progress,
-                as_of_date=as_of_date,
-                phase=phase,
-                visible_active_event_ids=base.visible_active_event_ids,
-                all_account_events_by_id=base.all_account_events_by_id,
-            )
+            if base.ledger is not None:
+                plan = base.ledger.project(plan)
+            cutoff = compute_plan_progress(plan)
             eff_unbooked = cutoff.confirmed_pending_shares + (
                 0
                 if item.exclude_unconfirmed_remaining
@@ -1684,7 +1671,9 @@ class SignalBatchSimulationService:
                 planned_shares=plan.planned_shares,
                 booked_shares=cutoff.booked_shares,
                 confirmed_pending_shares=cutoff.confirmed_pending_shares,
-                confirmed_pending_price=cutoff.confirmed_pending_price,
+                confirmed_pending_price=float(plan.confirmed_pending.price)
+                if plan.confirmed_pending
+                else None,
                 remaining_unconfirmed_shares=cutoff.remaining_shares,
                 plan_price=(
                     item.plan_price
@@ -1759,7 +1748,28 @@ class SignalBatchSimulationService:
             for row in self._reference_store.list_instruments()
         }
 
+    def simulate_at_generation(
+        self, request: BatchSimulateAppRequest, expected: int | None
+    ) -> tuple[BatchSimulateResult, int, str | None]:
+        """Read all holdings, prices and industries within one catalog generation."""
+        generation = require_lake_generation(
+            self._lake_query.latest_generation_id(), expected
+        )
+        result, revision = self._simulate(request)
+        return (
+            result,
+            require_lake_generation(
+                self._lake_query.latest_generation_id(), generation
+            ),
+            revision,
+        )
+
     def simulate(self, request: BatchSimulateAppRequest) -> BatchSimulateResult:
+        return self._simulate(request)[0]
+
+    def _simulate(
+        self, request: BatchSimulateAppRequest
+    ) -> tuple[BatchSimulateResult, str | None]:
         """Run deterministic batch cash, leave-one-out, 1R, and SW L1 simulation."""
         base = self._resolve_portfolio_base(
             account_id=request.account_id,
@@ -1770,6 +1780,15 @@ class SignalBatchSimulationService:
             holdings=request.holdings,
             starting_cash_includes_booked=request.starting_cash_includes_booked,
         )
+        revision = base.ledger.revision if base.ledger else None
+        if (
+            request.expected_ledger_hash is not None
+            and request.expected_ledger_hash != revision
+        ):
+            raise AppConflictError(
+                "账户流水已更新。请重新读取计划和可用现金",
+                code="SIGNAL_PLAN_LEDGER_CHANGED",
+            )
         inst_meta = self._instrument_meta_map()
         hydrated_items = tuple(
             self._hydrate_item(
@@ -1799,7 +1818,7 @@ class SignalBatchSimulationService:
                         else request.starting_cash_includes_booked
                     ),
                 )
-            )
+            ), revision
         except ValueError as exc:
             raise AppQueryError(str(exc), code="BATCH_SIMULATE_INVALID") from exc
 

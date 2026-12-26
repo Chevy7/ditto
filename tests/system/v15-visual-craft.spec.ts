@@ -494,7 +494,7 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 
 		// D. /portfolio/risk valid plan starting-cash honesty (real API + real rendered DOM!) + missing plan_id fail-closed
 		const riskRes = await page.request.get(
-			`${apiOrigin}/api/v1/portfolio/risk/overview?account_id=manual-n3-primary&as_of_date=2026-06-05`,
+			`${apiOrigin}/api/v1/portfolio/risk/overview?account_id=manual-n3-primary&as_of_date=2026-06-05&phase=POST_CLOSE`,
 			{ headers: API_HEADERS },
 		);
 		expect(riskRes.ok(), "risk overview API returns 2xx").toBe(true);
@@ -523,6 +523,12 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 
 		await page.goto(
 			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-n3-exit-700&as_of_date=2026-06-05`,
+			{ waitUntil: "networkidle" },
+		);
+		await expect(page.getByTestId("risk-context-anomaly-banner")).toContainText("缺少时相");
+		await expect(page.getByTestId("risk-starting-cash-basis")).toHaveCount(0);
+		await page.goto(
+			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-n3-exit-700&as_of_date=2026-06-05&phase=POST_CLOSE`,
 			{ waitUntil: "networkidle" },
 		);
 		const startingCashNode = page.getByTestId("risk-starting-cash-basis");

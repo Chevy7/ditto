@@ -20,6 +20,7 @@ export interface ParsedDecisionContext {
 	readonly planVersion?: number | undefined;
 	readonly asOfDate?: string | undefined;
 	readonly observeDate?: string | undefined;
+	readonly lakeGenerationId?: number | undefined;
 	readonly basisCloseDate?: string | undefined;
 	readonly earliestExecutableDate?: string | undefined;
 	readonly phase?: QueryClockPhase | undefined;
@@ -126,6 +127,7 @@ function readSingleString(
 		}
 		return unique[0];
 	}
+	if (typeof raw === "number" && (key === "plan_version" || key === "lake_generation_id")) return String(raw);
 	if (typeof raw !== "string") return undefined;
 	const trimmed = raw.trim();
 	return trimmed.length > 0 ? trimmed : undefined;
@@ -174,6 +176,19 @@ export function parseDecisionContextSearch(search: Readonly<Record<string, unkno
 			});
 		}
 	}
+	const rawGeneration = readSingleString(search, "lake_generation_id", anomalies);
+	const lakeGenerationId =
+		rawGeneration != null && /^(0|[1-9][0-9]*)$/.test(rawGeneration) && Number.isSafeInteger(Number(rawGeneration))
+			? Number(rawGeneration)
+			: undefined;
+	if (rawGeneration !== undefined && lakeGenerationId === undefined) {
+		anomalies.push({
+			kind: "duplicate_param_conflict",
+			field: "lake_generation_id",
+			rawValue: rawGeneration,
+			message: "行情代际无效，请从信号页重新进入",
+		});
+	}
 	const asOfDate = readDateField(search, "as_of_date", anomalies);
 	const observeDate = readDateField(search, "observeDate", anomalies);
 	const basisCloseDate = readDateField(search, "basis_close_date", anomalies);
@@ -216,6 +231,7 @@ export function parseDecisionContextSearch(search: Readonly<Record<string, unkno
 		...(planVersion !== undefined ? { planVersion } : {}),
 		...(asOfDate !== undefined ? { asOfDate } : {}),
 		...(observeDate !== undefined ? { observeDate } : {}),
+		...(lakeGenerationId !== undefined ? { lakeGenerationId } : {}),
 		...(basisCloseDate !== undefined ? { basisCloseDate } : {}),
 		...(earliestExecutableDate !== undefined ? { earliestExecutableDate } : {}),
 		...(phase !== undefined ? { phase } : {}),

@@ -513,10 +513,12 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 
 	it("RiskPage renders concentration KPIs, SW/cap exposure bars, and all 4 factor IC decay health lights", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/risk/overview", () =>
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) =>
 				HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
 						account_id: "manual-a",
 						account_state: "ready",
 						total_equity: 248_000,

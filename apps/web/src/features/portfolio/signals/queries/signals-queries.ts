@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { type BatchSimulateInput, batchSimulateSignals } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { fetchManualAccountLedger } from "../../api/manual-accounts";
@@ -13,13 +14,22 @@ import {
 } from "../../api/signals";
 import { mapStrategyGenerationDiffDtoToViewModel } from "../model/generation-diff-view-model";
 
+export const comparisonKey = ["signals-batch-comparison"] as const;
 export const signalsQueries = {
+	batchComparison: (body: BatchSimulateInput, ledgerHash: string | undefined, enabled: boolean) =>
+		queryOptions({
+			queryKey: [...comparisonKey, body, ledgerHash] as const,
+			queryFn: ({ signal }) => batchSimulateSignals({ ...body, expected_ledger_hash: ledgerHash ?? null }, signal),
+			enabled,
+			retry: false,
+			gcTime: 0,
+		}),
 	manualAccounts: () => manualAccountsQueryOptions(),
 	paperAccounts: () => paperAccountsQueryOptions(),
-	manualLedger: (accountId: string, signalDate: string) =>
+	manualLedger: (accountId: string, signalDate: string, phase: QueryClockPhase) =>
 		queryOptions({
-			queryKey: tradingKeys.manualLedger(accountId, signalDate),
-			queryFn: () => fetchManualAccountLedger(accountId, signalDate),
+			queryKey: [...tradingKeys.manualLedger(accountId, signalDate), phase],
+			queryFn: () => fetchManualAccountLedger(accountId, signalDate, undefined, { phase }),
 			enabled: Boolean(accountId && signalDate),
 			retry: false,
 		}),
@@ -29,7 +39,8 @@ export const signalsQueries = {
 		readonly paperAccountId?: string | undefined;
 		readonly strategyId?: string | undefined;
 		readonly clockMode: string;
-		readonly clockAsOfDate?: string | null | undefined;
+		readonly clockAsOfDate: string;
+		readonly phase: QueryClockPhase;
 	}) =>
 		queryOptions({
 			queryKey: [
@@ -40,10 +51,13 @@ export const signalsQueries = {
 					strategyId: params.strategyId,
 				}),
 				params.clockMode,
-				params.clockAsOfDate ?? "",
+				params.clockAsOfDate,
+				params.phase,
 			] as const,
 			queryFn: () =>
 				fetchTodaySignals({
+					asOfDate: params.clockAsOfDate,
+					phase: params.phase,
 					signalDate: params.signalDate,
 					manualAccountId: params.manualAccountId,
 					paperAccountId: params.paperAccountId,

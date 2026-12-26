@@ -37,6 +37,7 @@ describe("C3.1 DecisionContext URL validation", () => {
 			plan_version: "2",
 			observeDate: "2026-13-70",
 			phase: "MIDDAY",
+			lake_generation_id: "9007199254740993",
 			returnTo: "https://evil.example/steal",
 			as_of_date: ["2026-06-05", "2026-12-24"],
 		});
@@ -45,6 +46,7 @@ describe("C3.1 DecisionContext URL validation", () => {
 		expect(parsed.planVersion).toBe(2);
 		expect(parsed.observeDate).toBeUndefined();
 		expect(parsed.phase).toBeUndefined();
+		expect(parsed.anomalies.map((a) => a.field)).toContain("lake_generation_id");
 		expect(parsed.returnTo).toBeUndefined();
 		const kinds = new Set(parsed.anomalies.map((a) => a.kind));
 		expect(kinds.has("invalid_date")).toBe(true);
@@ -318,14 +320,16 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 					],
 				}),
 			),
-			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { items: [] } })),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [] } })),
 			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
 				const url = new URL(request.url);
 				const d = url.searchParams.get("as_of_date") ?? "";
-				requestedDates.push(d);
+				requestedDates.push(`${d}:${url.searchParams.get("phase")}`);
 				return HttpResponse.json({
 					data: {
 						as_of_date: d,
+						phase: url.searchParams.get("phase"),
+						lake_generation_id: 10,
 						account_state: "empty_positions",
 						account_id: "m1",
 						total_equity: 100000,
@@ -361,7 +365,9 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 			<RiskPage
 				initialAccountId="m1"
 				initialSignalDate="2026-06-05"
-				initialBasisCloseDate="2026-06-05"
+				initialBasisCloseDate="2026-06-04"
+				initialAsOfDate="2026-06-05"
+				initialPhase="PRE_OPEN"
 				returnTo="/portfolio/signals"
 				contextAnomalies={[{ kind: "invalid_date", field: "as_of_date", rawValue: "2026-13-70", message: "日期非法" }]}
 			/>,
@@ -369,20 +375,20 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 
 		await waitFor(() => {
 			expect(screen.getByTestId("risk-context-anomaly-banner")).toHaveTextContent("日期非法");
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("已锁定计划依据日 2026-06-05");
-			expect(requestedDates[0]).toBe("2026-06-05");
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("依据 2026-06-04 收盘");
+			expect(requestedDates[0]).toBe("2026-06-05:PRE_OPEN");
 		});
 
 		fireEvent.click(screen.getByTestId("risk-revalue-latest-btn"));
 		await waitFor(() => {
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent(
-				"计划依据 2026-06-05 · 按 2026-12-24 重估",
-			);
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("按 2026-12-24 重估");
 		});
 
+		await waitFor(() => expect(requestedDates.at(-1)).toBe("2026-12-24:POST_CLOSE"));
 		fireEvent.click(screen.getByTestId("risk-restore-basis-btn"));
+		await waitFor(() => expect(requestedDates.at(-1)).toBe("2026-06-05:PRE_OPEN"));
 		await waitFor(() => {
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("已锁定计划依据日 2026-06-05");
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("依据 2026-06-04 收盘");
 		});
 	});
 

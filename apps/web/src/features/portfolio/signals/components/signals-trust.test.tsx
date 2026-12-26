@@ -361,8 +361,9 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 			useQueryClockStore.getState().setLiveBoundary("2026-10-16", "PRE_OPEN");
 		});
 		expect(screen.getByLabelText("信号日期")).toHaveValue("2026-10-15");
-		expect(screen.getByLabelText("总资金")).toHaveValue(60000);
-		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+		// Hydration changes the valuation query. Wait for those holdings before checking the same draft.
+		expect(await screen.findByLabelText("总资金")).toHaveValue(60000);
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
 
 		// Real cross-day rollover (2026-10-16 -> 2026-10-17) DOES declaratively reset stale drafts
 		act(() => {
@@ -378,7 +379,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		act(() => {
 			useQueryClockStore.getState().setLiveBoundary("2026-10-17", "POST_CLOSE");
 		});
-		expect(screen.getByTestId("signal-manual-fill-panel")).toBeInTheDocument();
+		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
 	});
 
 	it("ignores stale rejected veto preview so a slower Row A error cannot clear Row B's veto block", async () => {

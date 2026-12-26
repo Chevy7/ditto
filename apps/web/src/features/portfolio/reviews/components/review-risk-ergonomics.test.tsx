@@ -367,10 +367,12 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 	it("RiskPage handles missing_account & empty_positions honestly, distinguishes realized vs 120d simulated risk, and renders factor sample denominator", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/risk/overview", () =>
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) =>
 				HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
 						account_id: "manual-a",
 						account_state: "insufficient_history",
 						total_equity: 250_000,
@@ -437,11 +439,13 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 	it("RiskPage never fakes 100% cash or 0.00% vol/VaR on missing_account", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/risk/overview", () =>
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) =>
 				HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
+						account_id: new URL(request.url).searchParams.get("account_id") ?? "",
 						account_state: "missing_account",
 						total_equity: 0,
 						cash_weight: null,

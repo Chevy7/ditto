@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import {
+	bookSignalPlanLeg,
+	confirmSignalPlanLeg,
+	upsertSignalPlan,
+	withdrawSignalPlanConfirm,
+} from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
@@ -139,6 +144,16 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(document.activeElement).toBe(bookBtn);
 		expect(bookBtn).toHaveTextContent("登记贵州卖出 400 股");
 
+		for (const value of ["10:1", "24:00:00", "10:60:00", ""]) {
+			fireEvent.change(timeInput, { target: { value } });
+			await user.click(bookBtn);
+			expect(timeInput).toHaveFocus();
+			expect(timeInput).toHaveAttribute("aria-invalid", "true");
+			await user.keyboard("{Enter}");
+			expect(timeInput).toHaveFocus();
+			expect(bookBtn).toHaveTextContent("400 股");
+		}
+		fireEvent.change(timeInput, { target: { value: "10:15:00" } });
 		// Test "撤回本笔确认" (draft-only, zero ledger writes)
 		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument());
@@ -286,6 +301,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		fireEvent.click(screen.getAllByTestId("ditto-table-row")[0]!);
 		await user.click(await screen.findByTestId("plan-withdraw-confirm-btn"));
 		const exitVetoBtn = await screen.findByTestId("signal-veto-btn-sig-exit-700");
+		await waitFor(() => expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("700 股"));
+		expect(screen.getByTestId("signals-batch-panel")).not.toHaveTextContent("固定已确认 300 股");
 
 		// Now switch veto preview to EXIT_SIGNAL (IN batch -> mode="in_batch")
 		await user.click(exitVetoBtn);
@@ -441,6 +458,11 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const { result } = renderHook(
 			() =>
 				useSignalsBatchBasket({
+					ledgerHash: "ledger-1",
+					generation: 0,
+					factsPending: false,
+					factsFailed: false,
+					retryFacts: () => undefined,
 					signalDate: "2026-10-15",
 					effectiveManualId: "manual-a",
 					effectiveStartingCash: 250_000,
@@ -501,9 +523,26 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 				});
 			}),
 			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
-				capturedSimRequests.push((await request.json()) as { as_of_date?: string; phase?: string });
+				const input = await request.json();
+				if (
+					!input ||
+					typeof input !== "object" ||
+					!("as_of_date" in input) ||
+					typeof input["as_of_date"] !== "string" ||
+					!("phase" in input) ||
+					typeof input["phase"] !== "string" ||
+					!("account_id" in input) ||
+					!("expected_ledger_hash" in input)
+				)
+					throw new Error("invalid batch request");
+				capturedSimRequests.push({ as_of_date: input["as_of_date"], phase: input["phase"] });
 				return HttpResponse.json({
 					data: {
+						as_of_date: input["as_of_date"],
+						phase: input["phase"],
+						account_id: input["account_id"],
+						lake_generation_id: 10,
+						ledger_hash: input["expected_ledger_hash"],
 						starting_cash: 208000,
 						cash_basis: "pre_booking",
 						baseline_confirmed_cash: 208000,
@@ -659,4 +698,131 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-14", phase: "POST_CLOSE" }),
 		);
 	});
+});
+
+it("keeps an unknown plan read out of the new-plan path and retries the same account", async () => {
+	const user = userEvent.setup();
+	let failed = true;
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [EXIT_SIGNAL, BUY_SMIC_SIGNAL],
+					signal_date: EXIT_SIGNAL.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/signal-plans", () =>
+			failed
+				? HttpResponse.json({ detail: "temporarily unavailable" }, { status: 503 })
+				: HttpResponse.json({ data: { plans: [], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } }),
+		),
+	);
+	render(
+		<SignalsPage
+			receipt={{ signalDate: BUY_SMIC_SIGNAL.signal_date, signalId: BUY_SMIC_SIGNAL.signal_id, accountId: "manual-a" }}
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	const retry = await screen.findByRole("button", { name: "重新读取账户与计划" });
+	expect(screen.queryByRole("checkbox", { name: /已成交/ })).toBeNull();
+	failed = false;
+	await user.click(retry);
+	await waitFor(() => expect(screen.getByTestId("plan-confirm-checkbox")).toBeEnabled());
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
+});
+
+it("keeps the old clock input on a stale withdrawal and only adopts the replacement after explicit reread", async () => {
+	const user = userEvent.setup();
+	const signal = { ...EXIT_SIGNAL, instrument_id: 771001, signal_id: "stale-tab-sell" };
+	const account = "manual-a";
+	const initial = await upsertSignalPlan({
+		plan_id: "stale-tab-plan",
+		signal_id: signal.signal_id,
+		account_id: account,
+		signal_date: signal.signal_date,
+		basis_close_date: "2026-10-14",
+		earliest_executable_date: signal.intended_trade_date,
+		instrument_id: signal.instrument_id,
+		side: "sell",
+		planned_shares: 700,
+		plan_price: 60,
+	});
+	const confirmed = await confirmSignalPlanLeg(initial.plan_id, { shares: 300, price: 60, executed_at: "10:10:00" });
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signal_date: signal.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					signals: [signal],
+				},
+			}),
+		),
+	);
+	render(<SignalsPage receipt={{ signalId: signal.signal_id, signalDate: signal.signal_date, accountId: account }} />, {
+		wrapper: createWrapper(),
+	});
+	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	const time = screen.getByTestId("plan-executed-at-input");
+	fireEvent.change(time, { target: { value: "10:11:00" } });
+	expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("300 股");
+	await withdrawSignalPlanConfirm(initial.plan_id, {
+		account_id: account,
+		expected_plan_version: confirmed.plan_version,
+	});
+	await confirmSignalPlanLeg(initial.plan_id, { shares: 200, price: 59, executed_at: "10:20:00" });
+	await user.click(withdraw);
+	const retry = await screen.findByRole("button", { name: "重新核对计划" });
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/计划已冲突，未重发.*10:11:00/);
+	expect(withdraw).toBeDisabled();
+	await user.click(retry);
+	await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("200 股"));
+	expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:20:00");
+	expect(screen.queryByRole("button", { name: "重新核对计划" })).toBeNull();
+});
+
+it("creates a first same-day plan from the actual prior close, then rejects an unacknowledged deletion", async () => {
+	const user = userEvent.setup();
+	const signal = {
+		...BUY_SMIC_SIGNAL,
+		signal_id: "brand-new-smic",
+		instrument_id: 771002,
+		basis_close_date: "2026-10-14",
+	};
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signal_date: signal.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					signals: [signal],
+				},
+			}),
+		),
+		http.delete("/api/v1/portfolio/signal-plans/:planId", () =>
+			HttpResponse.json({ detail: "conflict" }, { status: 409 }),
+		),
+	);
+	render(
+		<SignalsPage receipt={{ signalId: signal.signal_id, signalDate: signal.signal_date, accountId: "manual-a" }} />,
+		{ wrapper: createWrapper() },
+	);
+	const confirm = await screen.findByTestId("plan-confirm-checkbox");
+	await waitFor(() => expect(confirm).toBeEnabled());
+	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "100" } });
+	fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:21:00" } });
+	await user.click(confirm);
+	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("依据 2026-10-14");
+	await user.click(withdraw);
+	const remove = await screen.findByTestId("plan-delete-pending-btn");
+	await user.click(remove);
+	await screen.findByRole("button", { name: "重新核对计划" });
+	expect(remove).toBeDisabled();
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
 });

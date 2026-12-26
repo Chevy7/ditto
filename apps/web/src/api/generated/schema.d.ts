@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: fd153830dbfe47ba5e29896159840b3b46560240631d88b2e4861e3ae9d3f294
+ * Schema SHA-256: 27a9652551358a9015c9a4f9ebc60cd02d1a0652b8c4b88f8cb66cac66fc309f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7792,6 +7792,8 @@ export interface components {
             account_id?: string | null;
             /** As Of Date */
             as_of_date?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /** Focus Instrument Id */
             focus_instrument_id?: number | null;
             /** Focus Plan Id */
@@ -7800,6 +7802,8 @@ export interface components {
             holdings?: components["schemas"]["BatchHoldingRequest"][] | null;
             /** Items */
             items?: components["schemas"]["BatchSignalItemRequest"][];
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /**
              * Max Industry Weight
              * @default 0.3
@@ -7828,6 +7832,10 @@ export interface components {
          * @description Deterministic batch simulation response with honest uncomputed VaR/stress.
          */
         BatchSimulateResponse: {
+            /** Account Id */
+            account_id: string | null;
+            /** As Of Date */
+            as_of_date: string | null;
             /** Baseline Confirmed Cash */
             baseline_confirmed_cash: number;
             cash_basis: components["schemas"]["CashBasisLiteral"];
@@ -7841,8 +7849,17 @@ export interface components {
             full_batch_shortfall_amount: number;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["IndustryExposureDeltaResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id: number;
             /** Leave One Out Cash Options */
             leave_one_out_cash_options: components["schemas"]["LeaveOneOutCashOptionResponse"][];
+            /** Ledger Hash */
+            ledger_hash: string | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             same_origin_comparison: components["schemas"]["SameOriginComparisonResponse"] | null;
             /** Single Position Risks */
             single_position_risks: components["schemas"]["SinglePositionRiskCheckResponse"][];
@@ -8189,7 +8206,7 @@ export interface components {
              */
             actor: string;
             /** Executed At */
-            executed_at?: string | null;
+            executed_at?: string;
             /** Expected Plan Version */
             expected_plan_version?: number | null;
             /** External Reference */
@@ -17716,6 +17733,8 @@ export interface components {
             hhi: number;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["ExposureBarItemResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id: number;
             /**
              * Ledger Event Count
              * @default 0
@@ -17731,6 +17750,11 @@ export interface components {
             market_cap_exposures: components["schemas"]["ExposureBarItemResponse"][];
             /** Max Drawdown Rate */
             max_drawdown_rate: number | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /** Position Count */
             position_count: number;
             /** Realized Account Max Drawdown Rate */
@@ -17777,6 +17801,16 @@ export interface components {
              * @enum {string}
              */
             covariance_method: "cne6_lite" | "ledoit_wolf";
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /** Target Weights */
             target_weights?: {
                 [key: string]: number;
@@ -17823,10 +17857,19 @@ export interface components {
             delta_annualized_volatility_rate: number | null;
             /** Delta Var 95 Daily Rate */
             delta_var_95_daily_rate: number | null;
+            /** Lake Generation Id */
+            lake_generation_id: number;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Min Covariance Eigenvalue */
             min_covariance_eigenvalue: number | null;
             /** Note */
             note?: string | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /** Sample Days */
             sample_days: number;
             scenario: components["schemas"]["ScenarioCovarianceRiskResponse"] | null;
@@ -20420,6 +20463,8 @@ export interface components {
          * @description List of signal execution plans.
          */
         SignalPlanListResponse: {
+            /** Ledger Hash */
+            ledger_hash?: string | null;
             /** Plans */
             plans: components["schemas"]["SignalPlanDetailResponse"][];
         };
@@ -21902,6 +21947,8 @@ export interface components {
          * @description One active strategy target signal with Paper/Manual weight diff & minefields.
          */
         TodaySignalRowResponse: {
+            /** Basis Close Date */
+            basis_close_date?: string | null;
             /**
              * Direction
              * @enum {string}
@@ -21964,6 +22011,8 @@ export interface components {
             /** Active Strategy Count */
             active_strategy_count: number;
             data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /**
              * Signal Date
              * Format: date
@@ -23531,13 +23580,13 @@ export interface components {
         WeightingMode: "fixed" | "inverse_vol" | "risk_parity";
         /**
          * WithdrawSignalPlanConfirmRequest
-         * @description Optional ownership/version guards when withdrawing ``confirmed_pending``.
+         * @description Required ownership/version guards when withdrawing ``confirmed_pending``.
          */
         WithdrawSignalPlanConfirmRequest: {
             /** Account Id */
-            account_id?: string | null;
+            account_id: string;
             /** Expected Plan Version */
-            expected_plan_version?: number | null;
+            expected_plan_version: number;
         };
         /**
          * WithdrawSignalPlanConfirmResponse
@@ -37117,6 +37166,7 @@ export interface operations {
                 /** @description 日内时相 */
                 phase?: components["schemas"]["QueryPhase"];
                 account_id?: string | null;
+                lake_generation_id?: number | null;
                 /** @description 是否以 ALL_MANUAL 合并全部实盘只读视角汇总 */
                 consolidated_manual?: boolean;
             };
@@ -37438,6 +37488,8 @@ export interface operations {
                 signal_date?: string | null;
                 instrument_id?: number | null;
                 status?: string | null;
+                as_of_date?: string | null;
+                phase?: components["schemas"]["QueryPhase"] | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -38413,9 +38465,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["WithdrawSignalPlanConfirmRequest"] | null;
+                "application/json": components["schemas"]["WithdrawSignalPlanConfirmRequest"];
             };
         };
         responses: {
@@ -39046,6 +39098,8 @@ export interface operations {
                 signal_date: string;
                 /** @description 日内时相 */
                 phase?: components["schemas"]["QueryPhase"];
+                /** @description 估值日 (显式指定时保留原信号日) */
+                as_of_date?: string | null;
                 manual_account_id?: string | null;
                 paper_account_id?: string | null;
                 strategy_id?: string | null;

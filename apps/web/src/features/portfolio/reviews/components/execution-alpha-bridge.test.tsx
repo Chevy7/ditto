@@ -334,6 +334,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 			http.get("/api/v1/portfolio/signal-plans", () =>
 				HttpResponse.json({
 					data: {
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
 						plans: [
 							{
 								plan_id: "plan-booked-1",

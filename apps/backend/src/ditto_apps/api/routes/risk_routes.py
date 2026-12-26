@@ -13,10 +13,9 @@ from ditto_application.queries.portfolio_risk import (
     PortfolioRiskScenarioRecomputeInput,
     ScenarioTradeDraftInput,
 )
-from ditto_kernel.query_clock import QueryPhase
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Query
 
-from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.review_cockpit import (
     PortfolioRiskOverviewResponse,
@@ -38,18 +37,20 @@ async def get_portfolio_risk_overview(
     query: Annotated[PortfolioRiskOverviewQueryService, FromComponent()],
     phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
     account_id: Annotated[str | None, Query(min_length=1)] = None,
+    lake_generation_id: Annotated[int | None, Query(ge=0)] = None,
     consolidated_manual: Annotated[
         bool,
         Query(description="是否以 ALL_MANUAL 合并全部实盘只读视角汇总"),
     ] = False,
 ) -> APIResponse[PortfolioRiskOverviewResponse]:
     """Return concentration, SW L1/cap exposure, tail risk & active IC health."""
-    effective_as_of = clock_daily_end_bound(as_of_date, phase)
     view = await asyncio.to_thread(
         query.get_overview,
         account_id=account_id,
-        as_of_date=effective_as_of,
+        as_of_date=as_of_date,
+        clock=QueryClock(as_of_date=as_of_date, phase=phase),
         consolidated_manual=consolidated_manual,
+        expected_lake_generation_id=lake_generation_id,
     )
     return APIResponse(
         data=PortfolioRiskOverviewResponse.model_validate(view),
@@ -69,6 +70,7 @@ async def recompute_portfolio_risk_scenario(
 ) -> APIResponse[PortfolioRiskScenarioRecomputeResponse]:
     """On-demand recompute of scenario 95% covariance VaR and 3-tier macro shocks."""
     req = PortfolioRiskScenarioRecomputeInput(
+        expected_ledger_hash=body.expected_ledger_hash,
         as_of_date=body.as_of_date,
         account_id=body.account_id,
         trades=tuple(
@@ -84,7 +86,12 @@ async def recompute_portfolio_risk_scenario(
         window_days=body.window_days,
         covariance_method=body.covariance_method,
     )
-    view = await asyncio.to_thread(query.recompute_scenario_risk, req)
+    view = await asyncio.to_thread(
+        query.recompute_scenario_risk,
+        req,
+        clock=QueryClock(as_of_date=body.as_of_date, phase=body.phase),
+        expected_lake_generation_id=body.lake_generation_id,
+    )
     return APIResponse(
         data=PortfolioRiskScenarioRecomputeResponse.model_validate(view),
         read_semantics="pit_asof",

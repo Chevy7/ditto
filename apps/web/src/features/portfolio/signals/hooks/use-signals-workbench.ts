@@ -37,7 +37,11 @@ import { useSignalsVetoController } from "./use-signals-veto-controller";
  * 自动销毁并重建本 Hook，从结构上消除跨日陈旧草稿残留；本协调器仅组合取数查询、
  * 盘前预检与三个正交子控制器（1R 仓位试算、否决预演、批量模拟与篮子导出）。
  */
-export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewModeChange?: (m: SignalsViewMode) => void) {
+export function useSignalsWorkbench(
+	initialViewMode: SignalsViewMode,
+	onViewModeChange?: (m: SignalsViewMode) => void,
+	receipt?: { signalDate: string; signalId: string; accountId: string },
+) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
@@ -57,12 +61,14 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		[onViewModeChange],
 	);
 
-	const [signalDate, setSignalDateState] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
+	const [signalDate, setSignalDateState] = useState(
+		() =>
+			receipt?.signalDate ??
+			(clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso())),
 	);
-	const [manualAccountId, setManualAccountIdState] = useState("");
+	const [manualAccountId, setManualAccountIdState] = useState(receipt?.accountId ?? "");
 	const [paperAccountId, setPaperAccountId] = useState("");
-	const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
+	const [selectedSignalId, setSelectedSignalId] = useState<string | null>(receipt?.signalId ?? null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [feedback, setFeedback] = useState<SignalFeedback | null>(null);
@@ -84,30 +90,42 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	}, [effectiveManualId, manualAccountsQuery.data]);
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
+	const effectiveSimAsOfDate = isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? signalDate);
+	// Only an older live receipt can advance to reconciliation after a trade on the new business day.
+	const reconcile = Boolean(
+		!isHistoricalReadOnly && effectiveManualId && clockPhase === "PRE_OPEN" && signalDate < effectiveSimAsOfDate,
+	);
+	const liveLedger = useQuery(
+		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE"),
+	);
+	const sameDayTrade =
+		reconcile &&
+		liveLedger.data?.events.some(
+			(e) => e.trade_date === effectiveSimAsOfDate && (e.event_type === "buy" || e.event_type === "sell"),
+		);
+	const effectiveSimPhase = sameDayTrade ? "POST_CLOSE" : clockPhase;
+	const manualLedgerQuery = useQuery(
+		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase),
+	);
+	const plansProgress = useSignalPlansProgress({
+		accountId: effectiveManualId || undefined,
+		enabled: Boolean(signalDate && effectiveManualId),
+		valuation: {
+			asOfDate: effectiveSimAsOfDate,
+			phase: effectiveSimPhase,
+			ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
+		},
+	});
 	const signalsQuery = useQuery(
 		signalsQueries.today({
 			signalDate,
 			manualAccountId: effectiveManualId || undefined,
 			paperAccountId: effectivePaperId || undefined,
 			clockMode,
-			clockAsOfDate,
+			clockAsOfDate: effectiveSimAsOfDate,
+			phase: clockPhase,
 		}),
 	);
-
-	const maxIntendedTradeDate = useMemo(() => {
-		let maxDate = signalDate;
-		for (const row of signalsQuery.data?.signals ?? []) {
-			if (row.intended_trade_date && row.intended_trade_date > maxDate) {
-				maxDate = row.intended_trade_date;
-			}
-		}
-		return maxDate;
-	}, [signalDate, signalsQuery.data?.signals]);
-
-	const effectiveSimAsOfDate =
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? maxIntendedTradeDate);
-
-	const manualLedgerQuery = useQuery(signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate));
 
 	const vetoesQuery = useQuery(
 		signalsQueries.vetoes({
@@ -168,11 +186,6 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		return baseSignals.filter((s) => isAuctionAnomaly(s, preOpenByInstrumentId.get(s.instrument_id)));
 	}, [auctionAnomalyOnly, baseSignals, preOpenByInstrumentId]);
 
-	const plansProgress = useSignalPlansProgress({
-		accountId: effectiveManualId || undefined,
-		enabled: Boolean(signalDate),
-	});
-
 	const getPlanForSignal = useCallback(
 		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
 			// C1.1/R02: Strictly match by signal_id first, or (instrument_id, signal_date, strategy_id);
@@ -202,7 +215,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	);
 
 	const selectedSignal = useMemo(
-		() => signals.find((s) => s.signal_id === selectedSignalId) ?? signals[0] ?? null,
+		() => (selectedSignalId ? (signals.find((s) => s.signal_id === selectedSignalId) ?? null) : (signals[0] ?? null)),
 		[selectedSignalId, signals],
 	);
 	const selectedPlan = selectedSignal ? getPlanForSignal(selectedSignal) : null;
@@ -220,18 +233,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		clearVetoDraftRef.current();
 	}, []);
 
-	const hasLiveSameDayLedgerFills =
-		clockMode === "live" &&
-		((manualLedgerQuery.data?.events ?? []).some(
-			(e) => e.trade_date === effectiveSimAsOfDate && (e.event_type === "buy" || e.event_type === "sell"),
-		) ||
-			plansProgress.plans.some(
-				(p) => p.progress.booked_shares > 0 && p.earliest_executable_date === effectiveSimAsOfDate,
-			));
-	const effectiveSimPhase =
-		clockMode === "historical" ? clockPhase : hasLiveSameDayLedgerFills ? "POST_CLOSE" : clockPhase;
-
 	const sizer = useSignals1RSizer({
+		valuationDate: effectiveSimAsOfDate,
 		signalDate,
 		clockPhase: effectiveSimPhase,
 		isHistoricalReadOnly,
@@ -247,7 +250,24 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		onFeedback: setFeedback,
 	});
 
+	const sources = [
+		manualAccountsQuery,
+		signalsQuery,
+		...(effectiveManualId ? [plansProgress.query, manualLedgerQuery] : []),
+		...(reconcile ? [liveLedger] : []),
+	];
+	const factsPending = sources.some((source) => source.isFetching || source.isPending);
+	const failedSource = sources.find((source) => source.isError);
+	const factsError = failedSource ? describeApiError(failedSource.error) : null;
+	const retryFacts = () => {
+		for (const source of sources) void source.refetch();
+	};
 	const basket = useSignalsBatchBasket({
+		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
+		generation: signalsQuery.data?.lake_generation_id,
+		factsPending,
+		factsFailed: Boolean(failedSource),
+		retryFacts,
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
 		effectiveClockPhase: effectiveSimPhase,
@@ -400,6 +420,11 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 
 	return {
 		clockAsOfDate,
+		factsPending,
+		factsError,
+		retryFacts,
+		effectiveSimAsOfDate,
+		effectiveSimPhase,
 		isHistoricalReadOnly,
 		viewMode,
 		setViewMode,
@@ -407,6 +432,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
 			setSignalDateState(clamped);
+			setSelectedSignalId(null);
 			preOpenSeqRef.current += 1;
 			setPreOpenResult(null);
 			setCheckedMicrostructure(null);
@@ -484,7 +510,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		toggleBatchSelection: basket.toggleBatchSelection,
 		buildBatchItemForRow: basket.buildBatchItemForRow,
 		batchSimResult: basket.batchSimResult,
-		batchSimulateMutation: basket.batchSimulateMutation,
+		comparisonPending: basket.comparisonPending,
+		comparisonError: basket.comparisonError,
+		runComparison: basket.runComparison,
 		fillDraft: sizer.fillDraft,
 		setFillDraft: sizer.setFillDraft,
 		updateFillDraft: sizer.updateFillDraft,

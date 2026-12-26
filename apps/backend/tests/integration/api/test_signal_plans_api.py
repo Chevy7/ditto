@@ -72,6 +72,11 @@ class _TestSignalPlansProvider(Provider):
 
 def _make_client(
     tmp_path: Path,
+    *,
+    opening: str = "323038.00",
+    holding_price: str = "100.00",
+    opening_date: str = "2026-12-10",
+    holding_date: str = "2026-12-11",
 ) -> tuple[TestClient, SQLitePool, SqliteAccountEventJournal]:
     pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     initialize_workstation_storage(pool)
@@ -95,11 +100,11 @@ def _make_client(
             account_id="manual-1",
             event=ManualEventInput(
                 event_type=AccountEventType.OPENING_CASH,
-                trade_date="2026-12-10",
-                settlement_date="2026-12-10",
+                trade_date=opening_date,
+                settlement_date=opening_date,
                 idempotency_key="open-cash",
                 actor="tester",
-                gross_amount=Decimal("323038.00"),
+                gross_amount=Decimal(opening),
             ),
         )
     )
@@ -108,13 +113,13 @@ def _make_client(
             account_id="manual-1",
             event=ManualEventInput(
                 event_type=AccountEventType.BUY,
-                trade_date="2026-12-11",
-                settlement_date="2026-12-11",
+                trade_date=holding_date,
+                settlement_date=holding_date,
                 idempotency_key="seed-will",
                 actor="tester",
                 instrument_id=InstrumentId(603501),
                 quantity=Decimal("700"),
-                price=Decimal("100.00"),
+                price=Decimal(holding_price),
                 executed_at="10:00:00",
             ),
         )
@@ -202,6 +207,49 @@ def test_openapi_mounts_all_12_n3a_operation_ids() -> None:
 
 
 @pytest.mark.integration
+def test_withdraw_preserves_account_with_internal_space(tmp_path: Path) -> None:
+    client, pool, _ = _make_client(tmp_path)
+    try:
+        api = "/api/v1/portfolio/signal-plans"
+        plan = client.post(
+            api,
+            json={
+                "plan_id": "space",
+                "account_id": "manual A",
+                "signal_date": "2026-06-05",
+                "basis_close_date": "2026-06-04",
+                "earliest_executable_date": "2026-06-05",
+                "instrument_id": 688981,
+                "side": "buy",
+                "planned_shares": 200,
+                "plan_price": "95.64",
+            },
+        )
+        assert plan.status_code == 200, plan.text
+        confirmed = client.post(
+            api + "/space/confirm",
+            json={
+                "account_id": "manual A",
+                "shares": 200,
+                "price": "95.64",
+                "executed_at": "10:10:00",
+            },
+        )
+        assert confirmed.status_code == 200
+        cleared = client.post(
+            api + "/space/withdraw-confirm",
+            json={
+                "account_id": "manual A",
+                "expected_plan_version": confirmed.json()["data"]["plan_version"],
+            },
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["data"]["plan"]["account_id"] == "manual A"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
 def test_signal_plan_http_confirm_isolation_withdraw_veto_and_batches(
     tmp_path: Path,
 ) -> None:
@@ -240,8 +288,22 @@ def test_signal_plan_http_confirm_isolation_withdraw_veto_and_batches(
 
         # Withdraw confirmation -> zero Manual ledger writes
         events_before = len(journal.list_events("manual-1"))
+        withdraw = "/api/v1/portfolio/signal-plans/plan-will-700/withdraw-confirm"
+        version = r_conf.json()["data"]["plan_version"]
+        assert client.post(withdraw).status_code == 422
+        assert client.post(withdraw, json={"account_id": "manual-1"}).status_code == 422
+        assert (
+            client.post(withdraw, json={"expected_plan_version": version}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                withdraw, json={"account_id": "  ", "expected_plan_version": version}
+            ).status_code
+            == 422
+        )
         r_wd = client.post(
-            "/api/v1/portfolio/signal-plans/plan-will-700/withdraw-confirm"
+            withdraw, json={"account_id": "manual-1", "expected_plan_version": version}
         )
         assert r_wd.status_code == 200
         assert r_wd.json()["data"]["cleared_shares"] == 300
@@ -285,6 +347,221 @@ def test_signal_plan_http_confirm_isolation_withdraw_veto_and_batches(
         )
         assert r_list_batch.status_code == 200
         assert len(r_list_batch.json()["data"]["batches"]) == 1
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("withdrawal", "ending", "shortfall"),
+    [("208000", -19128, 19128), ("207999", -19127, 19127)],
+)
+def test_plan_pre_open_retains_its_cash_clock(
+    tmp_path: Path, withdrawal: str, ending: int, shortfall: int
+) -> None:
+    client, pool, journal = _make_client(
+        tmp_path,
+        opening="250000",
+        holding_price="60",
+        opening_date="2026-06-01",
+        holding_date="2026-06-04",
+    )
+    handler = ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW)
+    try:
+        plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "smic",
+                "account_id": "manual-1",
+                "signal_date": "2026-06-05",
+                "basis_close_date": "2026-06-04",
+                "earliest_executable_date": "2026-06-05",
+                "instrument_id": 688981,
+                "side": "buy",
+                "planned_shares": 200,
+                "plan_price": "95.64",
+            },
+        )
+        assert plan.status_code == 200, plan.text
+        item = {
+            "plan_id": "smic",
+            "expected_plan_version": plan.json()["data"]["plan_version"],
+        }
+        request = {
+            "account_id": "manual-1",
+            "as_of_date": "2026-06-05",
+            "items": [item],
+            "focus_plan_id": "smic",
+        }
+        endpoint = "/api/v1/portfolio/signals/batch-simulate"
+        before = client.post(endpoint, json={**request, "phase": "PRE_OPEN"})
+        assert before.status_code == 200, before.text
+        original = before.json()["data"]
+        assert original["starting_cash"] == 208000
+        assert original["full_batch_cash"] == 188872
+        assert original["phase"] == "PRE_OPEN"
+        generation = original["lake_generation_id"]
+        assert original["account_id"] == "manual-1"
+        ledger = original["ledger_hash"]
+        assert ledger
+        assert (
+            client.post(
+                endpoint, json={**request, "lake_generation_id": generation + 1}
+            ).status_code
+            == 409
+        )
+        for day, kind, amount in [
+            ("2026-06-05", AccountEventType.WITHDRAWAL, withdrawal),
+            ("2026-06-06", AccountEventType.DEPOSIT, "500000"),
+        ]:
+            handler.record(
+                RecordManualEventCommand(
+                    account_id="manual-1",
+                    event=ManualEventInput(
+                        event_type=kind,
+                        trade_date=day,
+                        settlement_date=day,
+                        idempotency_key=day,
+                        actor="tester",
+                        gross_amount=Decimal(amount),
+                    ),
+                )
+            )
+            events = journal.list_events("manual-1")
+            pre = client.post(
+                endpoint,
+                json={**request, "phase": "PRE_OPEN", "lake_generation_id": generation},
+            )
+            assert pre.json()["data"] == original
+            stale = client.post(
+                endpoint,
+                json={**request, "phase": "POST_CLOSE", "expected_ledger_hash": ledger},
+            )
+            assert stale.status_code == 409
+            assert (
+                client.post(
+                    endpoint,
+                    json={
+                        **request,
+                        "phase": "PRE_OPEN",
+                        "expected_ledger_hash": ledger,
+                    },
+                ).json()["data"]
+                == original
+            )
+            post = client.post(
+                endpoint,
+                json={
+                    **request,
+                    "phase": "POST_CLOSE",
+                    "lake_generation_id": generation,
+                },
+            )
+            assert post.status_code == 200, post.text
+            result = post.json()["data"]
+            assert result["starting_cash"] == 208000 - int(withdrawal)
+            assert result["full_batch_cash"] == ending
+            assert result["full_batch_shortfall_amount"] == shortfall
+            assert result["lake_generation_id"] == generation
+            assert result["phase"] == "POST_CLOSE"
+            assert journal.list_events("manual-1") == events
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_old_tab_cannot_withdraw_replacement_confirmation(tmp_path: Path) -> None:
+    client, pool, journal = _make_client(tmp_path)
+    path = "/api/v1/portfolio/signal-plans/plan-will-700"
+    try:
+        _upsert_will_plan(client)
+        first = {"shares": 300, "price": "60.00", "executed_at": "10:10:00"}
+        assert client.post(path + "/confirm", json=first).status_code == 200
+        assert (
+            client.post(path + "/book", json={"trade_date": "2026-12-15"}).status_code
+            == 200
+        )
+        events = journal.list_events("manual-1")
+        old = client.post(path + "/confirm", json=first).json()["data"]
+        guard = {"account_id": "manual-1", "expected_plan_version": old["plan_version"]}
+        assert client.post(path + "/withdraw-confirm", json=guard).status_code == 200
+        latest = client.post(path + "/confirm", json={**first, "shares": 200}).json()[
+            "data"
+        ]
+        for action in ("withdraw-confirm", "book", "veto", "confirm"):
+            body = first if action == "confirm" else {}
+            stale = client.post(f"{path}/{action}", json={**body, **guard})
+            assert stale.status_code == 409, stale.text
+            assert stale.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+            wrong = client.post(
+                f"{path}/{action}",
+                json={
+                    **body,
+                    "account_id": "manual-2",
+                    "expected_plan_version": latest["plan_version"],
+                },
+            )
+            assert wrong.status_code == 409, wrong.text
+            assert wrong.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+        for invalid in ("10:1", "25:15:00", "10:60:00", "", None):
+            invalid_result = client.post(path + "/book", json={"executed_at": invalid})
+            assert invalid_result.status_code == 422, invalid_result.text
+        reopened = client.get(
+            "/api/v1/portfolio/signal-plans", params={"account_id": "manual-1"}
+        ).json()["data"]["plans"][0]
+        assert reopened["confirmed_pending"]["shares"] == 200
+        assert reopened["progress"]["booked_shares"] == 300
+        assert reopened["plan_version"] == latest["plan_version"]
+        assert journal.list_events("manual-1") == events
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("initial", "cash"), [(300, "226000.00"), (400, "232000.00")])
+def test_lost_undo_receipt_preserves_balance_and_first_leg(
+    tmp_path: Path, initial: int, cash: str
+) -> None:
+    client, pool, journal = _make_client(
+        tmp_path, opening="250000.00", holding_price="60.00"
+    )
+    path = "/api/v1/portfolio/signal-plans/plan-will-700"
+    try:
+        _upsert_will_plan(client)
+        for shares, when in [(initial, "10:10:00"), (200, "10:20:00")]:
+            confirm = client.post(
+                path + "/confirm",
+                json={"shares": shares, "price": "60.00", "executed_at": when},
+            )
+            assert confirm.status_code == 200, confirm.text
+            book = client.post(path + "/book", json={"trade_date": "2026-12-15"})
+            assert book.status_code == 200, book.text
+            assert book.json()["data"]["plan"]["progress"]["booked_shares"] == (
+                initial if shares == initial else initial + 200
+            )
+        expected = None
+        for _ in range(2):
+            result = client.post(
+                path + "/undo-last-leg",
+                json={"trade_date": "2026-12-15"},
+                headers={"Idempotency-Key": "same-reversal"},
+            )
+            assert result.status_code == 200, result.text
+            undo = result.json()["data"]
+            event = undo["reversed_leg"]["reversal_entry_id"]
+            assert event
+            assert expected is None or event == expected
+            expected = event
+            assert undo["plan"]["progress"]["booked_shares"] == initial
+            ledger = client.get(
+                "/api/v1/portfolio/accounts/manual-1/ledger",
+                params={"as_of_date": "2026-12-15"},
+            ).json()["data"]
+            assert Decimal(str(ledger["snapshot"]["cash"]["available"])) == Decimal(
+                cash
+            )
+            assert len(journal.list_events("manual-1")) == 5
     finally:
         pool.close_all()
 
@@ -1250,6 +1527,28 @@ def test_batch_simulate_account_guards_identity_and_sellable_checks(
         pool.close_all()
 
 
+def _assert_pre_booking_list(
+    client: TestClient, rewind_date: str, rewind_phase: str, revision: str
+) -> None:
+    listed = client.get(
+        "/api/v1/portfolio/signal-plans",
+        params={
+            "account_id": "manual-e1",
+            "as_of_date": rewind_date,
+            "phase": rewind_phase,
+        },
+    )
+    assert listed.status_code == 200, listed.text
+    projected = next(
+        p for p in listed.json()["data"]["plans"] if p["plan_id"] == "plan-e1-sell-700"
+    )
+    assert projected["progress"]["booked_shares"] == 0
+    assert projected["progress"]["remaining_shares"] == 700
+    assert projected["legs"] == []
+    assert projected["status"] == "pending"
+    assert listed.json()["data"]["ledger_hash"] == revision
+
+
 @pytest.mark.pit
 @pytest.mark.integration
 def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
@@ -1496,6 +1795,9 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
             assert drw["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
             assert drw["cash_basis"] == "pre_booking"
             assert drw["leave_one_out_cash_options"][0]["removable_shares"] == 700
+            _assert_pre_booking_list(
+                client, rewind_date, rewind_phase, drw["ledger_hash"]
+            )
 
         # Future-dated reversal on 2026-12-16 must NOT alter POST_CLOSE(2026-12-15)
         r_undo = client.post(

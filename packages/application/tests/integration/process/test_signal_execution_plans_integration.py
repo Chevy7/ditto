@@ -159,7 +159,11 @@ def test_withdraw_confirmation_writes_zero_manual_ledger_events(
         assert confirmed.progress.progress_label == "待登记 300 股"
         assert len(journal.list_events("manual-1")) == baseline_event_count
 
-        withdrawn = service.withdraw_confirmation("plan-will-700")
+        withdrawn = service.withdraw_confirmation(
+            "plan-will-700",
+            account_id="manual-1",
+            expected_plan_version=confirmed.plan.plan_version,
+        )
         assert withdrawn.plan.confirmed_pending is None
         assert withdrawn.cleared_shares == 300
         assert len(journal.list_events("manual-1")) == baseline_event_count
@@ -461,7 +465,11 @@ def test_hypothesis_multifill_ledger_conservation_and_immutable_reversal(
                 elif kind == "withdraw":
                     if view.plan.confirmed_pending is not None:
                         before_n = len(journal.list_events("manual-1"))
-                        service.withdraw_confirmation("plan-prop")
+                        service.withdraw_confirmation(
+                            "plan-prop",
+                            account_id="manual-1",
+                            expected_plan_version=view.plan.plan_version,
+                        )
                         assert len(journal.list_events("manual-1")) == before_n
                 elif kind == "book":
                     if view.plan.confirmed_pending is not None:

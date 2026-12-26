@@ -142,7 +142,10 @@ describe("signal-plans API adapter", () => {
 		expect(confirmed.confirmed_pending?.shares).toBe(300);
 		expect(confirmed.progress.remaining_shares).toBe(400);
 
-		const withdrawn = await withdrawSignalPlanConfirm("plan-exit-700");
+		const withdrawn = await withdrawSignalPlanConfirm("plan-exit-700", {
+			account_id: confirmed.account_id,
+			expected_plan_version: confirmed.plan_version,
+		});
 		expect(withdrawn.cleared_shares).toBe(300);
 		expect(withdrawn.plan.confirmed_pending).toBeNull();
 
@@ -409,4 +412,39 @@ describe("signal-plans API adapter", () => {
 		expect(noManual.paperOptions).toHaveLength(1);
 		server.resetHandlers();
 	});
+});
+
+it("rejects successful receipts covering a different plan, clock or journal", async () => {
+	server.use(
+		http.post("/api/v1/portfolio/signal-plans/:planId/withdraw-confirm", () =>
+			HttpResponse.json({
+				data: { plan: { plan_id: "other", account_id: "manual-a", plan_version: 3, confirmed_pending: null } },
+			}),
+		),
+		http.post("/api/v1/portfolio/signals/batch-simulate", () =>
+			HttpResponse.json({
+				data: {
+					account_id: "manual-a",
+					as_of_date: "2026-06-05",
+					phase: "POST_CLOSE",
+					lake_generation_id: 3,
+					ledger_hash: "other",
+				},
+			}),
+		),
+	);
+	await expect(withdrawSignalPlanConfirm("mine", { account_id: "manual-a", expected_plan_version: 2 })).rejects.toThrow(
+		/撤回回执/,
+	);
+	for (const phase of ["PRE_OPEN", "POST_CLOSE"] as const)
+		await expect(
+			batchSimulateSignals({
+				account_id: "manual-a",
+				phase,
+				as_of_date: "2026-06-05",
+				expected_ledger_hash: "origin",
+				lake_generation_id: 3,
+				items: [],
+			}),
+		).rejects.toThrow(/试算回执/);
 });

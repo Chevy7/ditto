@@ -179,6 +179,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 		]);
 
 		const recomputed = await recomputeRiskScenario({
+			phase: "POST_CLOSE",
 			account_id: "manual-a",
 			as_of_date: "2026-10-15",
 			covariance_method: "cne6_lite",

@@ -453,6 +453,18 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert total_attr == pytest.approx(sa["excess_return"], abs=1e-9)
 
     # 2. Risk Overview: 120d correlation matrix (top pair 1-2) & 10% ADV liquidity
+    pre = client.get(
+        "/api/v1/portfolio/risk/overview",
+        params={
+            "account_id": "manual-n4a",
+            "as_of_date": days[-1].isoformat(),
+            "phase": "PRE_OPEN",
+        },
+    )
+    assert pre.status_code == 200, pre.text
+    assert pre.json()["data"]["as_of_date"] == days[-1].isoformat()
+    assert pre.json()["data"]["phase"] == "PRE_OPEN"
+
     r_risk = client.get(
         "/api/v1/portfolio/risk/overview",
         params={"account_id": "manual-n4a", "as_of_date": days[-1].isoformat()},
