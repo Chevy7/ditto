@@ -434,9 +434,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(replacement.getByTestId("plan-book-leg-btn")).toContainText("200 股");
 		await expect(replacement).toContainText("已登记 400 / 700 股");
 		await testInfo.attach("new-tab-reopened", { body: await replacement.screenshot(), contentType: "image/png" });
-		await replacement.getByTestId("plan-withdraw-confirm-btn").click();
-		await expect(replacement.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
-		await expect(replacement.getByTestId("plan-withdraw-confirm-btn")).toHaveCount(0);
+        const finalWithdrawal = second.waitForResponse(response => response.url().endsWith("/withdraw-confirm"));
+        await replacement.getByTestId("plan-withdraw-confirm-btn").click();
+        expect((await finalWithdrawal).status()).toBe(200);
+        await expect(replacement.getByTestId("plan-withdraw-confirm-btn")).toHaveCount(0);
+        await expect(replacement.getByTestId("plan-stop-remaining-btn")).toBeEnabled();
+        await expect(replacement).toContainText("已登记 400 / 700 股");
+        await expect(replacement.getByLabel("本笔成交股数")).toHaveValue("200");
+        await expect(replacement.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
+        await expect(second.getByTestId("signal-veto-btn-sig-n3-exit-700")).toHaveCount(0);
 		await second.close();
 	});
 

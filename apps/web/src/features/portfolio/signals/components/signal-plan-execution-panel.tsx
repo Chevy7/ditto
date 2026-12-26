@@ -29,7 +29,7 @@ import {
 import { tradingKeys } from "../../api/query-keys";
 import { riskKeys } from "../../api/risk";
 import { signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
-import { buildPlanComparisonMatrix } from "../model/signals-view-model";
+import { buildPlanComparisonMatrix, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
 
 export interface SignalPlanExecutionPanelProps {
@@ -928,16 +928,18 @@ export function SignalPlanExecutionPanel({
 							</Button>
 						) : (
 							<>
-								<Button
-									type="button"
-									size="sm"
-									variant="secondary"
-									data-testid="plan-whole-veto-btn"
-									disabled={isHistoricalReadOnly || busy || plan?.status === "vetoed"}
-									onClick={onOpenVeto}
-								>
-									整笔否决
-								</Button>
+								{!wholeVetoBlock(plan) && (
+									<Button
+										type="button"
+										size="sm"
+										variant="secondary"
+										data-testid="plan-whole-veto-btn"
+										disabled={isHistoricalReadOnly || busy || plan?.status === "vetoed"}
+										onClick={onOpenVeto}
+									>
+										整笔否决
+									</Button>
+								)}
 								<Button
 									type="button"
 									size="sm"

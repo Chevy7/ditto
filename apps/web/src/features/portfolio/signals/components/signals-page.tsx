@@ -27,7 +27,7 @@ import {
 	mapTodaySignalsLineageDtoToViewModel,
 	resolveEffectiveDiffStrategyId,
 } from "../model/generation-diff-view-model";
-import { fmtSignalPct, type SignalsViewMode, VETO_REASONS } from "../model/signals-view-model";
+import { fmtSignalPct, type SignalsViewMode, VETO_REASONS, wholeVetoBlock } from "../model/signals-view-model";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 import { SignalsEmptyState } from "./signals-empty-state";
@@ -486,7 +486,7 @@ function SignalsPageSession({
 				alwaysVisible: true,
 				render: (row) => {
 					const plan = getPlanForSignal(row);
-					const hasPendingConfirm = Boolean(plan?.confirmed_pending);
+
 					const isRowVetoed =
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					return (
@@ -511,7 +511,7 @@ function SignalsPageSession({
 								>
 									撤销否决
 								</Button>
-							) : !hasPendingConfirm ? (
+							) : !wholeVetoBlock(plan) ? (
 								<Button
 									size="xs"
 									variant="secondary"

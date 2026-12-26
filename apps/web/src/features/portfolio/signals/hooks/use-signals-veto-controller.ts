@@ -13,7 +13,7 @@ import {
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { deleteSignalVeto, recordSignalVeto, signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
-import { type SignalFeedback, VETO_REASONS, type VetoDraft } from "../model/signals-view-model";
+import { type SignalFeedback, VETO_REASONS, type VetoDraft, wholeVetoBlock } from "../model/signals-view-model";
 
 export interface UseSignalsVetoControllerOptions {
 	readonly signalDate: string;
@@ -113,7 +113,7 @@ export function useSignalsVetoController({
 
 	const openVetoForRow = useCallback(
 		(row: TodaySignalRowResponse) => {
-			if (isHistoricalReadOnly) return;
+			if (isHistoricalReadOnly || wholeVetoBlock(getPlanForSignal(row))) return;
 			onBeforeOpenVeto();
 			setVetoPreviewResult(null);
 			const mode: VetoPreviewModeLiteral =
@@ -140,6 +140,7 @@ export function useSignalsVetoController({
 			buildBatchItemForRow,
 			effectiveManualId,
 			isHistoricalReadOnly,
+			getPlanForSignal,
 			onBeforeOpenVeto,
 			signalDate,
 			vetoPreviewMutation,
@@ -153,7 +154,8 @@ export function useSignalsVetoController({
 				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
 			}
 			const plan = getPlanForSignal(draft.row);
-			if (plan?.confirmed_pending) throw new Error("已有待登记成交腿，禁止整笔否决");
+			const blocked = wholeVetoBlock(plan);
+			if (blocked) throw new Error(blocked);
 			if (plan) {
 				await vetoSignalPlan(plan.plan_id, {
 					...(draft.accountId ? { account_id: draft.accountId } : {}),

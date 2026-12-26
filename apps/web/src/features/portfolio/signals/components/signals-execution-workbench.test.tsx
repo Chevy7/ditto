@@ -417,6 +417,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 		const stopBtn = await screen.findByTestId("plan-stop-remaining-btn");
+		expect(screen.queryByTestId("plan-whole-veto-btn")).toBeNull();
+		expect(screen.queryByTestId("signal-veto-btn-sig-exit-700")).toBeNull();
 		await user.click(stopBtn);
 		expect(await screen.findByTestId("signals-feedback")).toHaveTextContent("已停止执行余量 300 股");
 	});
