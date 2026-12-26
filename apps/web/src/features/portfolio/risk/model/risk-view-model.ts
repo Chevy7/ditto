@@ -62,33 +62,33 @@ export const EVALUATION_BADGE: Readonly<
 	},
 };
 
-export const ACCOUNT_STATE_COPY: Readonly<
-	Record<
-		"missing_account" | "empty_positions" | "insufficient_history" | "ready",
-		{ readonly title: string; readonly detail: string; readonly tone: string }
-	>
-> = {
-	missing_account: {
-		title: "账户不存在 · 风险指标不可计算",
-		detail: "未检测到可用实盘账户，现金占比、集中度与全部尾险指标均不可计算，请先前往「三账户账本」创建实盘账户。",
-		tone: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
-	},
-	empty_positions: {
-		title: "真实空仓（0 只持仓）· 尾险不可计算",
-		detail: "当前评估日账户持有 0 只标的，组合波动率、最大回撤与 95% 日 VaR 均不可计算，已诚实标为 —。",
-		tone: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)",
-	},
-	insufficient_history: {
-		title: "账户历史实绩样本不足 · 区分实绩与现仓回推估算",
-		detail: "账户历史净值观测天数不足以稳定计算实绩最大回撤（已标为 —）；现仓回推 120 日模拟尾险仅供静态敞口参考。",
-		tone: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
-	},
-	ready: {
-		title: "实盘持仓与历史实绩就绪",
-		detail: "账户历史实绩最大回撤与现仓回推 120 日模拟尾险已分列展示。",
-		tone: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)",
-	},
-};
+export function riskEvidence(overview: PortfolioRiskOverviewResponse) {
+	const sim = overview.current_holdings_simulated_120d_risk;
+	const missing = overview.account_state === "missing_account";
+	const empty = overview.account_state === "empty_positions";
+	const count = overview.realized_account_observation_days;
+	const min = overview.realized_drawdown_min_days;
+	const short = Number.isFinite(min) && count < min;
+	const real = !missing && !short && Number.isFinite(overview.realized_account_max_drawdown_rate);
+	const simulated = !missing && !empty && sim.sample_days >= sim.min_days && Number.isFinite(sim.max_drawdown_rate);
+	return {
+		drawdown: real ? overview.realized_account_max_drawdown_rate : null,
+		title: missing ? "账户不存在 · 风险指标不可计算" : real ? "实绩可算" : short ? "实绩样本不足" : "实绩回撤未提供",
+		detail: missing
+			? "请选择或建立手工账户"
+			: empty
+				? "真实空仓 · 无现仓模拟"
+				: simulated
+					? "现仓模拟可算"
+					: sim.sample_days < sim.min_days
+						? "现仓收益不足"
+						: "模拟回撤未提供",
+		tone:
+			missing || (!real && !empty)
+				? "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
+				: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)",
+	};
+}
 
 export function fmtRatePctOrDash(val: number | null | undefined, digits = 2): string {
 	return val !== null && val !== undefined && Number.isFinite(val) ? `${(val * 100).toFixed(digits)}%` : "—";
@@ -106,6 +106,7 @@ export function buildRiskConstraintRows(params: {
 	readonly overview: PortfolioRiskOverviewResponse;
 	readonly scenarioCashWeight?: number | null;
 	readonly scenarioIndustryWeight?: number | null;
+	readonly focusSector?: { readonly industry: string; readonly pre_batch_weight: number } | null | undefined;
 }): readonly RiskConstraintRow[] {
 	const { overview, scenarioCashWeight, scenarioIndustryWeight } = params;
 	const noPositions = overview.account_state === "missing_account" || overview.account_state === "empty_positions";
@@ -113,20 +114,27 @@ export function buildRiskConstraintRows(params: {
 
 	const cashPct = !missing && overview.cash_weight != null ? overview.cash_weight * 100 : null;
 	const scenCashPct = scenarioCashWeight != null ? scenarioCashWeight * 100 : null;
-	const cashEval = scenCashPct ?? cashPct;
+	const cashEval = params.focusSector !== undefined ? scenCashPct : cashPct;
 
 	const maxSector: ExposureBarItemResponse | undefined = [...overview.industry_exposures].sort(
 		(a, b) => b.weight - a.weight,
 	)[0];
-	const sectorPct = !noPositions && maxSector ? maxSector.weight * 100 : null;
+	const sectorPct =
+		params.focusSector !== undefined
+			? params.focusSector
+				? params.focusSector.pre_batch_weight * 100
+				: null
+			: !noPositions && maxSector
+				? maxSector.weight * 100
+				: null;
 	const scenSectorPct = scenarioIndustryWeight != null ? scenarioIndustryWeight * 100 : null;
 	const sectorEval = scenSectorPct ?? sectorPct;
 
 	const top1Pct = !noPositions ? overview.top1_weight * 100 : null;
 	const sim = overview.current_holdings_simulated_120d_risk;
-	const var95 = sim.var_95_daily_rate;
+	const var95 = sim.sample_days < sim.min_days ? null : sim.var_95_daily_rate;
 
-	return [
+	const rows: RiskConstraintRow[] = [
 		{
 			id: "cash_floor",
 			label: "现金安全垫下限",
@@ -134,16 +142,30 @@ export function buildRiskConstraintRows(params: {
 			scenarioText: scenCashPct !== null ? `${scenCashPct.toFixed(1)}%` : "—",
 			limitText: "≥ 15.0%",
 			status: cashEval === null ? "unknown" : cashEval < 15 ? "breach" : cashEval < 20 ? "warn" : "ok",
-			verdictText: cashEval === null ? "无样本" : cashEval < 15 ? "低于下限" : "合规",
+			verdictText:
+				cashEval === null
+					? params.focusSector !== undefined
+						? "估值待核"
+						: "无样本"
+					: cashEval < 15
+						? "低于下限"
+						: "合规",
 		},
 		{
 			id: "sector_cap",
-			label: "单行业暴露上限",
+			label: params.focusSector?.industry ? `${params.focusSector.industry}暴露上限` : "单行业暴露上限",
 			currentText: sectorPct !== null ? `${sectorPct.toFixed(1)}%` : "—",
 			scenarioText: scenSectorPct !== null ? `${scenSectorPct.toFixed(1)}%` : "—",
 			limitText: "≤ 30.0%",
 			status: sectorEval === null ? "unknown" : sectorEval > 30 ? "breach" : sectorEval > 25 ? "warn" : "ok",
-			verdictText: sectorEval === null ? "空仓" : sectorEval > 30 ? "超 30% 上限" : "可控",
+			verdictText:
+				sectorEval === null
+					? params.focusSector === null
+						? "行业待核"
+						: "空仓"
+					: sectorEval > 30
+						? "超 30% 上限"
+						: "可控",
 		},
 		{
 			id: "top1_cap",
@@ -170,10 +192,21 @@ export function buildRiskConstraintRows(params: {
 							: "ok",
 			verdictText:
 				var95 === null || var95 === undefined
-					? `样本不足 (${sim.sample_days}/${sim.window_days} 日)`
+					? sim.sample_days < sim.min_days
+						? `样本不足 · 需 ${sim.min_days} 日`
+						: "分位值未提供"
 					: Math.abs(var95) * 100 > 2.5
 						? "尾险偏高"
 						: "常态",
 		},
 	];
+	if (!missing && overview.is_valuation_complete === false)
+		return rows.map((row) => ({
+			...row,
+			currentText: "—",
+			scenarioText: "—",
+			status: "unknown",
+			verdictText: "估值待核",
+		}));
+	return rows;
 }

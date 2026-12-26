@@ -36,7 +36,9 @@ const LIQUIDITY_STATUS_BADGE: Readonly<
 };
 
 function fmtDays(value: number | null | undefined): string {
-	return value !== null && value !== undefined && Number.isFinite(value) ? `${value.toFixed(2)} 天` : "—";
+	return value !== null && value !== undefined && Number.isFinite(value)
+		? `${value > 0 && value < 0.01 ? "<0.01" : value.toFixed(2)} 天`
+		: "—";
 }
 
 function fmtMoneyInt(value: number | null | undefined): string {
@@ -74,7 +76,8 @@ function industryRiskBadge(maxDays: number | null): { readonly label: string; re
 	};
 }
 
-const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryLiquidityItemResponse>[] = [
+type IndustryCoverage = IndustryLiquidityItemResponse & { covered: number; full: number };
+const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryCoverage>[] = [
 	{
 		id: "industry",
 		header: "申万一级行业",
@@ -86,11 +89,11 @@ const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryLiquidityItemRespo
 	},
 	{
 		id: "position_count",
-		header: "持仓数",
+		header: "有成交额 / 持仓",
 		numeric: true,
 		sortable: true,
 		accessor: (row) => row.position_count,
-		render: (row) => `${row.position_count} 只`,
+		render: (row) => `${row.covered} / ${row.position_count} 只`,
 	},
 	{
 		id: "total_value",
@@ -116,6 +119,12 @@ const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryLiquidityItemRespo
 		accessor: (row) => row.max_days ?? -1,
 		render: (row) => {
 			const badge = industryRiskBadge(row.max_days);
+			if (row.full < row.position_count)
+				return (
+					<span>
+						{fmtDays(row.max_days)} · {row.covered ? "仅已覆盖部分" : "缺数据"}
+					</span>
+				);
 			return (
 				<span className="inline-flex items-center gap-1.5 font-data tabular-nums">
 					<span>{fmtDays(row.max_days)}</span>
@@ -160,11 +169,11 @@ const HOLDING_DTL_COLUMNS: readonly DittoTableColumn<HoldingLiquidityItemRespons
 	},
 	{
 		id: "adv_20_cny",
-		header: "20日日均成交额",
+		header: "日均成交额 · 样本",
 		numeric: true,
 		sortable: true,
 		accessor: (row) => row.adv_20_cny ?? -1,
-		render: (row) => fmtMoneyInt(row.adv_20_cny),
+		render: (row) => `${fmtMoneyInt(row.adv_20_cny)} · ${row.adv_sample_days ?? "—"}/20 日`,
 	},
 	{
 		id: "days_to_liquidate",
@@ -179,6 +188,8 @@ const HOLDING_DTL_COLUMNS: readonly DittoTableColumn<HoldingLiquidityItemRespons
 		header: "流动性评估",
 		alwaysVisible: true,
 		render: (row) => {
+			if (row.status !== "missing_adv" && (row.adv_sample_days ?? 0) < 20)
+				return <span data-testid={`risk-dtl-status-${row.instrument_id}`}>窗口未满</span>;
 			const meta = LIQUIDITY_STATUS_BADGE[row.status] ?? LIQUIDITY_STATUS_BADGE.missing_adv;
 			return (
 				<span
@@ -204,6 +215,22 @@ export interface RiskCorrelationLiquidityPanelProps {
  * 2) Liquidity Days-to-Liquidate (10% ADV_20) by Shenwan L1 industry & individual holding bottlenecks.
  */
 export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: RiskCorrelationLiquidityPanelProps) {
+	const industries = useMemo(() => {
+		if (!liquidity) return [];
+		const coverage = new Map<string, { covered: number; full: number }>();
+		for (const holding of liquidity.holdings) {
+			if (holding.days_to_liquidate == null) continue;
+			const counts = coverage.get(holding.industry) ?? { covered: 0, full: 0 };
+			counts.covered++;
+			if (holding.adv_sample_days === liquidity.adv_window_days) counts.full++;
+			coverage.set(holding.industry, counts);
+		}
+		return liquidity.by_industry.map((row) => ({ ...row, ...(coverage.get(row.industry) ?? { covered: 0, full: 0 }) }));
+	}, [liquidity]);
+	const covered = liquidity?.holdings.filter((row) => row.days_to_liquidate != null).length ?? 0;
+	const complete = liquidity?.holdings.every(
+		(row) => row.days_to_liquidate != null && row.adv_sample_days === liquidity.adv_window_days,
+	);
 	const labels = useMemo(() => {
 		if (!correlationMatrix) return [];
 		return correlationMatrix.symbols.map((sym, idx) => {
@@ -217,18 +244,24 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 		return correlationMatrix.matrix.map((row, r) =>
 			row.map((val, c) => {
 				const isOffDiag = r !== c;
+				const n = correlationMatrix.overlap_days?.[r]?.[c];
 				const isHigh = isOffDiag && val !== null && Number.isFinite(val) && Math.abs(val) >= 0.7;
 				return {
 					value: val,
 					displayText: val !== null && Number.isFinite(val) ? fmtCorr(val) : "—",
 					detail:
-						val === null || !Number.isFinite(val)
-							? "有效重叠样本不足"
+						`共同收益 ${n ?? "—"} / ${correlationMatrix.window_days} 日 · ` +
+						(val === null || !Number.isFinite(val)
+							? n == null
+								? "样本待核"
+								: n < correlationMatrix.min_overlap_days
+									? "有效重叠样本不足"
+									: "无有效波动"
 							: r === c
 								? "自身对角线"
 								: isHigh
 									? "高相关性持仓对（|r| ≥ 0.70），注意隐性同向风险"
-									: `${correlationMatrix.symbols[r] ?? ""} vs ${correlationMatrix.symbols[c] ?? ""}`,
+									: `${correlationMatrix.symbols[r] ?? ""} vs ${correlationMatrix.symbols[c] ?? ""}`),
 					highlighted: isHigh,
 				};
 			}),
@@ -241,31 +274,34 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 			<section
 				aria-label="120 日持仓两两相关性矩阵"
 				data-testid="risk-correlation-matrix-section"
-				className="space-y-3 px-4 py-3.5"
+				className="space-y-1.5 px-4 py-2"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
+				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-1">
 					<div>
 						<h2 className="ditto-sec-title text-(--text-primary)">
 							{correlationMatrix?.window_days ?? 120} 日持仓两两相关性矩阵
 						</h2>
-						<p className="mt-0.5 text-xs text-(--text-tertiary)">
-							深蓝为负 · 中性灰为 0 · 暖琥珀为正，识别隐性同向集中。
-						</p>
+						{correlationMatrix && correlationMatrix.instrument_ids.length >= 2 && (
+							<p className="mt-0.5 text-xs text-(--text-tertiary)">
+								深蓝为负 · 中性灰为 0 · 暖琥珀为正，识别隐性同向集中。
+							</p>
+						)}
 					</div>
 					{correlationMatrix && (
 						<span className="font-tabular text-xs text-(--text-secondary)">
-							有效样本 {correlationMatrix.sample_days} / {correlationMatrix.window_days} 日 ·{" "}
-							{correlationMatrix.instrument_ids.length} 只持仓
+							收益日期并集 {correlationMatrix.sample_days} / {correlationMatrix.window_days} 日
+							{correlationMatrix.min_overlap_days != null && ` · 每对至少重合 ${correlationMatrix.min_overlap_days} 日`}{" "}
+							· {correlationMatrix.instrument_ids.length} 只持仓
 						</span>
 					)}
 				</div>
 
 				{!correlationMatrix || correlationMatrix.instrument_ids.length < 2 ? (
-					<p className="py-2 text-xs text-(--text-secondary)">
+					<p className="text-xs text-(--text-secondary)">
 						当前持仓少于 2 只或有效收益重叠天数不足，暂无法构建 120 日持仓相关性矩阵。
 					</p>
 				) : (
-					<div className="space-y-3">
+					<div className="space-y-2">
 						<aside
 							aria-label="最高相关性持仓对 Top-3"
 							data-testid="risk-correlation-top-pairs"
@@ -332,9 +368,9 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 			<section
 				aria-label="流动性退清天数（10% ADV_20）"
 				data-testid="risk-liquidity-dtl-section"
-				className="space-y-3 px-4 py-3.5"
+				className="space-y-1.5 px-4 py-2"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
+				<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-1">
 					<div>
 						<h2 className="ditto-sec-title text-(--text-primary)">
 							流动性退清天数（{Math.round((liquidity?.participation_rate ?? 0.1) * 100)}% ADV_
@@ -343,6 +379,9 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 					</div>
 					{liquidity && (
 						<div className="flex flex-wrap items-center gap-3 font-tabular text-xs">
+							<span>
+								覆盖 {covered}/{liquidity.holdings.length} 只{!complete ? " · 仅已覆盖部分，见实取日数" : ""}
+							</span>
 							<span className="text-(--text-primary)">最慢：{fmtDays(liquidity.portfolio_max_days)}</span>
 							<span className="text-(--text-secondary)">加权：{fmtDays(liquidity.portfolio_weighted_avg_days)}</span>
 						</div>
@@ -352,14 +391,14 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 				{!liquidity || (liquidity.by_industry.length === 0 && liquidity.holdings.length === 0) ? (
 					<p className="py-3 text-xs text-(--color-foreground-secondary)">当前评估日暂无持仓流动性退清天数样本。</p>
 				) : (
-					<div className="space-y-3">
+					<div className="space-y-2">
 						<div data-testid="risk-liquidity-by-industry" className="space-y-1.5">
 							<h3 className="text-xs font-semibold text-(--color-foreground)">按申万一级行业汇总</h3>
 							<DittoTable
 								tableId="risk-liquidity-industry-dtl"
 								caption="申万一级行业退清天数汇总"
 								tableAriaLabel="申万一级行业退清天数汇总"
-								rows={liquidity.by_industry}
+								rows={industries}
 								columns={INDUSTRY_DTL_COLUMNS}
 								getRowKey={(row) => row.industry}
 								showPresetBar={false}

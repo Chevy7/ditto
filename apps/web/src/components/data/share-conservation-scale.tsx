@@ -1,14 +1,16 @@
 export interface ShareConservationScaleProps {
 	readonly plannedShares: number;
 	readonly bookedShares: number;
+	readonly stoppedShares?: number;
 	readonly confirmedPendingShares: number;
 	readonly draftShares?: number | undefined;
 	readonly lotUnit?: number | undefined;
 	readonly ariaLabel?: string | undefined;
 	readonly compact?: boolean | undefined;
+	readonly locked?: boolean;
 }
 
-type SegmentKind = "booked" | "confirmed_pending" | "draft" | "remaining";
+type SegmentKind = "booked" | "confirmed_pending" | "draft" | "remaining" | "stopped";
 
 interface ConservationSegment {
 	readonly index: number;
@@ -24,11 +26,13 @@ interface ConservationSegment {
 export function ShareConservationScale({
 	plannedShares,
 	bookedShares,
+	stoppedShares = 0,
 	confirmedPendingShares,
 	draftShares = 0,
 	lotUnit = 100,
 	ariaLabel,
 	compact = false,
+	locked = false,
 }: ShareConservationScaleProps) {
 	const safePlanned = Math.max(0, Math.round(plannedShares));
 	if (safePlanned <= 0) {
@@ -45,41 +49,38 @@ export function ShareConservationScale({
 
 	const safeBooked = Math.min(safePlanned, Math.max(0, Math.round(bookedShares)));
 	const safeConfirmed = Math.min(safePlanned - safeBooked, Math.max(0, Math.round(confirmedPendingShares)));
-	const unconfirmed = Math.max(0, safePlanned - safeBooked - safeConfirmed);
+	const safeStopped = Math.min(safePlanned - safeBooked - safeConfirmed, Math.max(0, Math.round(stoppedShares)));
+	const unconfirmed = safePlanned - safeBooked - safeConfirmed - safeStopped;
 	const safeDraft = Math.min(unconfirmed, Math.max(0, Math.round(draftShares)));
 	const safeRemaining = Math.max(0, unconfirmed - safeDraft);
 
 	const unit = lotUnit > 0 ? lotUnit : 100;
-	const rawBlocks = Math.ceil(safePlanned / unit);
-	// Cap rendered discrete segments at 24 so huge share counts stay crisp while exact proportions remain conserved.
-	const effectiveUnit = rawBlocks > 24 ? Math.ceil(safePlanned / 24) : unit;
-
-	const bookedBlocks = Math.round(safeBooked / effectiveUnit);
-	const confirmedBlocks = Math.round(safeConfirmed / effectiveUnit);
-	const draftBlocks = Math.round(safeDraft / effectiveUnit);
-	const totalBlocks = Math.max(1, Math.round(safePlanned / effectiveUnit));
-
+	const amounts: readonly [SegmentKind, number][] = [
+		["booked", safeBooked],
+		["confirmed_pending", safeConfirmed],
+		["draft", safeDraft],
+		["remaining", safeRemaining],
+		["stopped", safeStopped],
+	];
+	const discrete = safePlanned / unit <= 24 && amounts.every(([, amount]) => amount % unit === 0);
 	const segments: ConservationSegment[] = [];
-	for (let i = 0; i < totalBlocks; i += 1) {
-		let kind: SegmentKind = "remaining";
-		if (i < bookedBlocks) {
-			kind = "booked";
-		} else if (i < bookedBlocks + confirmedBlocks) {
-			kind = "confirmed_pending";
-		} else if (i < bookedBlocks + confirmedBlocks + draftBlocks) {
-			kind = "draft";
+	let offset = 0;
+	for (const [kind, amount] of amounts) {
+		if (!amount) continue;
+		const count = discrete ? amount / unit : 1;
+		for (let i = 0; i < count; i++) {
+			const shares = amount / count;
+			segments.push({ index: offset, kind, shares });
+			offset += shares;
 		}
-		segments.push({ index: i, kind, shares: effectiveUnit });
 	}
-
-	const gap = 3;
+	const gap = discrete ? 3 : 0;
 	const svgW = 240;
 	const svgH = compact ? 12 : 16;
-	const segW = Math.max(4, (svgW - gap * (segments.length - 1)) / segments.length);
 
 	const computedAria =
 		ariaLabel ??
-		`计划 ${safePlanned} 股：已登记 ${safeBooked} 股，待登记 ${safeConfirmed} 股${safeDraft > 0 ? `，拟填 ${safeDraft} 股` : ""}，余 ${safeRemaining} 股`;
+		`计划 ${safePlanned} 股：已登记 ${safeBooked} 股，待登记 ${safeConfirmed} 股${safeDraft > 0 ? `，拟填 ${safeDraft} 股` : ""}${safeStopped > 0 ? `，已停 ${safeStopped} 股` : ""}，余 ${safeRemaining} 股`;
 
 	return (
 		<div data-slot="share-conservation-scale" className="space-y-1">
@@ -91,8 +92,8 @@ export function ShareConservationScale({
 				preserveAspectRatio="none"
 			>
 				{segments.map((seg) => {
-					const x = Number((seg.index * (segW + gap)).toFixed(2));
-					const w = Number(segW.toFixed(2));
+					const x = Number(((seg.index * (svgW + gap)) / safePlanned).toFixed(2));
+					const w = Number(((seg.shares * (svgW + gap)) / safePlanned - gap).toFixed(2));
 					if (seg.kind === "booked") {
 						return (
 							<rect
@@ -121,6 +122,18 @@ export function ShareConservationScale({
 							/>
 						);
 					}
+					if (seg.kind === "stopped")
+						return (
+							<rect
+								key={seg.index}
+								data-segment-kind="stopped"
+								x={x + 0.5}
+								y={svgH / 2 - 1.5}
+								height={3}
+								width={Math.max(1, w - 1)}
+								fill="var(--text-tertiary)"
+							/>
+						);
 					if (seg.kind === "draft") {
 						return (
 							<rect
@@ -155,13 +168,15 @@ export function ShareConservationScale({
 				})}
 			</svg>
 			{!compact && (
-				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-data text-xs tabular-nums text-(--text-secondary)">
+				<div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 font-data text-sm tabular-nums text-(--text-secondary)">
+					<span>计划 {safePlanned} 股</span>
+					<span>● 已登记 {safeBooked} 股</span>
+					<span className="font-semibold text-(--brand-accent)">◇ 待登记 {safeConfirmed} 股</span>
+					{safeStopped > 0 && <span>− 已停 {safeStopped} 股</span>}
+					{safeDraft > 0 && <span>○ 拟填 {safeDraft} 股</span>}
 					<span>
-						● 已登记 {safeBooked} / {safePlanned} 股
+						{locked ? "已锁定" : safeRemaining > 0 ? "仍可安排" : "未确认余量"} {safeRemaining} 股
 					</span>
-					{safeConfirmed > 0 && <span className="text-(--brand-accent)">◇ 待登记 {safeConfirmed} 股</span>}
-					{safeDraft > 0 && <span className="text-(--brand-accent)">○ 拟填 {safeDraft} 股</span>}
-					<span>余 {safeRemaining} 股</span>
 				</div>
 			)}
 		</div>

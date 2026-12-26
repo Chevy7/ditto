@@ -11,8 +11,13 @@ from typing import Final, Literal
 
 import numpy as np
 
+from ditto_risk.return_observations import aligned_holding_returns, return_maps
+
 __all__ = [
     "DEFAULT_MACRO_STRESS_TIERS",
+    "MIN_CORNISH_FISHER_DAYS",
+    "MIN_MOMENT_DAYS",
+    "MIN_VOL_DAYS",
     "AccountEquityPoint",
     "CorrelatedPairItem",
     "FactorCrowdingAlert",
@@ -51,8 +56,8 @@ DEFAULT_MACRO_STRESS_TIERS: Final[tuple[tuple[str, str, float], ...]] = (
     ("extreme_tail_crash", "极端尾部冲击 (-20%)", -0.20),
 )
 _Z_SCORE_95: Final[float] = 1.6448536269514722
-_MIN_MOMENT_DAYS: Final[int] = 4
-_MIN_CORNISH_FISHER_DAYS: Final[int] = 20
+MIN_MOMENT_DAYS: Final[int] = 4
+MIN_CORNISH_FISHER_DAYS: Final[int] = 20
 _CROWDING_CORR_WARN: Final[float] = 0.55
 _CROWDING_CORR_CRIT: Final[float] = 0.72
 _FAT_TAIL_KURT_WARN: Final[float] = 3.0
@@ -66,7 +71,7 @@ _MIN_CORR_OVERLAP_DEFAULT: Final[int] = 5
 _CORR_ZERO_TOL: Final[float] = 1e-12
 
 _EPS: Final[float] = 1e-6
-_MIN_VOL_DAYS: Final[int] = 2
+MIN_VOL_DAYS: Final[int] = 2
 _MIN_EQUITY_POINTS: Final[int] = 20
 _DEFAULT_SIMULATED_WINDOW_DAYS: Final[int] = 120
 _TRADING_DAYS_PER_YEAR: Final[float] = 244.0
@@ -270,25 +275,6 @@ def compute_exposure_bars(
     return industry_bars, cap_bars
 
 
-def _accumulate_instrument_returns(
-    *,
-    weight: float,
-    raw_series: Sequence[tuple[date, float]],
-    daily_port: dict[date, float],
-) -> None:
-    ordered = sorted(raw_series, key=lambda pair: pair[0])
-    prev_px: float | None = None
-    for trade_day, px in ordered:
-        if not math.isfinite(px) or px <= 0.0:
-            prev_px = None
-            continue
-        if prev_px is not None and prev_px > 0.0:
-            ret = (px / prev_px) - 1.0
-            if math.isfinite(ret):
-                daily_port[trade_day] = daily_port.get(trade_day, 0.0) + weight * ret
-        prev_px = px
-
-
 def _compute_fat_tail_moments(
     series: Sequence[float],
     *,
@@ -296,7 +282,7 @@ def _compute_fat_tail_moments(
     std_r: float,
 ) -> tuple[float | None, float | None, float | None]:
     n_obs = len(series)
-    if n_obs < _MIN_MOMENT_DAYS or std_r <= _CORR_ZERO_TOL:
+    if n_obs < MIN_MOMENT_DAYS or std_r <= _CORR_ZERO_TOL:
         return None, None, None
     m3 = sum(((x - mean_r) / std_r) ** 3 for x in series) / n_obs
     m4 = sum(((x - mean_r) / std_r) ** 4 for x in series) / n_obs
@@ -305,7 +291,7 @@ def _compute_fat_tail_moments(
     skew = round(m3, 4)
     excess_kurt = round(m4 - 3.0, 4)
     cf_var_95: float | None = None
-    if n_obs >= _MIN_CORNISH_FISHER_DAYS:
+    if n_obs >= MIN_CORNISH_FISHER_DAYS:
         z = -_Z_SCORE_95
         k_ex = m4 - 3.0
         z_cf = (
@@ -327,6 +313,7 @@ def compute_portfolio_tail_risk(
     weights_by_instrument: Mapping[int, float],
     adjusted_closes_by_instrument: Mapping[int, Sequence[tuple[date, float]]],
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS,
+    sessions: Sequence[date] | None = None,
 ) -> PortfolioTailRiskSummary:
     """
     Compute holding-weighted max drawdown, annualized volatility & 95% daily VaR.
@@ -345,20 +332,19 @@ def compute_portfolio_tail_risk(
             window_days=window_days,
         )
 
-    daily_port: dict[date, float] = {}
-    for iid, weight in weights_by_instrument.items():
-        if not math.isfinite(weight) or abs(weight) <= _EPS:
-            continue
-        raw_series = adjusted_closes_by_instrument.get(iid)
-        if raw_series:
-            _accumulate_instrument_returns(
-                weight=weight,
-                raw_series=raw_series,
-                daily_port=daily_port,
-            )
-
-    series = [daily_port[d] for d in sorted(daily_port)]
-    if len(series) < _MIN_VOL_DAYS:
+    held = [
+        (iid, w)
+        for iid, w in weights_by_instrument.items()
+        if math.isfinite(w) and abs(w) > _EPS
+    ]
+    aligned = aligned_holding_returns(
+        [iid for iid, _ in held], adjusted_closes_by_instrument, window_days, sessions
+    )
+    series = [
+        sum(w * v for (_, w), v in zip(held, row, strict=True))
+        for row in aligned.values()
+    ]
+    if len(series) < MIN_VOL_DAYS:
         return PortfolioTailRiskSummary(
             max_drawdown_rate=None,
             annualized_volatility_rate=None,
@@ -681,6 +667,8 @@ class HoldingsCorrelationMatrix:
     names: tuple[str, ...]
     matrix: tuple[tuple[float | None, ...], ...]
     top_pairs: tuple[CorrelatedPairItem, ...]
+    min_overlap_days: int = _MIN_CORR_OVERLAP_DEFAULT
+    overlap_days: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -693,6 +681,7 @@ class PositionLiquidityInput:
     industry: str
     position_value: float
     adv_20_cny: float | None
+    adv_sample_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,6 +696,7 @@ class HoldingLiquidityItem:
     adv_20_cny: float | None
     days_to_liquidate: float | None
     status: LiquidityStatus
+    adv_sample_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -752,30 +742,8 @@ class ScenarioCovarianceRiskSummary:
     daily_volatility_rate: float
     annualized_volatility_rate: float
     var_95_daily_rate: float
-    portfolio_beta: float
+    portfolio_beta: float | None
     stress_shocks: tuple[MacroStressShockTier, ...]
-
-
-def _series_to_daily_returns(
-    raw_series: Sequence[tuple[date, float]],
-    *,
-    window_days: int,
-) -> dict[date, float]:
-    ordered = sorted(raw_series, key=lambda pair: pair[0])
-    rets: list[tuple[date, float]] = []
-    prev_px: float | None = None
-    for td, px in ordered:
-        if not math.isfinite(px) or px <= 0.0:
-            prev_px = None
-            continue
-        if prev_px is not None and prev_px > 0.0:
-            r = (px / prev_px) - 1.0
-            if math.isfinite(r):
-                rets.append((td, r))
-        prev_px = px
-    if window_days > 0 and len(rets) > window_days:
-        rets = rets[-window_days:]
-    return dict(rets)
 
 
 def compute_holdings_correlation_matrix(
@@ -783,6 +751,7 @@ def compute_holdings_correlation_matrix(
     instruments: Sequence[tuple[int, str, str]],
     adjusted_closes_by_instrument: Mapping[int, Sequence[tuple[date, float]]],
     window_days: int = _DEFAULT_SIMULATED_WINDOW_DAYS,
+    sessions: Sequence[date] | None = None,
     top_pairs_limit: int = 3,
     min_overlap_days: int = _MIN_CORR_OVERLAP_DEFAULT,
 ) -> HoldingsCorrelationMatrix:
@@ -793,6 +762,7 @@ def compute_holdings_correlation_matrix(
     names = tuple(item[2] for item in instruments)
     if n == 0:
         return HoldingsCorrelationMatrix(
+            min_overlap_days=min_overlap_days,
             window_days=window_days,
             sample_days=0,
             instrument_ids=(),
@@ -802,26 +772,25 @@ def compute_holdings_correlation_matrix(
             top_pairs=(),
         )
 
-    ret_maps = [
-        _series_to_daily_returns(
-            adjusted_closes_by_instrument.get(iid, ()), window_days=window_days
-        )
-        for iid in inst_ids
-    ]
+    ret_maps = return_maps(
+        [adjusted_closes_by_instrument.get(iid, ()) for iid in inst_ids],
+        window_days,
+        sessions,
+    )
     all_dates: set[date] = set()
     for rm in ret_maps:
         all_dates.update(rm.keys())
 
-    mat: list[list[float | None]] = [
-        [1.0 if i == j else None for j in range(n)] for i in range(n)
-    ]
+    mat: list[list[float | None]] = [[None] * n for _ in range(n)]
+    overlap = [[0] * n for _ in range(n)]
     pairs: list[CorrelatedPairItem] = []
 
     for i in range(n):
         map_i = ret_maps[i]
-        for j in range(i + 1, n):
+        for j in range(i, n):
             map_j = ret_maps[j]
             common = sorted(map_i.keys() & map_j.keys())
+            overlap[i][j] = overlap[j][i] = len(common)
             if len(common) < min_overlap_days:
                 continue
             arr_i = np.array([map_i[d] for d in common], dtype=np.float64)
@@ -835,6 +804,8 @@ def compute_holdings_correlation_matrix(
             rounded = round(corr, 4)
             mat[i][j] = rounded
             mat[j][i] = rounded
+            if i == j:
+                continue
             pairs.append(
                 CorrelatedPairItem(
                     instrument_id_a=inst_ids[i],
@@ -850,12 +821,14 @@ def compute_holdings_correlation_matrix(
 
     pairs.sort(key=lambda p: (-p.correlation, p.symbol_a, p.symbol_b))
     return HoldingsCorrelationMatrix(
+        min_overlap_days=min_overlap_days,
         window_days=window_days,
         sample_days=len(all_dates),
         instrument_ids=inst_ids,
         symbols=symbols,
         names=names,
         matrix=tuple(tuple(row) for row in mat),
+        overlap_days=tuple(tuple(row) for row in overlap),
         top_pairs=tuple(pairs[: max(0, top_pairs_limit)]),
     )
 
@@ -894,6 +867,7 @@ def _classify_holding_liquidity(
         industry=pos.industry,
         position_value=round(val, 2),
         adv_20_cny=clean_adv,
+        adv_sample_days=pos.adv_sample_days,
         days_to_liquidate=days,
         status=status,
     )
@@ -982,7 +956,7 @@ def compute_scenario_covariance_risk(
     weights: Sequence[float],
     covariance: np.ndarray,
     total_equity: float,
-    asset_betas: Sequence[float] | None = None,
+    asset_betas: Sequence[float | None] | None = None,
     expected_returns: Sequence[float] | None = None,
     z_score_95: float = _Z_SCORE_95,
     stress_tiers: Sequence[tuple[str, str, float]] = DEFAULT_MACRO_STRESS_TIERS,
@@ -1032,23 +1006,31 @@ def compute_scenario_covariance_risk(
         mu = float(np.dot(w, np.asarray(expected_returns, dtype=np.float64)))
     var_95 = mu - z_score_95 * daily_vol
 
-    if asset_betas is not None:
-        if len(asset_betas) != n:
-            raise ValueError("asset_betas length must match weights length")
-        betas = np.asarray(asset_betas, dtype=np.float64)
-    else:
-        betas = np.ones(n, dtype=np.float64)
-    port_beta = float(np.dot(w, betas))
+    if asset_betas is not None and len(asset_betas) != n:
+        raise ValueError("asset_betas length must match weights length")
+    port_beta: float | None = 0.0
+    for index, weight in enumerate(weights):
+        if not weight:
+            continue
+        beta = asset_betas[index] if asset_betas is not None else None
+        if beta is None or not math.isfinite(beta):
+            port_beta = None
+            break
+        port_beta += weight * beta
 
-    shocks = tuple(
-        MacroStressShockTier(
-            tier_id=tid,
-            label=label,
-            market_shock_rate=shock_rate,
-            estimated_return_rate=round(port_beta * shock_rate, 6),
-            estimated_pnl_cny=round(total_equity * (port_beta * shock_rate), 2),
+    shocks = (
+        ()
+        if port_beta is None
+        else tuple(
+            MacroStressShockTier(
+                tier_id=tid,
+                label=label,
+                market_shock_rate=shock_rate,
+                estimated_return_rate=round(port_beta * shock_rate, 6),
+                estimated_pnl_cny=round(total_equity * (port_beta * shock_rate), 2),
+            )
+            for tid, label, shock_rate in stress_tiers
         )
-        for tid, label, shock_rate in stress_tiers
     )
     return ScenarioCovarianceRiskSummary(
         gross_exposure_ratio=round(gross, 4),
@@ -1056,6 +1038,6 @@ def compute_scenario_covariance_risk(
         daily_volatility_rate=round(daily_vol, 6),
         annualized_volatility_rate=round(ann_vol, 4),
         var_95_daily_rate=round(var_95, 6),
-        portfolio_beta=round(port_beta, 4),
+        portfolio_beta=None if port_beta is None else round(port_beta, 4),
         stress_shocks=shocks,
     )

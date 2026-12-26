@@ -64,6 +64,9 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_risk.kill_switch import KillSwitchDecision, KillSwitchPolicy
 from ditto_risk.portfolio_risk import (
+    MIN_CORNISH_FISHER_DAYS,
+    MIN_MOMENT_DAYS,
+    MIN_VOL_DAYS,
     AccountEquityPoint,
     FactorCrowdingAlert,
     FactorIcDecayInput,
@@ -82,6 +85,11 @@ from ditto_risk.portfolio_risk import (
     compute_realized_account_max_drawdown,
     compute_scenario_covariance_risk,
     evaluate_factor_crowding_alerts,
+)
+from ditto_risk.return_observations import (
+    BenchmarkBeta,
+    aligned_holding_returns,
+    estimate_benchmark_betas,
 )
 from ditto_strategy.specs.store import StrategySpecStorePort
 
@@ -118,8 +126,6 @@ _EPS: Final[float] = 1e-6
 _WEIGHT_TOL: Final[float] = 1e-4
 _MIN_CNE6_UNIVERSE: Final[int] = 2
 _MIN_COV_OBSERVATIONS: Final[int] = 5
-_MIN_BETA_OBSERVATIONS: Final[int] = 10
-_BETA_VAR_TOL: Final[float] = 1e-12
 _SIMULATED_WINDOW_DAYS: Final[int] = 120
 _SIMULATED_RISK_LABEL: Final[str] = "现仓回推120日模拟风险"
 
@@ -176,6 +182,9 @@ class SimulatedHoldingsRiskView:
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
     daily_return_rates: tuple[float, ...] = ()
+    min_days: int = MIN_VOL_DAYS
+    moments_min_days: int = MIN_MOMENT_DAYS
+    adjustment_min_days: int = MIN_CORNISH_FISHER_DAYS
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +193,7 @@ class PortfolioRiskOverviewView:
 
     account_id: str
     account_state: RiskAccountState
+    is_valuation_complete: bool
     phase: QueryPhase
     lake_generation_id: int
     as_of_date: date
@@ -263,6 +273,8 @@ class PortfolioRiskScenarioRecomputeView:
     min_covariance_eigenvalue: float | None
     shrinkage: float | None
     note: str | None = None
+    beta_samples: tuple[BenchmarkBeta, ...] = ()
+    covariance_min_days: int = _MIN_COV_OBSERVATIONS
 
 
 class PortfolioRiskOverviewQueryService:
@@ -469,6 +481,7 @@ class PortfolioRiskOverviewQueryService:
                 ),
                 account_id=resolved_id,
                 account_state="missing_account",
+                is_valuation_complete=False,
                 as_of_date=as_of_date,
                 total_equity=0.0,
                 cash_weight=None,
@@ -549,24 +562,32 @@ class PortfolioRiskOverviewQueryService:
                 clock=resolved_clock,
             )
         )
+        sessions = (
+            self._risk_sessions(resolved_clock, _SIMULATED_WINDOW_DAYS)
+            if weights_by_iid
+            else []
+        )
         adj_series = (
             load_adjusted_close_series(
                 self._lake_query,
                 instrument_ids=sorted(weights_by_iid),
-                start_date=shift_date_clamped(resolved_clock.as_of_date, -195),
+                start_date=sessions[0],
                 clock=resolved_clock,
             )
-            if weights_by_iid
+            if sessions
             else {}
         )
         tail = compute_portfolio_tail_risk(
             weights_by_instrument=weights_by_iid,
+            sessions=sessions,
             adjusted_closes_by_instrument=adj_series,
             window_days=_SIMULATED_WINDOW_DAYS,
         )
 
         corr_matrix, liquidity_summary = self._build_overview_corr_and_liquidity(
             risk_positions=risk_positions,
+            sessions=sessions,
+            adj_series=adj_series,
             clock=resolved_clock,
         )
 
@@ -637,6 +658,7 @@ class PortfolioRiskOverviewQueryService:
             ),
             account_id=resolved_id,
             account_state=account_state,
+            is_valuation_complete=snap.valuation_complete,
             as_of_date=as_of_date,
             total_equity=round(total_equity, 2),
             cash_weight=cash_weight,
@@ -789,6 +811,7 @@ class PortfolioRiskOverviewQueryService:
                 covariance_method_used="insufficient_history",
                 window_days=request.window_days,
                 sample_days=sample_days,
+                beta_samples=betas,
                 total_equity=round(total_equity, 2),
                 baseline_weights=baseline_str_w,
                 scenario_weights=scenario_str_w,
@@ -808,13 +831,13 @@ class PortfolioRiskOverviewQueryService:
             weights=base_vec,
             covariance=cov_mat,
             total_equity=total_equity,
-            asset_betas=betas,
+            asset_betas=tuple(item.value for item in betas),
         )
         scen_risk = compute_scenario_covariance_risk(
             weights=scen_vec,
             covariance=cov_mat,
             total_equity=total_equity,
-            asset_betas=betas,
+            asset_betas=tuple(item.value for item in betas),
         )
         final_note = self._build_scenario_kill_switch_note(
             scenario_w=scenario_w,
@@ -834,6 +857,7 @@ class PortfolioRiskOverviewQueryService:
             covariance_method_used=method_used,
             window_days=request.window_days,
             sample_days=sample_days,
+            beta_samples=betas,
             total_equity=round(total_equity, 2),
             baseline_weights=baseline_str_w,
             scenario_weights=scenario_str_w,
@@ -853,15 +877,22 @@ class PortfolioRiskOverviewQueryService:
             note=final_note,
         )
 
+    def _risk_sessions(self, clock: QueryClock, window: int) -> list[date]:
+        cutoff = self._ledger_cutoff_date(clock)
+        start = shift_date_clamped(cutoff, -max(200, window * 2))
+        days = self._reference_store.list_trading_days(start, cutoff)
+        return sorted({day for day in days if start <= day <= cutoff})[-(window + 1) :]
+
     def _build_overview_corr_and_liquidity(
         self,
         *,
         risk_positions: Sequence[PositionRiskInput],
+        sessions: Sequence[date],
+        adj_series: Mapping[int, Sequence[tuple[date, float]]],
         clock: QueryClock,
     ) -> tuple[HoldingsCorrelationMatrix | None, PortfolioLiquiditySummary | None]:
         if not risk_positions:
             return None, None
-        as_of_date = clock.as_of_date
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
@@ -884,15 +915,10 @@ class PortfolioRiskOverviewQueryService:
             )
             for p in ordered_pos
         )
-        corr_series = load_adjusted_close_series(
-            self._lake_query,
-            instrument_ids=[p.instrument_id for p in ordered_pos],
-            start_date=shift_date_clamped(as_of_date, -190),
-            clock=clock,
-        )
         corr_matrix = compute_holdings_correlation_matrix(
             instruments=instruments_spec,
-            adjusted_closes_by_instrument=corr_series,
+            adjusted_closes_by_instrument=adj_series,
+            sessions=sessions,
             window_days=_SIMULATED_WINDOW_DAYS,
             top_pairs_limit=3,
         )
@@ -900,6 +926,7 @@ class PortfolioRiskOverviewQueryService:
             self._lake_query,
             clock,
             instrument_ids=[p.instrument_id for p in ordered_pos],
+            sessions=sessions,
         )
         liq_inputs = tuple(
             PositionLiquidityInput(
@@ -908,7 +935,12 @@ class PortfolioRiskOverviewQueryService:
                 name=nm,
                 industry=p.industry,
                 position_value=p.market_value,
-                adv_20_cny=adv_map.get(p.instrument_id),
+                adv_20_cny=adv_map[p.instrument_id].amount_cny
+                if p.instrument_id in adv_map
+                else None,
+                adv_sample_days=adv_map[p.instrument_id].sample_days
+                if p.instrument_id in adv_map
+                else 0,
             )
             for p, (_iid, sym, nm) in zip(ordered_pos, instruments_spec, strict=True)
         )
@@ -1022,7 +1054,12 @@ class PortfolioRiskOverviewQueryService:
             r.instrument_id: r for r in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, clock)
-        adv_map = load_adv_20_cny_map(self._lake_query, clock, instrument_ids=iids)
+        adv_map = load_adv_20_cny_map(
+            self._lake_query,
+            clock,
+            instrument_ids=iids,
+            sessions=self._risk_sessions(clock, 20),
+        )
         liq_inputs = tuple(
             PositionLiquidityInput(
                 instrument_id=iid,
@@ -1032,7 +1069,8 @@ class PortfolioRiskOverviewQueryService:
                 name=(inst_meta[iid].name if iid in inst_meta else f"Instrument-{iid}"),
                 industry=ind_map.get(iid, "Unclassified"),
                 position_value=scenario_w[iid] * total_equity,
-                adv_20_cny=adv_map.get(iid),
+                adv_20_cny=adv_map[iid].amount_cny if iid in adv_map else None,
+                adv_sample_days=adv_map[iid].sample_days if iid in adv_map else 0,
             )
             for iid in iids
         )
@@ -1087,36 +1125,27 @@ class PortfolioRiskOverviewQueryService:
         if proj_cov is None or model.n_dates < _MIN_COV_OBSERVATIONS:
             return None
         min_eig = float(np.min(np.linalg.eigvalsh(proj_cov)))
-        return proj_cov, model.n_dates, model.shrinkage, min_eig
+        return proj_cov, min(model.n_dates, window_days), model.shrinkage, min_eig
 
     @staticmethod
     def _build_asset_return_rows(
         instrument_ids: Sequence[int],
-        adj_series: Mapping[int, Sequence[tuple[date, float]]],
+        returns: Mapping[date, tuple[float, ...]],
     ) -> list[dict[str, object]]:
         long_rows: list[dict[str, object]] = []
-        for iid in instrument_ids:
-            ordered = sorted(adj_series.get(iid, ()), key=lambda p: p[0])
-            prev_px: float | None = None
-            for td, px in ordered:
-                if not math.isfinite(px) or px <= 0.0:
-                    prev_px = None
-                    continue
-                if prev_px is not None and prev_px > 0.0:
-                    ret = (px / prev_px) - 1.0
-                    if math.isfinite(ret):
-                        obs_dt = datetime(td.year, td.month, td.day, 15, 0, tzinfo=UTC)
-                        long_rows.append(
-                            {
-                                "instrument_id": int(iid),
-                                "observation_time": obs_dt,
-                                "knowledge_time": obs_dt,
-                                "publication_time": obs_dt,
-                                "source_snapshot_id": "lake_v2_pit",
-                                "return": ret,
-                            }
-                        )
-                prev_px = px
+        for td, values in returns.items():
+            obs_dt = datetime(td.year, td.month, td.day, 15, 0, tzinfo=UTC)
+            for iid, ret in zip(instrument_ids, values, strict=True):
+                long_rows.append(
+                    {
+                        "instrument_id": iid,
+                        "observation_time": obs_dt,
+                        "knowledge_time": obs_dt,
+                        "publication_time": obs_dt,
+                        "source_snapshot_id": "lake_v2_pit",
+                        "return": ret,
+                    }
+                )
         return long_rows
 
     def _estimate_scenario_covariance_and_betas(
@@ -1132,7 +1161,7 @@ class PortfolioRiskOverviewQueryService:
         int,
         float | None,
         float | None,
-        tuple[float, ...],
+        tuple[BenchmarkBeta, ...],
         str | None,
     ]:
         as_of_date = clock.as_of_date
@@ -1144,11 +1173,17 @@ class PortfolioRiskOverviewQueryService:
             start_date=shift_date_clamped(as_of_date, -cal_pad),
             clock=clock,
         )
-        betas = self._estimate_asset_betas(
+        sessions = self._risk_sessions(clock, window_days)
+        betas = estimate_benchmark_betas(
+            sessions=sessions,
+            tickers={
+                r.instrument_id: r.vendor_code
+                for r in self._reference_store.list_instruments()
+            },
             instrument_ids=instrument_ids,
-            adj_series=adj_series,
-            clock=clock,
-            lookback_cal_days=cal_pad,
+            closes=adj_series,
+            window_days=window_days,
+            benchmark=self._load_csi300_closes(clock=clock, lookback_cal_days=cal_pad),
         )
 
         if method == "cne6_lite":
@@ -1163,9 +1198,12 @@ class PortfolioRiskOverviewQueryService:
                 return proj_cov, "cne6_lite", n_dates, shrinkage, min_eig, betas, None
             note = "cne6_lite_universe_incomplete_fallback_to_ledoit_wolf"
 
-        long_rows = self._build_asset_return_rows(instrument_ids, adj_series)
-        if not long_rows:
-            return None, "insufficient_history", 0, None, None, betas, note
+        aligned = aligned_holding_returns(
+            instrument_ids, adj_series, window_days, sessions
+        )
+        if len(aligned) < _MIN_COV_OBSERVATIONS:
+            return None, "insufficient_history", len(aligned), None, None, betas, note
+        long_rows = self._build_asset_return_rows(instrument_ids, aligned)
 
         decision_dt = datetime(
             as_of_date.year, as_of_date.month, as_of_date.day, 0, 0, tzinfo=UTC
@@ -1188,7 +1226,15 @@ class PortfolioRiskOverviewQueryService:
                 )
             )
         except RiskEstimationError as exc:
-            return None, "insufficient_history", 0, None, None, betas, str(exc)
+            return (
+                None,
+                "insufficient_history",
+                len(aligned),
+                None,
+                None,
+                betas,
+                str(exc),
+            )
 
         min_eig = float(np.min(np.linalg.eigvalsh(est.covariance)))
         return (
@@ -1201,17 +1247,16 @@ class PortfolioRiskOverviewQueryService:
             note,
         )
 
-    def _load_csi300_returns(
+    def _load_csi300_closes(
         self,
         *,
         clock: QueryClock,
         lookback_cal_days: int,
-    ) -> dict[date, float]:
+    ) -> list[tuple[date, float]]:
         as_of_date = clock.as_of_date
-        mkt_rets: dict[date, float] = {}
         csi_iid = self._lake_query.reference_store.resolve_instrument_id("000300.SH")
         if csi_iid is None:
-            return mkt_rets
+            return []
         idx_df = self._lake_query.query(
             "idx_bar_daily",
             clock=clock,
@@ -1220,60 +1265,12 @@ class PortfolioRiskOverviewQueryService:
             instrument_ids=[csi_iid],
         )
         if idx_df.is_empty() or "close" not in idx_df.columns:
-            return mkt_rets
-        csi = idx_df.sort("trade_date")
-        prev_c: float | None = None
-        for row in csi.select("trade_date", "close").iter_rows(named=True):
-            td = row["trade_date"]
-            c_raw = row["close"]
-            if not isinstance(td, date) or c_raw is None:
-                prev_c = None
-                continue
-            c_val = float(c_raw)
-            if not math.isfinite(c_val) or c_val <= 0.0:
-                prev_c = None
-                continue
-            if prev_c is not None and prev_c > 0.0:
-                mkt_rets[td] = (c_val / prev_c) - 1.0
-            prev_c = c_val
-        return mkt_rets
-
-    def _estimate_asset_betas(
-        self,
-        *,
-        instrument_ids: Sequence[int],
-        adj_series: Mapping[int, Sequence[tuple[date, float]]],
-        clock: QueryClock,
-        lookback_cal_days: int,
-    ) -> tuple[float, ...]:
-        mkt_rets = self._load_csi300_returns(
-            clock=clock, lookback_cal_days=lookback_cal_days
-        )
-        out_betas: list[float] = []
-        for iid in instrument_ids:
-            ordered = sorted(adj_series.get(iid, ()), key=lambda p: p[0])
-            xs: list[float] = []
-            ys: list[float] = []
-            prev_px: float | None = None
-            for td, px in ordered:
-                if not math.isfinite(px) or px <= 0.0:
-                    prev_px = None
-                    continue
-                if prev_px is not None and prev_px > 0.0 and td in mkt_rets:
-                    xs.append(mkt_rets[td])
-                    ys.append((px / prev_px) - 1.0)
-                prev_px = px
-            beta = 1.0
-            if len(xs) >= _MIN_BETA_OBSERVATIONS:
-                x_arr = np.asarray(xs, dtype=np.float64)
-                y_arr = np.asarray(ys, dtype=np.float64)
-                x_c = x_arr - float(np.mean(x_arr))
-                y_c = y_arr - float(np.mean(y_arr))
-                var_x = float(np.dot(x_c, x_c))
-                if var_x > _BETA_VAR_TOL:
-                    beta = max(0.2, min(2.5, float(np.dot(x_c, y_c) / var_x)))
-            out_betas.append(beta)
-        return tuple(out_betas)
+            return []
+        return [
+            (day, float(close) if close is not None else math.nan)
+            for day, close in idx_df.select("trade_date", "close").iter_rows()
+            if isinstance(day, date)
+        ]
 
     def _compute_realized_account_drawdown(
         self,

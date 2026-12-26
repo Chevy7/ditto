@@ -67,17 +67,37 @@ function scope(r: SignalReceipt) {
 	};
 }
 
+export function isFeePercent(value: string): boolean {
+	const trimmed = value.trim();
+	return /^\d{1,3}(?:\.\d{1,4})?$/.test(trimmed) && Number(trimmed) <= 100;
+}
+
+export const DEFAULT_FEE_PERCENT = "0.03";
 export function readBasketReview(receipt: SignalReceipt | undefined) {
-	if (!receipt?.reviewKey) return [];
+	if (!receipt?.reviewKey) return { lines: [], feePercent: DEFAULT_FEE_PERCENT };
 	const { draft } = readScopedSessionDraft<unknown>(scope(receipt));
-	const rows: unknown = draft?.payload;
+	const data = draft?.payload;
+	if (
+		!data ||
+		typeof data !== "object" ||
+		!("lines" in data) ||
+		!("feePercent" in data) ||
+		typeof data.feePercent !== "string" ||
+		!isFeePercent(data.feePercent)
+	)
+		return null;
+	const rows = data.lines;
 	if (!Array.isArray(rows) || !rows.every(isLine)) return null;
 	const byId = new Map(rows.map((row) => [row.signalId, row]));
 	if (byId.size !== rows.length || receipt.selectedIds?.some((id) => !byId.has(id))) return null;
-	return rows;
+	return { lines: rows, feePercent: data.feePercent };
 }
 
-export function saveBasketReview(receipt: SignalReceipt, rows: readonly ReviewLine[]) {
+export function saveBasketReview(
+	receipt: SignalReceipt,
+	lines: readonly ReviewLine[],
+	feePercent = DEFAULT_FEE_PERCENT,
+) {
 	if (!receipt.reviewKey) return true;
-	return writeScopedSessionDraft(scope(receipt), rows, "信号试算").ok;
+	return writeScopedSessionDraft(scope(receipt), { lines, feePercent }, "信号试算").ok;
 }

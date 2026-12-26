@@ -71,6 +71,7 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 						name: "贵州茅台",
 						industry: "食品饮料",
 						position_value: 260000,
+						adv_sample_days: 20,
 						adv_20_cny: 100000000,
 						days_to_liquidate: 0.85,
 						status: "ok",
@@ -81,6 +82,7 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 						name: "五粮液",
 						industry: "食品饮料",
 						position_value: 100000,
+						adv_sample_days: 0,
 						adv_20_cny: null,
 						days_to_liquidate: null,
 						status: "missing_adv",
@@ -90,7 +92,7 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 		);
 
 		expect(screen.getByText("36.0%")).toBeInTheDocument();
-		expect(screen.getByText("退清 1.4d")).toBeInTheDocument();
+		expect(screen.getByText("已覆盖部分 · 退清 1.4 天")).toBeInTheDocument();
 		const sectorBtn = screen.getByRole("button", { name: /食品饮料/ });
 		fireEvent.click(sectorBtn);
 		expect(screen.getByText("600519.SH 贵州茅台")).toBeInTheDocument();

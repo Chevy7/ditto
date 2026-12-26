@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
@@ -140,9 +140,11 @@ export function SignalPlanExecutionPanel({
 	const bookedShares = plan?.progress.booked_shares ?? 0;
 	const confirmedPending = plan?.confirmed_pending ?? null;
 	const confirmedPendingShares = plan?.progress.confirmed_pending_shares ?? 0;
-	const remainingBeforeConfirm = Math.max(0, plannedShares - bookedShares);
+
 	const remainingAfterConfirm =
-		plan?.progress.remaining_shares ?? Math.max(0, plannedShares - bookedShares - confirmedPendingShares);
+		plan?.progress.actionable_remaining_shares ??
+		Math.max(0, plannedShares - bookedShares - confirmedPendingShares - (plan?.stopped_remaining_shares ?? 0));
+	const remainingBeforeConfirm = remainingAfterConfirm + confirmedPendingShares;
 	const activeLegs = useMemo(() => (plan?.legs ?? []).filter((leg) => leg.status === "active"), [plan?.legs]);
 	const hasConfirmedPending = confirmedPending !== null;
 
@@ -178,6 +180,8 @@ export function SignalPlanExecutionPanel({
 				(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price),
 		);
 	});
+	const confirmAnchor = useRef<HTMLDivElement>(null);
+	const restoreConfirm = useRef<string | null>(null);
 	const timeInputRef = useRef<HTMLInputElement>(null);
 	const [timeInvalid, setTimeInvalid] = useState(false);
 	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
@@ -422,6 +426,14 @@ export function SignalPlanExecutionPanel({
 		},
 	});
 
+	useLayoutEffect(() => {
+		if (!restoreConfirm.current || awaitingFacts || confirmMutation.isPending) return;
+		if (restoreConfirm.current === signal.signal_id && document.activeElement === document.body) {
+			confirmAnchor.current?.querySelector<HTMLElement>('[role="checkbox"]')?.focus({ preventScroll: true });
+		}
+		restoreConfirm.current = null;
+	}, [signal.signal_id, awaitingFacts, confirmMutation.isPending]);
+
 	const withdrawMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
@@ -615,6 +627,7 @@ export function SignalPlanExecutionPanel({
 				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
 				draftPrice: draftPriceNum > 0 ? draftPriceNum : signal.reference_price,
 				stopPrice: stopPriceNum,
+				originalStop: theoreticalStop,
 				totalEquity,
 			}),
 		[
@@ -630,6 +643,7 @@ export function SignalPlanExecutionPanel({
 			side,
 			signal.reference_price,
 			stopPriceNum,
+			theoreticalStop,
 			totalEquity,
 		],
 	);
@@ -673,27 +687,46 @@ export function SignalPlanExecutionPanel({
 	};
 	const riskLabel = plan ? "组合风险同一起点对比" : "独立风险试算（无计划）";
 	const linkStyle =
-		"inline-flex items-center gap-1 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)";
+		"col-start-2 row-start-1 inline-flex items-center gap-1 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)";
 	return (
 		<section
 			aria-label="分批执行计划与守恒控制"
 			data-testid="signal-plan-execution-panel"
-			className="space-y-3 bg-(--surface-canvas) p-4 text-xs"
+			className="space-y-2 bg-(--surface-canvas) px-4 py-3 text-sm"
 		>
-			{/* Header with Tri-state glyph, current remaining headline & Risk comparison entry */}
-			<div className="flex flex-wrap items-start justify-between gap-2 border-b border-(--border-subtle) pb-2.5">
-				<div className="space-y-1">
-					<div className="flex flex-wrap items-center gap-2">
-						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
-						<h2 className="text-xl font-semibold leading-tight text-(--text-primary)">
-							{signal.ticker} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
-						</h2>
-					</div>
-					<p className="font-data text-xs text-(--text-secondary)">
-						{plan && `依据 ${plan.basis_close_date} 收盘 · `}信号 {signal.signal_date} · 最早执行{" "}
-						{plan?.earliest_executable_date ?? signal.intended_trade_date} · {progressText}
-					</p>
-				</div>
+			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-2">
+				<h2 className="contents">
+					<span className="flex items-center gap-2 text-sm font-medium text-(--text-primary)">
+						<TriStateDecisionGlyph state={glyphState} label="单笔核对" />
+						<strong className="text-base">
+							{signal.name} · {sideLabel}
+						</strong>
+						<span className="font-tabular text-(--text-secondary)">{signal.ticker}</span>
+					</span>
+					<strong
+						data-testid="signal-quantity-headline"
+						className="col-span-2 row-start-2 font-tabular text-3xl leading-tight font-semibold text-(--text-primary)"
+					>
+						{hasConfirmedPending
+							? `已成交 ${confirmedPendingShares} 股，待登记`
+							: plan?.status === "vetoed" || signal.is_vetoed
+								? "已否决，暂停执行"
+								: plan?.stopped_remaining_shares && remainingBeforeConfirm === 0
+									? `已登记 ${bookedShares} 股，余量已停止`
+									: bookedShares > 0
+										? remainingBeforeConfirm === 0
+											? `已全部登记 ${bookedShares} 股`
+											: `已登记 ${bookedShares} 股，当前剩余 ${remainingBeforeConfirm} 股`
+										: !plan
+											? "待建计划"
+											: `当前剩余 ${remainingBeforeConfirm} 股`}
+					</strong>
+				</h2>
+				<p className="col-span-2 row-start-3 text-sm text-(--text-secondary)">
+					{plan && `依据 ${plan.basis_close_date} 收盘 · `}信号 {signal.signal_date} · 最早执行{" "}
+					{plan?.earliest_executable_date ?? signal.intended_trade_date}
+					{bookedShares > 0 && <span> · {progressText}</span>}
+				</p>
 				{router ? (
 					<Link
 						to="/portfolio/risk"
@@ -768,7 +801,8 @@ export function SignalPlanExecutionPanel({
 				plannedShares={plannedShares}
 				bookedShares={bookedShares}
 				confirmedPendingShares={confirmedPendingShares}
-				draftShares={hasConfirmedPending ? 0 : draftSharesNum}
+				locked={signal.is_vetoed || plan?.status === "vetoed"}
+				stoppedShares={plan?.stopped_remaining_shares ?? 0}
 			/>
 
 			{recordingWithoutAllocation && (
@@ -805,8 +839,10 @@ export function SignalPlanExecutionPanel({
 						className="min-h-4 font-data text-xs text-(--text-tertiary)"
 					>
 						{hasConfirmedPending
-							? `本笔确认 ${confirmedPendingShares} 股 · 若登记后还剩 ${remainingAfterConfirm} 股`
-							: `若登记本笔草稿后余 ${remainingAfterDraft} 股`}
+							? `本笔确认 ${confirmedPendingShares} 股 · 尚未入账`
+							: remainingBeforeConfirm === 0
+								? "无未确认余量"
+								: `仅预览 · 若登记本笔草稿后余 ${remainingAfterDraft} 股`}
 					</span>
 				</label>
 
@@ -886,7 +922,7 @@ export function SignalPlanExecutionPanel({
 				</div>
 			</div>
 
-			{/* V15 Fixed-Point 5-Column Comparison Table (原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整) */}
+			{/* Show only the independent comparison columns. */}
 			{plan && !hasConfirmedPending && side === "buy" && theoreticalStop != null && (
 				<div className="flex flex-wrap items-center gap-2 text-xs">
 					<label>
@@ -944,15 +980,16 @@ export function SignalPlanExecutionPanel({
 			)}
 			<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
 				<div className="overflow-x-auto">
-					<table className="w-full border-collapse font-tabular text-xs">
+					<table className="w-full border-collapse font-tabular text-sm">
 						<thead>
 							<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
 								<th className="py-1 pr-2 text-left font-normal">核对项</th>
 								<th className="px-1.5 py-1 font-normal">原计划</th>
-								<th className="px-1.5 py-1 font-normal">同价原量</th>
-								<th className="px-1.5 py-1 font-medium text-(--text-primary)">当前试算</th>
-								<th className="px-1.5 py-1 font-normal">较原计划</th>
-								<th className="py-1 pl-1.5 font-normal">本次调整</th>
+
+								<th className="px-1.5 py-1 font-medium text-(--text-primary)">
+									{hasConfirmedPending ? "成交待登记" : "当前试算"}
+								</th>
+								<th className="px-1.5 py-1 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-(--border-subtle)/60">
@@ -960,15 +997,24 @@ export function SignalPlanExecutionPanel({
 								<tr key={row.label} className="text-right">
 									<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
 									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
-									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.sameQty}</td>
+
 									<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
 									<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
-									<td className="py-1 pl-1.5 text-(--text-secondary)">{row.thisAdjustment}</td>
 								</tr>
 							))}
 						</tbody>
 					</table>
 				</div>
+				{(planPriceNum !== draftPriceNum || stopPriceNum !== theoreticalStop) && (
+					<details className="text-xs text-(--text-secondary)">
+						<summary>拆分成交价与数量影响</summary>
+						{comparisonMatrix.rows.map((row) => (
+							<p key={row.label}>
+								{row.label} · 现价与当前止损按原量 {row.sameQty} · 仅调数量 {row.thisAdjustment}
+							</p>
+						))}
+					</details>
+				)}
 				{!hasConfirmedPending && comparisonMatrix.shrink !== null && (
 					<div className="flex flex-wrap items-center justify-between gap-1 pt-1">
 						<span data-testid="plan-shrink-limit">
@@ -1008,7 +1054,7 @@ export function SignalPlanExecutionPanel({
 			    Zero stray focusable elements inserted between these three controls! */}
 			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 space-y-2">
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
-					<div className="inline-flex h-8 items-center font-medium text-(--text-primary)">
+					<div ref={confirmAnchor} className="inline-flex h-8 items-center font-medium text-(--text-primary)">
 						<DittoCheckbox
 							testId="plan-confirm-checkbox"
 							ariaLabel="已成交"
@@ -1022,6 +1068,7 @@ export function SignalPlanExecutionPanel({
 							onCheckedChange={(checked) => {
 								if (busy) return;
 								if (checked) {
+									restoreConfirm.current = signal.signal_id;
 									confirmMutation.mutate();
 								} else {
 									withdrawMutation.mutate();
@@ -1090,7 +1137,7 @@ export function SignalPlanExecutionPanel({
 								disabled={isHistoricalReadOnly || busy}
 								onClick={() => withdrawMutation.mutate()}
 							>
-								撤回本笔确认
+								撤回本笔确认 · {signal.name.slice(0, 2)} {confirmedPendingShares} 股回到草稿，不改账本
 							</Button>
 						) : (
 							<>
@@ -1138,22 +1185,18 @@ export function SignalPlanExecutionPanel({
 							{plan.stopped_remaining_reason ? `（${plan.stopped_remaining_reason}）` : ""}
 						</span>
 					)}
-					{plan &&
-						bookedShares > 0 &&
-						remainingAfterConfirm > 0 &&
-						(plan.stopped_remaining_shares ?? 0) === 0 &&
-						!hasConfirmedPending && (
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								data-testid="plan-stop-remaining-btn"
-								disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
-								onClick={() => stopRemainingMutation.mutate()}
-							>
-								{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
-							</Button>
-						)}
+					{plan && bookedShares > 0 && remainingAfterConfirm > 0 && !hasConfirmedPending && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="plan-stop-remaining-btn"
+							disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
+							onClick={() => stopRemainingMutation.mutate()}
+						>
+							{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
+						</Button>
+					)}
 					{activeLegs.length > 0 && (
 						<Button
 							type="button"
@@ -1164,13 +1207,14 @@ export function SignalPlanExecutionPanel({
 							title={hasConfirmedPending ? "存在待登记确认腿，已锁定撤销旧笔" : undefined}
 							onClick={() => undoLastLegMutation.mutate()}
 						>
-							撤销第 {activeLegs.length} 笔登记
+							撤销第 {activeLegs.at(-1)?.leg_seq} 笔登记 · 冲正{signal.name.slice(0, 2)}
+							{sideLabel} {activeLegs.at(-1)?.shares} 股
 						</Button>
 					)}
 				</div>
 				{hasConfirmedPending && activeLegs.length > 0 && (
 					<p className="text-xs text-(--status-warn-fg)">
-						当前存在待登记成交，已锁定「撤销第 {activeLegs.length}{" "}
+						当前存在待登记成交，已锁定「撤销第 {activeLegs.at(-1)?.leg_seq}{" "}
 						笔登记」以防误撤历史分笔；如需撤销旧笔请先「撤回本笔确认」。
 					</p>
 				)}

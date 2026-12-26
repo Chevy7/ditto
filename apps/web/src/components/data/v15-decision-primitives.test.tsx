@@ -118,10 +118,29 @@ describe("V15 Shared Visual Primitives", () => {
 			expect(screen.getByText(/可用 ¥29,760/)).toBeInTheDocument();
 			expect(screen.getByText(/无可移除余量/)).toBeInTheDocument();
 
-			fireEvent.click(screen.getByRole("button", { name: "试算移除余量" }));
+			fireEvent.click(screen.getByRole("button", { name: /试算移除余量.*移除 700/ }));
 			expect(onRemove).toHaveBeenCalledTimes(1);
 		});
 
+		it("keeps cents, true zero and booked shares distinct from an unbooked confirmation", () => {
+			render(
+				<SharedZeroCashAxis
+					rows={[
+						{
+							id: "done",
+							label: "已登记",
+							cashAfter: 0,
+							canRemove: false,
+							fixedConfirmedShares: 0,
+							removableShares: 0,
+						},
+						{ id: "tiny", label: "一分", cashAfter: -0.01 },
+					]}
+				/>,
+			);
+			expect(screen.getByTestId("shared-zero-row-done")).not.toHaveTextContent("全部已确认");
+			expect(screen.getByTestId("shared-zero-row-tiny")).toHaveTextContent("缺口 ¥0.01");
+		});
 		it("renders empty message when no rows exist", () => {
 			render(<SharedZeroCashAxis rows={[]} />);
 			expect(screen.getByText(/暂无可比较/)).toBeInTheDocument();
@@ -194,4 +213,13 @@ describe("V15 Shared Visual Primitives", () => {
 			expect(screen.getByTestId("price-ruler-empty")).toHaveTextContent("未设价位标尺");
 		});
 	});
+});
+
+it("keeps stopped shares distinct from newly available shares after undo", () => {
+	const { container } = render(
+		<ShareConservationScale plannedShares={700} bookedShares={0} confirmedPendingShares={0} stoppedShares={400} />,
+	);
+	expect(container).toHaveTextContent("已停 400 股");
+	expect(container).toHaveTextContent("仍可安排 300 股");
+	expect(container.querySelectorAll('[data-segment-kind="stopped"]')).toHaveLength(4);
 });

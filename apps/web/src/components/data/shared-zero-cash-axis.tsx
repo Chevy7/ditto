@@ -21,8 +21,8 @@ const SVG_W = 240;
 const SVG_H = 18;
 const PAD_X = 8;
 
-function formatCnyInt(value: number): string {
-	return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(Math.round(Math.abs(value)));
+function formatCny(value: number): string {
+	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(value));
 }
 
 /**
@@ -65,28 +65,26 @@ export function SharedZeroCashAxis({
 			{rows.map((row) => {
 				const valueX = toX(row.cashAfter);
 				const barX = Math.min(zeroX, valueX);
-				const barW = Math.max(2, Number(Math.abs(valueX - zeroX).toFixed(2)));
+				const barW = Number(Math.abs(valueX - zeroX).toFixed(2));
 				const shortfall = row.isShortfall ?? row.cashAfter < 0;
-				const statusText = shortfall ? `缺口 ¥${formatCnyInt(row.cashAfter)}` : `可用 ¥${formatCnyInt(row.cashAfter)}`;
-				const rowAria = `${row.label}：${statusText}`;
+				const statusText = shortfall ? `缺口 ¥${formatCny(row.cashAfter)}` : `可用 ¥${formatCny(row.cashAfter)}`;
+				const rowAria = row.canRemove === false ? `${row.label}，无可移除余量` : `${row.label}，${statusText}`;
 
 				return (
 					<div
 						key={row.id}
 						data-testid={`shared-zero-row-${row.id}`}
-						className="grid grid-cols-1 items-center gap-2 px-3 py-2 text-xs md:grid-cols-[minmax(12rem,1.2fr)_minmax(11rem,1fr)_minmax(8rem,auto)_auto]"
+						className="grid grid-cols-1 items-center gap-2 px-2.5 py-1.5 text-sm md:grid-cols-[minmax(13.5rem,1.5fr)_minmax(6rem,1fr)_9rem_6.5rem]"
 					>
 						<div className="min-w-0">
-							<div className="truncate font-medium text-(--text-primary)">{row.label}</div>
+							<div className="font-medium text-(--text-primary)">{row.label}</div>
 							{(row.fixedConfirmedShares !== undefined || row.removableShares !== undefined) && (
-								<div className="font-data text-xs text-(--text-tertiary)">
-									{row.fixedConfirmedShares && row.fixedConfirmedShares > 0
-										? `已确认固定 ${row.fixedConfirmedShares} 股`
-										: "无已确认腿"}
+								<div className="font-data text-sm text-(--text-secondary)">
+									{!!row.fixedConfirmedShares && `固定 ${row.fixedConfirmedShares} 股 · `}
 									{row.canRemove === false
-										? " · 全部已确认（无可移除余量）"
-										: row.removableShares !== undefined
-											? ` · 可移除余量 ${row.removableShares} 股`
+										? "无可移除余量"
+										: row.removableShares != null
+											? `暂不计 ${row.removableShares} 股`
 											: ""}
 								</div>
 							)}
@@ -104,7 +102,7 @@ export function SharedZeroCashAxis({
 								data-axis-bar={row.id}
 								x={barX}
 								y={4}
-								width={barW}
+								width={row.canRemove === false ? 0 : barW}
 								height={10}
 								rx={2}
 								fill={shortfall ? "var(--status-danger-fg)" : "var(--brand-accent)"}
@@ -125,13 +123,14 @@ export function SharedZeroCashAxis({
 								shortfall ? "text-(--status-danger-fg)" : "text-(--text-primary)"
 							}`}
 						>
-							{statusText}
+							{row.canRemove === false ? "—" : statusText}
 						</div>
 
 						<div className="flex justify-end">
 							{row.canRemove !== false && row.actionLabel && row.onAction ? (
 								<button
 									type="button"
+									aria-label={`${row.actionLabel} · ${row.label}`}
 									onClick={row.onAction}
 									className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) px-2 py-0.5 text-xs text-(--text-primary) hover:bg-(--surface-hover) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 								>

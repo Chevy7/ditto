@@ -188,3 +188,46 @@ def test_realized_account_max_drawdown_flow_adjusted_and_honest_none() -> None:
     assert real_curve.peak_date == d1
     assert real_curve.trough_date == d2
     assert real_curve.observation_days == 20
+
+
+def test_tail_honours_last_120_return_dates_and_complete_holdings() -> None:
+    start = date(2025, 1, 1)
+    days = [start + timedelta(days=i) for i in range(140)]
+    # The only loss lies outside the requested window.
+    prices = [(day, 200.0 if i < 19 else 100.0) for i, day in enumerate(days)]
+    for window in (2, 119, 120):
+        result = compute_portfolio_tail_risk(
+            weights_by_instrument={1: 1.0},
+            adjusted_closes_by_instrument={1: prices},
+            window_days=window,
+        )
+        assert result.sample_days == window
+        assert result.daily_return_rates == (0.0,) * window
+        assert result.max_drawdown_rate == result.var_95_daily_rate == 0.0
+        assert result.return_skewness is None
+    missing = compute_portfolio_tail_risk(
+        weights_by_instrument={1: 0.25, 2: 0.5},
+        adjusted_closes_by_instrument={1: prices, 2: prices[:-1]},
+    )
+    assert missing.sample_days == 119
+    unknown = compute_portfolio_tail_risk(
+        weights_by_instrument={1: 0.25, 2: 0.5},
+        adjusted_closes_by_instrument={1: prices},
+    )
+    assert unknown.sample_days == 0
+    assert unknown.max_drawdown_rate is None
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 19, 20, 119, 120, 121])
+def test_tail_independent_availability(count: int) -> None:
+    series = [
+        (date(2025, 1, 1) + timedelta(days=i), 20.0 + i % 3) for i in range(count + 1)
+    ]
+    tail = compute_portfolio_tail_risk(
+        weights_by_instrument={1: 1.0},
+        adjusted_closes_by_instrument={1: series},
+    )
+    assert tail.sample_days == min(count, 120)
+    assert (tail.var_95_daily_rate is not None) == (count >= 2)
+    assert (tail.return_skewness is not None) == (count >= 4)
+    assert (tail.cornish_fisher_var_95_rate is not None) == (count >= 20)

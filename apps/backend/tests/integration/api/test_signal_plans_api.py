@@ -717,6 +717,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             for o in data["leave_one_out_cash_options"]
             if o["instrument_id"] == 603501
         )
+        assert data["buys_first_cash"] == -2310.0
+        assert will_opt["fixed_cash_delta"] == 32070.0
         assert will_opt["removable_shares"] == 400
         assert will_opt["cash_after_removing"] == pytest.approx(29760.0, abs=0.01)
         assert will_opt["is_shortfall"] is False
@@ -1320,6 +1322,49 @@ def test_signal_plan_leg_idempotency_guards_and_target_leg_errors(
         assert stopped_data["stopped_remaining_shares"] == 400
         assert stopped_data["stopped_remaining_reason"] == "manual stop remaining"
         assert stopped_data["progress"]["remaining_shares"] == 400
+        undo = client.post(
+            "/api/v1/portfolio/signal-plans/plan-will-700/undo-last-leg",
+            json={
+                **undo_payload,
+                "target_leg_id": leg1_id,
+                "note": "Undo only the executed leg",
+            },
+            headers={"Idempotency-Key": "undo-after-stop"},
+        )
+        assert undo.status_code == 200, undo.text
+        sim = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "focus_plan_id": "plan-will-700",
+                "items": [{"plan_id": "plan-will-700", "instrument_id": 603501}],
+            },
+        )
+        assert sim.status_code == 200, sim.text
+        data = sim.json()["data"]
+        assert data["same_origin_comparison"]["whole_plan_scenario"]["shares"] == 300
+        assert data["leave_one_out_cash_options"][0]["removable_shares"] == 300
+        stale = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "items": [
+                    {
+                        "plan_id": "plan-will-700",
+                        "instrument_id": 603501,
+                        "expected_stopped_shares": 0,
+                    }
+                ],
+            },
+        )
+        assert stale.status_code == 409, stale.text
+        assert data["full_batch_cash"] == pytest.approx(
+            data["starting_cash"] + 300 * 106.90
+        )
     finally:
         pool.close_all()
 

@@ -10425,6 +10425,18 @@
             ],
             "title": "Expected Plan Version"
           },
+          "expected_stopped_shares": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Stopped Shares"
+          },
           "industry": {
             "anyOf": [
               {
@@ -10792,6 +10804,10 @@
             "title": "Baseline Confirmed Cash",
             "type": "number"
           },
+          "buys_first_cash": {
+            "title": "Buys First Cash",
+            "type": "number"
+          },
           "cash_basis": {
             "$ref": "#/components/schemas/CashBasisLiteral"
           },
@@ -10817,6 +10833,17 @@
             },
             "title": "Industry Exposures",
             "type": "array"
+          },
+          "is_valuation_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Valuation Complete"
           },
           "lake_generation_id": {
             "minimum": 0.0,
@@ -10908,6 +10935,7 @@
           "starting_cash",
           "cash_basis",
           "baseline_confirmed_cash",
+          "buys_first_cash",
           "full_batch_cash",
           "full_batch_is_shortfall",
           "full_batch_shortfall_amount",
@@ -10916,6 +10944,7 @@
           "industry_exposures",
           "conflict_count",
           "same_origin_comparison",
+          "is_valuation_complete",
           "var_status",
           "stress_status",
           "var_value",
@@ -11012,6 +11041,70 @@
           "items"
         ],
         "title": "BatchUpsertWatchlistRequest",
+        "type": "object"
+      },
+      "BenchmarkBetaResponse": {
+        "properties": {
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "min_days": {
+            "title": "Min Days",
+            "type": "integer"
+          },
+          "overlap_days": {
+            "title": "Overlap Days",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing_benchmark",
+                  "insufficient_overlap",
+                  "flat_benchmark"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "overlap_days",
+          "ticker",
+          "value",
+          "reason",
+          "min_days"
+        ],
+        "title": "BenchmarkBetaResponse",
         "type": "object"
       },
       "BenchmarkNavResponse": {
@@ -24487,6 +24580,17 @@
             ],
             "title": "Adv 20 Cny"
           },
+          "adv_sample_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adv Sample Days"
+          },
           "days_to_liquidate": {
             "anyOf": [
               {
@@ -24536,6 +24640,7 @@
           "industry",
           "position_value",
           "adv_20_cny",
+          "adv_sample_days",
           "days_to_liquidate",
           "status"
         ],
@@ -24569,11 +24674,25 @@
             "title": "Matrix",
             "type": "array"
           },
+          "min_overlap_days": {
+            "title": "Min Overlap Days",
+            "type": "integer"
+          },
           "names": {
             "items": {
               "type": "string"
             },
             "title": "Names",
+            "type": "array"
+          },
+          "overlap_days": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Overlap Days",
             "type": "array"
           },
           "sample_days": {
@@ -24606,7 +24725,9 @@
           "symbols",
           "names",
           "matrix",
-          "top_pairs"
+          "top_pairs",
+          "min_overlap_days",
+          "overlap_days"
         ],
         "title": "HoldingsCorrelationMatrixResponse",
         "type": "object"
@@ -27350,6 +27471,10 @@
             "title": "Cash Delta If Removed",
             "type": "number"
           },
+          "fixed_cash_delta": {
+            "title": "Fixed Cash Delta",
+            "type": "number"
+          },
           "fixed_confirmed_shares": {
             "title": "Fixed Confirmed Shares",
             "type": "integer"
@@ -27400,6 +27525,7 @@
           "name",
           "side",
           "fixed_confirmed_shares",
+          "fixed_cash_delta",
           "removable_shares",
           "can_remove",
           "cash_delta_if_removed",
@@ -36856,6 +36982,10 @@
             "title": "Industry Exposures",
             "type": "array"
           },
+          "is_valuation_complete": {
+            "title": "Is Valuation Complete",
+            "type": "boolean"
+          },
           "lake_generation_id": {
             "minimum": 0.0,
             "title": "Lake Generation Id",
@@ -36967,6 +37097,7 @@
         },
         "required": [
           "account_id",
+          "is_valuation_complete",
           "account_state",
           "phase",
           "lake_generation_id",
@@ -37119,6 +37250,13 @@
             "title": "Baseline Weights",
             "type": "object"
           },
+          "beta_samples": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkBetaResponse"
+            },
+            "title": "Beta Samples",
+            "type": "array"
+          },
           "covariance_method_requested": {
             "enum": [
               "cne6_lite",
@@ -37135,6 +37273,10 @@
             ],
             "title": "Covariance Method Used",
             "type": "string"
+          },
+          "covariance_min_days": {
+            "title": "Covariance Min Days",
+            "type": "integer"
           },
           "delta_annualized_volatility_rate": {
             "anyOf": [
@@ -37272,6 +37414,8 @@
           "scenario_weights",
           "baseline",
           "scenario",
+          "beta_samples",
+          "covariance_min_days",
           "delta_var_95_daily_rate",
           "delta_annualized_volatility_rate",
           "scenario_liquidity",
@@ -42051,8 +42195,15 @@
             "type": "number"
           },
           "portfolio_beta": {
-            "title": "Portfolio Beta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Beta"
           },
           "stress_shocks": {
             "items": {
@@ -44192,6 +44343,10 @@
       "SimulatedHoldingsRiskResponse": {
         "description": "Explicitly labeled 120d current-holdings back-projected risk simulation.",
         "properties": {
+          "adjustment_min_days": {
+            "title": "Adjustment Min Days",
+            "type": "integer"
+          },
           "annualized_volatility_rate": {
             "anyOf": [
               {
@@ -44259,6 +44414,14 @@
             ],
             "title": "Max Drawdown Rate"
           },
+          "min_days": {
+            "title": "Min Days",
+            "type": "integer"
+          },
+          "moments_min_days": {
+            "title": "Moments Min Days",
+            "type": "integer"
+          },
           "return_excess_kurtosis": {
             "anyOf": [
               {
@@ -44318,7 +44481,10 @@
           "sample_days",
           "max_drawdown_rate",
           "annualized_volatility_rate",
-          "var_95_daily_rate"
+          "var_95_daily_rate",
+          "min_days",
+          "moments_min_days",
+          "adjustment_min_days"
         ],
         "title": "SimulatedHoldingsRiskResponse",
         "type": "object"

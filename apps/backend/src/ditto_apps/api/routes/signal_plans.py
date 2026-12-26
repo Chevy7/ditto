@@ -104,6 +104,7 @@ def _to_item_request(item: BatchSignalItemRequest) -> BatchSimulateItemRequest:
     return BatchSimulateItemRequest(
         signal_id=item.signal_id,
         strategy_id=item.strategy_id,
+        expected_stopped_shares=item.expected_stopped_shares,
         proposed_shares=item.proposed_shares,
         proposed_stop=item.proposed_stop,
         plan_id=item.plan_id,

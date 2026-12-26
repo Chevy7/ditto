@@ -550,6 +550,53 @@ it("rejects stale context, changed rows, incomplete checks and missing cash befo
 	};
 	const check = { ...ask, reasons: [], rows: [row], required_cash: "55908", pending_buy_reserve: "0", shortfall: "0" };
 	const send = () => batchSimulateSignals({ ...identity, items: [item], expected_ledger_hash: "L", order_check: ask });
+	const option = { ...row, removable_shares: 9000, cash_after_removing: 55908, fixed_cash_delta: 0 };
+	const valid = {
+		...identity,
+		ledger_hash: "L",
+		starting_cash: 55908,
+		baseline_confirmed_cash: 55908,
+		full_batch_cash: 0,
+		buys_first_cash: 0,
+		leave_one_out_cash_options: [option],
+		order_check: check,
+	};
+	function respond(data: unknown) {
+		server.use(http.post("/api/v1/portfolio/signals/batch-simulate", () => HttpResponse.json({ data })));
+	}
+	respond(valid);
+	await expect(send()).resolves.toMatchObject({ full_batch_cash: 0 });
+	for (const changed of [
+		{ buys_first_cash: null },
+		{ leave_one_out_cash_options: [] },
+		{ leave_one_out_cash_options: [{ ...option, instrument_id: 99 }] },
+		{ leave_one_out_cash_options: [{ ...option, fixed_cash_delta: null }] },
+	]) {
+		respond({ ...valid, ...changed });
+		await expect(send()).rejects.toThrow();
+	}
+	const partial = {
+		...item,
+		side: "sell" as const,
+		plan_id: "p",
+		remaining_unconfirmed_shares: 700,
+		planned_shares: 700,
+		expected_stopped_shares: 400,
+	};
+	const sell = () =>
+		batchSimulateSignals({ ...identity, items: [partial], expected_ledger_hash: "L", order_check: ask });
+	for (const quantity of [300, 700]) {
+		const sale = { ...row, ...partial, quantity };
+		respond({
+			...valid,
+			full_batch_cash: 55908 + quantity * 6.212,
+			buys_first_cash: 55908,
+			leave_one_out_cash_options: [{ ...option, ...sale, removable_shares: quantity }],
+			order_check: { ...check, rows: [sale], required_cash: "0" },
+		});
+		if (quantity === 300) await expect(sell()).resolves.toMatchObject({ order_check: { rows: [{ quantity: 300 }] } });
+		else await expect(sell()).rejects.toThrow();
+	}
 	for (const changed of [
 		null,
 		{ ...check, fee_rate: 0.01 },
@@ -563,7 +610,7 @@ it("rejects stale context, changed rows, incomplete checks and missing cash befo
 		server.use(
 			http.post("/api/v1/portfolio/signals/batch-simulate", () =>
 				HttpResponse.json({
-					data: { ...identity, ledger_hash: "L", starting_cash: 55908, full_batch_cash: 0, order_check: changed },
+					data: { ...valid, order_check: changed },
 				}),
 			),
 		);

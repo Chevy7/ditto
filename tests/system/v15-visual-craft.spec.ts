@@ -530,6 +530,9 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		);
 		await expect(page.getByTestId("risk-context-anomaly-banner")).toContainText("缺少时相");
 		await expect(page.getByTestId("risk-starting-cash-basis")).toHaveCount(0);
+		const focusedRequest = page.waitForRequest(
+			(r) => r.method() === "POST" && r.url().endsWith("/portfolio/signals/batch-simulate"),
+		);
 		await page.goto(
 			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-n3-exit-700&as_of_date=2026-06-05&phase=POST_CLOSE`,
 			{ waitUntil: "networkidle" },
@@ -547,8 +550,16 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		expect(cashCheck.passed, cashCheck.reason).toBe(true);
 
 		const validPlanMissingAlert = await page.getByTestId("risk-missing-explicit-plan").isVisible();
-		const pressedValidChips = await page.locator('[data-testid="risk-same-origin-section"] button[aria-pressed="true"]').allInnerTexts();
-		const validPlanFocused = pressedValidChips.some((txt) => txt.includes("100001")) ? "plan-n3-exit-700" : null;
+		const pressed = page.locator('[data-testid="risk-same-origin-section"] button[aria-pressed="true"]');
+		await expect(pressed).toHaveCount(1);
+		await expect(pressed).toHaveText(/贵州茅台.*卖出 700 股/);
+		await expect(page.getByTestId("risk-focus")).toHaveText(/贵州茅台 600519.*卖出 700 股/);
+		const focus = (await focusedRequest).postDataJSON();
+		expect(focus).toMatchObject({
+			focus_instrument_id: MAOTAI_ID,
+			items: [{ plan_id: "plan-n3-exit-700", expected_plan_version: 1 }],
+		});
+		const validPlanFocused = focus.focus_plan_id;
 		const validIdentityCheck = validateExplicitPlanIdentity({
 			requestedPlanId: "plan-n3-exit-700",
 			activePlanIds: ["plan-n3-exit-700", "plan-n3-buy-smic"],
@@ -570,7 +581,15 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			missingPlanAlertVisible: missingAlertVisible,
 		});
 		expect(identityCheck.passed, identityCheck.reason).toBe(true);
+		await expect(page.getByTestId("risk-liquidity-holdings")).toBeVisible();
+		await expect(page.getByTestId("fat-tail-histogram")).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
 		const riskAudit = await page.evaluate(runDomVisualCraftAudit, 736);
+		console.log("[C5-risk-missing]", JSON.stringify(riskAudit.scrollPanels));
+		await test.info().attach("risk-missing-plan", {
+			body: await page.screenshot({ animations: "disabled" }),
+			contentType: "image/png",
+		});
 		expect(
 			riskAudit.maxPrimaryPanelRatio,
 			`/portfolio/risk inner scroll ratio (${JSON.stringify(riskAudit.scrollPanels)})`,
