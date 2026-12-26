@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -721,3 +722,65 @@ def test_generation_diff_respects_kill_switch_tz_fallback_and_fail_closed_spec(
         diff_service.compute_diff(
             "strat_gated", signal_date=target_day - timedelta(days=1)
         )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_latest_queue_obeys_clock_and_does_not_step_over_a_real_zero(
+    tmp_path: Path,
+) -> None:
+    days, writer, _, strategy_store, signal_store, wave2, _, query, _today = _build_env(
+        tmp_path
+    )
+    signal_day, zero_day, future = days[-5], days[-3], days[-1]
+    _write_eq_bars_and_vals(writer, days)
+    empty = query.get_today_signals(signal_date=signal_day, resolve_latest=True)
+    assert empty.active_strategy_count == 0
+    assert not empty.has_package
+    strategy_store.save(
+        _make_spec(strategy_id="queue", name="Queue", expression="eq.close", top_k=2)
+    )
+    wave2.on_eod_signal_ready(signal_day)
+    pkg = signal_store.list_by_date(signal_day)[0]
+    assert len(pkg.items) == 2
+    signal_store.save_package(
+        replace(
+            pkg, signal_date=future, intended_trade_date=future, package_id="future"
+        )
+    )
+    clock = QueryClock.post_close(zero_day)
+    exact = query.get_today_signals(signal_date=zero_day, valuation_clock=clock)
+    assert not exact.has_package
+    latest = query.get_today_signals(
+        signal_date=zero_day, valuation_clock=clock, resolve_latest=True
+    )
+    assert latest.has_package
+    assert latest.signal_date == signal_day
+    assert [s.signal_id for s in latest.signals] == [s.signal_id for s in pkg.items]
+    assert not query.get_today_signals(
+        signal_date=signal_day,
+        valuation_clock=QueryClock.pre_open(signal_day),
+        resolve_latest=True,
+    ).has_package
+    signal_store.save_package(
+        replace(
+            pkg,
+            signal_date=zero_day,
+            intended_trade_date=future,
+            items=(),
+            package_id="zero",
+        )
+    )
+    zero = query.get_today_signals(
+        signal_date=zero_day, valuation_clock=clock, resolve_latest=True
+    )
+    assert zero.has_package
+    assert zero.signal_date == zero_day
+    assert not zero.signals
+    still_prior = query.get_today_signals(
+        signal_date=zero_day,
+        valuation_clock=QueryClock.pre_open(zero_day),
+        resolve_latest=True,
+    )
+    assert still_prior.signal_date == signal_day
+    assert still_prior.signals == latest.signals

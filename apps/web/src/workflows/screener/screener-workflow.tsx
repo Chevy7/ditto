@@ -6,11 +6,15 @@ import { type ScreenerChangeFilter, ScreenerPage, type ScreenerViewTab } from "@
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
 export function ScreenerWorkflow({
+	initialInstrument,
+	initialDetail,
 	initialFilter = "all",
 	onFilterChange,
 	initialTab = "changes",
 	onTabChange,
 }: {
+	readonly initialInstrument?: number | undefined;
+	readonly initialDetail?: boolean | undefined;
 	readonly initialFilter?: ScreenerChangeFilter;
 	readonly onFilterChange?: (filter: ScreenerChangeFilter) => void;
 	readonly initialTab?: ScreenerViewTab;
@@ -21,6 +25,8 @@ export function ScreenerWorkflow({
 
 	return (
 		<ScreenerPage
+			initialInstrument={initialInstrument}
+			initialDetail={initialDetail}
 			initialFilter={initialFilter}
 			{...(onFilterChange ? { onFilterChange } : {})}
 			initialTab={initialTab}

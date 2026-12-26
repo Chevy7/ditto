@@ -31,4 +31,5 @@ export type { ReviewTabId } from "./reviews/model/review-view-model";
 export { RiskPage, type RiskPageProps } from "./risk/components/risk-page";
 export type { RiskScenarioMode } from "./risk/model/risk-view-model";
 export { SignalsPage, type SignalsPageProps } from "./signals/components/signals-page";
+export { parseSignalSearch, type SignalsRouteSearch, signalReceipt } from "./signals/model/signal-receipt";
 export type { SignalsViewMode } from "./signals/model/signals-view-model";

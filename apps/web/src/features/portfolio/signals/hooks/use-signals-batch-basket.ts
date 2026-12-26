@@ -23,6 +23,7 @@ import {
 import { signalsQueries } from "../queries/signals-queries";
 
 export interface UseSignalsBatchBasketOptions {
+	readonly initialSelection?: readonly string[] | undefined;
 	readonly signalDate: string;
 	readonly effectiveClockAsOfDate?: string | undefined;
 	readonly effectiveClockPhase?: QueryClockPhase | undefined;
@@ -50,6 +51,7 @@ export interface UseSignalsBatchBasketOptions {
  * 批量勾选 What-If 模拟与离线指令篮子（QMT/PTrade/THS/EastMoney）导出控制器。
  */
 export function useSignalsBatchBasket({
+	initialSelection,
 	signalDate,
 	effectiveClockAsOfDate,
 	effectiveClockPhase = "POST_CLOSE",
@@ -75,7 +77,7 @@ export function useSignalsBatchBasket({
 	const simAsOfDate = effectiveClockAsOfDate ?? signalDate;
 	const simPhase: QueryClockPhase = effectiveClockPhase;
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
-	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
+	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>(initialSelection ?? []);
 	const [excludeRemainingInstrumentIds, setExcludeRemainingInstrumentIds] = useState<readonly number[]>([]);
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [comparing, setComparing] = useState(false);
@@ -167,8 +169,10 @@ export function useSignalsBatchBasket({
 	);
 	const [removed, setRemoved] = useState<readonly string[]>([]);
 	const selectionBasis = JSON.stringify([signalDate, effectiveManualId, simPhase, simAsOfDate]);
+	const previousBasis = useRef(selectionBasis);
 	useLayoutEffect(() => {
-		void selectionBasis;
+		if (previousBasis.current === selectionBasis) return;
+		previousBasis.current = selectionBasis;
 		setBatchSelectedIds([]);
 		setProposals(new Map());
 		setRemoved([]);

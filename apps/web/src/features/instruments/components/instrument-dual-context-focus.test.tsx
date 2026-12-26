@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan, vetoSignalPlan } from "@/entities/account";
+import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -47,6 +48,7 @@ function createWrapper() {
 
 afterEach(() => {
 	server.resetHandlers();
+	useQueryClockStore.getState().reset();
 });
 
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
@@ -55,10 +57,11 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		// Seed a today plan for instrument 1000001 so dual-context has BOTH tomorrow candidate + today plan
 		await upsertSignalPlan({
 			plan_id: "plan-chart-700",
+			signal_id: "signal-december-700",
 			account_id: "manual-a",
-			signal_date: "2026-10-15",
-			basis_close_date: "2026-10-14",
-			earliest_executable_date: "2026-10-15",
+			signal_date: "2026-12-15",
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: "2026-12-15",
 			instrument_id: 1000001,
 			side: "sell",
 			planned_shares: 700,
@@ -69,14 +72,14 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		await confirmSignalPlanLeg("plan-chart-700", { shares: 400, price: 60.0, executed_at: "10:15:00" });
 		await bookSignalPlanLeg("plan-chart-700", {
 			actor: "trader",
-			trade_date: "2026-10-15",
-			settlement_date: "2026-10-15",
+			trade_date: "2026-12-15",
+			settlement_date: "2026-12-15",
 		});
 
 		render(
 			<>
-				<InstrumentMetaStrip id="1000001" observeDate="2026-10-15" />
-				<InstrumentChartView id="1000001" source="screener" observeDate="2026-10-15" />
+				<InstrumentMetaStrip id="1000001" observeDate="2026-12-15" />
+				<InstrumentChartView id="1000001" source="screener" observeDate="2026-12-15" />
 			</>,
 			{ wrapper: createWrapper() },
 		);
@@ -89,7 +92,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		// From Screener -> defaults to "明日候选" with explicit triad dates
 		const rail = await screen.findByTestId("chart-decision-rail");
 		expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
-		expect(rail).toHaveTextContent("待 10-15 收盘 · 最早 10-16");
+		expect(rail).toHaveTextContent("待 12-15 收盘 · 最早 12-16");
+		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
+		expect(screen.queryByTestId("chart-trial-1r-card")?.textContent ?? "").not.toContain("60.00 / 55.00");
 
 		// Save observation to SQLite
 		fireEvent.change(screen.getByTestId("chart-observation-note-input"), {
@@ -113,7 +118,15 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 
 		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"
 		expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		expect(rail).toHaveTextContent("12-15 计划 · 依据 12-14 收盘");
 		expect(rail).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
+		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
+		await waitFor(() =>
+			expect(screen.getByTestId("chart-review-plan")).toHaveAttribute(
+				"href",
+				expect.stringContaining("plan_id=plan-chart-700"),
+			),
+		);
 		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
 		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001").getAttribute("data-ref-labels")).toContain(
 			"计划入场",
@@ -131,9 +144,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 						asset_class: "stock",
 						clock: {
 							mode: "live",
-							as_of_date: "2026-10-15",
+							as_of_date: "2026-12-15",
 							phase: "POST_CLOSE",
-							display_label: "实时 · 2026-10-15",
+							display_label: "实时 · 2026-12-15",
 						},
 						has_both_objects: false,
 						is_suspended: false,
@@ -148,9 +161,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 							thesis: "",
 							invalidation_condition: "",
 							temporal_context: {
-								observation_date: "2026-10-15",
-								basis_close_date: "2026-10-15",
-								earliest_executable_date: "2026-10-16",
+								observation_date: "2026-12-15",
+								basis_close_date: "2026-12-15",
+								earliest_executable_date: "2026-12-16",
 							},
 						},
 						today_plan_object: null,
@@ -158,7 +171,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				}),
 			),
 		);
-		render(<InstrumentChartView id="1000002" source="screener" observeDate="2026-10-15" />, {
+		render(<InstrumentChartView id="1000002" source="screener" observeDate="2026-12-15" />, {
 			wrapper: createWrapper(),
 		});
 		await waitFor(() => {
@@ -166,6 +179,90 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		});
 		// Only the first instance (1000001) has the switcher button; 1000002 does not!
 		expect(screen.getAllByTestId("chart-dual-object-switch-btn")).toHaveLength(1);
+	});
+
+	it.each([
+		"no-plan",
+		"no-id",
+		"no-version",
+		"no-account",
+		"vetoed",
+		"historical",
+		"wrong-date",
+		"wrong-version",
+		"live",
+	] as const)("keeps the source decision and prohibits a second draft for %s", async (kind) => {
+		const date = "2026-12-15";
+		const returnTo = "/portfolio/signals?account_id=manual-a&signal_id=src&signal_date=2026-12-15";
+		const reads: URLSearchParams[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				reads.push(new URL(request.url).searchParams);
+			}),
+		);
+		if (kind === "live") useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
+		if (kind === "historical") useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		if (kind !== "no-plan") {
+			await upsertSignalPlan({
+				plan_id: "chart-plan",
+				signal_id: "src",
+				account_id: "manual-a",
+				signal_date: kind === "wrong-date" ? "2026-12-14" : date,
+				basis_close_date: "2026-12-14",
+				earliest_executable_date: date,
+				instrument_id: 1000001,
+				side: "sell",
+				planned_shares: 700,
+				plan_price: 60,
+				stop_price: 55,
+				status: "pending",
+			});
+			if (kind === "vetoed") await vetoSignalPlan("chart-plan");
+		}
+		const identity = {
+			id: "1000001",
+			source: "signals" as const,
+			accountId: kind === "no-account" ? undefined : "manual-a",
+			observeDate: date,
+			returnTo,
+			planId: kind === "no-plan" || kind === "no-id" ? undefined : "chart-plan",
+			planVersion: kind === "no-version" ? undefined : kind === "wrong-version" ? 5 : 1,
+		};
+		render(
+			<>
+				<InstrumentMetaStrip {...identity} />
+				<InstrumentChartView {...identity} />
+			</>,
+			{ wrapper: createWrapper() },
+		);
+		const rail = await screen.findByTestId("chart-decision-rail");
+		expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		const expected = {
+			"no-plan": "未找到与来源匹配",
+			"no-id": "未找到与来源匹配",
+			"no-version": "原计划已过期",
+			"no-account": "原计划已过期",
+			vetoed: "该计划已否决",
+			historical: "历史只读",
+			"wrong-date": "原计划已过期",
+			"wrong-version": "原计划已过期",
+			live: "12-15 计划 · 依据 12-14 收盘",
+		};
+		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
+		if (kind === "live" || kind === "historical") {
+			expect(reads.map((read) => [read.get("account_id"), read.get("as_of_date"), read.get("phase")])).toEqual([
+				["manual-a", kind === "live" ? "2026-12-16" : date, kind === "live" ? "PRE_OPEN" : "POST_CLOSE"],
+			]);
+			expect(await screen.findByTestId("instrument-meta-plan-progress")).toHaveTextContent("12-15 计划");
+		}
+		expect(screen.getByTestId("chart-review-plan")).toHaveAttribute("href", returnTo);
+		expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
+		if (["no-plan", "no-id", "no-version", "no-account", "wrong-date", "wrong-version"].includes(kind)) {
+			expect(screen.queryByTestId("instrument-meta-plan-progress")).toBeNull();
+			expect(rail).not.toHaveTextContent("60.00");
+			expect(screen.queryByTestId("chart-dual-object-switch-btn")).toBeNull();
+		}
 	});
 
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {

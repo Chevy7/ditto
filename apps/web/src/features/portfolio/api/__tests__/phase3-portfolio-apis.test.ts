@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
+import { fetchTodaySignals, signalsKeys } from "@/entities/account";
 import { server } from "@/test/setup-msw";
 import {
 	fetchReviewCalendar,
@@ -13,10 +14,8 @@ import { fetchPortfolioRiskOverview, riskKeys } from "../risk";
 import {
 	deleteSignalVeto,
 	fetchSignalVetoes,
-	fetchTodaySignals,
 	recordSignalVeto,
 	runSignalsPreOpenCheck,
-	signalsKeys,
 	sizePreTrade1R,
 } from "../signals";
 

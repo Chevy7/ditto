@@ -6,11 +6,12 @@ import {
 	type PreTrade1RCalcInput,
 	type PreTrade1RServerResult,
 } from "@/components/data";
+import { signalsKeys } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { recordManualAccountEvent } from "../../api/manual-accounts";
 import { tradingKeys } from "../../api/query-keys";
-import { signalsKeys, sizePreTrade1R, type TodaySignalRowResponse } from "../../api/signals";
+import { sizePreTrade1R, type TodaySignalRowResponse } from "../../api/signals";
 import {
 	DEFAULT_1R_CAPITAL,
 	DEFAULT_1R_RISK_PCT,

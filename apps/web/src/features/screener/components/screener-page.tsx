@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { useSignalPlansProgress } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
+
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -62,6 +63,8 @@ export interface ScreenerNextDayPlanPayload {
 
 export interface ScreenerPageProps {
 	readonly manualAccounts?: readonly ScreenerManualAccountOption[] | undefined;
+	readonly initialInstrument?: number | undefined;
+	readonly initialDetail?: boolean | undefined;
 	readonly initialFilter?: ScreenerChangeFilter | undefined;
 	readonly onFilterChange?: ((filter: ScreenerChangeFilter) => void) | undefined;
 	readonly initialTab?: ScreenerViewTab | undefined;
@@ -101,6 +104,8 @@ function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
 
 export function ScreenerPage({
 	manualAccounts = [],
+	initialInstrument,
+	initialDetail,
 	initialFilter = "all",
 	onFilterChange,
 	initialTab = "changes",
@@ -183,7 +188,7 @@ export function ScreenerPage({
 	const [ruleThreshold, setRuleThreshold] = useState("");
 	const [ruleOperator, setRuleOperator] = useState<"gte" | "lte">("gte");
 
-	const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(null);
+	const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(initialInstrument ?? null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [planModal, setPlanModal] = useState<PlanDraftModalState | null>(null);
@@ -554,7 +559,9 @@ export function ScreenerPage({
 
 	const leftPane = (
 		<ScreenerResultsPane
+			restoredInstrument={initialDetail ? (initialInstrument ?? null) : null}
 			activeTab={activeTab}
+			changeFilter={changeFilter}
 			observationDate={observationDate}
 			temporalContext={temporalContext}
 			activeTodayPlansCount={activeTodayPlansCount}

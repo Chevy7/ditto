@@ -568,6 +568,12 @@ class EodSignalStorePort(Protocol):
         """Persist one Wave 2 EodSignalPackage."""
         ...
 
+    def previous_package_date(
+        self, before: date, *, strategy_id: str | None = None
+    ) -> date | None:
+        """Latest signal day strictly before the cutoff, including empty packages."""
+        ...
+
     def list_by_date(
         self,
         signal_date: date,
@@ -1443,6 +1449,18 @@ class SQLiteEodSignalStore:
         )
         self._client.commit()
         return package
+
+    def previous_package_date(
+        self, before: date, *, strategy_id: str | None = None
+    ) -> date | None:
+        """Read only the day, then let list_by_date load every package on that day."""
+        row = self._client.fetchone(
+            """SELECT signal_date FROM eod_signal_package
+               WHERE signal_date < ? AND (? IS NULL OR strategy_id = ?)
+               ORDER BY signal_date DESC LIMIT 1""",
+            (before.isoformat(), strategy_id, strategy_id),
+        )
+        return date.fromisoformat(str(row["signal_date"])) if row else None
 
     def list_by_date(
         self,

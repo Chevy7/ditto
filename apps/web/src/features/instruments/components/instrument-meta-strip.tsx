@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import { formatPlanProgressShort } from "@/entities/account";
 import { resolvePricePrecision, useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
@@ -25,13 +25,14 @@ const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
 
 type RiskDetailCategory = "share_float" | "holder_trade" | "earnings" | null;
 
-interface InstrumentMetaStripProps {
+import { type InstrumentPlanSource, useInstrumentPlan } from "../hooks/use-instrument-plan";
+
+interface InstrumentMetaStripProps extends InstrumentPlanSource {
 	readonly id: string;
-	readonly observeDate?: string | undefined;
 	readonly trailingActions?: ReactNode | undefined;
 }
 
-export function InstrumentMetaStrip({ id, observeDate, trailingActions }: InstrumentMetaStripProps) {
+export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...source }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
@@ -45,11 +46,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions }: Instru
 		enabled: validNumericId,
 	});
 	const liveQuote = validNumericId ? liveQuotes.quoteByInstrumentId.get(numericId) : undefined;
-	const planProgress = useSignalPlansProgress({
-		instrumentId: validNumericId ? numericId : undefined,
-		enabled: validNumericId,
-	});
-	const syncedPlan = validNumericId ? planProgress.byInstrumentId.get(numericId) : undefined;
+	const { syncedPlan } = useInstrumentPlan(numericId, { ...source, observeDate });
 	const [expandedCategory, setExpandedCategory] = useState<RiskDetailCategory>(null);
 
 	// Reset expanded risk drawer whenever route $id or observeDate changes.
@@ -157,7 +154,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions }: Instru
 						data-testid="instrument-meta-plan-progress"
 						className="shrink-0 rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
 					>
-						今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
+						{syncedPlan.signal_date.slice(5)} 计划 · {formatPlanProgressShort(syncedPlan.progress)}
 					</span>
 				)}
 

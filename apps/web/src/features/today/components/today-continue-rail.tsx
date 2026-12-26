@@ -11,7 +11,8 @@ import {
 	type RecentResearchSnapshot,
 	readRecentResearchSnapshot,
 } from "@/lib/recent-research";
-import type { TodayStrategySignalItem, WatchlistAlertResponse } from "../api/today-summary";
+import type { WatchlistAlertResponse } from "../api/today-summary";
+import type { TodaySignalQueue } from "../model/today-signal-queue";
 import { formatAlertFlagLabel } from "../model/today-view-model";
 
 const SAFE_DECODED_RUN_ID = /^[A-Za-z0-9._:-]+$/;
@@ -71,7 +72,7 @@ export interface TodayContinueRailProps {
 	readonly snapshot?: RecentResearchSnapshot | null;
 	readonly studyDrafts?: readonly ResearchStudyDraftResponse[] | undefined;
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
-	readonly activeStrategySignals?: readonly TodayStrategySignalItem[] | undefined;
+	readonly queue?: TodaySignalQueue | undefined;
 	readonly dataAvailable?: boolean | undefined;
 	readonly asOfDate?: string | null | undefined;
 	readonly onFocusInstrument?: (instrumentId: number) => void;
@@ -97,7 +98,7 @@ export function TodayContinueRail({
 	snapshot,
 	studyDrafts,
 	watchlistAlerts = [],
-	activeStrategySignals = [],
+	queue,
 	dataAvailable = true,
 	asOfDate = null,
 	onFocusInstrument,
@@ -135,37 +136,21 @@ export function TodayContinueRail({
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">风险提醒</h2>
-					{activeStrategySignals.length > 0 && (
-						<Link
-							to="/portfolio/signals"
-							className="inline-flex items-center gap-1 text-xs font-medium text-(--text-link) hover:underline"
-						>
-							<span>核对</span>
-							<DittoIcon name="arrow-right" size={12} />
-						</Link>
-					)}
 				</div>
-				{activeStrategySignals.length > 0 ? (
-					<ul className="space-y-2">
-						{activeStrategySignals.slice(0, 2).map((sig) => (
-							<li key={`${sig.strategy_id}-${sig.run_id}`} className="space-y-0.5">
-								<Link
-									to="/portfolio/signals"
-									data-trail-selection-key={`today-signal-${sig.strategy_id}`}
-									onClick={() =>
-										pushTodayTrail(sig.strategy_id, `[data-trail-selection-key="today-signal-${sig.strategy_id}"]`)
-									}
-									className="inline-flex items-baseline gap-1.5 font-medium text-(--text-primary) hover:text-(--text-link)"
-								>
-									<span>{sig.strategy_name}</span>
-									<span className="font-tabular text-(--text-tertiary)">· {sig.target_count} 项信号</span>
-								</Link>
-								<p className="text-(--text-secondary)">{sig.summary}</p>
-							</li>
-						))}
-					</ul>
+				{queue?.search ? (
+					<Link
+						to="/portfolio/signals"
+						search={queue.search}
+						data-testid="today-signals-body"
+						data-trail-selection-key="today-signal-queue"
+						onClick={() => pushTodayTrail("today-signal-queue", '[data-testid="today-signals-body"]')}
+						className="block text-sm text-(--text-link) hover:underline"
+					>
+						{queue.label}
+						<span className="block text-(--text-secondary)">{queue.description}</span>
+					</Link>
 				) : (
-					<p className="text-(--text-tertiary)">当前暂无活跃策略生成新信号。</p>
+					<p className="text-(--text-tertiary)">{queue?.label ?? "尚无可核对的信号"}</p>
 				)}
 			</section>
 

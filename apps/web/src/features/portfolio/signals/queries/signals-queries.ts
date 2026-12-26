@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { type BatchSimulateInput, batchSimulateSignals } from "@/entities/account";
+import { type BatchSimulateInput, batchSimulateSignals, signalsKeys } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { fetchManualAccountLedger } from "../../api/manual-accounts";
@@ -9,8 +9,6 @@ import {
 	diagnoseSignalBasketLots,
 	fetchSignalVetoes,
 	fetchStrategyGenerationDiff,
-	fetchTodaySignals,
-	signalsKeys,
 } from "../../api/signals";
 import { mapStrategyGenerationDiffDtoToViewModel } from "../model/generation-diff-view-model";
 
@@ -32,38 +30,6 @@ export const signalsQueries = {
 			queryFn: () => fetchManualAccountLedger(accountId, signalDate, undefined, { phase }),
 			enabled: Boolean(accountId && signalDate),
 			retry: false,
-		}),
-	today: (params: {
-		readonly signalDate: string;
-		readonly manualAccountId?: string | undefined;
-		readonly paperAccountId?: string | undefined;
-		readonly strategyId?: string | undefined;
-		readonly clockMode: string;
-		readonly clockAsOfDate: string;
-		readonly phase: QueryClockPhase;
-	}) =>
-		queryOptions({
-			queryKey: [
-				...signalsKeys.today({
-					signalDate: params.signalDate,
-					manualAccountId: params.manualAccountId,
-					paperAccountId: params.paperAccountId,
-					strategyId: params.strategyId,
-				}),
-				params.clockMode,
-				params.clockAsOfDate,
-				params.phase,
-			] as const,
-			queryFn: () =>
-				fetchTodaySignals({
-					asOfDate: params.clockAsOfDate,
-					phase: params.phase,
-					signalDate: params.signalDate,
-					manualAccountId: params.manualAccountId,
-					paperAccountId: params.paperAccountId,
-					strategyId: params.strategyId,
-				}),
-			enabled: Boolean(params.signalDate),
 		}),
 	vetoes: (params: {
 		readonly signalDate: string;

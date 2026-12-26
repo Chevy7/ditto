@@ -81,6 +81,79 @@ afterEach(() => {
 	useQueryClockStore.getState().returnToLive();
 });
 
+describe("Reopening a dated signal", () => {
+	const origin = {
+		signalId: BUY_SMIC_SIGNAL.signal_id,
+		signalDate: BUY_SMIC_SIGNAL.signal_date,
+		accountId: "manual-a",
+		strategy: BUY_SMIC_SIGNAL.strategy_id,
+	};
+	const today = (signals: readonly (typeof EXIT_SIGNAL | typeof BUY_SMIC_SIGNAL)[]) =>
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signal_date: origin.signalDate,
+					active_strategy_count: 1,
+					veto_count: 0,
+					lake_generation_id: 18,
+					signals,
+				},
+			}),
+		);
+
+	it("shows a changed preview with the same count, keeps the original target and restores the batch", async () => {
+		server.use(today([EXIT_SIGNAL, BUY_SMIC_SIGNAL]));
+		render(
+			<SignalsPage
+				initialViewMode="batch"
+				receipt={{
+					...origin,
+					queueCount: 2,
+					queuePreview: ["earlier", BUY_SMIC_SIGNAL.signal_id],
+					selectedIds: [BUY_SMIC_SIGNAL.signal_id],
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByText(/待办已有变化/)).toHaveTextContent("2 笔");
+		expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("688981");
+		expect(screen.getByTestId("signal-batch-check-sig-buy-smic")).toBeChecked();
+		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "查看全部信号" }));
+		expect(screen.queryByText(/待办已有变化/)).toBeNull();
+	});
+
+	it("keeps a removed target unselected until the investor selects a remaining row", async () => {
+		server.use(today([EXIT_SIGNAL]));
+		const { container } = render(<SignalsPage receipt={{ ...origin, queueCount: 2 }} />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("过期");
+		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+		expect(screen.getByTestId("signal-fill-btn-sig-exit-700")).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "重读原笔" }));
+		await screen.findByTestId("signal-receipt-changed");
+		const row = container.querySelector('[data-row-key="sig-exit-700"]');
+		if (!row) throw new Error("missing remaining signal");
+		await userEvent.click(row);
+		expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("600519");
+		expect(screen.queryByTestId("signal-receipt-changed")).toBeNull();
+	});
+
+	it("requires the original phase on a historical receipt until explicitly released", async () => {
+		server.use(today([EXIT_SIGNAL, BUY_SMIC_SIGNAL]));
+		render(
+			<SignalsPage
+				receipt={{ ...origin, phase: "PRE_OPEN", date: origin.signalDate, historical: true, generation: 18 }}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByText(/回执只读/)).toHaveTextContent("盘前");
+		expect(await screen.findByTestId("signal-fill-btn-sig-buy-smic")).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "回到当前业务钟" }));
+		await waitFor(() => expect(screen.getByTestId("signal-fill-btn-sig-buy-smic")).toBeEnabled());
+		expect(screen.queryByText(/回执只读/)).toBeNull();
+	});
+});
+
 describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview & 3 Presets", () => {
 	it("executes 700-share multi-fill conservation, hides veto/resize on confirm, preserves Tab muscle memory, distinguishes withdraw vs immutable reversal undo", async () => {
 		const user = userEvent.setup();

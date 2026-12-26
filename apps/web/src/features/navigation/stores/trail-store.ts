@@ -8,6 +8,8 @@ export interface TrailClockSnapshot {
 
 export interface TrailFrame {
 	readonly route: string;
+	readonly destination?: string | undefined;
+	readonly historyIndex?: number | undefined;
 	readonly search?: Readonly<Record<string, unknown>> | undefined;
 	readonly label: string;
 	readonly scrollTopByPane: Readonly<Record<string, number>>;
@@ -21,6 +23,7 @@ export interface TrailFrame {
 }
 
 export interface PushTrailFrameInput {
+	readonly destination?: string | undefined;
 	readonly route: string;
 	readonly search?: Readonly<Record<string, unknown>> | undefined;
 	readonly label: string;
@@ -173,6 +176,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 	pushFrame: (input) => {
 		const frame: TrailFrame = {
 			route: input.route,
+			...(input.destination ? { destination: input.destination, historyIndex: historyIndex() } : {}),
 			...(input.search !== undefined ? { search: input.search } : {}),
 			label: input.label,
 			scrollTopByPane: input.scrollTopByPane ?? captureScrollTopByPane(),
@@ -218,3 +222,30 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 		set({ frames: [], pendingRestore: null });
 	},
 }));
+
+function historyIndex(): number | undefined {
+	const state: unknown = window.history.state;
+	return typeof state === "object" && state !== null && "__TSR_index" in state && typeof state.__TSR_index === "number"
+		? state.__TSR_index
+		: undefined;
+}
+/** Only rewind a known single in-tab transition. Pop the frame on popstate, once. */
+export function returnThroughHistory(origin?: string) {
+	const frame = useNavigationTrailStore.getState().frames.at(-1);
+	if (
+		!frame?.destination ||
+		(origin && origin !== frame.route) ||
+		frame.destination !== window.location.pathname ||
+		frame.historyIndex === undefined ||
+		frame.historyIndex + 1 !== historyIndex()
+	)
+		return false;
+	window.history.back();
+	return true;
+}
+export function consumeHistoryReturn() {
+	const state = useNavigationTrailStore.getState();
+	const frame = state.frames.at(-1);
+	if (frame?.destination && frame.route === window.location.pathname && frame.historyIndex === historyIndex())
+		state.popFrame();
+}

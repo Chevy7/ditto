@@ -71,27 +71,18 @@ export function mapTodaySummaryToViewModel(raw: TodaySummaryResponse): TodayDash
 	const breadth = raw.market_breadth;
 	const watchlistAlerts = raw.watchlist_alerts ?? [];
 	const activeStrategySignals = raw.active_strategy_signals ?? [];
-	const triggerCount = watchlistAlerts.length + activeStrategySignals.length;
+	const triggerCount = watchlistAlerts.length;
 	const upRatioPct = breadth.up_ratio !== null && breadth.up_ratio !== undefined ? breadth.up_ratio * 100 : null;
 
 	// Build conditional top-priority verdict banner (gracefully null when calm)
 	let priorityDecision: TodayPriorityDecision | null = null;
 	const urgentAlert = watchlistAlerts[0];
-	const urgentSignal = activeStrategySignals[0];
 	if (accountPnl && !accountPnl.valuationComplete) {
 		priorityDecision = {
 			verdict: `${accountPnl.missingPriceInstruments.length} 只持仓收盘价缺失，当日估值待补齐`,
 			subtitle: `${accountPnl.accountName} · 估值日 ${accountPnl.asOf}`,
 			ctaLabel: "前往数据湖核对",
 			ctaTo: "/system",
-			tone: "warn",
-		};
-	} else if (urgentSignal) {
-		priorityDecision = {
-			verdict: `${urgentSignal.strategy_name} 生成 ${urgentSignal.target_count} 项待核对调仓信号`,
-			subtitle: `${urgentSignal.signal_date} · ${urgentSignal.summary}`,
-			ctaLabel: "核对次日信号",
-			ctaTo: "/portfolio/signals",
 			tone: "warn",
 		};
 	} else if (urgentAlert) {

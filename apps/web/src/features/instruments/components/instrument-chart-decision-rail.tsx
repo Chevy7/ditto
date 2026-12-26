@@ -14,6 +14,10 @@ import type {
 } from "../api/dual-context";
 
 export interface InstrumentChartDecisionRailProps {
+	readonly reviewHref?: string | undefined;
+	readonly planError?: string | null | undefined;
+	readonly isHalted?: boolean | undefined;
+	readonly allowManualTransfer?: boolean | undefined;
 	readonly numericInstrumentId: number;
 	readonly ticker: string;
 	readonly name: string;
@@ -24,6 +28,8 @@ export interface InstrumentChartDecisionRailProps {
 	readonly dualContext: InstrumentDualContextResponse | undefined;
 	readonly activeTodayPlanProgress: SignalPlanProgressResponse | DualContextPlanProgressResponse | null;
 	readonly activeTodayPlanMeta: {
+		readonly signal_date?: string | undefined;
+		readonly basis_close_date?: string | null | undefined;
 		readonly plan_price: number | string;
 		readonly stop_price?: number | string | null | undefined;
 		readonly target_price?: number | string | null | undefined;
@@ -63,6 +69,10 @@ function fmtMd(iso: string | null | undefined): string | null {
 
 export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailProps) {
 	const {
+		reviewHref,
+		planError,
+		isHalted,
+		allowManualTransfer,
 		numericInstrumentId,
 		ticker,
 		name,
@@ -329,6 +339,13 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							{savingObservation ? "保存中…" : "保存观察"}
 						</Button>
 
+						{clockMode === "historical" ? (
+							<p>历史只读，不能保存观察</p>
+						) : isHalted ? (
+							<p>停牌中，可记录观察，暂不准备委托</p>
+						) : (
+							<p>仅保存候选观察，既有计划保持不变</p>
+						)}
 						{observationFeedback && (
 							<p role="status" className="text-xs text-(--text-secondary)">
 								{observationFeedback}
@@ -357,17 +374,17 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
 								<span className="text-sm font-semibold text-(--text-primary)">
 									{(() => {
-										const sigMd = fmtMd(dualContext.today_plan_object?.signal_date ?? anchoredEndDate);
-										return sigMd ? `${sigMd} 已有计划` : "今日已有计划";
+										const sigMd = fmtMd(activeTodayPlanMeta?.signal_date ?? anchoredEndDate);
+										return activeTodayPlanMeta ? (sigMd ? `${sigMd} 已有计划` : "已有计划") : "核对原计划";
 									})()}
 								</span>
 								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-1.5 py-0.5 font-medium text-(--text-primary)">
 									{(() => {
-										const sigMd = fmtMd(dualContext.today_plan_object?.signal_date);
-										const basisMd = fmtMd(dualContext.today_plan_object?.basis_close_date);
+										const sigMd = fmtMd(activeTodayPlanMeta?.signal_date);
+										const basisMd = fmtMd(activeTodayPlanMeta?.basis_close_date);
 										if (sigMd && basisMd) return `${sigMd} 计划 · 依据 ${basisMd} 收盘`;
 										if (basisMd) return `计划 · 依据 ${basisMd} 收盘`;
-										return "计划 · 依据上一交易日收盘";
+										return "缺少计划依据日";
 									})()}
 								</span>
 							</div>
@@ -411,15 +428,17 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							</dl>
 						)}
 
-						{clockMode === "historical" ? (
-							<div
-								data-testid="chart-create-plan-draft-link"
-								aria-disabled="true"
-								className="inline-flex w-full cursor-not-allowed items-center justify-center rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-strip) px-3 py-1.5 font-medium text-(--text-tertiary)"
-							>
-								历史只读模式已锁定建计划草稿
-							</div>
-						) : hasRouter ? (
+						{planError && <p role="status">{planError}</p>}
+						{reviewHref ? (
+							<Button asChild size="sm" className="w-full">
+								<a data-testid="chart-review-plan" href={reviewHref}>
+									{planError ? "返回原信号核对" : "核对原计划"}
+								</a>
+							</Button>
+						) : (
+							!planError && <p>缺少原信号定位信息，请从信号台重新选择</p>
+						)}
+						{!allowManualTransfer ? null : hasRouter ? (
 							<Link
 								to="/portfolio/accounts"
 								search={{
@@ -438,18 +457,18 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 										? activeTodayPlanProgress.remaining_shares || activeTodayPlanProgress.planned_shares
 										: undefined,
 								}}
-								data-testid="chart-create-plan-draft-link"
+								data-testid="chart-transfer-manual-draft"
 								className="inline-flex w-full items-center justify-center rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-3 py-1.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"
 							>
-								建计划草稿（保护现有草稿）→
+								按原计划准备手工成交（保留原稿）→
 							</Link>
 						) : (
 							<a
 								href={draftHref}
-								data-testid="chart-create-plan-draft-link"
+								data-testid="chart-transfer-manual-draft"
 								className="inline-flex w-full items-center justify-center rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-3 py-1.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"
 							>
-								建计划草稿（保护现有草稿）→
+								按原计划准备手工成交（保留原稿）→
 							</a>
 						)}
 					</>

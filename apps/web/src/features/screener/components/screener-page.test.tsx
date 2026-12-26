@@ -85,6 +85,8 @@ describe("ScreenerPage", () => {
 
 		// Expand row via Enter to inspect individual screener provenance & open Next-Day Plan modal.
 		const row = screen.getByTestId("ditto-table-row");
+		fireEvent.keyDown(row, { key: "Enter", isComposing: true, keyCode: 229 });
+		expect(screen.queryByTestId("screener-expanded-600519")).toBeNull();
 		fireEvent.keyDown(row, { key: "Enter" });
 		await waitFor(() => expect(screen.getByTestId("screener-expanded-600519")).toBeInTheDocument());
 

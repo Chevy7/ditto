@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { captureScrollTopByPane, restoreTrailFrameDom, useNavigationTrailStore } from "./trail-store";
+import {
+	captureScrollTopByPane,
+	consumeHistoryReturn,
+	restoreTrailFrameDom,
+	returnThroughHistory,
+	useNavigationTrailStore,
+} from "./trail-store";
 
 describe("useNavigationTrailStore (V15 global trail back-stack)", () => {
 	beforeEach(() => {
@@ -41,6 +47,37 @@ describe("useNavigationTrailStore (V15 global trail back-stack)", () => {
 		expect(second?.selectionKey).toBe("600519.SH");
 
 		expect(useNavigationTrailStore.getState().popFrame()).toBeNull();
+	});
+
+	it("returns a single step only for this source and destination at adjacent history indexes", () => {
+		const old = window.history.state;
+		const url = window.location.href;
+		const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+		const origin = "/markets/screener";
+		const entry = "/instruments/100001";
+		try {
+			window.history.replaceState({ __TSR_index: 11 }, "", origin);
+			useNavigationTrailStore.getState().pushFrame({ route: origin, label: "选股器", destination: entry });
+			window.history.replaceState({ __TSR_index: 12 }, "", "/instruments/100002");
+			expect(returnThroughHistory()).toBe(false);
+			window.history.replaceState({ __TSR_index: 13 }, "", entry);
+			expect(returnThroughHistory()).toBe(false);
+			window.history.replaceState({ __TSR_index: 12 }, "", entry);
+			expect(returnThroughHistory("/portfolio/signals")).toBe(false);
+			expect(back).not.toHaveBeenCalled();
+			expect(returnThroughHistory(origin)).toBe(true);
+			expect(back).toHaveBeenCalledOnce();
+			consumeHistoryReturn();
+			expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
+			window.history.replaceState({ __TSR_index: 11 }, "", origin);
+			consumeHistoryReturn();
+			consumeHistoryReturn();
+			expect(useNavigationTrailStore.getState().frames).toHaveLength(0);
+			expect(useNavigationTrailStore.getState().pendingRestore?.route).toBe(origin);
+		} finally {
+			window.history.replaceState(old, "", url);
+			back.mockRestore();
+		}
 	});
 
 	it("clears trail and pendingRestore on top-level domain switch", () => {

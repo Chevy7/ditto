@@ -250,6 +250,10 @@ export function InstrumentHubPage({
 					meta={
 						<div data-info-level="l1" data-info-unit="instrument-meta">
 							<InstrumentMetaStrip
+								source={search.source}
+								accountId={search.account_id}
+								planId={search.plan_id}
+								planVersion={search.plan_version}
 								id={instrumentId}
 								observeDate={search.observeDate}
 								trailingActions={
@@ -305,6 +309,7 @@ export function InstrumentHubPage({
 										source={search.source}
 										accountId={search.account_id}
 										planId={search.plan_id}
+										planVersion={search.plan_version}
 										returnTo={search.returnTo}
 										contextAnomalies={search.contextAnomalies}
 										initialPeriod={search.period}

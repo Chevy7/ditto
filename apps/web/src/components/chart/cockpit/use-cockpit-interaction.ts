@@ -314,6 +314,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent<HTMLDivElement>) => {
+			if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229 || event.defaultPrevented) return;
 			if (event.key === "Enter") {
 				const candidate = hoverTime ?? activeReadout?.time ?? null;
 				if (candidate !== null) {

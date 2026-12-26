@@ -1,7 +1,13 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
-import { type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
+import {
+	needsSignalReview,
+	resolveSignalPlan,
+	type SignalPlanDetailResponse,
+	signalPackageQuery,
+	useSignalPlansProgress,
+} from "@/entities/account";
 import {
 	fetchLiveMicrostructure,
 	type LiveMicrostructureItemResponse,
@@ -17,6 +23,7 @@ import {
 	runSignalsPreOpenCheck,
 	type TodaySignalRowResponse,
 } from "../../api/signals";
+import { receiptConflict, type SignalReceipt } from "../model/signal-receipt";
 import {
 	DEFAULT_1R_RISK_PCT,
 	DEFAULT_1R_STOP_RATIO,
@@ -40,12 +47,23 @@ import { useSignalsVetoController } from "./use-signals-veto-controller";
 export function useSignalsWorkbench(
 	initialViewMode: SignalsViewMode,
 	onViewModeChange?: (m: SignalsViewMode) => void,
-	receipt?: { signalDate: string; signalId: string; accountId: string },
+	receipt?: SignalReceipt,
 ) {
-	const clockMode = useQueryClockStore((s) => s.mode);
-	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const clockPhase = useQueryClockStore((s) => s.phase);
+	const currentMode = useQueryClockStore((s) => s.mode);
+	const currentDate = useQueryClockStore((s) => s.asOfDate);
+	const currentPhase = useQueryClockStore((s) => s.phase);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const [followClock, setFollowClock] = useState(false);
+	const useReceiptClock =
+		!!receipt?.date &&
+		!followClock &&
+		(receipt.historical ||
+			(clockLiveDate && receipt.date !== clockLiveDate) ||
+			receipt.phase !== currentPhase ||
+			currentMode === "historical");
+	const clockMode = useReceiptClock ? "historical" : currentMode;
+	const clockPhase = useReceiptClock && receipt.phase ? receipt.phase : currentPhase;
+	const clockAsOfDate = useReceiptClock && receipt.date ? receipt.date : currentDate;
 	const isHistoricalReadOnly = clockMode === "historical";
 
 	const [viewMode, setViewModeState] = useState<SignalsViewMode>(initialViewMode);
@@ -74,9 +92,9 @@ export function useSignalsWorkbench(
 	const [feedback, setFeedback] = useState<SignalFeedback | null>(null);
 	const [preOpenResult, setPreOpenResult] = useState<PreOpenCheckResponse | null>(null);
 	const [checkedMicrostructure, setCheckedMicrostructure] = useState<LiveMicrostructureItemResponse | null>(null);
-	const [strategyFilter, setStrategyFilter] = useState<string>("");
-	const [nettedPortfolioOnly, setNettedPortfolioOnly] = useState<boolean>(false);
-	const [auctionAnomalyOnly, setAuctionAnomalyOnly] = useState<boolean>(false);
+	const [strategyFilter, setStrategyFilter] = useState(receipt?.strategy ?? "");
+	const [nettedPortfolioOnly, setNettedPortfolioOnly] = useState(!!receipt?.netted);
+	const [auctionAnomalyOnly, setAuctionAnomalyOnly] = useState(!!receipt?.auction);
 	const preOpenSeqRef = useRef(0);
 	const clearVetoDraftRef = useRef<() => void>(() => {});
 
@@ -90,7 +108,8 @@ export function useSignalsWorkbench(
 	}, [effectiveManualId, manualAccountsQuery.data]);
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
-	const effectiveSimAsOfDate = isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? signalDate);
+	const effectiveSimAsOfDate =
+		isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? receipt?.date ?? signalDate);
 	// Only an older live receipt can advance to reconciliation after a trade on the new business day.
 	const reconcile = Boolean(
 		!isHistoricalReadOnly && effectiveManualId && clockPhase === "PRE_OPEN" && signalDate < effectiveSimAsOfDate,
@@ -117,7 +136,7 @@ export function useSignalsWorkbench(
 		},
 	});
 	const signalsQuery = useQuery(
-		signalsQueries.today({
+		signalPackageQuery({
 			signalDate,
 			manualAccountId: effectiveManualId || undefined,
 			paperAccountId: effectivePaperId || undefined,
@@ -163,8 +182,26 @@ export function useSignalsWorkbench(
 		return map;
 	}, [preOpenResult]);
 
+	const getPlanForSignal = useCallback(
+		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => resolveSignalPlan(row, plansProgress.plans),
+		[plansProgress.plans],
+	);
+	const [showAll, setShowAll] = useState(false);
+	const pendingOnly =
+		!!receipt?.queueCount && !showAll && signalDate === receipt.signalDate && effectiveManualId === receipt.accountId;
+	const queueRows = useMemo(() => {
+		const rows = signalsQuery.data?.signals ?? [];
+		return pendingOnly ? rows.filter((row) => needsSignalReview(row, getPlanForSignal(row))) : rows;
+	}, [signalsQuery.data?.signals, pendingOnly, getPlanForSignal]);
+	const queueChanged =
+		pendingOnly &&
+		signalsQuery.isSuccess &&
+		plansProgress.query.isSuccess &&
+		(queueRows.length !== receipt.queueCount ||
+			!queueRows.some((s) => s.signal_id === receipt.signalId) ||
+			receipt.queuePreview?.some((id, i) => queueRows[i]?.signal_id !== id) === true);
 	const baseSignals = useMemo(() => {
-		let rows = signalsQuery.data?.signals ?? [];
+		let rows = queueRows;
 		if (clockMode === "historical" && clockAsOfDate) {
 			rows = rows.filter((s) => s.signal_date <= clockAsOfDate);
 		}
@@ -174,7 +211,7 @@ export function useSignalsWorkbench(
 			rows = rows.filter((s) => s.strategy_id === strategyFilter);
 		}
 		return rows;
-	}, [clockAsOfDate, clockMode, nettedPortfolioOnly, signalsQuery.data?.signals, strategyFilter]);
+	}, [clockAsOfDate, clockMode, nettedPortfolioOnly, queueRows, strategyFilter]);
 
 	const anomalyCount = useMemo(
 		() => baseSignals.filter((s) => isAuctionAnomaly(s, preOpenByInstrumentId.get(s.instrument_id))).length,
@@ -186,37 +223,35 @@ export function useSignalsWorkbench(
 		return baseSignals.filter((s) => isAuctionAnomaly(s, preOpenByInstrumentId.get(s.instrument_id)));
 	}, [auctionAnomalyOnly, baseSignals, preOpenByInstrumentId]);
 
-	const getPlanForSignal = useCallback(
-		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
-			// C1.1/R02: Strictly match by signal_id first, or (instrument_id, signal_date, strategy_id);
-			// never alias onto a sibling strategy or another date.
-			const bySignalId = plansProgress.plans.find(
-				(p) => p.signal_id != null && p.signal_id === row.signal_id && p.signal_date === row.signal_date,
-			);
-			if (bySignalId) return bySignalId;
-			const exactStrategy = plansProgress.plans.find(
-				(p) =>
-					p.instrument_id === row.instrument_id &&
-					p.signal_date === row.signal_date &&
-					p.strategy_id === row.strategy_id,
-			);
-			if (exactStrategy) return exactStrategy;
-			const hasScopedSibling = plansProgress.plans.some(
-				(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date && Boolean(p.strategy_id),
-			);
-			if (hasScopedSibling) return null;
-			return (
-				plansProgress.plans.find(
-					(p) => p.instrument_id === row.instrument_id && p.signal_date === row.signal_date && !p.strategy_id,
-				) ?? null
-			);
-		},
-		[plansProgress.plans],
-	);
-
+	const [receiptChecked, setReceiptChecked] = useState(false);
+	const checkReceipt =
+		!receiptChecked &&
+		receipt?.signalId === selectedSignalId &&
+		receipt.signalDate === signalDate &&
+		receipt.accountId === effectiveManualId;
+	const original = checkReceipt ? signals.find((row) => row.signal_id === receipt?.signalId) : undefined;
+	const settled =
+		signalsQuery.isSuccess &&
+		!signalsQuery.isFetching &&
+		plansProgress.query.isSuccess &&
+		!plansProgress.query.isFetching;
+	const conflict =
+		checkReceipt && settled && receipt
+			? original
+				? receiptConflict(receipt, getPlanForSignal(original), signalsQuery.data?.lake_generation_id)
+				: "原信号已过期、不在筛选内或已处理"
+			: null;
+	useEffect(() => {
+		if (checkReceipt && settled && !conflict) setReceiptChecked(true);
+	}, [checkReceipt, settled, conflict]);
 	const selectedSignal = useMemo(
-		() => (selectedSignalId ? (signals.find((s) => s.signal_id === selectedSignalId) ?? null) : (signals[0] ?? null)),
-		[selectedSignalId, signals],
+		() =>
+			conflict
+				? null
+				: selectedSignalId
+					? (signals.find((s) => s.signal_id === selectedSignalId) ?? null)
+					: (signals[0] ?? null),
+		[selectedSignalId, signals, conflict],
 	);
 	const selectedPlan = selectedSignal ? getPlanForSignal(selectedSignal) : null;
 	const selectedHasConfirmedPending = Boolean(selectedPlan?.confirmed_pending);
@@ -270,10 +305,11 @@ export function useSignalsWorkbench(
 		),
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
+		initialSelection: receipt?.selectedIds,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
 		generation: signalsQuery.data?.lake_generation_id,
 		factsPending,
-		factsFailed: Boolean(failedSource),
+		factsFailed: !!failedSource || !!conflict,
 		retryFacts,
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
@@ -436,6 +472,13 @@ export function useSignalsWorkbench(
 		viewMode,
 		setViewMode,
 		signalDate,
+		queueChanged,
+		conflict,
+		acceptLatest: () => setReceiptChecked(true),
+		useReceiptClock,
+		followClock: () => setFollowClock(true),
+		pendingOnly,
+		showAllRows: () => setShowAll(true),
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
 			setSignalDateState(clamped);

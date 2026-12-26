@@ -3,11 +3,13 @@ import { FormattedFigure, HairlineBand, HairlineBandCell } from "@/components/la
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatSignedPct, pctDirectionClass, splitCurrencyParts } from "@/lib/format-market";
 import type { TodayAccountPnlViewModel } from "../api/today-summary";
+import type { TodaySignalQueue } from "../model/today-signal-queue";
 
 export interface TodayHeroBandProps {
 	readonly accountPnl: TodayAccountPnlViewModel | null;
 	readonly csi300ChangeRate: number | null;
-	readonly pendingSignalCount: number;
+	readonly queue: TodaySignalQueue;
+	readonly onRetry: () => void;
 	readonly triggerCount: number;
 	readonly liveQuotesActive: boolean;
 	readonly liveQuotesFetching: boolean;
@@ -25,7 +27,8 @@ export interface TodayHeroBandProps {
 export function TodayHeroBand({
 	accountPnl,
 	csi300ChangeRate,
-	pendingSignalCount,
+	queue,
+	onRetry,
 	triggerCount,
 	liveQuotesActive,
 	liveQuotesFetching,
@@ -153,22 +156,33 @@ export function TodayHeroBand({
 						<span className="text-sm text-(--text-tertiary)">项待关注</span>
 					</div>
 					<p className="font-tabular text-sm text-(--text-tertiary)">
-						{vm
-							? `待办信号 ${pendingSignalCount} · 估值${vm.valuationComplete === false ? "待补齐" : "完整"}`
-							: `待办信号 ${pendingSignalCount} · 尚未建账`}
+						{vm ? `估值${vm.valuationComplete === false ? "待补齐" : "完整"}` : "尚未建账"}
 					</p>
 				</div>
 			</HairlineBandCell>
 
 			{/* Cell 4: Direct Navigation Links */}
 			<HairlineBandCell className="justify-center gap-2 text-right">
-				<Link
-					to="/portfolio/signals"
-					className="inline-flex items-center justify-end gap-1 text-sm font-medium text-(--text-link) hover:underline"
-				>
-					<span>查看 {pendingSignalCount} 条待办</span>
-					<DittoIcon name="arrow-right" size={12} />
-				</Link>
+				{queue.search ? (
+					<Link
+						to="/portfolio/signals"
+						data-testid="today-signal-badge"
+						search={queue.search}
+						className="text-sm font-medium text-(--text-link) hover:underline"
+					>
+						{queue.label}
+						<DittoIcon name="arrow-right" size={12} />
+					</Link>
+				) : (
+					<span className="text-sm text-(--text-secondary)">
+						{queue.label}{" "}
+						{queue.retryable && (
+							<button type="button" onClick={onRetry}>
+								重读
+							</button>
+						)}
+					</span>
+				)}
 				<Link
 					to="/portfolio/accounts"
 					search={{

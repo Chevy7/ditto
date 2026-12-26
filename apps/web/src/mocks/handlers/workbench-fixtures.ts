@@ -167,6 +167,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		const existing = planStore.get(planId);
 		const raw: SignalPlanDetailResponse = {
 			plan_id: planId,
+			signal_id: body.signal_id ?? existing?.signal_id ?? null,
 			account_id: body.account_id,
 			signal_date: body.signal_date,
 			basis_close_date: body.basis_close_date,
@@ -881,7 +882,7 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 				temporal_context: {
 					observation_date: asOfDate,
 					basis_close_date: asOfDate,
-					earliest_executable_date: "2026-10-16",
+					earliest_executable_date: asOfDate === "2026-12-15" ? "2026-12-16" : "2026-10-16",
 				},
 			},
 			today_plan_object: hasBoth

@@ -7,7 +7,13 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { AlertRibbon, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import {
+	formatPlanProgressShort,
+	needsSignalReview,
+	resolveSignalPlan,
+	signalPackageQuery,
+	useSignalPlansProgress,
+} from "@/entities/account";
 import { useLiveQuotes, useTodayLivePulse } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -28,6 +34,7 @@ import {
 	type TodayPreOpenSummaryViewModel,
 } from "../api/today-summary";
 import { todaySummaryKeys, useTodaySummary } from "../hooks";
+import { buildSignalQueue } from "../model/today-signal-queue";
 import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
 import { todayQueries } from "../queries/today-queries";
 import { TodayAccountSection } from "./today-account-section";
@@ -165,7 +172,62 @@ export function HomePage({
 		clockMode,
 		asOfDate: clockAsOfDate,
 	});
-	const signalPlansProgress = useSignalPlansProgress();
+	const queueAccount = vm?.accountPnl?.accountKind === "manual" ? vm.accountPnl.accountId : "";
+	// Resolve today's queue against the active business clock. The market summary
+	// can reflect an older close even while the ledger has newer events.
+	const queueDate = useQueryClockStore(
+		(state) => (state.mode === "historical" ? state.asOfDate : state.liveDate) ?? "",
+	);
+	const phase = useQueryClockStore((state) => (state.mode === "historical" ? state.phase : state.livePhase));
+	const packages = useQuery(
+		signalPackageQuery({
+			signalDate: queueAccount ? queueDate : "",
+			clockMode,
+			clockAsOfDate: queueDate,
+			phase,
+			manualAccountId: queueAccount,
+			resolveLatest: true,
+		}),
+	);
+	const packageDate = packages.data?.has_package || packages.data?.signals.length ? packages.data.signal_date : null;
+	const signalPlansProgress = useSignalPlansProgress({
+		accountId: queueAccount,
+		signalDate: packageDate ?? undefined,
+		valuation: { asOfDate: queueDate, phase },
+		enabled: !!queueAccount && !!packageDate,
+	});
+	const plans = signalPlansProgress.query;
+	const queue = buildSignalQueue({
+		paper: vm?.accountPnl?.accountKind === "paper",
+		accountId: queueAccount,
+		date: queueDate,
+		phase,
+		historical: clockMode === "historical",
+		generation: packages.data?.lake_generation_id,
+		active: packages.data?.active_strategy_count ?? 0,
+		packageDate,
+		busy: packages.isPending || packages.isFetching || (!!packageDate && (plans.isPending || plans.isFetching)),
+		failed: packages.isError || (!!packageDate && plans.isError),
+		total: packages.data?.signals.length ?? 0,
+		pending: (packages.data?.signals ?? []).flatMap((row) => {
+			const plan = resolveSignalPlan(row, signalPlansProgress.plans);
+			return needsSignalReview(row, plan) ? [{ signalId: row.signal_id, name: row.name || row.ticker, plan }] : [];
+		}),
+	});
+	const priorityDecision =
+		vm?.priorityDecision?.ctaTo === "/system"
+			? vm.priorityDecision
+			: queue.search
+				? {
+						verdict: queue.label,
+						subtitle: queue.description,
+						ctaLabel: "核对信号",
+						ctaTo: "/portfolio/signals" as const,
+						tone: "warn" as const,
+						instrumentId: undefined,
+					}
+				: vm?.priorityDecision;
+
 	const studyDraftsQuery = useQuery(todayQueries.studyDrafts());
 
 	const alertInstrumentIds = useMemo(
@@ -257,11 +319,6 @@ export function HomePage({
 	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor, openInstrumentFullScreen]);
 
 	const csi300 = vm?.coreIndices.find((idx) => idx.name.includes("300") || idx.code.includes("000300"));
-	const pendingSignalCount =
-		signalPlansProgress.plans.length > 0
-			? signalPlansProgress.plans.length
-			: (vm?.activeStrategySignals.reduce((acc, s) => acc + s.target_count, 0) ?? 0);
-
 	const preOpenRequestItems = useMemo(() => {
 		const byInstrument = new Map<
 			number,
@@ -377,7 +434,11 @@ export function HomePage({
 					<TodayHeroBand
 						accountPnl={vm.accountPnl}
 						csi300ChangeRate={csi300?.changeRate ?? null}
-						pendingSignalCount={pendingSignalCount}
+						queue={queue}
+						onRetry={() => {
+							void packages.refetch();
+							if (packageDate) void plans.refetch();
+						}}
 						triggerCount={vm.triggerCount}
 						liveQuotesActive={liveQuotes.isActive}
 						liveQuotesFetching={liveQuotes.isLiveFetching}
@@ -438,7 +499,11 @@ export function HomePage({
 													跨市场异动 {todayPreOpenVm.crossMarketAlertCount} 项
 												</span>
 											)}
-											<Link to="/portfolio/signals" className="text-(--text-link) hover:underline">
+											<Link
+												to="/portfolio/signals"
+												search={queue.search ?? {}}
+												className="text-(--text-link) hover:underline"
+											>
 												前往信号台
 											</Link>
 										</div>
@@ -449,35 +514,35 @@ export function HomePage({
 					)}
 
 					{/* 2. Conditional V15 Priority Decision AlertRibbon (only when urgent conflict exists) */}
-					{vm.priorityDecision && (
+					{priorityDecision && (
 						<AlertRibbon
 							testId="today-priority-ribbon"
-							tone={vm.priorityDecision.tone}
-							verdict={vm.priorityDecision.verdict}
-							subtitle={vm.priorityDecision.subtitle}
+							tone={priorityDecision.tone}
+							verdict={priorityDecision.verdict}
+							subtitle={priorityDecision.subtitle}
 							action={
-								vm.priorityDecision.ctaTo === "/instruments/$id" && vm.priorityDecision.instrumentId ? (
+								priorityDecision.ctaTo === "/instruments/$id" && priorityDecision.instrumentId ? (
 									<Button asChild size="sm">
 										<Link
 											to="/instruments/$id"
-											params={{ id: String(vm.priorityDecision.instrumentId) }}
+											params={{ id: String(priorityDecision.instrumentId) }}
 											search={{ tab: "chart" }}
 										>
-											<span>{vm.priorityDecision.ctaLabel}</span>
+											<span>{priorityDecision.ctaLabel}</span>
 											<DittoIcon name="arrow-right" size={13} />
 										</Link>
 									</Button>
-								) : vm.priorityDecision.ctaTo === "/system" ? (
+								) : priorityDecision.ctaTo === "/system" ? (
 									<Button asChild size="sm">
 										<Link to="/system">
-											<span>{vm.priorityDecision.ctaLabel}</span>
+											<span>{priorityDecision.ctaLabel}</span>
 											<DittoIcon name="arrow-right" size={13} />
 										</Link>
 									</Button>
 								) : (
 									<Button asChild size="sm">
-										<Link to="/portfolio/signals">
-											<span>{vm.priorityDecision.ctaLabel}</span>
+										<Link to="/portfolio/signals" data-testid="today-primary-signals" search={queue.search ?? {}}>
+											<span>{priorityDecision.ctaLabel}</span>
 											<DittoIcon name="arrow-right" size={13} />
 										</Link>
 									</Button>
@@ -624,6 +689,17 @@ export function HomePage({
 								<Link
 									key={plan.plan_id}
 									to="/portfolio/signals"
+									search={{
+										signal_date: plan.signal_date,
+										signal_id:
+											plan.signal_id ??
+											packages.data?.signals.find(
+												(row) => resolveSignalPlan(row, signalPlansProgress.plans)?.plan_id === plan.plan_id,
+											)?.signal_id ??
+											plan.plan_id,
+										account_id: plan.account_id,
+										mode: "verify",
+									}}
 									data-testid={`today-plan-progress-${plan.plan_id}`}
 									data-trail-selection-key={`today-plan-${plan.plan_id}`}
 									onClick={() =>
@@ -652,7 +728,7 @@ export function HomePage({
 			snapshot={recentResearch ?? null}
 			studyDrafts={studyDraftsQuery.data?.drafts}
 			watchlistAlerts={vm?.watchlistAlerts}
-			activeStrategySignals={vm?.activeStrategySignals}
+			queue={queue}
 			dataAvailable={vm?.dataAvailable}
 			asOfDate={vm?.asOfDate}
 			onFocusInstrument={setActiveInstrumentId}
