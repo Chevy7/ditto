@@ -21,6 +21,7 @@ import {
 import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import { resolveBoardLotRules, simulatePreTrade1R } from "@/lib/quant-decimal";
 import {
 	clearScopedSessionDraftIfMatching,
 	readScopedSessionDraft,
@@ -119,7 +120,10 @@ export function SignalPlanExecutionPanel({
 					: "buy");
 	const sideLabel = side === "sell" ? "卖出" : "买入";
 
-	const plannedShares = plan?.progress.planned_shares ?? Math.max(100, defaultPlannedShares);
+	const { minBuyQty, buyStepQty } = resolveBoardLotRules(signal.ticker);
+	const priceIncrement = signal.price_increment ?? "any";
+	const plannedShares = plan?.progress.planned_shares ?? defaultPlannedShares;
+	const recordingWithoutAllocation = !plan && plannedShares === 0;
 	const bookedShares = plan?.progress.booked_shares ?? 0;
 	const confirmedPending = plan?.confirmed_pending ?? null;
 	const confirmedPendingShares = plan?.progress.confirmed_pending_shares ?? 0;
@@ -239,7 +243,7 @@ export function SignalPlanExecutionPanel({
 		signal.signal_id,
 	]);
 
-	const draftSharesNum = Math.max(0, Math.round(Number(draftSharesStr) || 0));
+	const draftSharesNum = Math.max(0, Number(draftSharesStr) || 0);
 	const draftPriceNum = Number(draftPriceStr) || 0;
 	const remainingAfterDraft = Math.max(
 		0,
@@ -248,21 +252,21 @@ export function SignalPlanExecutionPanel({
 
 	// 4dp 1R calculation (US 8: prevents 1.0012% from rounding to 1.00%)
 	const riskEval = useMemo(() => {
-		const sharesFor1R = hasConfirmedPending
-			? confirmedPendingShares
-			: draftSharesNum > 0
-				? draftSharesNum
-				: plannedShares;
-		const effectiveEquity = totalEquity > 0 ? totalEquity : 250_000;
-		const budgetCny = effectiveEquity * 0.01;
-		const orderWeightPct = ((sharesFor1R * Math.max(draftPriceNum, 0)) / effectiveEquity) * 100;
+		const sharesFor1R = hasConfirmedPending ? confirmedPendingShares : draftSharesNum;
+		const orderWeightPct = totalEquity > 0 ? ((sharesFor1R * Math.max(draftPriceNum, 0)) / totalEquity) * 100 : 0;
 		const projectedIndustryWeightPct = Number(
 			Math.max(
 				0,
 				side === "sell" ? existingIndustryWeightPct - orderWeightPct : existingIndustryWeightPct + orderWeightPct,
 			).toFixed(2),
 		);
-		if (stopPriceNum === null || !Number.isFinite(stopPriceNum) || draftPriceNum <= stopPriceNum || sharesFor1R <= 0) {
+		if (
+			totalEquity <= 0 ||
+			stopPriceNum === null ||
+			!Number.isFinite(stopPriceNum) ||
+			draftPriceNum <= stopPriceNum ||
+			sharesFor1R <= 0
+		) {
 			return {
 				risk1rCny: null as number | null,
 				riskPct4dp: null as number | null,
@@ -271,14 +275,18 @@ export function SignalPlanExecutionPanel({
 				industryWeightPct: projectedIndustryWeightPct,
 			};
 		}
-		const risk1rCny = sharesFor1R * (draftPriceNum - stopPriceNum);
-		const riskPct4dp = (risk1rCny / effectiveEquity) * 100;
-		const exceedsBudget = risk1rCny > budgetCny;
+		const trial = simulatePreTrade1R({
+			entryPrice: draftPriceNum,
+			stopPrice: stopPriceNum,
+			shares: sharesFor1R,
+			navCny: totalEquity,
+			instrumentCode: signal.ticker,
+		});
 		return {
-			risk1rCny,
-			riskPct4dp,
-			exceedsBudget,
-			excessCny: Math.max(0, risk1rCny - budgetCny),
+			risk1rCny: trial.stopLossRisk.toNumber(),
+			riskPct4dp: trial.riskPct.toNumber(),
+			exceedsBudget: trial.isOverBudget,
+			excessCny: trial.excessRiskCny.toNumber(),
 			industryWeightPct: projectedIndustryWeightPct,
 		};
 	}, [
@@ -287,7 +295,7 @@ export function SignalPlanExecutionPanel({
 		draftSharesNum,
 		existingIndustryWeightPct,
 		hasConfirmedPending,
-		plannedShares,
+		signal.ticker,
 		side,
 		stopPriceNum,
 		totalEquity,
@@ -331,7 +339,7 @@ export function SignalPlanExecutionPanel({
 			earliest_executable_date: signal.intended_trade_date || signal.signal_date,
 			instrument_id: signal.instrument_id,
 			side,
-			planned_shares: plannedShares,
+			planned_shares: recordingWithoutAllocation ? draftSharesNum : plannedShares,
 			plan_price: draftPriceNum > 0 ? draftPriceNum : Math.max(signal.reference_price, 0.01),
 			stop_price: stopPriceNum,
 			target_price: targetPriceNum,
@@ -353,8 +361,16 @@ export function SignalPlanExecutionPanel({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可确认成交");
-			if (draftSharesNum <= 0 || draftSharesNum > remainingBeforeConfirm) {
-				throw new Error(`本笔股数须在 1 ~ ${remainingBeforeConfirm} 股之间`);
+			if (
+				!Number.isSafeInteger(draftSharesNum) ||
+				draftSharesNum <= 0 ||
+				(!recordingWithoutAllocation && draftSharesNum > remainingBeforeConfirm)
+			) {
+				throw new Error(
+					recordingWithoutAllocation
+						? "请填写真实成交的正整数股数"
+						: `本笔股数须在 1 ~ ${remainingBeforeConfirm} 股之间`,
+				);
 			}
 			if (!Number.isFinite(draftPriceNum) || draftPriceNum <= 0) {
 				throw new Error("本笔成交价必须大于 0");
@@ -568,6 +584,8 @@ export function SignalPlanExecutionPanel({
 	const comparisonMatrix = useMemo(
 		() =>
 			buildPlanComparisonMatrix({
+				instrumentCode: signal.ticker,
+				side,
 				plannedShares,
 				draftShares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
@@ -582,6 +600,8 @@ export function SignalPlanExecutionPanel({
 			hasConfirmedPending,
 			planPriceNum,
 			plannedShares,
+			signal.ticker,
+			side,
 			signal.reference_price,
 			stopPriceNum,
 			totalEquity,
@@ -701,6 +721,11 @@ export function SignalPlanExecutionPanel({
 				draftShares={hasConfirmedPending ? 0 : draftSharesNum}
 			/>
 
+			{recordingWithoutAllocation && (
+				<p role="status" className="text-(--status-warn-fg)">
+					无可新报数量。如已实际成交，请按成交回执填写，仅供登记。
+				</p>
+			)}
 			{/* Quantity & Price inputs (fixed geometry: 0px jump when crossing 1.00% 1R line) */}
 			<div className="grid gap-2 sm:grid-cols-2">
 				<label className="grid gap-1 text-(--text-secondary)">
@@ -709,10 +734,14 @@ export function SignalPlanExecutionPanel({
 						aria-label="本笔成交股数"
 						data-testid="plan-draft-shares-input"
 						type="number"
-						step="100"
+						step="1"
 						min="0"
-						max={remainingBeforeConfirm}
-						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
+						max={recordingWithoutAllocation ? undefined : remainingBeforeConfirm}
+						disabled={
+							hasConfirmedPending ||
+							isHistoricalReadOnly ||
+							(!recordingWithoutAllocation && remainingBeforeConfirm <= 0)
+						}
 						value={draftSharesStr}
 						onChange={(e) => {
 							const next = e.currentTarget.value;
@@ -737,8 +766,12 @@ export function SignalPlanExecutionPanel({
 						aria-label="本笔成交价"
 						data-testid="plan-draft-price-input"
 						type="number"
-						step="0.01"
-						disabled={hasConfirmedPending || isHistoricalReadOnly || remainingBeforeConfirm <= 0}
+						step={priceIncrement}
+						disabled={
+							hasConfirmedPending ||
+							isHistoricalReadOnly ||
+							(!recordingWithoutAllocation && remainingBeforeConfirm <= 0)
+						}
 						value={draftPriceStr}
 						onChange={(e) => {
 							const next = e.currentTarget.value;
@@ -748,8 +781,8 @@ export function SignalPlanExecutionPanel({
 						className={INPUT_CLASS}
 					/>
 					<span className="min-h-4 font-data text-xs text-(--text-tertiary)">
-						止损 {stopPriceNum !== null ? `¥${stopPriceNum.toFixed(2)}` : "未设"} · 目标{" "}
-						{targetPriceNum !== null ? `¥${targetPriceNum.toFixed(2)}` : "未设"}
+						理论止损 {stopPriceNum !== null ? `¥${stopPriceNum}` : "未设"} · 目标{" "}
+						{targetPriceNum !== null ? `¥${targetPriceNum}` : "未设"}
 					</span>
 				</label>
 			</div>
@@ -822,20 +855,26 @@ export function SignalPlanExecutionPanel({
 					</table>
 				</div>
 				{!hasConfirmedPending && comparisonMatrix.suggestedShrinkShares !== null && (
-					<div className="flex items-center justify-end pt-1">
+					<div className="flex flex-wrap items-center justify-between gap-1 pt-1">
+						<span data-testid="plan-shrink-limit">
+							预算上限 {comparisonMatrix.riskShareCeiling?.toFixed(2)} 股 · 起报 {minBuyQty} 股，递增 {buyStepQty} 股 ·
+							可新报 {comparisonMatrix.suggestedShrinkShares} 股
+						</span>
 						<Button
 							type="button"
 							size="xs"
 							variant="default"
 							data-testid="plan-shrink-1r-btn"
-							disabled={isHistoricalReadOnly || busy}
+							disabled={isHistoricalReadOnly || busy || comparisonMatrix.suggestedShrinkShares === 0}
 							onClick={() => {
 								const next = String(comparisonMatrix.suggestedShrinkShares);
 								setDraftSharesStr(next);
 								persistDraft(next, draftPriceStr, executedAtStr);
 							}}
 						>
-							试算缩至 {comparisonMatrix.suggestedShrinkShares} 股
+							{comparisonMatrix.suggestedShrinkShares === 0
+								? "不足起报量"
+								: `试算缩至 ${comparisonMatrix.suggestedShrinkShares} 股`}
 						</Button>
 					</div>
 				)}
@@ -852,7 +891,11 @@ export function SignalPlanExecutionPanel({
 							ariaLabel="已成交"
 							label="已成交"
 							checked={hasConfirmedPending}
-							disabled={busy || isHistoricalReadOnly || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
+							disabled={
+								busy ||
+								isHistoricalReadOnly ||
+								(!hasConfirmedPending && !recordingWithoutAllocation && remainingBeforeConfirm <= 0)
+							}
 							onCheckedChange={(checked) => {
 								if (busy) return;
 								if (checked) {

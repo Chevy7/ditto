@@ -101,6 +101,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 			{
 				preferredAccountId: activeTodayPlanAccountId,
 				asOfDate: anchoredEndDate,
+				phase: isConfirmedPostClose ? "POST_CLOSE" : "PRE_OPEN",
 				selectedMode: sizingMode,
 				selectedPaperAccountId: selectedPaperAccountId || undefined,
 			},
@@ -109,15 +110,14 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	);
 	const capitalBasis = capitalBasisQuery.data;
 	const parsedHypothetical = Number(hypotheticalCapitalStr);
-	const hypotheticalCapital =
-		Number.isFinite(parsedHypothetical) && parsedHypothetical > 0 ? parsedHypothetical : 1_000_000;
+	const hypotheticalCapital = Number.isFinite(parsedHypothetical) && parsedHypothetical > 0 ? parsedHypothetical : 0;
 	const isStaleAccount = capitalBasis?.status === "stale_account";
 	const activeSizingNav =
 		capitalBasis?.status === "manual" || capitalBasis?.status === "paper"
 			? (capitalBasis.equityCny ?? 0)
-			: isStaleAccount
-				? 0
-				: hypotheticalCapital;
+			: capitalBasis?.status === "hypothetical"
+				? hypotheticalCapital
+				: 0;
 	const trialCapitalLabel =
 		capitalBasis?.status === "manual"
 			? `实盘账户权益 ¥${Math.round(activeSizingNav).toLocaleString("zh-CN")}（${capitalBasis.accountName ?? capitalBasis.accountId}）`
@@ -125,14 +125,24 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				? `Paper 账户权益 ¥${Math.round(activeSizingNav).toLocaleString("zh-CN")}（${capitalBasis.accountName ?? capitalBasis.accountId}）`
 				: isStaleAccount
 					? `账户 ${capitalBasis.accountId} 已失效，请重新选择（禁止自动换户）`
-					: "假设本金 ¥1,000,000（可编辑 · 仅试算，不可登记/否决/导出真实指令）";
+					: capitalBasis?.status === "choose_paper"
+						? capitalBasis.paperOptions.length
+							? "请选择 Paper 账户后试算"
+							: "暂无可供试算的 Paper 账户"
+						: capitalBasisQuery.isError
+							? "权益读取失败，请重新核对账户"
+							: !capitalBasis
+								? "正在核对账户权益…"
+								: hypotheticalCapital > 0
+									? `假设本金 ¥${hypotheticalCapital.toLocaleString("zh-CN")}（可编辑 · 仅试算，不可登记/否决/导出真实指令）`
+									: "请填写大于零的假设本金";
 
 	const trialSizing =
 		trialEntry !== null && trialStop !== null && trialEntry > trialStop && activeSizingNav > 0
 			? simulatePreTrade1R({
 					entryPrice: trialEntry,
 					stopPrice: trialStop,
-					shares: 100,
+					shares: 0,
 					navCny: activeSizingNav,
 					maxRiskRatio: 0.01,
 					instrumentCode: ticker,
@@ -161,7 +171,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				</div>
 			)}
 
-			{(trialSizing || isStaleAccount) && (
+			{trialEntry !== null && trialStop !== null && trialEntry > trialStop && (
 				<div data-testid="chart-trial-1r-card" className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
 					<div className="flex items-center justify-between gap-2">
 						<span className="font-semibold text-(--status-warn-fg)">◇ 图上拖拽 1R 试算</span>
@@ -179,13 +189,13 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						<div>
 							<dt className="text-(--text-tertiary)">试算入场 / 止损</dt>
 							<dd className="text-(--text-primary)">
-								{trialEntry?.toFixed(2)} / {trialStop?.toFixed(2)}
+								{trialEntry} / {trialStop}
 							</dd>
 						</div>
 						<div>
-							<dt className="text-(--text-tertiary)">1% 预算整手</dt>
+							<dt className="text-(--text-tertiary)">1% 风险预算可报</dt>
 							<dd className="text-(--text-primary)">
-								{isStaleAccount ? "账户已失效" : `${trialSizing?.maxAllowedShares ?? 0} 股`}
+								{isStaleAccount ? "账户已失效" : trialSizing ? `${trialSizing.maxAllowedShares} 股` : "待核对"}
 							</dd>
 						</div>
 					</dl>
@@ -204,13 +214,21 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						>
 							假设本金
 						</button>
-						{(capitalBasis?.paperOptions.length ?? 0) > 0 && (
+						<button
+							type="button"
+							onClick={() => setSizingMode("paper")}
+							className="min-h-6 underline"
+							aria-pressed={sizingMode === "paper"}
+						>
+							Paper 账户
+						</button>
+						{sizingMode === "paper" && (capitalBasis?.paperOptions.length ?? 0) > 0 && (
 							<select
 								aria-label="选取 Paper 账户权益"
 								value={selectedPaperAccountId}
 								onChange={(e) => {
 									setSelectedPaperAccountId(e.currentTarget.value);
-									setSizingMode(e.currentTarget.value ? "paper" : "auto");
+									setSizingMode("paper");
 								}}
 								className="h-6 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1 text-xs text-(--text-primary)"
 							>
@@ -224,7 +242,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						)}
 					</div>
 					<p className={isStaleAccount ? "text-(--status-danger-fg)" : "text-(--text-tertiary)"}>{trialCapitalLabel}</p>
-					{!capitalBasis?.accountId && !isStaleAccount && (
+					{capitalBasis?.status === "hypothetical" && (
 						<label className="grid gap-1 text-(--text-tertiary)">
 							<span>编辑假设本金（元）</span>
 							<input

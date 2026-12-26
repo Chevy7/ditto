@@ -160,7 +160,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("signal-fill-btn-sig-2026-06-05-100001")).toBeVisible();
 		await expect(page.getByTestId("signal-veto-btn-sig-2026-06-05-100003")).toBeVisible();
 
-		// Signals 1R single-source parity: change total capital to 50,000 in top calculator, verify inline fill matches identically
+		// The calculator can explore a 50,000 scenario, but only the real 500,000 ledger may feed Manual.
 		const capitalInput = page.getByLabel("总资金");
 		const calcToggle = page.locator("summary", { hasText: "展开 1R 头寸试算器" });
 		if ((await calcToggle.count()) > 0 && (await calcToggle.isVisible())) {
@@ -168,7 +168,16 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		}
 		await capitalInput.fill("50000");
 		await page.getByRole("button", { name: "核算行业集中度" }).click();
-		const topSharesText = (await page.getByTestId("pre-trade-1r-calculator-shares").innerText()).trim();
+		const suggestedShares = page.getByTestId("pre-trade-1r-calculator-shares");
+		await expect(suggestedShares).toHaveText("500 股");
+		await expect(page.getByTestId("signal-fill-btn-sig-2026-06-05-100001")).toBeDisabled();
+		await expect(page.getByTestId("signal-veto-btn-sig-2026-06-05-100003")).toBeDisabled();
+		await page.getByRole("button", { name: "恢复账户权益" }).click();
+		await expect(capitalInput).toHaveValue("500000");
+		await page.getByRole("button", { name: "核算行业集中度" }).click();
+		// 500,000 × 1% ÷ (12.00 − 11.04) = 5,208.33, rounded down to 52 lots.
+		await expect(suggestedShares).toHaveText("5,200 股");
+		const topSharesText = (await suggestedShares.innerText()).trim();
 		const topSharesMatch = topSharesText.replace(/,/g, "").match(/(\d+)/u);
 		const expectedShares = topSharesMatch?.[1];
 		expect(expectedShares).toBeTruthy();

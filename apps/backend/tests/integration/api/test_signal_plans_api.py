@@ -35,6 +35,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
 from fastapi.testclient import TestClient
@@ -1841,4 +1842,223 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
         assert d16["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
         assert d16["leave_one_out_cash_options"][0]["removable_shares"] == 400
     finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("cash", "fee", "shortfall"),
+    [("0", 0, 19128), ("19127.99", 0, 0.01), ("19128", 0, 0), ("19128", 0.0003, 5.74)],
+)
+def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
+    tmp_path: Path, cash: str, fee: float, shortfall: float
+) -> None:
+    client, pool, journal = _make_client(tmp_path, opening=str(Decimal(cash) + 70000))
+    endpoint = "/api/v1/portfolio/signals/batch-simulate"
+    ref = ReferenceStore(tmp_path / "state")
+    ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                688981, "688981.SH", "688981", "中芯国际", "stock", "SSE", "star"
+            ),
+            InstrumentMasterRow(
+                603501, "603501.SH", "603501", "韦尔股份", "stock", "SSE", "main"
+            ),
+        ]
+    )
+    buy = {
+        "instrument_id": 688981,
+        "side": "buy",
+        "plan_price": 95.64,
+        "planned_shares": 200,
+        "stop_price": 95.4,
+    }
+    sell = {
+        "instrument_id": 603501,
+        "side": "sell",
+        "plan_price": 100,
+        "planned_shares": 700,
+    }
+    body: dict[str, object] = {
+        "account_id": "manual-1",
+        "as_of_date": "2026-12-15",
+        "items": [sell, buy],
+    }
+    try:
+        base = client.post(endpoint, json=body).json()["data"]
+        assert base["full_batch_cash"] > 0
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": fee},
+            "lake_generation_id": base["lake_generation_id"],
+            "expected_ledger_hash": base["ledger_hash"],
+        }
+        checked = client.post(endpoint, json=request)
+        assert checked.status_code == 200, checked.text
+        data = checked.json()["data"]["order_check"]
+        assert data["shortfall"] == shortfall
+        assert data["rows"][1]["price_increment"] == 0.01
+        assert data["rows"][1]["quantity"] == 200
+        assert bool(data["reasons"]) == bool(shortfall)
+        assert (
+            client.post(endpoint, json={**request, "starting_cash": 100000}).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                endpoint, json={**request, "expected_ledger_hash": None}
+            ).status_code
+            == 409
+        )
+        only_sell = client.post(endpoint, json={**request, "items": [sell]}).json()[
+            "data"
+        ]["order_check"]
+        assert only_sell["reasons"] == []
+        assert only_sell["rows"][0]["quantity"] == 700
+        # A prior session's unbooked buys and sells still consume account capacity.
+        if shortfall == 0:
+            plans = "/api/v1/portfolio/signal-plans"
+            for index, row in enumerate((buy, sell)):
+                pid = f"previous-{index}"
+                response = client.post(
+                    plans,
+                    json={
+                        **row,
+                        "plan_id": pid,
+                        "account_id": "manual-1",
+                        "signal_date": "2026-12-14",
+                        "earliest_executable_date": "2026-12-14",
+                        "basis_close_date": "2026-12-11",
+                    },
+                )
+                assert response.status_code == 200, response.text
+                confirmed = client.post(
+                    f"{plans}/{pid}/confirm",
+                    json={
+                        "account_id": "manual-1",
+                        "expected_plan_version": response.json()["data"][
+                            "plan_version"
+                        ],
+                        "shares": 100,
+                        "price": row["plan_price"],
+                        "executed_at": "10:10:00",
+                    },
+                )
+                assert confirmed.status_code == 200, confirmed.text
+            again = client.post(endpoint, json=request).json()["data"]["order_check"]
+            assert again["pending_buy_reserve"] == 9564
+            assert again["shortfall"] == 9564
+            assert any("可卖 600" in reason for reason in again["reasons"])
+            assert (
+                client.post(
+                    endpoint,
+                    json={**request, "items": [{**sell, "planned_shares": 600}]},
+                ).json()["data"]["order_check"]["reasons"]
+                == []
+            )
+        if fee == 0:
+            bad = client.post(
+                endpoint, json={**request, "items": [{**sell, "planned_shares": 101}]}
+            ).json()["data"]["order_check"]
+            assert any("余股" in reason for reason in bad["reasons"])
+        ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW).record(
+            RecordManualEventCommand(
+                account_id="manual-1",
+                event=ManualEventInput(
+                    event_type=AccountEventType.DEPOSIT,
+                    trade_date="2026-12-15",
+                    settlement_date="2026-12-15",
+                    idempotency_key="another-tab",
+                    actor="tester",
+                    gross_amount=Decimal("1"),
+                ),
+            )
+        )
+        assert client.post(endpoint, json=request).status_code == 409
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_offline_basket_exact_tick_and_plan_guard(tmp_path: Path) -> None:
+    client, pool, _ = _make_client(tmp_path)
+    endpoint = "/api/v1/portfolio/signals/batch-simulate"
+    ref = ReferenceStore(tmp_path / "state")
+    ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                510300, "510300.SH", "510300", "沪深300ETF", "etf", "SSE", "etf"
+            )
+        ]
+    )
+    etf = {
+        "instrument_id": 510300,
+        "planned_shares": 9000,
+        "plan_price": 6.212,
+        "stop_price": 6.1,
+        "side": "buy",
+    }
+    body: dict[str, object] = {
+        "account_id": "manual-1",
+        "as_of_date": "2026-12-15",
+        "items": [etf],
+    }
+    try:
+        base = client.post(endpoint, json=body).json()["data"]
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": 0},
+            "lake_generation_id": base["lake_generation_id"],
+            "expected_ledger_hash": base["ledger_hash"],
+        }
+        ok = client.post(endpoint, json=request).json()["data"]
+        assert ok["single_position_risks"][0]["price"] == "6.212"
+        assert ok["order_check"]["reasons"] == []
+        assert ok["order_check"]["rows"][0]["price_increment"] == 0.001
+        assert ok["order_check"]["required_cash"] == 55908
+        for invalid in (
+            {"instrument_id": 999999},
+            {"plan_price": 6.2121},
+            {"planned_shares": 8999},
+            {"stop_price": 5},
+        ):
+            rejected = client.post(
+                endpoint, json={**request, "items": [{**etf, **invalid}]}
+            )
+            assert rejected.json()["data"]["order_check"]["reasons"], rejected.text
+        plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                **etf,
+                "plan_id": "p-etf",
+                "account_id": "manual-1",
+                "signal_date": "2026-12-15",
+                "earliest_executable_date": "2026-12-15",
+                "basis_close_date": "2026-12-14",
+            },
+        )
+        assert plan.status_code == 200, plan.text
+        assert client.post(endpoint, json=request).status_code == 409
+        version = plan.json()["data"]["plan_version"]
+        guarded = {"plan_id": "p-etf", "expected_plan_version": version}
+        for override in (
+            {"expected_plan_version": None},
+            {"expected_plan_version": version + 1},
+            {"plan_price": 5},
+        ):
+            assert (
+                client.post(
+                    endpoint, json={**request, "items": [{**guarded, **override}]}
+                ).status_code
+                == 409
+            )
+        assert (
+            client.post(endpoint, json={**request, "items": [guarded]}).json()["data"][
+                "order_check"
+            ]["reasons"]
+            == []
+        )
+    finally:
+        client.close()
         pool.close_all()

@@ -26,6 +26,7 @@ from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
+from ditto_kernel.microstructure import resolve_instrument_microstructure
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
@@ -82,6 +83,7 @@ class TodaySignalRow:
     is_suspended: bool
     has_recent_unlock_30d: bool
     is_vetoed: bool
+    price_increment: float | None = None
     basis_close_date: date | None = None
     veto_reason_code: str | None = None
 
@@ -202,9 +204,26 @@ class SignalsQueryFacade:
         manual_weights = self._account_weights(manual_account_id, clock)
         paper_weights = self._account_weights(paper_account_id, clock)
 
+        ticks: dict[int, float | None] = {}
         rows: list[TodaySignalRow] = []
         for pkg in packages:
             for item in pkg.items:
+                if item.instrument_id not in ticks:
+                    master = self._reference_store.get_instrument(item.instrument_id)
+                    ticks[item.instrument_id] = (
+                        float(
+                            resolve_instrument_microstructure(
+                                asset_class=master.asset_class,
+                                board=master.board,
+                                ticker=master.ticker,
+                                exchange=master.exchange,
+                                etf_category=master.etf_category,
+                                settlement_days=master.settlement_cycle,
+                            ).price_increment
+                        )
+                        if master
+                        else None
+                    )
                 veto = veto_by_key.get((item.signal_id, item.instrument_id))
                 m_w = manual_weights.get(item.instrument_id, 0.0)
                 p_w = paper_weights.get(item.instrument_id, 0.0)
@@ -234,6 +253,7 @@ class SignalsQueryFacade:
                         score=item.score,
                         rank=item.rank,
                         reference_price=item.reference_price,
+                        price_increment=ticks[item.instrument_id],
                         industry=item.industry,
                         is_one_word_limit=item.is_one_word_limit,
                         is_suspended=item.is_suspended,
@@ -511,11 +531,13 @@ class SignalsQueryFacade:
                     "account equity must be positive for 1R sizing",
                     code="ACCOUNT_UNFUNDED",
                 )
-            if (
-                avail_cash is None
-                and request.total_capital.quantize(Decimal("0.01")) == ledger_equity
-            ):
-                avail_cash = ledger_cash
+            if request.total_capital.quantize(Decimal("0.01")) != ledger_equity:
+                raise AppQueryError(
+                    "total_capital conflicts with server ledger equity",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                )
+            total_capital = ledger_equity
+            avail_cash = ledger_cash
             for pos in snap.positions:
                 holdings.append(
                     HoldingIndustryExposure(

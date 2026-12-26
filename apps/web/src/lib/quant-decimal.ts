@@ -142,6 +142,13 @@ export class QuantDecimal {
 		return new QuantDecimal(divRoundHalfUp(this.scaled, factor) * factor);
 	}
 
+	/** A rounded quotient can cross the next order boundary. */
+	wholeUnitsAt(price: number | string | QuantDecimal): number {
+		const unit = QuantDecimal.from(price);
+		if (unit.scaled <= 0n || this.scaled <= 0n) return 0;
+		return Number(this.scaled / unit.scaled);
+	}
+
 	floorToStep(step: number | string | QuantDecimal): QuantDecimal {
 		const s = QuantDecimal.from(step);
 		if (s.scaled <= 0n) return this;
@@ -217,7 +224,7 @@ export function simulatePreTrade1R(params: {
 
 	let maxAllowedShares = 0;
 	if (riskPerShare.gt(0) && budgetCny.gt(0)) {
-		const rawMax = Math.floor(budgetCny.div(riskPerShare).toNumber() + 1e-9);
+		const rawMax = budgetCny.wholeUnitsAt(riskPerShare);
 		maxAllowedShares = floorSharesToLot(rawMax, minBuyQty, stepQty);
 	}
 

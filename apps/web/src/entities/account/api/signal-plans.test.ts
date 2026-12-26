@@ -299,7 +299,19 @@ describe("signal-plans API adapter", () => {
 		expect(manualAuto.status).toBe("manual");
 		expect(manualAuto.equityCny).toBe(250_000);
 
+		const phases: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-live/ledger", ({ request }) => {
+				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
+				return HttpResponse.json({ data: { snapshot: { total_value: "250000" } } });
+			}),
+			http.get("/api/v1/portfolio/paper/accounts/paper-1/ledger", ({ request }) => {
+				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
+				return HttpResponse.json({ data: { snapshot: { total_value: "500000" } } });
+			}),
+		);
 		const manualPref = await resolveSizingCapitalBasis({
+			phase: "PRE_OPEN",
 			preferredAccountId: "manual-live",
 			asOfDate: "2026-10-15",
 		});
@@ -316,10 +328,12 @@ describe("signal-plans API adapter", () => {
 		const paperPick = await resolveSizingCapitalBasis({
 			selectedMode: "paper",
 			selectedPaperAccountId: "paper-1",
+			phase: "PRE_OPEN",
 			asOfDate: "2026-10-15",
 		});
 		expect(paperPick.status).toBe("paper");
 		expect(paperPick.equityCny).toBe(500_000);
+		expect(phases).toEqual(["PRE_OPEN", "PRE_OPEN"]);
 
 		const stalePaper = await resolveSizingCapitalBasis({
 			selectedMode: "paper",
@@ -329,7 +343,7 @@ describe("signal-plans API adapter", () => {
 		expect(stalePaper.status).toBe("stale_account");
 
 		const paperNone = await resolveSizingCapitalBasis({ selectedMode: "paper", asOfDate: "2026-10-15" });
-		expect(paperNone.status).toBe("hypothetical");
+		expect(paperNone.status).toBe("choose_paper");
 		expect(paperNone.paperOptions).toHaveLength(1);
 
 		// Verify stop-remaining & atomic veto/unveto payload paths
@@ -447,4 +461,53 @@ it("rejects successful receipts covering a different plan, clock or journal", as
 				items: [],
 			}),
 		).rejects.toThrow(/试算回执/);
+});
+
+it("rejects stale context, changed rows, incomplete checks and missing cash before issuing an order", async () => {
+	const identity = {
+		account_id: "manual-a",
+		as_of_date: "2026-06-05",
+		phase: "POST_CLOSE" as const,
+		lake_generation_id: 3,
+	};
+	const item = {
+		name: "ETF",
+		instrument_id: 510300,
+		ticker: "510300.SH",
+		side: "buy" as const,
+		planned_shares: 9000,
+		remaining_unconfirmed_shares: 9000,
+		plan_price: 6.212,
+	};
+	const ask = { signal_date: identity.as_of_date, fee_rate: 0 };
+	const row = {
+		...item,
+		price: item.plan_price,
+		plan_id: null,
+		price_increment: 0.001,
+		quantity: 9000,
+		name: "ETF",
+		estimated_fee: 0,
+	};
+	const check = { ...ask, reasons: [], rows: [row], required_cash: 55908, pending_buy_reserve: 0, shortfall: 0 };
+	const send = () => batchSimulateSignals({ ...identity, items: [item], expected_ledger_hash: "L", order_check: ask });
+	for (const changed of [
+		null,
+		{ ...check, fee_rate: 0.01 },
+		{ ...check, rows: [] },
+		{ ...check, rows: [{ ...row, quantity: 8900 }] },
+		{ ...check, rows: [{ ...row, price_increment: 0.01 }] },
+		{ ...check, rows: [{ ...row, estimated_fee: -1 }] },
+		{ ...check, required_cash: 55890 },
+		{ ...check, shortfall: 0.01 },
+	]) {
+		server.use(
+			http.post("/api/v1/portfolio/signals/batch-simulate", () =>
+				HttpResponse.json({
+					data: { ...identity, ledger_hash: "L", starting_cash: 55908, full_batch_cash: 0, order_check: changed },
+				}),
+			),
+		);
+		await expect(send()).rejects.toThrow();
+	}
 });

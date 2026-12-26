@@ -114,6 +114,7 @@ SMIC_ID = 100002
 CATL_ID = 100003
 HALT_ID = 100004
 QDII_ETF_ID = 200001
+CSI_300_ETF_ID = 200002
 
 _STOCKS: tuple[tuple[int, str, str, str, str, str, str, float, float], ...] = (
     (
@@ -231,6 +232,16 @@ def _seed_lake(
     ]
     masters.extend(
         [
+            InstrumentMasterRow(
+                instrument_id=CSI_300_ETF_ID,
+                vendor_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                board="etf",
+                list_date=date(2020, 1, 1),
+            ),
             InstrumentMasterRow(
                 instrument_id=QDII_ETF_ID,
                 vendor_code="513100.SH",
@@ -973,6 +984,61 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
         )
         sig_store.save_package(
             EodSignalPackage(
+                package_id="pkg-n3-orders",
+                strategy_id="strat-n3-alpha",
+                strategy_version=1,
+                strategy_name="V15 核心质量动量策略",
+                signal_date=D_DAY3,
+                intended_trade_date=D_DAY3,
+                data_lineage_summary=EodDataLineageSummary(
+                    aligned_business_date=D_DAY2,
+                    max_lake_generation_id=0,
+                    referenced_dataset_count=1,
+                ),
+                spec_hash="n3-alpha-v1-hash",
+                created_at=now,
+                items=tuple(
+                    EodSignalItem(
+                        signal_id=sid,
+                        instrument_id=iid,
+                        ticker=ticker,
+                        name=name,
+                        direction="buy",
+                        target_weight=0.2,
+                        score=0.9,
+                        rank=rank,
+                        reference_price=price,
+                        is_one_word_limit=False,
+                        is_suspended=False,
+                        has_recent_unlock_30d=False,
+                        industry=industry,
+                    )
+                    for rank, (sid, iid, ticker, name, price, industry) in enumerate(
+                        (
+                            (
+                                "sig-n3-etf",
+                                CSI_300_ETF_ID,
+                                "510300.SH",
+                                "沪深300ETF",
+                                6.212,
+                                "ETF",
+                            ),
+                            (
+                                "sig-n3-over",
+                                SMIC_ID,
+                                "688981.SH",
+                                "中芯国际",
+                                95.64,
+                                "电子",
+                            ),
+                        ),
+                        start=1,
+                    )
+                ),
+            )
+        )
+        sig_store.save_package(
+            EodSignalPackage(
                 package_id="pkg-n3-d-end",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
@@ -1177,6 +1243,33 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
     try:
         t_client = SQLiteClient(t_pool)
         plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)
+        for sid, iid, shares, price, stop in (
+            ("sig-n3-etf", CSI_300_ETF_ID, 9000, "6.212", "6.100"),
+            ("sig-n3-over", SMIC_ID, 200, "95.64", "70"),
+        ):
+            plan_store.save_plan(
+                SignalExecutionPlanRecord(
+                    plan_id=f"plan-{sid}",
+                    account_id="manual-n3-primary",
+                    signal_id=sid,
+                    signal_date=D_DAY3.isoformat(),
+                    basis_close_date=D_DAY2.isoformat(),
+                    earliest_executable_date=D_DAY3.isoformat(),
+                    instrument_id=iid,
+                    side="buy",
+                    planned_shares=shares,
+                    plan_price=Decimal(price),
+                    stop_price=Decimal(stop),
+                    target_price=None,
+                    risk_1r=shares * (Decimal(price) - Decimal(stop)),
+                    plan_version=1,
+                    status="pending",
+                    confirmed_pending=None,
+                    legs=(),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
         plan_store.save_plan(
             SignalExecutionPlanRecord(
                 plan_id="plan-n3-exit-700",

@@ -451,6 +451,42 @@ class BatchSignalItemRequest(BaseModel):
     expected_plan_version: int | None = Field(default=None, ge=1)
 
 
+class OrderCheckRequest(BaseModel):
+    """Explicit request to qualify an offline basket at the stated fee assumption."""
+
+    model_config = _REQUEST_CONFIG
+    signal_date: date = Field(strict=False)
+    fee_rate: float = Field(ge=0, le=1)
+
+
+class CheckedOrderResponse(BaseModel):
+    """One candidate order. The entire basket must pass before any row is usable."""
+
+    model_config = _RESPONSE_CONFIG
+    instrument_id: int
+    plan_id: str | None
+    ticker: str
+    name: str
+    side: SignalPlanSideLiteral
+    quantity: int
+    price: float
+    price_increment: float
+    estimated_fee: float
+
+
+class OrderCheckResponse(BaseModel):
+    """Cash and declaration diagnostics, separate from hypothetical sale proceeds."""
+
+    model_config = _RESPONSE_CONFIG
+    signal_date: date
+    fee_rate: float
+    rows: tuple[CheckedOrderResponse, ...]
+    reasons: tuple[str, ...]
+    pending_buy_reserve: float
+    required_cash: float
+    shortfall: float
+
+
 class BatchSimulateRequest(BaseModel):
     """Deterministic batch cash, leave-one-out, 4dp 1R, and SW L1 simulation request."""
 
@@ -467,6 +503,7 @@ class BatchSimulateRequest(BaseModel):
     items: list[BatchSignalItemRequest] = Field(default_factory=list, max_length=500)
     focus_plan_id: str | None = Field(default=None, min_length=1, max_length=128)
     focus_instrument_id: int | None = Field(default=None, gt=0)
+    order_check: OrderCheckRequest | None = None
     single_risk_1r_budget_rate: float = Field(
         default=0.01, gt=0.0, le=1.0, strict=False
     )
@@ -583,6 +620,7 @@ class BatchSimulateResponse(BaseModel):
     lake_generation_id: int = Field(ge=0)
     account_id: str | None
     ledger_hash: str | None
+    order_check: OrderCheckResponse | None = None
     starting_cash: float
     cash_basis: CashBasisLiteral
     baseline_confirmed_cash: float

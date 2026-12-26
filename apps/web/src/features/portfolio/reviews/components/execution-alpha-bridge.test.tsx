@@ -39,6 +39,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 				HttpResponse.json({
 					data: {
 						signal_date: "2026-10-15",
+						lake_generation_id: 10,
 						active_strategy_count: 1,
 						veto_count: 0,
 						signals: [
@@ -82,7 +83,11 @@ describe("Stage A3A Execution Bridge UI", () => {
 
 		const select = screen.getByTestId("signals-basket-format-select");
 		await user.selectOptions(select, "ptrade");
-		await user.click(screen.getByTestId("signals-basket-copy-btn"));
+		expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
+		await user.click(screen.getByTestId("signal-batch-check-sig-basket-1"));
+		await waitFor(() => expect(screen.getByTestId("signals-basket-copy-btn")).toBeEnabled());
+		screen.getByTestId("signals-basket-copy-btn").focus();
+		await user.keyboard("{Enter}");
 
 		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 		expect(String(writeText.mock.calls[0]?.[0])).toContain("代码,方向,数量,价格,策略名称");
@@ -93,9 +98,16 @@ describe("Stage A3A Execution Bridge UI", () => {
 		const revokeObjectUrl = vi.fn();
 		Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectUrl });
 		Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectUrl });
-		await user.click(screen.getByTestId("signals-basket-export-csv-btn"));
-		expect(createObjectUrl).toHaveBeenCalledTimes(1);
+		screen.getByTestId("signals-basket-export-csv-btn").focus();
+		await user.keyboard(" ");
+		await waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1));
 		expect(screen.getByRole("status")).toHaveTextContent("已导出");
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+		await user.click(screen.getByTestId("signals-basket-copy-btn"));
+		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("未能输出指令"));
+		expect(writeText).toHaveBeenCalledTimes(1);
+		await user.clear(screen.getByLabelText("指令预估费率百分比"));
+		expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
 	});
 
 	it("reconciles broker holdings/cash snapshot and commits an idempotent adjustment draft", async () => {
@@ -215,7 +227,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 		expect(fileInput.accept).toContain(".xls");
 	});
 
-	it("excludes vetoed, hold, and 0-remaining-share rows from SignalsPage order basket even when selected", async () => {
+	it("rejects a mixed selection until a valid subset is explicitly selected", async () => {
 		const user = userEvent.setup();
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		Object.defineProperty(navigator, "clipboard", {
@@ -228,6 +240,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 				HttpResponse.json({
 					data: {
 						signal_date: "2026-10-15",
+						lake_generation_id: 10,
 						active_strategy_count: 1,
 						veto_count: 1,
 						signals: [
@@ -371,14 +384,17 @@ describe("Stage A3A Execution Bridge UI", () => {
 
 		await user.click(await screen.findByRole("button", { name: "批量" }));
 		await screen.findByTestId("signals-order-basket-bar");
-		// Select all checkboxes (even if vetoed/hold/fully_booked are checked)
-		for (const cb of screen.queryAllByRole("checkbox")) {
-			if ((cb as HTMLInputElement).getAttribute("data-testid") !== "signals-netted-only-toggle") {
-				await user.click(cb);
-			}
-		}
-
-		await user.click(screen.getByTestId("signals-basket-copy-btn"));
+		for (const id of ["sig-ok-buy", "sig-fully-booked"])
+			await user.click(screen.getByTestId(`signal-batch-check-${id}`));
+		const copy = screen.getByTestId("signals-basket-copy-btn");
+		expect(copy).toBeDisabled();
+		expect(screen.getByTestId("signals-order-basket-bar")).toHaveTextContent("601318");
+		await user.click(copy);
+		expect(writeText).not.toHaveBeenCalled();
+		await user.click(screen.getByTestId("signal-batch-check-sig-fully-booked"));
+		await waitFor(() => expect(copy).toBeEnabled());
+		expect(screen.getByTestId("signals-order-check")).toHaveTextContent(/已移出.*601318/);
+		await user.click(copy);
 		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 		const payload = String(writeText.mock.calls[0]?.[0]);
 		expect(payload).toContain("600519.SH");

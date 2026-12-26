@@ -169,8 +169,9 @@ class SignalExecutionPlanStorePort(Protocol):
         signal_date: str | None = None,
         instrument_id: int | None = None,
         status: str | None = None,
+        include_pending_through: str | None = None,
     ) -> tuple[SignalExecutionPlanRecord, ...]:
-        """List execution plans matching optional filters."""
+        """Also include open confirmations through the cutoff across signal dates."""
         ...
 
     def save_plan(

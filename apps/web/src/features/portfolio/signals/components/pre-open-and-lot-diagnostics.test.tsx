@@ -89,7 +89,7 @@ describe("LotDiscretizationStrip & mapper", () => {
 				testId="lot-strip"
 			/>,
 		);
-		expect(screen.getByTestId("lot-strip-status")).toHaveTextContent("整手可买性良好");
+		expect(screen.getByTestId("lot-strip-status")).toHaveTextContent("仅核对整手容量，现金与风险另验");
 		expect(screen.queryByTestId("lot-strip-advice")).toBeNull();
 
 		rerender(<LotDiscretizationStrip diagnostics={{ ...warnVm, targetCount: 0 }} testId="lot-strip" />);

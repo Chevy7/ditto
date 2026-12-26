@@ -24,10 +24,11 @@ from ditto_execution.contracts import (
 from ditto_execution.errors import SignalPlanConflictError
 from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoStorePort
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
-from ditto_kernel.reference import ReferenceReaderPort
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
+    AccountKind,
     ledger_hash,
 )
 from ditto_portfolio.account_projection import (
@@ -75,6 +76,11 @@ from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
     AppQueryError,
+)
+from ditto_application.processes.portfolio.order_basket import (
+    OrderCheck,
+    OrderCheckRequest,
+    check_order_basket,
 )
 
 __all__ = [
@@ -1227,6 +1233,7 @@ class BatchSimulateAppRequest:
     max_industry_weight: float = 0.30
     starting_cash_includes_booked: bool | None = None
     expected_ledger_hash: str | None = None
+    order_check: OrderCheckRequest | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1632,7 +1639,7 @@ class SignalBatchSimulationService:
         as_of_date: date | None,
         phase: Literal["PRE_OPEN", "POST_CLOSE"],
         base: _AccountSnapshotContext,
-        inst_meta: dict[int, tuple[str, str]],
+        inst_meta: dict[int, InstrumentMasterRow],
     ) -> BatchSignalItemInput:
         holdings = base.holdings
         ind_map = base.ind_map
@@ -1661,12 +1668,12 @@ class SignalBatchSimulationService:
                 as_of_date=as_of_date,
                 holdings=holdings,
             )
-            ticker, name = inst_meta.get(plan.instrument_id, ("", ""))
+            master = inst_meta.get(plan.instrument_id)
             return BatchSignalItemInput(
                 plan_id=plan.plan_id,
                 instrument_id=plan.instrument_id,
-                ticker=item.ticker or ticker,
-                name=item.name or name,
+                ticker=item.ticker or (master.vendor_code if master else ""),
+                name=item.name or (master.name if master else ""),
                 side=plan.side,
                 planned_shares=plan.planned_shares,
                 booked_shares=cutoff.booked_shares,
@@ -1718,12 +1725,12 @@ class SignalBatchSimulationService:
             if item.remaining_unconfirmed_shares is not None
             else item.planned_shares - booked - confirmed
         )
-        ticker, name = inst_meta.get(item.instrument_id, ("", ""))
+        master = inst_meta.get(item.instrument_id)
         return BatchSignalItemInput(
             plan_id=None,
             instrument_id=item.instrument_id,
-            ticker=item.ticker or ticker,
-            name=item.name or name,
+            ticker=item.ticker or (master.vendor_code if master else ""),
+            name=item.name or (master.name if master else ""),
             side=item.side,
             planned_shares=item.planned_shares,
             booked_shares=booked,
@@ -1742,26 +1749,137 @@ class SignalBatchSimulationService:
             exclude_unconfirmed_remaining=item.exclude_unconfirmed_remaining,
         )
 
-    def _instrument_meta_map(self) -> dict[int, tuple[str, str]]:
+    def _instrument_meta_map(self) -> dict[int, InstrumentMasterRow]:
         return {
-            row.instrument_id: (row.vendor_code, row.name)
-            for row in self._reference_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
+
+    def _check_orders(
+        self,
+        request: BatchSimulateAppRequest,
+        order: OrderCheckRequest,
+        *,
+        base: _AccountSnapshotContext,
+        items: tuple[BatchSignalItemInput, ...],
+        result: BatchSimulateResult,
+        masters: dict[int, InstrumentMasterRow],
+    ) -> OrderCheck:
+        """Validate the current ledger and complete plan set."""
+        if (
+            not request.account_id
+            or not request.as_of_date
+            or not items
+            or base.ledger is None
+            or order.signal_date > request.as_of_date
+            or not request.expected_ledger_hash
+            or request.single_risk_1r_budget_pct != 0.01
+            or request.max_industry_weight != 0.3
+        ):
+            raise AppConflictError(
+                "请重新核对账户、信号日、风控限制和账本版本",
+                code="ORDER_CONTEXT_CHANGED",
+            )
+        account = self._journal.get_account(request.account_id)
+        if account is None or account.kind is not AccountKind.MANUAL:
+            raise AppConflictError(
+                "离线指令仅支持已核对的 Manual 账户", code="ORDER_ACCOUNT_INVALID"
+            )
+        records = self._plan_store.list_plans(
+            account_id=request.account_id,
+            signal_date=order.signal_date.isoformat(),
+            include_pending_through=request.as_of_date.isoformat(),
+        )
+        by_id = {
+            rec.plan_id: rec
+            for rec in records
+            if rec.signal_date == order.signal_date.isoformat()
+        }
+        planned = {rec.instrument_id for rec in by_id.values()}
+        for raw, item in zip(request.items, items, strict=True):
+            if item.plan_id is None:
+                if (
+                    item.instrument_id in planned
+                    or item.booked_shares
+                    or item.confirmed_pending_shares
+                ):
+                    raise AppConflictError(
+                        "计划已变化。请重读对应的计划和成交", code="ORDER_PLAN_CHANGED"
+                    )
+                continue
+            rec = by_id.get(item.plan_id)
+            if (
+                rec is None
+                or rec.plan_version != raw.expected_plan_version
+                or rec.status not in {"pending", "partially_booked"}
+                or rec.earliest_executable_date > request.as_of_date.isoformat()
+                or Decimal(str(item.plan_price)) != rec.plan_price
+                or (
+                    Decimal(str(item.stop_price))
+                    if item.stop_price is not None
+                    else None
+                )
+                != rec.stop_price
+                or (
+                    raw.planned_shares is not None
+                    and raw.planned_shares != item.planned_shares
+                )
+                or (
+                    raw.remaining_unconfirmed_shares is not None
+                    and raw.remaining_unconfirmed_shares
+                    != item.remaining_unconfirmed_shares
+                )
+            ):
+                raise AppConflictError(
+                    "计划版本、价格或可执行范围已变化。请重新核对",
+                    code="ORDER_PLAN_CHANGED",
+                )
+        pending_legs = tuple(
+            (
+                rec.instrument_id,
+                rec.side,
+                rec.confirmed_pending.shares,
+                rec.confirmed_pending.price,
+            )
+            for rec in records
+            if rec.confirmed_pending is not None
+        )
+        current = _PlanLedger.at_clock(
+            tuple(self._journal.list_events(request.account_id)),
+            QueryClock(as_of_date=request.as_of_date, phase=request.phase),
+        )
+        if current.revision != base.ledger.revision:
+            raise AppConflictError(
+                "账户流水已更新。请重新核对", code="SIGNAL_PLAN_LEDGER_CHANGED"
+            )
+        return check_order_basket(
+            order,
+            result=result,
+            items=items,
+            holdings=base.holdings,
+            masters=masters,
+            pending_legs=pending_legs,
+            execution_date=request.as_of_date,
+        )
 
     def simulate_at_generation(
         self, request: BatchSimulateAppRequest, expected: int | None
-    ) -> tuple[BatchSimulateResult, int, str | None]:
+    ) -> tuple[BatchSimulateResult, int, str | None, OrderCheck | None]:
         """Read all holdings, prices and industries within one catalog generation."""
         generation = require_lake_generation(
             self._lake_query.latest_generation_id(), expected
         )
-        result, revision = self._simulate(request)
+        if request.order_check is not None and expected is None:
+            raise AppConflictError(
+                "缺少行情代际。请重新核对", code="ORDER_CONTEXT_CHANGED"
+            )
+        result, revision, order = self._simulate(request)
         return (
             result,
             require_lake_generation(
                 self._lake_query.latest_generation_id(), generation
             ),
             revision,
+            order,
         )
 
     def simulate(self, request: BatchSimulateAppRequest) -> BatchSimulateResult:
@@ -1769,7 +1887,7 @@ class SignalBatchSimulationService:
 
     def _simulate(
         self, request: BatchSimulateAppRequest
-    ) -> tuple[BatchSimulateResult, str | None]:
+    ) -> tuple[BatchSimulateResult, str | None, OrderCheck | None]:
         """Run deterministic batch cash, leave-one-out, 1R, and SW L1 simulation."""
         base = self._resolve_portfolio_base(
             account_id=request.account_id,
@@ -1801,8 +1919,13 @@ class SignalBatchSimulationService:
             )
             for item in request.items
         )
+        if request.order_check is not None:
+            hydrated_items = tuple(
+                replace(it, industry=base.ind_map.get(it.instrument_id, "Unclassified"))
+                for it in hydrated_items
+            )
         try:
-            return simulate_signal_batch(
+            result = simulate_signal_batch(
                 BatchSimulateInput(
                     starting_cash=base.starting_cash,
                     total_equity=base.total_equity,
@@ -1818,9 +1941,23 @@ class SignalBatchSimulationService:
                         else request.starting_cash_includes_booked
                     ),
                 )
-            ), revision
+            )
         except ValueError as exc:
             raise AppQueryError(str(exc), code="BATCH_SIMULATE_INVALID") from exc
+
+        order = (
+            self._check_orders(
+                request,
+                request.order_check,
+                base=base,
+                items=hydrated_items,
+                result=result,
+                masters=inst_meta,
+            )
+            if request.order_check is not None
+            else None
+        )
+        return result, revision, order
 
     def preview_veto(self, request: VetoPreviewAppRequest) -> VetoPreviewResult:
         """Preview veto impact in single_view, in_batch, or not_in_batch mode."""

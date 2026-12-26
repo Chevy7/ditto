@@ -10644,6 +10644,16 @@
             "title": "Max Industry Weight",
             "type": "number"
           },
+          "order_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderCheckRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "phase": {
             "default": "POST_CLOSE",
             "enum": [
@@ -10776,6 +10786,16 @@
               }
             ],
             "title": "Ledger Hash"
+          },
+          "order_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderCheckResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "phase": {
             "enum": [
@@ -13020,6 +13040,66 @@
           "total"
         ],
         "title": "CashSnapshotResponse",
+        "type": "object"
+      },
+      "CheckedOrderResponse": {
+        "description": "One candidate order. The entire basket must pass before any row is usable.",
+        "properties": {
+          "estimated_fee": {
+            "title": "Estimated Fee",
+            "type": "number"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "price_increment": {
+            "title": "Price Increment",
+            "type": "number"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "side": {
+            "$ref": "#/components/schemas/SignalPlanSideLiteral"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "plan_id",
+          "ticker",
+          "name",
+          "side",
+          "quantity",
+          "price",
+          "price_increment",
+          "estimated_fee"
+        ],
+        "title": "CheckedOrderResponse",
         "type": "object"
       },
       "ClassicBacktestRecipeResponse": {
@@ -32657,6 +32737,80 @@
         "title": "OperatorDocResponse",
         "type": "object"
       },
+      "OrderCheckRequest": {
+        "additionalProperties": false,
+        "description": "Explicit request to qualify an offline basket at the stated fee assumption.",
+        "properties": {
+          "fee_rate": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fee Rate",
+            "type": "number"
+          },
+          "signal_date": {
+            "format": "date",
+            "title": "Signal Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_date",
+          "fee_rate"
+        ],
+        "title": "OrderCheckRequest",
+        "type": "object"
+      },
+      "OrderCheckResponse": {
+        "description": "Cash and declaration diagnostics, separate from hypothetical sale proceeds.",
+        "properties": {
+          "fee_rate": {
+            "title": "Fee Rate",
+            "type": "number"
+          },
+          "pending_buy_reserve": {
+            "title": "Pending Buy Reserve",
+            "type": "number"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "required_cash": {
+            "title": "Required Cash",
+            "type": "number"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedOrderResponse"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "shortfall": {
+            "title": "Shortfall",
+            "type": "number"
+          },
+          "signal_date": {
+            "format": "date",
+            "title": "Signal Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_date",
+          "fee_rate",
+          "rows",
+          "reasons",
+          "pending_buy_reserve",
+          "required_cash",
+          "shortfall"
+        ],
+        "title": "OrderCheckResponse",
+        "type": "object"
+      },
       "OrderDraftBatchItem-Input": {
         "description": "Typed non-ledger order draft batch line item.",
         "properties": {
@@ -47589,6 +47743,17 @@
           "paper_current_weight": {
             "title": "Paper Current Weight",
             "type": "number"
+          },
+          "price_increment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Increment"
           },
           "rank": {
             "title": "Rank",

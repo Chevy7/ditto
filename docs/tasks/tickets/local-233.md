@@ -1,7 +1,7 @@
 # local-233 · Ditto V15 的 100 分计划与日用决策复验
 
 - 本地 ID　`local-233`
-- 状态　`ready-for-agent` · M1 已合入，M3 研究复验及 M2 风控实施中
+- 状态　`ready-for-agent` · M1、M3 已合入，M2 风控与 M4 导航实施中
 - 标签　`ready-for-agent`
 - 负责人　Codex 分批实施，后续批次见下表
 - 父票与子票　父票 [local-227](local-227.md) 保留 C1–C5 历史及真人签收。M1–M9 是本票内部批次，无子票
@@ -340,6 +340,17 @@ Nielsen 十项依次为状态可见 2、贴近用户语言 2、用户控制与�
 沿用上轮对标的三个操作题。对照 TradingView 看换对象后周期、光标和时间范围能否保留，对照 IBKR 预览看操作前后的资金影响能否复算，对照 QuantConnect 看能否从偏离定位到当时的计划、价格和证据。用本产品的同任务结果验收，保留未实际操作竞品的范围限制。
 
 ### 交接记录
+
+**M2　执行资格与交易单位。** 基于 M1 接入账户、确认腿与试算，再与 #172 合入的 `3f06447f9` 对齐。以下为隔离样本与离线回读。
+
+- 每次下载、复制或键盘触发，均从所选 Manual 账户按时相、行情代际、账本摘要和计划版本重新试算。按勾选顺序保留全部行，先预留待登记买款与费用，待登记卖量扣减可卖数量，未登记卖款不计入可用现金。单行拒绝时整份不输出，须用户重新选择。费用是用户可编辑的比例假设，初始值 0.03%，不代表真实券商收费，也未接入交易终端。
+- `test_offline_basket_reserves_unbooked_buys_before_sell_proceeds` 与 `test_offline_basket_exact_tick_and_plan_guard` 验 200 × 95.64 的 0 元、19,127.99 元、19,128 元与含费不足，另验待登记、余股、重复证券和错误价位。`signals-execution-workbench.test.tsx`、`signals-trust.test.tsx` 与看图侧栏用例覆盖迟到、账户、假设来源和真实部分成交。
+- 688981 的 95.64 与理论止损 83.125 相差 12.515。200 股损失 2,503 元，25 万元权益的 1% 为 2,500 元，差 3 元。能承受约 199.76 股，低于 200 股起报数量，故允许新买 0 股。逐股增量另核 199、200、201 和 349，北交所 101，主板与 ETF 按各自规则。历史账本仍可记录真实发生的小额部分成交。切换独立本金 100 万元时明确区分假设与实际账户。
+- `n3-v15-decision-workbench` 从批量核对进入。混合篮子被拒后主动只选 510300。四个实际浏览器文件分开以 UTF-8 BOM 和各自列名回读，QMT、PTrade、同花顺、东方财富均为 9,000 份 × 6.212 元，Decimal 复算 55,908 元。只改格式的迟到结果不触发下载。原始行、请求与前后画面见本机 `.cache/local-233/m2/order-roundtrip/evidence/n3-v15-decision-workbench/` 的 `offline-orders.json`、四份 CSV、`mixed-rejected.png`、`etf-qualified.png`。这组证据不涵盖第三方终端的实际导入与成交。
+
+- 旧版三账户系统用例仍尝试用手填 50,000 元录入实盘，实际被拦。现先核 500 股试算和登记、否决禁用，再恢复隔离账户 500,000 元，以 12.00 入场和 11.04 止损得 5,200 股，对照真实登记、换户清稿、账本和冲正。`phase3-closed-loop` 已通过。失败与相邻对照归档在 `.cache/local-233/m2/check1-failure/` 与 `phase-fix1/`。
+
+**M3 已合入。** [#172](https://github.com/Chevy7/ditto/pull/172) 最终提交 `c92cba9ce2a847805eb1eaaf9e8e32f1462db67b` 与主线 `3f06447f9d9391aca4296ef4475bfe9c8019e772` 文件树一致。双页回归修复后，`task check-changed` 与 `task verify-push -- --full` 各通过九组系统测试，Web 增量覆盖 173/184，[CI](https://github.com/Chevy7/ditto/actions/runs/51967205251) 与 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/51967205243) 均通过。最终隔离证据在 `.cache/local-233/m3/c92cba9ce-verified/`。
 
 **M3　研究月点与样本。** 独立七个月对照从 `d1eafb24c0` 开始准备。最终分支 `codex/local-233-m3` 按 M1 合入后的 `51d3df0944fbe829c29173265199d7ba03cc28ba` 校准。以下均为固定输入、隔离 SQLite 或无头浏览器实测。题中使用的历史月点只承担回归，不能据此推断正式市场表现。
 

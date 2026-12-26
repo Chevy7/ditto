@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort } from "@/entities/account";
+import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
@@ -127,7 +128,7 @@ function SignalsPageSession({
 		unvetoMutation,
 	} = wb;
 
-	const writesUnavailable = isHistoricalReadOnly || wb.factsPending || !!wb.factsError;
+	const writesUnavailable = isHistoricalReadOnly || wb.hypothetical || wb.factsPending || !!wb.factsError;
 	const isSignalsError = signalsQuery.isError;
 	const hasSignals = !isSignalsError && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
@@ -366,9 +367,13 @@ function SignalsPageSession({
 				header: liveQuotes.isActive ? "参考价 / 盘中" : "参考价",
 				numeric: true,
 				render: (row) => {
+					const showPrice = (value: number) =>
+						row.price_increment
+							? formatTickPrice(value, resolvePricePrecision({ priceIncrement: row.price_increment }))
+							: String(value);
 					const quote = liveQuotes.quoteByInstrumentId.get(row.instrument_id);
 					if (!quote || quote.last_price == null) {
-						return <span className="font-tabular">{row.reference_price.toFixed(2)}</span>;
+						return <span className="font-tabular">{showPrice(row.reference_price)}</span>;
 					}
 					const pct = quote.change_rate != null ? quote.change_rate * 100 : null;
 					const toneClass =
@@ -379,9 +384,9 @@ function SignalsPageSession({
 								: "text-(--market-down-fg)";
 					return (
 						<div className="flex flex-col items-end font-tabular leading-tight">
-							<span className="text-(--text-primary)">{quote.last_price.toFixed(2)}</span>
+							<span className="text-(--text-primary)">{showPrice(quote.last_price)}</span>
 							<span className={`text-xs ${toneClass}`}>
-								{pct !== null ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : `参考 ${row.reference_price.toFixed(2)}`}
+								{pct !== null ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : `参考 ${showPrice(row.reference_price)}`}
 							</span>
 						</div>
 					);
@@ -696,7 +701,7 @@ function SignalsPageSession({
 						selectedCount={wb.selectedBatchItems.length}
 						simulation={wb.batchSimResult}
 						isSimulating={wb.comparisonPending}
-						isHistoricalReadOnly={isHistoricalReadOnly}
+						isHistoricalReadOnly={writesUnavailable}
 						batchItems={wb.selectedBatchItems}
 						onRunCompare={wb.runComparison}
 						onExcludeFromBatch={(instrumentId) => {
@@ -758,7 +763,7 @@ function SignalsPageSession({
 				<SignalsManualFillPanel
 					fillDraft={wb.fillDraft}
 					fillDeviation={wb.fillDeviation}
-					isHistoricalReadOnly={isHistoricalReadOnly}
+					isHistoricalReadOnly={writesUnavailable}
 					isSubmitting={wb.recordFillMutation.isPending}
 					onUpdateDraft={wb.updateFillDraft}
 					onClose={() => wb.setFillDraft(null)}
@@ -771,7 +776,7 @@ function SignalsPageSession({
 				<SignalsVetoPanel
 					vetoDraft={wb.vetoDraft}
 					vetoPreviewResult={wb.vetoPreviewResult}
-					isHistoricalReadOnly={isHistoricalReadOnly}
+					isHistoricalReadOnly={writesUnavailable}
 					isSubmitting={wb.vetoMutation.isPending}
 					onUpdateDraft={wb.setVetoDraft}
 					onClose={wb.clearVetoDraft}
@@ -785,25 +790,35 @@ function SignalsPageSession({
 
 	const preTradeCalculatorNode =
 		!selectedHasConfirmedPending && selectedSignal ? (
-			<PreTrade1RCalculator
-				instrumentCode={selectedSignal.ticker}
-				instrumentName={selectedSignal.name}
-				capital={effectiveCapitalStr}
-				onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
-				riskPct={riskPctStr}
-				onRiskPctChange={wb.setRiskPctStr}
-				entryPrice={activePlan.entry}
-				onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
-				stopPrice={activePlan.stop}
-				onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
-				targetPrice={activePlan.target}
-				onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
-				disabledWrite={writesUnavailable}
-				serverResult={wb.serverSizeResult}
-				isCalculatingServer={wb.sizeMutation.isPending}
-				onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
-				onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
-			/>
+			<>
+				{!wb.hypothetical && (
+					<p className="text-sm text-(--text-secondary)">
+						实盘账户权益 · {wb.activeManualAccountName} · 编辑后转为独立假设
+					</p>
+				)}
+				<PreTrade1RCalculator
+					instrumentCode={selectedSignal.ticker}
+					instrumentName={selectedSignal.name}
+					capital={effectiveCapitalStr}
+					onCapitalChange={(val) => wb.setCapitalOverride({ accountId: effectiveManualId, value: val })}
+					riskPct={riskPctStr}
+					onRiskPctChange={wb.setRiskPctStr}
+					entryPrice={activePlan.entry}
+					onEntryPriceChange={(val) => wb.updateActivePlanField("entry", val)}
+					stopPrice={activePlan.stop}
+					onStopPriceChange={(val) => wb.updateActivePlanField("stop", val)}
+					targetPrice={activePlan.target}
+					onTargetPriceChange={(val) => wb.updateActivePlanField("target", val)}
+					disabledWrite={writesUnavailable}
+					availableCash={wb.availableCash}
+					maxPositionWeight={0.25}
+					writeDisabledReason={wb.hypothetical ? "独立假设 · 仅试算" : undefined}
+					serverResult={wb.serverSizeResult}
+					isCalculatingServer={wb.sizeMutation.isPending}
+					onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
+					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+				/>
+			</>
 		) : null;
 
 	const rightPane =
@@ -832,7 +847,7 @@ function SignalsPageSession({
 						plan={selectedPlan}
 						accountId={effectiveManualId}
 						totalEquity={effectiveCapitalNum}
-						defaultPlannedShares={wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 100}
+						defaultPlannedShares={wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0}
 						defaultStopPrice={Number(activePlan.stop) || null}
 						defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
 						existingIndustryWeightPct={
@@ -909,7 +924,7 @@ function SignalsPageSession({
 					<SignalsManualFillPanel
 						fillDraft={wb.fillDraft}
 						fillDeviation={wb.fillDeviation}
-						isHistoricalReadOnly={isHistoricalReadOnly}
+						isHistoricalReadOnly={writesUnavailable}
 						isSubmitting={wb.recordFillMutation.isPending}
 						onUpdateDraft={wb.updateFillDraft}
 						onClose={() => wb.setFillDraft(null)}
@@ -923,7 +938,7 @@ function SignalsPageSession({
 					<SignalsVetoPanel
 						vetoDraft={wb.vetoDraft}
 						vetoPreviewResult={wb.vetoPreviewResult}
-						isHistoricalReadOnly={isHistoricalReadOnly}
+						isHistoricalReadOnly={writesUnavailable}
 						isSubmitting={wb.vetoMutation.isPending}
 						onUpdateDraft={wb.setVetoDraft}
 						onClose={wb.clearVetoDraft}
@@ -991,11 +1006,28 @@ function SignalsPageSession({
 				basketFormat={wb.basketFormat}
 				onBasketFormatChange={wb.setBasketFormat}
 				exportableBasketCount={wb.exportableBasketRows.length}
+				orderSummary={wb.orderSummary}
+				feePercent={wb.feePercent}
+				onFeeChange={wb.setFeePercent}
 				batchSelectedCount={batchSelectedIds.length}
 				onDownloadBasketCsv={wb.handleDownloadBasketCsv}
 				onCopyBasketClipboard={() => void wb.handleCopyBasketClipboard()}
 			/>
 
+			{wb.hypothetical && (
+				<div
+					role="status"
+					data-testid="signals-capital-source"
+					className="flex items-center gap-3 border-b border-(--border-subtle) px-4 py-1 text-sm text-(--status-warn-fg)"
+				>
+					独立假设 · 仅试算，无法登记、否决、保存指令或导出
+					{effectiveManualId && (
+						<button type="button" className="min-h-6 underline" onClick={() => wb.setCapitalOverride(null)}>
+							恢复账户权益
+						</button>
+					)}
+				</div>
+			)}
 			<div data-testid="signals-layout-split" data-signals-layout={wb.viewMode} className="min-h-0 flex-1">
 				<WorkspaceSplitLayout
 					splitColumns={splitColumns}

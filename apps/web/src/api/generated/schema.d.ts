@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 27a9652551358a9015c9a4f9ebc60cd02d1a0652b8c4b88f8cb66cac66fc309f
+ * Schema SHA-256: 75fd25c864534c7946aa9ae7c44215ef78f90e90cc8f8edba8c26517fc0d7e67
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7809,6 +7809,7 @@ export interface components {
              * @default 0.3
              */
             max_industry_weight: number;
+            order_check?: components["schemas"]["OrderCheckRequest"] | null;
             /**
              * Phase
              * @default POST_CLOSE
@@ -7855,6 +7856,7 @@ export interface components {
             leave_one_out_cash_options: components["schemas"]["LeaveOneOutCashOptionResponse"][];
             /** Ledger Hash */
             ledger_hash: string | null;
+            order_check?: components["schemas"]["OrderCheckResponse"] | null;
             /**
              * Phase
              * @enum {string}
@@ -8786,6 +8788,29 @@ export interface components {
             settled: string;
             /** Total */
             total: string;
+        };
+        /**
+         * CheckedOrderResponse
+         * @description One candidate order. The entire basket must pass before any row is usable.
+         */
+        CheckedOrderResponse: {
+            /** Estimated Fee */
+            estimated_fee: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Plan Id */
+            plan_id: string | null;
+            /** Price */
+            price: number;
+            /** Price Increment */
+            price_increment: number;
+            /** Quantity */
+            quantity: number;
+            side: components["schemas"]["SignalPlanSideLiteral"];
+            /** Ticker */
+            ticker: string;
         };
         /**
          * ClassicBacktestRecipeResponse
@@ -16227,6 +16252,42 @@ export interface components {
             signature: string;
         };
         /**
+         * OrderCheckRequest
+         * @description Explicit request to qualify an offline basket at the stated fee assumption.
+         */
+        OrderCheckRequest: {
+            /** Fee Rate */
+            fee_rate: number;
+            /**
+             * Signal Date
+             * Format: date
+             */
+            signal_date: string;
+        };
+        /**
+         * OrderCheckResponse
+         * @description Cash and declaration diagnostics, separate from hypothetical sale proceeds.
+         */
+        OrderCheckResponse: {
+            /** Fee Rate */
+            fee_rate: number;
+            /** Pending Buy Reserve */
+            pending_buy_reserve: number;
+            /** Reasons */
+            reasons: string[];
+            /** Required Cash */
+            required_cash: number;
+            /** Rows */
+            rows: components["schemas"]["CheckedOrderResponse"][];
+            /** Shortfall */
+            shortfall: number;
+            /**
+             * Signal Date
+             * Format: date
+             */
+            signal_date: string;
+        };
+        /**
          * OrderDraftBatchItem
          * @description Typed non-ledger order draft batch line item.
          */
@@ -21977,6 +22038,8 @@ export interface components {
             name: string;
             /** Paper Current Weight */
             paper_current_weight: number;
+            /** Price Increment */
+            price_increment?: number | null;
             /** Rank */
             rank: number;
             /** Reference Price */

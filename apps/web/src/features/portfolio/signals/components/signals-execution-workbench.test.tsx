@@ -13,6 +13,7 @@ import {
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
+import { buildPlanComparisonMatrix } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
 function createWrapper() {
@@ -323,6 +324,10 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const riskReadout = await screen.findByTestId("plan-1r-ratio-4dp");
 		await waitFor(() => expect(riskReadout).toHaveTextContent("1.0012%"));
 		expect(riskReadout).toHaveTextContent("超预算");
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("理论止损 ¥83.125");
+		expect(screen.getByTestId("plan-shrink-1r-btn")).toBeDisabled();
+		expect(screen.getByTestId("plan-shrink-limit")).toHaveTextContent("199.76");
+		expect(screen.getByTestId("plan-shrink-limit")).toHaveTextContent("可新报 0 股");
 
 		// Crossing 1.00% line downward (95.64 -> 95.60 => 0.9980%) MUST NOT insert/remove any element before price input (0px jump)
 		const priceInput = screen.getByTestId("plan-draft-price-input");
@@ -820,6 +825,7 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 	fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:21:00" } });
 	await user.click(confirm);
 	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(100);
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("依据 2026-10-14");
 	await user.click(withdraw);
 	const remove = await screen.findByTestId("plan-delete-pending-btn");
@@ -828,3 +834,29 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 	expect(remove).toBeDisabled();
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
 });
+
+it.each([
+	["688981.SH", 99500, 45, 0],
+	["688981.SH", 100000, 45, 200],
+	["688981.SH", 100500, 45, 201],
+	["688981.SH", 100000, 47.14, 349],
+	["688981.SH", 100000, 44, 0],
+	["920001.BJ", 50500, 45, 101],
+	["600519.SH", 100500, 45, 200],
+	["510300.SH", 100500, 45, 200],
+] as const)(
+	"limits fresh buys for %s, equity %d, stop %d to %d",
+	(instrumentCode, totalEquity, stopPrice, expected) => {
+		const result = buildPlanComparisonMatrix({
+			instrumentCode,
+			side: "buy",
+			totalEquity,
+			stopPrice,
+			planPrice: 50,
+			draftPrice: 50,
+			plannedShares: 500,
+			draftShares: 500,
+		});
+		expect(result.suggestedShrinkShares).toBe(expected);
+	},
+);

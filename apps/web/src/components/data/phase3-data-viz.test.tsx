@@ -188,6 +188,38 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(onChangeMonth).toHaveBeenCalledWith(2027, 1);
 	});
 
+	it("does not let a 0.96% single risk conceal an industry overrun or preserve it after editing", () => {
+		render(
+			<PreTrade1RCalculator
+				instrumentCode="688981.SH"
+				initialEntryPrice={95.13}
+				initialStopPrice={83.13}
+				initialRiskPct={1}
+				initialCapital={250000}
+				serverResult={{
+					lotStep: 200,
+					isStarBoard: true,
+					suggestedShares: 200,
+					notionalAmount: 19026,
+					positionWeightPct: 7.6104,
+					risk1r: 2400,
+					actualRiskPct: 0.96,
+					rewardRiskRatio: null,
+					instrumentIndustry: "电子",
+					preBuyIndustryWeightPct: 31.4896,
+					postBuyIndustryWeightPct: 39.1,
+					postBuyIndustryBreakdown: [],
+				}}
+			/>,
+		);
+		const calc = screen.getByTestId("pre-trade-1r-calculator");
+		expect(calc).toHaveTextContent("0.9600%");
+		expect(calc).toHaveTextContent("39.1% / 30% · 超 9.1 个百分点");
+		expect(calc).toHaveTextContent("起报 200 股 · 递增 1 股");
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "100000" } });
+		expect(calc).not.toHaveTextContent("39.1%");
+		expect(screen.getByTestId("pre-trade-1r-calculator-shares")).toHaveTextContent("0 股");
+	});
 	it("computes PreTrade1RCalculator with Main 100 / STAR 200 lot floor (Option A) and applies to order", () => {
 		// Main board: capital 250,000, 1% risk = 2,500, entry 10.00, stop 9.20 => risk/share = 0.80 => raw = 3125 => floor 100 = 3100
 		const mainRes = computeLocalPreTrade1R({
@@ -215,6 +247,20 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(starRes.lotStep).toBe(200);
 		expect(starRes.suggestedShares).toBe(250);
 
+		const precise = (totalCapital: number, stopPrice: number, availableCash?: number) =>
+			computeLocalPreTrade1R({
+				totalCapital,
+				riskPct: 0.01,
+				entryPrice: 95.64,
+				stopPrice,
+				instrumentCode: "688981.SH",
+				availableCash,
+			});
+		expect(precise(250000, 83.125).suggestedShares).toBe(0);
+		expect(precise(250300, 83.125).suggestedShares).toBe(200);
+		expect(precise(250300, 83.125, 19127.99).suggestedShares).toBe(0);
+		expect(precise(250300, 83.125, 19128).suggestedShares).toBe(200);
+		expect(precise(251551.5, 83.125).suggestedShares).toBe(201);
 		const star199 = computeLocalPreTrade1R({
 			totalCapital: 199_000,
 			riskPct: 0.01,

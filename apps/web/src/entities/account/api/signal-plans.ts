@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { QuantDecimal } from "@/lib/quant-decimal";
 
 export type SignalPlanDetailResponse = components["schemas"]["SignalPlanDetailResponse"];
 export type SignalPlanFillLegResponse = components["schemas"]["SignalPlanFillLegResponse"];
@@ -309,6 +310,56 @@ export async function batchSimulateSignals(
 		!Number.isFinite(receipt.full_batch_cash)
 	)
 		throw new Error("试算回执的账户、时点或余额与请求不符，请重新核对");
+	if (body.order_check) {
+		const check = receipt.order_check;
+		if (
+			!check ||
+			check.signal_date !== body.order_check.signal_date ||
+			check.fee_rate !== body.order_check.fee_rate ||
+			!Array.isArray(check.reasons) ||
+			!Array.isArray(check.rows) ||
+			![check.required_cash, check.pending_buy_reserve, check.shortfall].every((x) => Number.isFinite(x) && x >= 0)
+		) {
+			throw new Error("缺少完整的指令资格回执");
+		}
+		if (!check.reasons.length) {
+			if (
+				!check.rows.length ||
+				check.rows.length !== body.items.length ||
+				check.shortfall > 0 ||
+				check.required_cash > receipt.starting_cash
+			) {
+				throw new Error("资金或指令数量不符");
+			}
+			let cost = QuantDecimal.from(check.pending_buy_reserve);
+			for (const [index, row] of check.rows.entries()) {
+				const item = body.items[index];
+				if (
+					!item ||
+					row.instrument_id !== item.instrument_id ||
+					row.plan_id !== (item.plan_id ?? null) ||
+					row.side !== item.side ||
+					!row.ticker ||
+					(item.ticker && row.ticker !== item.ticker && row.ticker.split(".")[0] !== item.ticker) ||
+					!Number.isSafeInteger(row.quantity) ||
+					row.quantity <= 0 ||
+					row.quantity !== item.remaining_unconfirmed_shares ||
+					row.price !== item.plan_price ||
+					!(row.price > 0) ||
+					!Number.isFinite(row.estimated_fee) ||
+					row.estimated_fee < 0 ||
+					!Number.isFinite(row.price) ||
+					Number(row.price.toFixed(row.price_increment === 0.001 ? 3 : 2)) !== row.price ||
+					![0.001, 0.01].includes(row.price_increment)
+				) {
+					throw new Error(`第 ${index + 1} 行与勾选指令不符`);
+				}
+				if (row.side === "buy")
+					cost = cost.add(QuantDecimal.from(row.price).mul(row.quantity).round(2)).add(row.estimated_fee);
+			}
+			if (!cost.eq(check.required_cash)) throw new Error("申报金额与预留现金合计不符");
+		}
+	}
 	return receipt;
 }
 
@@ -346,7 +397,7 @@ export interface SizingPaperOption {
 }
 
 export interface SizingCapitalBasisResult {
-	readonly status: "manual" | "paper" | "hypothetical" | "stale_account";
+	readonly status: "manual" | "paper" | "choose_paper" | "hypothetical" | "stale_account";
 	readonly accountId: string | null;
 	readonly accountName: string | null;
 	readonly equityCny: number | null;
@@ -356,6 +407,7 @@ export interface SizingCapitalBasisResult {
 export async function resolveSizingCapitalBasis(params: {
 	readonly preferredAccountId?: string | undefined;
 	readonly asOfDate?: string | null | undefined;
+	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly selectedMode?: "auto" | "paper" | "hypothetical" | undefined;
 	readonly selectedPaperAccountId?: string | undefined;
 }): Promise<SizingCapitalBasisResult> {
@@ -365,8 +417,8 @@ export async function resolveSizingCapitalBasis(params: {
 	}
 
 	const asOf = asOfDate || new Date().toISOString().slice(0, 10);
-	const manualListPayload = await apiClient.get("/api/v1/portfolio/accounts");
-	const manualAccounts = manualListPayload.accounts ?? [];
+	const manualAccounts =
+		selectedMode === "paper" ? [] : ((await apiClient.get("/api/v1/portfolio/accounts")).accounts ?? []);
 
 	if (selectedMode !== "paper" && preferredAccountId) {
 		const matched = manualAccounts.find((a) => a.account_id === preferredAccountId);
@@ -380,7 +432,10 @@ export async function resolveSizingCapitalBasis(params: {
 			};
 		}
 		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
-			params: { path: { account_id: matched.account_id }, query: { as_of_date: asOf } },
+			params: {
+				path: { account_id: matched.account_id },
+				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
+			},
 		});
 		return {
 			status: "manual",
@@ -394,7 +449,10 @@ export async function resolveSizingCapitalBasis(params: {
 	const firstManual = manualAccounts[0];
 	if (selectedMode !== "paper" && firstManual) {
 		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
-			params: { path: { account_id: firstManual.account_id }, query: { as_of_date: asOf } },
+			params: {
+				path: { account_id: firstManual.account_id },
+				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
+			},
 		});
 		return {
 			status: "manual",
@@ -423,7 +481,10 @@ export async function resolveSizingCapitalBasis(params: {
 			};
 		}
 		const paperLedger = await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/ledger", {
-			params: { path: { account_id: matchedPaper.account_id }, query: { as_of_date: asOf } },
+			params: {
+				path: { account_id: matchedPaper.account_id },
+				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
+			},
 		});
 		return {
 			status: "paper",
@@ -435,7 +496,7 @@ export async function resolveSizingCapitalBasis(params: {
 	}
 
 	return {
-		status: "hypothetical",
+		status: selectedMode === "paper" ? "choose_paper" : "hypothetical",
 		accountId: null,
 		accountName: null,
 		equityCny: null,

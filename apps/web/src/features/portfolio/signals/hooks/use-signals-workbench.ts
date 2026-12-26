@@ -263,6 +263,8 @@ export function useSignalsWorkbench(
 		for (const source of sources) void source.refetch();
 	};
 	const basket = useSignalsBatchBasket({
+		scope: viewMode,
+		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
 		generation: signalsQuery.data?.lake_generation_id,
 		factsPending,
@@ -291,7 +293,7 @@ export function useSignalsWorkbench(
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
 		effectiveClockPhase: effectiveSimPhase,
-		isHistoricalReadOnly,
+		isHistoricalReadOnly: isHistoricalReadOnly || sizer.hypothetical,
 		effectiveManualId,
 		effectiveStartingCash: sizer.effectiveStartingCash,
 		effectiveCapitalNum: sizer.effectiveCapitalNum,
@@ -500,6 +502,12 @@ export function useSignalsWorkbench(
 		checkedMicrostructure,
 		basketFormat: basket.basketFormat,
 		setBasketFormat: basket.setBasketFormat,
+		hypothetical: sizer.hypothetical,
+		activeManualAccountName,
+		availableCash: sizer.effectiveStartingCash,
+		orderSummary: basket.orderSummary,
+		feePercent: basket.feePercent,
+		setFeePercent: basket.setFeePercent,
 		exportableBasketRows: basket.exportableBasketRows,
 		handleDownloadBasketCsv: basket.handleDownloadBasketCsv,
 		handleCopyBasketClipboard: basket.handleCopyBasketClipboard,

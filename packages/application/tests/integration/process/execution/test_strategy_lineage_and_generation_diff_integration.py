@@ -402,6 +402,8 @@ def test_lineage_capsule_distinguishes_statutory_vendor_modeled_and_emergency(
     assert pkg.data_lineage_summary.emergency_provenance_datasets == ()
 
     sig_view = signals_query.get_today_signals(signal_date=target_day)
+    assert sig_view.signals
+    assert all(row.price_increment == 0.01 for row in sig_view.signals)
     assert sig_view.data_lineage_summary is not None
     assert sig_view.data_lineage_summary.authority_tiers == ("statutory_exchange",)
     assert sig_view.data_lineage_summary.emergency_provenance_datasets == ()

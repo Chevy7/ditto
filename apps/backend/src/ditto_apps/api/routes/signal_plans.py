@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppValidationError
+from ditto_application.processes.portfolio.order_basket import OrderCheckRequest
 from ditto_application.processes.portfolio.signal_plans import (
     BatchHoldingRequest as AppBatchHoldingRequest,
 )
@@ -545,9 +547,14 @@ async def batch_simulate_signals(
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[BatchSimulateResponse]:
     """Run batch what-if simulation with fixed confirmed legs & honest VaR."""
-    result, generation, revision = await asyncio.to_thread(
+    result, generation, revision, order = await asyncio.to_thread(
         service.simulate_at_generation,
         BatchSimulateAppRequest(
+            order_check=OrderCheckRequest(
+                body.order_check.signal_date, Decimal(str(body.order_check.fee_rate))
+            )
+            if body.order_check is not None
+            else None,
             items=tuple(_to_item_request(item) for item in body.items),
             account_id=body.account_id,
             as_of_date=body.as_of_date,
@@ -569,6 +576,7 @@ async def batch_simulate_signals(
         data=BatchSimulateResponse.model_validate(
             {
                 **asdict(result),
+                "order_check": asdict(order) if order else None,
                 "account_id": body.account_id,
                 "ledger_hash": revision,
                 "phase": body.phase,

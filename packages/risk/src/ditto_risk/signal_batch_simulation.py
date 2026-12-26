@@ -482,8 +482,8 @@ def _compute_single_position_risks(
                     ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
-                    price=_q_money(eff_price),
-                    stop_price=_q_money(stop_price),
+                    price=float(eff_price),
+                    stop_price=float(stop_price),
                     risk_1r_cny=_q_money(risk_1r_cny),
                     risk_1r_rate=_q_ratio6(ratio),
                     risk_1r_budget_cny=_q_money(risk_budget_cny),
@@ -504,10 +504,8 @@ def _compute_single_position_risks(
                     ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
-                    price=_q_money(eff_price),
-                    stop_price=(
-                        _q_money(stop_price) if stop_price is not None else None
-                    ),
+                    price=float(eff_price),
+                    stop_price=(float(stop_price) if stop_price is not None else None),
                     risk_1r_cny=None,
                     risk_1r_rate=None,
                     risk_1r_budget_cny=_q_money(risk_budget_cny),

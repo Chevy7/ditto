@@ -77,10 +77,10 @@ export function LotDiscretizationStrip({
 					className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
 						warn
 							? "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
-							: "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+							: "border-(--border-subtle) bg-(--surface-strip) text-(--text-secondary)"
 					}`}
 				>
-					{warn ? "整手截断误差 > 15% · 建议缩减持仓或换 ETF" : "当前资金规模整手可买性良好"}
+					{warn ? "整手截断误差 > 15% · 建议缩减持仓或换 ETF" : "仅核对整手容量，现金与风险另验"}
 				</span>
 			</div>
 

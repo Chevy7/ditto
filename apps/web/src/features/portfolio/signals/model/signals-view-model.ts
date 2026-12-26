@@ -177,12 +177,14 @@ export function buildPlanComparisonMatrix(params: {
 	readonly draftPrice: number;
 	readonly stopPrice: number | null;
 	readonly totalEquity: number;
-	readonly lotStep?: number;
+	readonly instrumentCode: string;
+	readonly side: "buy" | "sell";
 }): {
 	readonly rows: readonly PlanComparisonRow[];
 	readonly suggestedShrinkShares: number | null;
+	readonly riskShareCeiling: number | null;
 } {
-	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, lotStep = 100 } = params;
+	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, instrumentCode, side } = params;
 	const origPriceD = QuantDecimal.from(Math.max(0, planPrice));
 	const currPriceD = QuantDecimal.from(Math.max(0, draftPrice));
 	const stopD = stopPrice !== null && stopPrice > 0 ? QuantDecimal.from(stopPrice) : null;
@@ -203,17 +205,26 @@ export function buildPlanComparisonMatrix(params: {
 
 	const sharesDelta = draftShares - plannedShares;
 	let suggestedShrinkShares: number | null = null;
-	if (stopPrice !== null && stopPrice > 0 && draftPrice > stopPrice && totalEquity > 0) {
+	let riskShareCeiling: number | null = null;
+	if (
+		side === "buy" &&
+		instrumentCode &&
+		stopPrice !== null &&
+		stopPrice > 0 &&
+		draftPrice > stopPrice &&
+		totalEquity > 0
+	) {
 		const sim = simulatePreTrade1R({
 			entryPrice: draftPrice,
 			stopPrice,
 			shares: draftShares,
 			navCny: totalEquity,
 			maxRiskRatio: 0.01,
-			lotSize: lotStep,
+			instrumentCode,
 		});
-		if (sim.isOverBudget && sim.maxAllowedShares > 0 && sim.maxAllowedShares < draftShares) {
+		if (sim.isOverBudget && sim.maxAllowedShares < draftShares) {
 			suggestedShrinkShares = sim.maxAllowedShares;
+			riskShareCeiling = QuantDecimal.from(totalEquity).mul(0.01).div(sim.riskPerShare).toNumber();
 		}
 	}
 
@@ -244,5 +255,5 @@ export function buildPlanComparisonMatrix(params: {
 		},
 	];
 
-	return { rows, suggestedShrinkShares };
+	return { rows, suggestedShrinkShares, riskShareCeiling };
 }
