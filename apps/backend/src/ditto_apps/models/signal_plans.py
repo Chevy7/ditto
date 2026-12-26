@@ -155,6 +155,7 @@ class SignalPlanListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     plans: tuple[SignalPlanDetailResponse, ...]
+    ledger_hash: str | None = None
 
 
 class UpsertSignalPlanRequest(BaseModel):
@@ -196,7 +197,7 @@ class WithdrawSignalPlanConfirmRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    account_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    account_id: str = Field(min_length=1, max_length=128, pattern=r"\S")
     expected_plan_version: int = Field(ge=1)
 
 
@@ -459,6 +460,7 @@ class BatchSimulateRequest(BaseModel):
     as_of_date: date | None = Field(default=None, strict=False)
     phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
     lake_generation_id: int | None = Field(default=None, ge=0)
+    expected_ledger_hash: str | None = Field(default=None, min_length=1)
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
     holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)
@@ -579,6 +581,8 @@ class BatchSimulateResponse(BaseModel):
     phase: Literal["PRE_OPEN", "POST_CLOSE"]
     as_of_date: date | None
     lake_generation_id: int = Field(ge=0)
+    account_id: str | None
+    ledger_hash: str | None
     starting_cash: float
     cash_basis: CashBasisLiteral
     baseline_confirmed_cash: float

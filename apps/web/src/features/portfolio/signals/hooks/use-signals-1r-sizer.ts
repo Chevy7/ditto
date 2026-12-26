@@ -71,8 +71,9 @@ export function useSignals1RSizer({
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
 	const effectiveManualIdRef = useRef(effectiveManualId);
 	effectiveManualIdRef.current = effectiveManualId;
-	const signalDateRef = useRef(signalDate);
-	signalDateRef.current = signalDate;
+	const valuationKey = JSON.stringify([signalDate, valuationDate, clockPhase]);
+	const valuationRef = useRef(valuationKey);
+	valuationRef.current = valuationKey;
 
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [capitalOverride, setCapitalOverride] = useState<{
@@ -197,7 +198,7 @@ export function useSignals1RSizer({
 			reqSeq: ++sizeRequestSeqRef.current,
 			reqSignalId: selectedSignal?.signal_id ?? null,
 			reqAccountId: effectiveManualId,
-			reqSignalDate: signalDate,
+			reqValuation: valuationKey,
 		}),
 		mutationFn: async (input: PreTrade1RCalcInput) => {
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
@@ -240,7 +241,7 @@ export function useSignals1RSizer({
 				context.reqSeq !== sizeRequestSeqRef.current ||
 				context.reqSignalId !== selectedSignalIdRef.current ||
 				context.reqAccountId !== effectiveManualIdRef.current ||
-				context.reqSignalDate !== signalDateRef.current
+				context.reqValuation !== valuationRef.current
 			) {
 				return;
 			}
@@ -256,7 +257,7 @@ export function useSignals1RSizer({
 				context.reqSeq !== sizeRequestSeqRef.current ||
 				context.reqSignalId !== selectedSignalIdRef.current ||
 				context.reqAccountId !== effectiveManualIdRef.current ||
-				context.reqSignalDate !== signalDateRef.current
+				context.reqValuation !== valuationRef.current
 			) {
 				return;
 			}

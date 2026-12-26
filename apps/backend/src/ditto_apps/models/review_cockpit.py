@@ -677,6 +677,7 @@ class PortfolioRiskScenarioRecomputeRequest(BaseModel):
     lake_generation_id: int | None = Field(default=None, ge=0, strict=True)
     as_of_date: date
     account_id: str | None = Field(default=None, min_length=1)
+    expected_ledger_hash: str | None = Field(default=None, min_length=1)
     trades: tuple[ScenarioTradeDraftRequest, ...] = ()
     target_weights: dict[int, float] | None = None
     window_days: int = Field(default=120, ge=20, le=504)
@@ -691,6 +692,7 @@ class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     account_id: str
     phase: Literal["PRE_OPEN", "POST_CLOSE"]
     lake_generation_id: int = Field(ge=0)
+    ledger_hash: str
     as_of_date: date
     status: Literal["computed", "insufficient_history"]
     covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: f7b458238d6d288e8a0617cc32440d5b4678d3ae2e73034b6028021146d3f3be
+ * Schema SHA-256: 27a9652551358a9015c9a4f9ebc60cd02d1a0652b8c4b88f8cb66cac66fc309f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7792,6 +7792,8 @@ export interface components {
             account_id?: string | null;
             /** As Of Date */
             as_of_date?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /** Focus Instrument Id */
             focus_instrument_id?: number | null;
             /** Focus Plan Id */
@@ -7830,6 +7832,8 @@ export interface components {
          * @description Deterministic batch simulation response with honest uncomputed VaR/stress.
          */
         BatchSimulateResponse: {
+            /** Account Id */
+            account_id: string | null;
             /** As Of Date */
             as_of_date: string | null;
             /** Baseline Confirmed Cash */
@@ -7849,6 +7853,8 @@ export interface components {
             lake_generation_id: number;
             /** Leave One Out Cash Options */
             leave_one_out_cash_options: components["schemas"]["LeaveOneOutCashOptionResponse"][];
+            /** Ledger Hash */
+            ledger_hash: string | null;
             /**
              * Phase
              * @enum {string}
@@ -17795,6 +17801,8 @@ export interface components {
              * @enum {string}
              */
             covariance_method: "cne6_lite" | "ledoit_wolf";
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /** Lake Generation Id */
             lake_generation_id?: number | null;
             /**
@@ -17851,6 +17859,8 @@ export interface components {
             delta_var_95_daily_rate: number | null;
             /** Lake Generation Id */
             lake_generation_id: number;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Min Covariance Eigenvalue */
             min_covariance_eigenvalue: number | null;
             /** Note */
@@ -20453,6 +20463,8 @@ export interface components {
          * @description List of signal execution plans.
          */
         SignalPlanListResponse: {
+            /** Ledger Hash */
+            ledger_hash?: string | null;
             /** Plans */
             plans: components["schemas"]["SignalPlanDetailResponse"][];
         };
@@ -21935,6 +21947,8 @@ export interface components {
          * @description One active strategy target signal with Paper/Manual weight diff & minefields.
          */
         TodaySignalRowResponse: {
+            /** Basis Close Date */
+            basis_close_date?: string | null;
             /**
              * Direction
              * @enum {string}
@@ -37474,6 +37488,8 @@ export interface operations {
                 signal_date?: string | null;
                 instrument_id?: number | null;
                 status?: string | null;
+                as_of_date?: string | null;
+                phase?: components["schemas"]["QueryPhase"] | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

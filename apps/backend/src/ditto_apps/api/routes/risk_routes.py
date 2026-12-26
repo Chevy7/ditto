@@ -70,6 +70,7 @@ async def recompute_portfolio_risk_scenario(
 ) -> APIResponse[PortfolioRiskScenarioRecomputeResponse]:
     """On-demand recompute of scenario 95% covariance VaR and 3-tier macro shocks."""
     req = PortfolioRiskScenarioRecomputeInput(
+        expected_ledger_hash=body.expected_ledger_hash,
         as_of_date=body.as_of_date,
         account_id=body.account_id,
         trades=tuple(

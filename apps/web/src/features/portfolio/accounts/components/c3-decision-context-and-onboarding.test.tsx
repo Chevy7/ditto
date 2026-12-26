@@ -318,7 +318,7 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 					],
 				}),
 			),
-			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { items: [] } })),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [] } })),
 			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
 				const url = new URL(request.url);
 				const d = url.searchParams.get("as_of_date") ?? "";
@@ -326,6 +326,8 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 				return HttpResponse.json({
 					data: {
 						as_of_date: d,
+						phase: url.searchParams.get("phase"),
+						lake_generation_id: 10,
 						account_state: "empty_positions",
 						account_id: "m1",
 						total_equity: 100000,

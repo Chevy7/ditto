@@ -18,8 +18,9 @@ export interface UseSignalPlansProgressOptions extends ListSignalPlansParams {
  * confirming, withdrawing, or undoing a leg synchronizes immediately across the workspace.
  */
 export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = {}) {
-	const { enabled = true, accountId, signalDate, instrumentId, status } = options;
+	const { enabled = true, accountId, signalDate, instrumentId, status, valuation } = options;
 	const params: ListSignalPlansParams = {
+		...(valuation ? { valuation } : {}),
 		...(accountId ? { accountId } : {}),
 		...(signalDate ? { signalDate } : {}),
 		...(instrumentId !== undefined ? { instrumentId } : {}),

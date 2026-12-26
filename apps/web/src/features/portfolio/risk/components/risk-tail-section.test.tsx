@@ -89,6 +89,7 @@ describe("RiskTailSection", () => {
 			http.get("/api/v1/portfolio/signal-plans", () =>
 				HttpResponse.json({
 					data: {
+						ledger_hash: "mock-ledger-hash",
 						plans: [
 							{
 								plan_id: "plan-stale-1",

@@ -207,6 +207,49 @@ def test_openapi_mounts_all_12_n3a_operation_ids() -> None:
 
 
 @pytest.mark.integration
+def test_withdraw_preserves_account_with_internal_space(tmp_path: Path) -> None:
+    client, pool, _ = _make_client(tmp_path)
+    try:
+        api = "/api/v1/portfolio/signal-plans"
+        plan = client.post(
+            api,
+            json={
+                "plan_id": "space",
+                "account_id": "manual A",
+                "signal_date": "2026-06-05",
+                "basis_close_date": "2026-06-04",
+                "earliest_executable_date": "2026-06-05",
+                "instrument_id": 688981,
+                "side": "buy",
+                "planned_shares": 200,
+                "plan_price": "95.64",
+            },
+        )
+        assert plan.status_code == 200, plan.text
+        confirmed = client.post(
+            api + "/space/confirm",
+            json={
+                "account_id": "manual A",
+                "shares": 200,
+                "price": "95.64",
+                "executed_at": "10:10:00",
+            },
+        )
+        assert confirmed.status_code == 200
+        cleared = client.post(
+            api + "/space/withdraw-confirm",
+            json={
+                "account_id": "manual A",
+                "expected_plan_version": confirmed.json()["data"]["plan_version"],
+            },
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["data"]["plan"]["account_id"] == "manual A"
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
 def test_signal_plan_http_confirm_isolation_withdraw_veto_and_batches(
     tmp_path: Path,
 ) -> None:
@@ -359,6 +402,9 @@ def test_plan_pre_open_retains_its_cash_clock(
         assert original["full_batch_cash"] == 188872
         assert original["phase"] == "PRE_OPEN"
         generation = original["lake_generation_id"]
+        assert original["account_id"] == "manual-1"
+        ledger = original["ledger_hash"]
+        assert ledger
         assert (
             client.post(
                 endpoint, json={**request, "lake_generation_id": generation + 1}
@@ -388,6 +434,22 @@ def test_plan_pre_open_retains_its_cash_clock(
                 json={**request, "phase": "PRE_OPEN", "lake_generation_id": generation},
             )
             assert pre.json()["data"] == original
+            stale = client.post(
+                endpoint,
+                json={**request, "phase": "POST_CLOSE", "expected_ledger_hash": ledger},
+            )
+            assert stale.status_code == 409
+            assert (
+                client.post(
+                    endpoint,
+                    json={
+                        **request,
+                        "phase": "PRE_OPEN",
+                        "expected_ledger_hash": ledger,
+                    },
+                ).json()["data"]
+                == original
+            )
             post = client.post(
                 endpoint,
                 json={
@@ -1465,6 +1527,28 @@ def test_batch_simulate_account_guards_identity_and_sellable_checks(
         pool.close_all()
 
 
+def _assert_pre_booking_list(
+    client: TestClient, rewind_date: str, rewind_phase: str, revision: str
+) -> None:
+    listed = client.get(
+        "/api/v1/portfolio/signal-plans",
+        params={
+            "account_id": "manual-e1",
+            "as_of_date": rewind_date,
+            "phase": rewind_phase,
+        },
+    )
+    assert listed.status_code == 200, listed.text
+    projected = next(
+        p for p in listed.json()["data"]["plans"] if p["plan_id"] == "plan-e1-sell-700"
+    )
+    assert projected["progress"]["booked_shares"] == 0
+    assert projected["progress"]["remaining_shares"] == 700
+    assert projected["legs"] == []
+    assert projected["status"] == "pending"
+    assert listed.json()["data"]["ledger_hash"] == revision
+
+
 @pytest.mark.pit
 @pytest.mark.integration
 def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
@@ -1711,6 +1795,9 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
             assert drw["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
             assert drw["cash_basis"] == "pre_booking"
             assert drw["leave_one_out_cash_options"][0]["removable_shares"] == 700
+            _assert_pre_booking_list(
+                client, rewind_date, rewind_phase, drw["ledger_hash"]
+            )
 
         # Future-dated reversal on 2026-12-16 must NOT alter POST_CLOSE(2026-12-15)
         r_undo = client.post(

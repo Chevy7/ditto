@@ -518,9 +518,26 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 				});
 			}),
 			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
-				capturedSimRequests.push((await request.json()) as { as_of_date?: string; phase?: string });
+				const input = await request.json();
+				if (
+					!input ||
+					typeof input !== "object" ||
+					!("as_of_date" in input) ||
+					typeof input["as_of_date"] !== "string" ||
+					!("phase" in input) ||
+					typeof input["phase"] !== "string" ||
+					!("account_id" in input) ||
+					!("expected_ledger_hash" in input)
+				)
+					throw new Error("invalid batch request");
+				capturedSimRequests.push({ as_of_date: input["as_of_date"], phase: input["phase"] });
 				return HttpResponse.json({
 					data: {
+						as_of_date: input["as_of_date"],
+						phase: input["phase"],
+						account_id: input["account_id"],
+						lake_generation_id: 10,
+						ledger_hash: input["expected_ledger_hash"],
 						starting_cash: 208000,
 						cash_basis: "pre_booking",
 						baseline_confirmed_cash: 208000,
@@ -676,4 +693,38 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-14", phase: "POST_CLOSE" }),
 		);
 	});
+});
+
+it("keeps an unknown plan read out of the new-plan path and retries the same account", async () => {
+	const user = userEvent.setup();
+	let failed = true;
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [EXIT_SIGNAL, BUY_SMIC_SIGNAL],
+					signal_date: EXIT_SIGNAL.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/signal-plans", () =>
+			failed
+				? HttpResponse.json({ detail: "temporarily unavailable" }, { status: 503 })
+				: HttpResponse.json({ data: { plans: [], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } }),
+		),
+	);
+	render(
+		<SignalsPage
+			receipt={{ signalDate: BUY_SMIC_SIGNAL.signal_date, signalId: BUY_SMIC_SIGNAL.signal_id, accountId: "manual-a" }}
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	const retry = await screen.findByRole("button", { name: "重新读取账户与计划" });
+	expect(screen.queryByRole("checkbox", { name: /已成交/ })).toBeNull();
+	failed = false;
+	await user.click(retry);
+	await waitFor(() => expect(screen.getByTestId("plan-confirm-checkbox")).toBeEnabled());
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
 });

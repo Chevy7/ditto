@@ -10565,6 +10565,18 @@
             ],
             "title": "As Of Date"
           },
+          "expected_ledger_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Ledger Hash"
+          },
           "focus_instrument_id": {
             "anyOf": [
               {
@@ -10689,6 +10701,17 @@
       "BatchSimulateResponse": {
         "description": "Deterministic batch simulation response with honest uncomputed VaR/stress.",
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "as_of_date": {
             "anyOf": [
               {
@@ -10743,6 +10766,17 @@
             "title": "Leave One Out Cash Options",
             "type": "array"
           },
+          "ledger_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Hash"
+          },
           "phase": {
             "enum": [
               "PRE_OPEN",
@@ -10795,6 +10829,8 @@
           "phase",
           "as_of_date",
           "lake_generation_id",
+          "account_id",
+          "ledger_hash",
           "starting_cash",
           "cash_basis",
           "baseline_confirmed_cash",
@@ -36762,6 +36798,18 @@
             "title": "Covariance Method",
             "type": "string"
           },
+          "expected_ledger_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Ledger Hash"
+          },
           "lake_generation_id": {
             "anyOf": [
               {
@@ -36892,6 +36940,10 @@
             "title": "Lake Generation Id",
             "type": "integer"
           },
+          "ledger_hash": {
+            "title": "Ledger Hash",
+            "type": "string"
+          },
           "min_covariance_eigenvalue": {
             "anyOf": [
               {
@@ -36985,6 +37037,7 @@
           "account_id",
           "phase",
           "lake_generation_id",
+          "ledger_hash",
           "as_of_date",
           "status",
           "covariance_method_requested",
@@ -43586,6 +43639,17 @@
       "SignalPlanListResponse": {
         "description": "List of signal execution plans.",
         "properties": {
+          "ledger_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Hash"
+          },
           "plans": {
             "items": {
               "$ref": "#/components/schemas/SignalPlanDetailResponse"
@@ -47464,6 +47528,18 @@
       "TodaySignalRowResponse": {
         "description": "One active strategy target signal with Paper/Manual weight diff & minefields.",
         "properties": {
+          "basis_close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Close Date"
+          },
           "direction": {
             "enum": [
               "buy",
@@ -51794,7 +51870,7 @@
           "account_id": {
             "maxLength": 128,
             "minLength": 1,
-            "pattern": "^\\S+$",
+            "pattern": "\\S",
             "title": "Account Id",
             "type": "string"
           },
@@ -78613,6 +78689,39 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
             }
           },
           {

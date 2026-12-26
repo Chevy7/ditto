@@ -253,6 +253,7 @@ export function useSignalsBatchBasket({
 		);
 	}, []);
 
+	const controlsReady = !factsPending && !factsFailed;
 	return {
 		basketFormat,
 		setBasketFormat,
@@ -274,8 +275,12 @@ export function useSignalsBatchBasket({
 				: null,
 		runComparison,
 		clearBatchSimulation,
-		exportableBasketRows,
-		handleDownloadBasketCsv,
-		handleCopyBasketClipboard,
+		exportableBasketRows: controlsReady ? exportableBasketRows : [],
+		handleDownloadBasketCsv: () => {
+			if (controlsReady) handleDownloadBasketCsv();
+		},
+		handleCopyBasketClipboard: () => {
+			if (controlsReady) return handleCopyBasketClipboard();
+		},
 	};
 }

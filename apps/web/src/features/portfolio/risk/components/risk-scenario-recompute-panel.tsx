@@ -18,6 +18,7 @@ const INPUT_CLASS =
 export interface RiskScenarioRecomputePanelProps {
 	readonly accountId: string | undefined;
 	readonly asOfDate: string;
+	readonly ledgerHash?: string | undefined;
 	readonly phase: PortfolioRiskScenarioRecomputeRequest["phase"];
 	readonly generation: number;
 	readonly defaultDraftTrade?: ScenarioTradeDraftRequest | null | undefined;
@@ -52,6 +53,7 @@ export function RiskScenarioRecomputePanel({
 	asOfDate,
 	phase,
 	generation,
+	ledgerHash,
 	defaultDraftTrade,
 	result,
 	onResultChange,
@@ -150,6 +152,7 @@ export function RiskScenarioRecomputePanel({
 			as_of_date: asOfDate,
 			phase,
 			lake_generation_id: generation,
+			expected_ledger_hash: ledgerHash || null,
 			covariance_method: covarianceMethod,
 			window_days: windowDays,
 			trades,

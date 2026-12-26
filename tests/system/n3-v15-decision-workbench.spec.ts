@@ -133,6 +133,17 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				body: JSON.stringify({ request, response }),
 				contentType: "application/json",
 			});
+			if (step === "reload") {
+				const postRequest = { ...request, phase: "POST_CLOSE" };
+				const postResult = await page.request.post(result.url(), { data: postRequest });
+				expect(postResult.ok()).toBeTruthy();
+				const postResponse = await postResult.json();
+				expect(postResponse.data).toMatchObject({ ...clock, phase: "POST_CLOSE", starting_cash: 208000, full_batch_cash: 188872 });
+				await testInfo.attach("post-close-control", {
+					body: JSON.stringify({ request: postRequest, response: postResponse }),
+					contentType: "application/json",
+				});
+			}
 		}
 	});
 
@@ -252,10 +263,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// Multi-fill leg #1 (400 @ 10:15:00) -> book -> leg #2 (200 @ 10:40:00) -> undo leg #2 via immutable reversal!
 		await execPanel.getByLabel("本笔成交股数").fill("400");
-		await execPanel.getByTestId("plan-executed-at-input").fill("10:15:00");
+		await execPanel.getByTestId("plan-executed-at-input").fill("10:10:00");
 		await execPanel.getByTestId("plan-confirm-checkbox").click();
 		await expect(bookBtn).toBeEnabled();
+		await execPanel.getByTestId("plan-executed-at-input").fill("10:15:00");
+		const booked = page.waitForResponse((res) => res.url().endsWith("/book"));
 		await bookBtn.click();
+		const bookedResponse = await booked;
+		expect(bookedResponse.request().postDataJSON()).toMatchObject({ executed_at: "10:15:00" });
+		expect((await bookedResponse.json()).data.plan.legs[0]).toMatchObject({ shares: 400, executed_at: "10:15:00" });
 		await expect(execPanel).toContainText("当前剩余 300 股");
 		await expect(execPanel).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(execPanel).toContainText("10:15:00");

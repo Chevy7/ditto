@@ -5,13 +5,19 @@ import { HistoricalIndependentBanner } from "@/components/domain";
 import { FilterDrawerTrigger, HairlineBand, HairlineBandCell, WorkspaceSplitLayout } from "@/components/layout";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { formatPlanProgressShort, type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
+import {
+	type BatchSimulateResponse,
+	formatPlanProgressShort,
+	type SignalPlanDetailResponse,
+	useSignalPlansProgress,
+} from "@/entities/account";
 import { type DecisionContextAnomaly, type QueryClockPhase, useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
 import type {
 	FactorHealthLightResponse,
+	PortfolioRiskOverviewResponse,
 	PortfolioRiskScenarioRecomputeResponse,
 	ScenarioTradeDraftRequest,
 } from "../../api/risk";
@@ -24,6 +30,7 @@ import {
 	fmtRiskMoney,
 	RISK_SCENARIO_OPTIONS,
 	type RiskScenarioMode,
+	riskPlanTrade,
 } from "../model/risk-view-model";
 import { riskQueries } from "../queries/risk-queries";
 import { RiskExposureRuler } from "./risk-exposure-ruler";
@@ -107,6 +114,12 @@ export interface RiskPageProps {
 	readonly initialScenarioMode?: RiskScenarioMode | undefined;
 	readonly contextAnomalies?: readonly DecisionContextAnomaly[] | undefined;
 	readonly returnTo?: string | undefined;
+	readonly onSelectPlan?:
+		| ((
+				plan: SignalPlanDetailResponse,
+				clock: { asOf: string; phase: "PRE_OPEN" | "POST_CLOSE"; generation: number | undefined },
+		  ) => void)
+		| undefined;
 	readonly onScenarioModeChange?: ((mode: RiskScenarioMode) => void) | undefined;
 }
 
@@ -135,6 +148,7 @@ export function RiskPage({
 	contextAnomalies = [],
 	returnTo,
 	onScenarioModeChange,
+	onSelectPlan,
 }: RiskPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
@@ -212,12 +226,27 @@ export function RiskPage({
 		? CONSOLIDATED_MANUAL_ACCOUNT_ID
 		: accountId || accountsQuery.data?.[0]?.account_id || undefined;
 
+	const [original, setOriginal] = useState<{
+		overview: PortfolioRiskOverviewResponse;
+		plan: SignalPlanDetailResponse;
+		comparison: BatchSimulateResponse;
+	} | null>(null);
+	const restored =
+		!isRevaluedLatest &&
+		!beyondSnapshot &&
+		original &&
+		original.plan.plan_id === selectedPlanId &&
+		original.plan.account_id === effectiveAccountId &&
+		original.overview.as_of_date === asOfDate &&
+		original.overview.phase === phase
+			? original
+			: null;
 	const riskQuery = useQuery(
 		riskQueries.overview({
 			asOfDate,
 			phase,
 			generation,
-			enabled: !beyondSnapshot,
+			enabled: !beyondSnapshot && !restored,
 			accountId: effectiveAccountId,
 			consolidatedManual: isConsolidatedManual,
 			clockMode,
@@ -225,7 +254,7 @@ export function RiskPage({
 		}),
 	);
 
-	const rawOverview = riskQuery.data;
+	const rawOverview = restored?.overview ?? riskQuery.data;
 	const overview =
 		rawOverview && isHistoricalReadOnly && clockAsOfDate && rawOverview.as_of_date > clockAsOfDate
 			? undefined
@@ -233,20 +262,30 @@ export function RiskPage({
 
 	const { plans, query: plansQuery } = useSignalPlansProgress({
 		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
-		enabled: Boolean(effectiveAccountId && !isConsolidatedManual),
+		enabled: Boolean(!restored && overview && effectiveAccountId && !isConsolidatedManual && !beyondSnapshot),
+		valuation: { asOfDate, phase, ledgerHash: overview?.ledger_hash },
 	});
+	const plansReady = Boolean(
+		restored ||
+			(overview && !plansQuery.isPending && !plansQuery.isFetching && !plansQuery.isError && !riskQuery.isFetching),
+	);
+	const selectPlan = (plan: SignalPlanDetailResponse) => {
+		if (onSelectPlan) onSelectPlan(plan, { asOf: asOfDate, phase, generation: overview?.lake_generation_id });
+		else setSelectedPlanId(plan.plan_id);
+	};
 	const activePlans = useMemo(
-		() => (isConsolidatedManual ? [] : plans.filter((p) => p.status !== "vetoed")),
-		[isConsolidatedManual, plans],
+		() => (!plansReady || isConsolidatedManual ? [] : plans.filter((p) => p.status !== "vetoed")),
+		[isConsolidatedManual, plans, plansReady],
 	);
 	const focusedPlan: SignalPlanDetailResponse | null = useMemo(() => {
+		if (restored) return restored.plan;
 		if (selectedPlanId) {
 			// C1.1/R02/R09: Never fall back to activePlans[0] when explicit plan_id is missing/mismatched.
 			return activePlans.find((p) => p.plan_id === selectedPlanId) ?? null;
 		}
 		return null;
-	}, [activePlans, selectedPlanId]);
-	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && !plansQuery.isPending);
+	}, [activePlans, selectedPlanId, restored]);
+	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && plansReady);
 	const planConflict =
 		focusedPlan &&
 		(focusedPlan.account_id !== effectiveAccountId ||
@@ -263,37 +302,23 @@ export function RiskPage({
 			focusedPlan.plan_version !== initialPlanVersion,
 	);
 
-	const defaultDraftTrade = useMemo<ScenarioTradeDraftRequest | null>(() => {
-		if (!focusedPlan || planConflict || stalePlanVersion || contextAnomalies.length) return null;
-		const planPrice = Number(focusedPlan.plan_price);
-		const draftShares =
-			focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
-				? initialDraftShares
-				: focusedPlan.progress.confirmed_pending_shares > 0
-					? focusedPlan.progress.confirmed_pending_shares
-					: (focusedPlan.progress.actionable_remaining_shares ?? focusedPlan.progress.remaining_shares);
-		const draftPrice =
-			focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
-				? initialDraftPrice
-				: focusedPlan.confirmed_pending
-					? Number(focusedPlan.confirmed_pending.price)
-					: planPrice;
-		if (!(draftShares > 0 && draftPrice > 0)) return null;
-		const amount = Number((draftShares * draftPrice).toFixed(2));
-		return {
-			instrument_id: focusedPlan.instrument_id,
-			side: focusedPlan.side,
-			amount_cny: amount > 0 ? amount : null,
-		};
-	}, [
-		focusedPlan,
-		initialDraftPrice,
-		initialDraftShares,
-		initialPlanId,
-		planConflict,
-		stalePlanVersion,
-		contextAnomalies.length,
-	]);
+	const useLinkDraft = focusedPlan?.plan_id === initialPlanId && acceptedPlanVersion === null;
+	const trade =
+		focusedPlan && !planConflict && !stalePlanVersion && !contextAnomalies.length
+			? riskPlanTrade(
+					focusedPlan,
+					useLinkDraft ? initialDraftShares : undefined,
+					useLinkDraft ? initialDraftPrice : undefined,
+				)
+			: null;
+	const defaultDraftTrade: ScenarioTradeDraftRequest | null =
+		trade && focusedPlan && trade.shares > 0 && trade.price > 0
+			? {
+					instrument_id: focusedPlan.instrument_id,
+					side: focusedPlan.side,
+					amount_cny: Number((trade.shares * trade.price).toFixed(2)),
+				}
+			: null;
 
 	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}`;
 	const prevScenarioContextRef = useRef(scenarioContextKey);
@@ -322,14 +347,13 @@ export function RiskPage({
 			generation: overview?.lake_generation_id,
 			ledgerHash: overview?.ledger_hash,
 			focusedPlan,
-			initialPlanId,
-			initialDraftShares,
-			initialDraftPrice,
+			trade,
 			startingCashForCompare,
 			totalEquityForCompare,
 			hasBookedLegs,
 			enabled: Boolean(
-				focusedPlan &&
+				!restored &&
+					focusedPlan &&
 					overview &&
 					overview.account_state !== "missing_account" &&
 					!stalePlanVersion &&
@@ -340,21 +364,24 @@ export function RiskPage({
 		}),
 	);
 
+	const sameOrigin =
+		restored?.comparison ??
+		(plansReady && !sameOriginQuery.isFetching && sameOriginQuery.isSuccess ? sameOriginQuery.data : undefined);
 	const noPositions = overview?.account_state === "missing_account" || overview?.account_state === "empty_positions";
 	const constraintRows = useMemo(() => {
 		if (!overview) return [];
 		const scenCash =
 			recomputedScenario?.scenario?.cash_weight ??
-			(sameOriginQuery.data?.same_origin_comparison && totalEquityForCompare > 0
-				? sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash / totalEquityForCompare
+			(sameOrigin?.same_origin_comparison && totalEquityForCompare > 0
+				? sameOrigin.same_origin_comparison.this_leg_scenario.ending_cash / totalEquityForCompare
 				: null);
-		const scenSector = sameOriginQuery.data?.same_origin_comparison?.this_leg_scenario.industry_weight_after ?? null;
+		const scenSector = sameOrigin?.same_origin_comparison?.this_leg_scenario.industry_weight_after ?? null;
 		return buildRiskConstraintRows({
 			overview,
 			scenarioCashWeight: scenCash,
 			scenarioIndustryWeight: scenSector,
 		});
-	}, [overview, recomputedScenario?.scenario?.cash_weight, sameOriginQuery.data, totalEquityForCompare]);
+	}, [overview, recomputedScenario?.scenario?.cash_weight, sameOrigin, totalEquityForCompare]);
 
 	const stressShocks = recomputedScenario?.scenario?.stress_shocks ?? recomputedScenario?.baseline?.stress_shocks ?? [];
 	const mildShock = stressShocks.find((s) => s.tier_id === "mild");
@@ -385,13 +412,20 @@ export function RiskPage({
 					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-strip) px-4 py-2 text-xs text-(--text-secondary)"
 				>
 					<span>
+						{restored && "原回执 · 只读 · "}
 						{basisDate && `依据 ${basisDate} 收盘 · `}
-						{initialSignalDate && `信号 ${initialSignalDate} · `}
+						{(focusedPlan?.signal_date ?? initialSignalDate) &&
+							`信号 ${focusedPlan?.signal_date ?? initialSignalDate} · `}
 						{(focusedPlan?.earliest_executable_date ?? initialExecutionDate) &&
 							`最早执行 ${focusedPlan?.earliest_executable_date ?? initialExecutionDate} · `}
 						{isRevaluedLatest ? `按 ${asOfDate} 重估` : `估值 ${asOfDate}`} · {phase === "PRE_OPEN" ? "盘前" : "盘后"}
 						{overview?.lake_generation_id != null && ` · 行情代际 ${overview.lake_generation_id}`}
 					</span>
+					{returnTo && !contextAnomalies.length && (
+						<a className="text-(--text-link) underline" href={returnTo}>
+							返回来源页
+						</a>
+					)}
 					{isRevaluedLatest ? (
 						<button
 							type="button"
@@ -411,6 +445,8 @@ export function RiskPage({
 							data-testid="risk-revalue-latest-btn"
 							hidden={!isBasisOlderThanLive}
 							onClick={() => {
+								if (overview && focusedPlan && sameOrigin?.same_origin_comparison)
+									setOriginal({ overview, plan: focusedPlan, comparison: sameOrigin });
 								setIsRevaluedLatest(true);
 								setAsOfDate(latestLiveDate);
 								setRecomputedScenario(null);
@@ -425,9 +461,9 @@ export function RiskPage({
 
 			{beyondSnapshot ? (
 				<p role="alert">估值时点超出当前历史快照，请返回信号页重新选择。</p>
-			) : riskQuery.isLoading ? (
+			) : !restored && riskQuery.isLoading ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
-			) : riskQuery.isError || !overview ? (
+			) : (!restored && riskQuery.isError) || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
 					风险总览加载失败：{describeApiError(riskQuery.error, "请稍后重试")}
 				</div>
@@ -447,15 +483,37 @@ export function RiskPage({
 							</div>
 						);
 					})()}
+					{!isConsolidatedManual &&
+						effectiveAccountId &&
+						!plansReady &&
+						(plansQuery.isError ? (
+							<p role="alert" className="p-3">
+								计划未更新，{describeApiError(plansQuery.error)}{" "}
+								<button
+									type="button"
+									onClick={() => {
+										void riskQuery.refetch();
+										void plansQuery.refetch();
+									}}
+								>
+									重新读取账户与计划
+								</button>
+							</p>
+						) : (
+							<p role="status" className="p-3">
+								正在更新账户和计划…
+							</p>
+						))}
 					{planConflict && <p role="alert">账户或日期与计划回执不符，已暂停试算。请返回信号页核对。</p>}
 					{!selectedPlanId && activePlans.length > 0 && (
 						<div className="flex flex-wrap gap-2 p-2 text-sm">
 							独立试算 · 可选择原计划
-							{activePlans.map((plan) => (
-								<button type="button" key={plan.plan_id} onClick={() => setSelectedPlanId(plan.plan_id)}>
-									{plan.signal_date} · #{plan.instrument_id} · {plan.side === "buy" ? "买入" : "卖出"}
-								</button>
-							))}
+							{!restored &&
+								activePlans.map((plan) => (
+									<button type="button" key={plan.plan_id} onClick={() => selectPlan(plan)}>
+										{plan.signal_date} · #{plan.instrument_id} · {plan.side === "buy" ? "买入" : "卖出"}
+									</button>
+								))}
 						</div>
 					)}
 					{missingExplicitPlan && (
@@ -481,7 +539,9 @@ export function RiskPage({
 							<button
 								type="button"
 								className="rounded border border-(--status-warn-fg)/50 px-2 py-0.5 font-medium hover:bg-(--status-warn-fg)/10"
-								onClick={() => setAcceptedPlanVersion(focusedPlan.plan_version)}
+								onClick={() =>
+									onSelectPlan ? selectPlan(focusedPlan) : setAcceptedPlanVersion(focusedPlan.plan_version)
+								}
 							>
 								采用最新版本 v{focusedPlan.plan_version}
 							</button>
@@ -604,21 +664,22 @@ export function RiskPage({
 										</p>
 									</div>
 									<div className="flex flex-wrap items-center gap-1.5">
-										{activePlans.map((plan) => (
-											<button
-												key={plan.plan_id}
-												type="button"
-												aria-pressed={plan.plan_id === focusedPlan.plan_id}
-												onClick={() => setSelectedPlanId(plan.plan_id)}
-												className={`rounded-(--radius-2) border px-2 py-0.5 font-tabular text-xs ${
-													plan.plan_id === focusedPlan.plan_id
-														? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
-														: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
-												}`}
-											>
-												#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
-											</button>
-										))}
+										{!restored &&
+											activePlans.map((plan) => (
+												<button
+													key={plan.plan_id}
+													type="button"
+													aria-pressed={plan.plan_id === focusedPlan.plan_id}
+													onClick={() => selectPlan(plan)}
+													className={`rounded-(--radius-2) border px-2 py-0.5 font-tabular text-xs ${
+														plan.plan_id === focusedPlan.plan_id
+															? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+															: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
+													}`}
+												>
+													#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
+												</button>
+											))}
 									</div>
 								</div>
 
@@ -628,7 +689,8 @@ export function RiskPage({
 									confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
 								/>
 
-								{sameOriginQuery.isError && (
+								{sameOriginQuery.isFetching && <p role="status">正在核对计划和现金…</p>}
+								{!restored && sameOriginQuery.isError && (
 									<p role="alert">
 										试算未更新，{describeApiError(sameOriginQuery.error)}{" "}
 										<button
@@ -643,13 +705,13 @@ export function RiskPage({
 										</button>
 									</p>
 								)}
-								{!sameOriginQuery.isError && sameOriginQuery.data?.same_origin_comparison && (
+								{sameOrigin?.same_origin_comparison && (
 									<>
 										<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle)/60 py-1.5">
 											<div data-testid="risk-starting-cash-basis" className="font-tabular text-(--text-primary)">
-												共同现金起点：¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
+												共同现金起点：¥{fmtRiskMoney(sameOrigin.same_origin_comparison.starting_cash)}{" "}
 												<span className="ml-1 rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-sans text-(--text-secondary)">
-													{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
+													{sameOrigin.same_origin_comparison.cash_basis === "includes_booked"
 														? "含已登记"
 														: "登记前起点"}
 												</span>
@@ -660,14 +722,13 @@ export function RiskPage({
 											>
 												<span>
 													VaR：
-													{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
+													{recomputedScenario?.status === "computed" || sameOrigin.var_status !== "uncomputed"
 														? "已重算"
 														: "未重算"}
 												</span>
 												<span>
 													压力测试：
-													{recomputedScenario?.status === "computed" ||
-													sameOriginQuery.data.stress_status !== "uncomputed"
+													{recomputedScenario?.status === "computed" || sameOrigin.stress_status !== "uncomputed"
 														? "已重算"
 														: "未重算"}
 												</span>
@@ -681,39 +742,36 @@ export function RiskPage({
 											<div className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle)/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
 												<div data-testid="risk-scenario-this-leg" className="space-y-1 py-2 pr-3 font-tabular">
 													<div className="font-sans font-semibold text-(--text-primary)">
-														{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
+														{sameOrigin.same_origin_comparison.this_leg_scenario.label}
 													</div>
 													<div className="text-(--text-secondary)">
 														现金变动：
-														{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
-														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)} ·
-														后余额 ¥
-														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
+														{sameOrigin.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
+														{fmtRiskMoney(sameOrigin.same_origin_comparison.this_leg_scenario.cash_delta)} · 后余额 ¥
+														{fmtRiskMoney(sameOrigin.same_origin_comparison.this_leg_scenario.ending_cash)}
 													</div>
 													<div className="text-(--text-tertiary)">
 														行业拟占：
-														{(
-															sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
-														).toFixed(1)}
+														{(sameOrigin.same_origin_comparison.this_leg_scenario.industry_weight_after * 100).toFixed(
+															1,
+														)}
 														%
 													</div>
 												</div>
 												<div data-testid="risk-scenario-whole-plan" className="space-y-1 py-2 sm:pl-3 font-tabular">
 													<div className="font-sans font-semibold text-(--text-primary)">
-														{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
+														{sameOrigin.same_origin_comparison.whole_plan_scenario.label}
 													</div>
 													<div className="text-(--text-secondary)">
 														现金变动：
-														{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}
-														¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)}{" "}
-														· 后余额 ¥
-														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
+														{sameOrigin.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
+														{fmtRiskMoney(sameOrigin.same_origin_comparison.whole_plan_scenario.cash_delta)} · 后余额 ¥
+														{fmtRiskMoney(sameOrigin.same_origin_comparison.whole_plan_scenario.ending_cash)}
 													</div>
 													<div className="text-(--text-tertiary)">
 														行业拟占：
 														{(
-															sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after *
-															100
+															sameOrigin.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
 														).toFixed(1)}
 														%
 													</div>
@@ -742,7 +800,7 @@ export function RiskPage({
 					)}
 
 					{/* On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute */}
-					{overview.account_state !== "missing_account" && advancedOpen && (
+					{!restored && overview.account_state !== "missing_account" && advancedOpen && (
 						<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
 							<Suspense
 								fallback={
@@ -755,6 +813,7 @@ export function RiskPage({
 									key={scenarioContextKey}
 									phase={phase}
 									generation={overview.lake_generation_id}
+									ledgerHash={overview.ledger_hash}
 									accountId={effectiveAccountId}
 									asOfDate={asOfDate}
 									defaultDraftTrade={defaultDraftTrade}
@@ -923,12 +982,14 @@ export function RiskPage({
 						onValueChange={handleScenarioModeChange}
 						options={RISK_SCENARIO_OPTIONS}
 					/>
-					<FilterDrawerTrigger
-						label="高级尾险与情景试算"
-						active={advancedOpen}
-						onClick={() => setAdvancedOpen((v) => !v)}
-						testId="risk-advanced-recompute-toggle"
-					/>
+					{!restored && (
+						<FilterDrawerTrigger
+							label="高级尾险与情景试算"
+							active={advancedOpen}
+							onClick={() => setAdvancedOpen((v) => !v)}
+							testId="risk-advanced-recompute-toggle"
+						/>
+					)}
 				</div>
 			</header>
 

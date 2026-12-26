@@ -141,6 +141,24 @@ function PortfolioRiskRoute() {
 			initialScenarioMode={search.scenario ?? "single"}
 			contextAnomalies={search.contextAnomalies}
 			returnTo={search.returnTo}
+			onSelectPlan={(plan, clock) => {
+				void navigate({
+					search: (prev: RiskRouteSearch) => ({
+						...prev,
+						plan_id: plan.plan_id,
+						account_id: plan.account_id,
+						signal_date: plan.signal_date,
+						basis_close_date: plan.basis_close_date,
+						earliest_executable_date: plan.earliest_executable_date,
+						as_of_date: clock.asOf,
+						phase: clock.phase,
+						lake_generation_id: clock.generation,
+						plan_version: plan.plan_version,
+						shares: undefined,
+						price: undefined,
+					}),
+				});
+			}}
 			onScenarioModeChange={(scenario) => {
 				void navigate({
 					search: (prev: RiskRouteSearch) => ({ ...prev, scenario }),

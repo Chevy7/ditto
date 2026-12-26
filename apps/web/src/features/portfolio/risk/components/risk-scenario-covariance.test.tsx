@@ -28,7 +28,9 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 				const consolidated = sp.get("consolidated_manual") === "true" || sp.get("account_id") === "ALL_MANUAL";
 				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
 						account_id: consolidated ? "ALL_MANUAL" : "manual-a",
 						account_state: "ready",
 						total_equity: consolidated ? 410_000 : 248_000,
@@ -196,7 +198,10 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 				return HttpResponse.json({
 					data: {
 						account_id: "manual-a",
-						as_of_date: "2026-10-15",
+						as_of_date: body["as_of_date"],
+						phase: body["phase"],
+						lake_generation_id: body["lake_generation_id"],
+						ledger_hash: body["expected_ledger_hash"],
 						status: "computed",
 						covariance_method_requested: body["covariance_method"] ?? "cne6_lite",
 						covariance_method_used: body["covariance_method"] ?? "cne6_lite",
@@ -367,11 +372,24 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 		fireEvent.change(screen.getByLabelText("拟变动金额"), { target: { value: "15000" } });
 
 		server.use(
-			http.post("/api/v1/portfolio/risk/scenario-recompute", () =>
-				HttpResponse.json({
+			http.post("/api/v1/portfolio/risk/scenario-recompute", async ({ request }) => {
+				const body = await request.json();
+				if (
+					!body ||
+					typeof body !== "object" ||
+					!("as_of_date" in body) ||
+					!("phase" in body) ||
+					!("lake_generation_id" in body) ||
+					!("expected_ledger_hash" in body)
+				)
+					throw new Error("missing valuation");
+				return HttpResponse.json({
 					data: {
 						account_id: "manual-a",
-						as_of_date: "2026-10-15",
+						as_of_date: body["as_of_date"],
+						phase: body["phase"],
+						lake_generation_id: body["lake_generation_id"],
+						ledger_hash: body["expected_ledger_hash"],
 						status: "insufficient_history",
 						covariance_method_requested: "ledoit_wolf",
 						covariance_method_used: "insufficient_history",
@@ -389,8 +407,8 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 						scenario_liquidity: null,
 						note: "有效交易日不足 20 天",
 					},
-				}),
-			),
+				});
+			}),
 		);
 		fireEvent.click(screen.getByTestId("risk-recompute-scenario-btn"));
 		expect(await screen.findByText(/有效交易日不足 20 天/)).toBeInTheDocument();
@@ -407,10 +425,12 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 
 	it("renders empty correlation state, negative correlation cells, and missing_adv liquidity status honestly", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/risk/overview", () =>
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) =>
 				HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
+						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+						lake_generation_id: 10,
 						account_id: "manual-a",
 						account_state: "ready",
 						total_equity: 120_000,

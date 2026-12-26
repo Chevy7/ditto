@@ -157,7 +157,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			if (status && p.status !== status) return false;
 			return true;
 		});
-		return HttpResponse.json({ data: { plans } });
+		return HttpResponse.json({ data: { plans, ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } });
 	}),
 
 	http.post("/api/v1/portfolio/signal-plans", async ({ request }) => {
@@ -220,15 +220,26 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: updated });
 	}),
 
-	http.post("/api/v1/portfolio/signal-plans/:planId/withdraw-confirm", ({ params }) => {
+	http.post("/api/v1/portfolio/signal-plans/:planId/withdraw-confirm", async ({ params, request }) => {
 		const planId = String(params["planId"]);
 		const existing = planStore.get(planId);
 		if (!existing?.confirmed_pending) {
 			return HttpResponse.json({ detail: "no confirmed pending leg" }, { status: 409 });
 		}
+		const guard: unknown = await request.json();
+		if (
+			!guard ||
+			typeof guard !== "object" ||
+			!("account_id" in guard) ||
+			guard.account_id !== existing.account_id ||
+			!("expected_plan_version" in guard) ||
+			guard.expected_plan_version !== existing.plan_version
+		)
+			return HttpResponse.json({ detail: "plan changed" }, { status: 409 });
 		const cleared = existing.confirmed_pending;
 		const updated = recomputePlan({
 			...existing,
+			plan_version: existing.plan_version + 1,
 			confirmed_pending: null,
 		});
 		planStore.set(planId, updated);
@@ -464,6 +475,8 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			: null;
 
 		const response: BatchSimulateResponse = {
+			account_id: body.account_id ?? null,
+			ledger_hash: body.expected_ledger_hash ?? null,
 			phase: body.phase,
 			as_of_date: body.as_of_date ?? null,
 			lake_generation_id: body.lake_generation_id ?? 10,

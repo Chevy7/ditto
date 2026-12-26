@@ -45,6 +45,7 @@ export interface SignalPlanExecutionPanelProps {
 	readonly defaultTargetPrice: number | null;
 	readonly existingIndustryWeightPct?: number | undefined;
 	readonly isHistoricalReadOnly: boolean;
+	readonly awaitingFacts?: boolean;
 	readonly onOpenVeto: () => void;
 	readonly onOpen1RResize: () => void;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
@@ -78,6 +79,7 @@ export function SignalPlanExecutionPanel({
 	defaultTargetPrice,
 	existingIndustryWeightPct = 0,
 	isHistoricalReadOnly,
+	awaitingFacts = false,
 	onOpenVeto,
 	onOpen1RResize,
 	onFeedback,
@@ -98,6 +100,7 @@ export function SignalPlanExecutionPanel({
 	);
 	const restoredDraftRef = useRef<{
 		readonly signalId: string;
+		readonly version: number;
 		readonly shares: string;
 		readonly price: string;
 		readonly executedAt: string;
@@ -180,6 +183,7 @@ export function SignalPlanExecutionPanel({
 	const planSyncKey = `${accountId}|${signal.signal_id}|${plan?.plan_id ?? "none"}|${bookedShares}|${confirmedPending?.shares ?? 0}|${confirmedPending?.executed_at ?? ""}`;
 	useEffect(() => {
 		void planSyncKey;
+		if (awaitingFacts) return;
 		setTimeInvalid(false);
 		if (confirmedPending) {
 			restoredDraftRef.current = null;
@@ -188,9 +192,18 @@ export function SignalPlanExecutionPanel({
 			setExecutedAtStr(confirmedPending.executed_at);
 			return;
 		}
-		if (restoredDraftRef.current && restoredDraftRef.current.signalId === signal.signal_id) {
+		if (
+			restoredDraftRef.current &&
+			restoredDraftRef.current.signalId === signal.signal_id &&
+			restoredDraftRef.current.version === plan?.plan_version
+		) {
 			const restored = restoredDraftRef.current;
-			restoredDraftRef.current = null;
+			const save = writeScopedSessionDraft(
+				draftScope,
+				{ shares: restored.shares, price: restored.price, executedAt: restored.executedAt },
+				signal.ticker,
+			);
+			if (!save.storageUnprotected) restoredDraftRef.current = null;
 			setDraftSharesStr(restored.shares);
 			setDraftPriceStr(restored.price);
 			setExecutedAtStr(restored.executedAt);
@@ -218,8 +231,11 @@ export function SignalPlanExecutionPanel({
 		draftScope,
 		planPriceNum,
 		planSyncKey,
+		awaitingFacts,
+		plan?.plan_version,
 		plannedShares,
 		signal.reference_price,
+		signal.ticker,
 		signal.signal_id,
 	]);
 
@@ -303,12 +319,15 @@ export function SignalPlanExecutionPanel({
 		if (!cleanAccountId) {
 			throw new Error("请先选择或创建实盘账户后再创建执行计划");
 		}
+		const basis =
+			signal.basis_close_date ?? (signal.intended_trade_date > signal.signal_date ? signal.signal_date : null);
+		if (!basis) throw new Error("缺少信号依据日，请核对原始回执");
 		const created = await upsertSignalPlan({
 			account_id: cleanAccountId,
 			signal_id: signal.signal_id,
 			strategy_id: signal.strategy_id,
 			signal_date: signal.signal_date,
-			basis_close_date: signal.signal_date,
+			basis_close_date: basis,
 			earliest_executable_date: signal.intended_trade_date || signal.signal_date,
 			instrument_id: signal.instrument_id,
 			side,
@@ -376,6 +395,7 @@ export function SignalPlanExecutionPanel({
 		onSuccess: (res) => {
 			restoredDraftRef.current = {
 				signalId: signal.signal_id,
+				version: res.plan.plan_version,
 				shares: String(res.cleared_shares),
 				price: String(res.cleared_price),
 				executedAt: res.cleared_executed_at,
@@ -413,8 +433,8 @@ export function SignalPlanExecutionPanel({
 			return bookSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				signal_id: signal.signal_id,
-				trade_date: signal.intended_trade_date || signal.signal_date,
-				settlement_date: signal.intended_trade_date || signal.signal_date,
+				trade_date: plan.earliest_executable_date,
+				settlement_date: plan.earliest_executable_date,
 				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
 				note: `分批执行 ${signal.ticker} ${sideLabel}`,
 				...(accountId ? { account_id: accountId } : {}),
@@ -464,6 +484,7 @@ export function SignalPlanExecutionPanel({
 			undoIntentKeyRef.current = null;
 			restoredDraftRef.current = {
 				signalId: signal.signal_id,
+				version: res.plan.plan_version,
 				shares: String(res.restored_draft.shares),
 				price: String(res.restored_draft.price),
 				executedAt: res.restored_draft.executed_at,
@@ -577,12 +598,12 @@ export function SignalPlanExecutionPanel({
 		plan_id: plan?.plan_id,
 		account_id: accountId || undefined,
 		signal_date: signal.signal_date,
-		basis_close_date: plan?.basis_close_date,
+		basis_close_date: plan?.basis_close_date ?? signal.basis_close_date ?? undefined,
 		earliest_executable_date: plan?.earliest_executable_date ?? signal.intended_trade_date,
 		plan_version: plan?.plan_version,
 		shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 		price: draftPriceNum,
-		returnTo: "/portfolio/signals",
+		returnTo: `/portfolio/signals?${new URLSearchParams({ signal_id: signal.signal_id, account_id: accountId, signal_date: signal.signal_date, mode: "verify" })}`,
 	};
 	const riskLabel = plan ? "组合风险同一起点对比" : "独立风险试算（无计划）";
 	const linkStyle =
@@ -615,6 +636,12 @@ export function SignalPlanExecutionPanel({
 						onClick={() =>
 							useNavigationTrailStore.getState().pushFrame({
 								route: "/portfolio/signals",
+								search: {
+									signal_id: signal.signal_id,
+									signal_date: signal.signal_date,
+									account_id: accountId,
+									mode: "verify",
+								},
 								label: "次日信号",
 								selectionKey: signal.signal_id,
 								clockSnapshot: { mode: clockMode, asOfDate: valuationClock.as_of_date, phase: valuationClock.phase },
@@ -648,7 +675,7 @@ export function SignalPlanExecutionPanel({
 						onClick={async () => {
 							await queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }, { throwOnError: true }).then(
 								() => setConflict(null),
-								() => onFeedback({ kind: "error", text: "重读失败，请重试" }),
+								(err: unknown) => onFeedback({ kind: "error", text: `重读失败，${describeApiError(err)}` }),
 							);
 						}}
 					>
@@ -825,7 +852,7 @@ export function SignalPlanExecutionPanel({
 							ariaLabel="已成交"
 							label="已成交"
 							checked={hasConfirmedPending}
-							disabled={blocked || isHistoricalReadOnly || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
+							disabled={busy || isHistoricalReadOnly || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
 							onCheckedChange={(checked) => {
 								if (busy) return;
 								if (checked) {

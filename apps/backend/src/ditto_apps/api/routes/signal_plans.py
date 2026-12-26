@@ -9,6 +9,7 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.exceptions import AppValidationError
 from ditto_application.processes.portfolio.signal_plans import (
     BatchHoldingRequest as AppBatchHoldingRequest,
 )
@@ -27,6 +28,7 @@ from ditto_application.processes.portfolio.signal_plans import (
     VetoPlanAudit,
     VetoPreviewAppRequest,
 )
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Header, Path, Query, status
 
 from ditto_apps.errors import NotFoundError
@@ -141,24 +143,44 @@ def _to_holdings(
 )
 @inject
 async def list_signal_plans(
+    projection: Annotated[SignalBatchSimulationService, FromComponent()],
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     account_id: Annotated[str | None, Query(min_length=1)] = None,
     signal_date: Annotated[date | None, Query()] = None,
     instrument_id: Annotated[int | None, Query(gt=0)] = None,
     status_filter: Annotated[str | None, Query(alias="status", min_length=1)] = None,
+    as_of_date: Annotated[date | None, Query()] = None,
+    phase: Annotated[QueryPhase | None, Query()] = None,
 ) -> APIResponse[SignalPlanListResponse]:
     """List persisted signal execution plans with canonical progress labels."""
-    views = await asyncio.to_thread(
-        service.list_plans,
-        account_id=account_id,
-        signal_date=signal_date.isoformat() if signal_date is not None else None,
-        instrument_id=instrument_id,
-        status=status_filter,
-    )
+    revision = None
+    day = signal_date.isoformat() if signal_date else None
+    if as_of_date is not None or phase is not None:
+        if not account_id or as_of_date is None or phase is None:
+            raise AppValidationError(
+                "计划快照须指定账户、日期与时相",
+                error_code="SIGNAL_PLAN_CLOCK_REQUIRED",
+            )
+        views, revision = await asyncio.to_thread(
+            projection.plans_at_clock,
+            account_id=account_id,
+            clock=QueryClock(as_of_date=as_of_date, phase=phase),
+            signal_date=day,
+            instrument_id=instrument_id,
+            status=status_filter,
+        )
+    else:
+        views = await asyncio.to_thread(
+            service.list_plans,
+            account_id=account_id,
+            signal_date=day,
+            instrument_id=instrument_id,
+            status=status_filter,
+        )
     return APIResponse(
-        read_semantics="latest_available",
+        read_semantics="pit_asof" if revision is not None else "latest_available",
         data=SignalPlanListResponse(
-            plans=tuple(_serialize_plan_view(v) for v in views)
+            ledger_hash=revision, plans=tuple(_serialize_plan_view(v) for v in views)
         ),
     )
 
@@ -523,7 +545,7 @@ async def batch_simulate_signals(
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[BatchSimulateResponse]:
     """Run batch what-if simulation with fixed confirmed legs & honest VaR."""
-    result, generation = await asyncio.to_thread(
+    result, generation, revision = await asyncio.to_thread(
         service.simulate_at_generation,
         BatchSimulateAppRequest(
             items=tuple(_to_item_request(item) for item in body.items),
@@ -538,18 +560,22 @@ async def batch_simulate_signals(
             single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
             max_industry_weight=body.max_industry_weight,
             starting_cash_includes_booked=body.starting_cash_includes_booked,
+            expected_ledger_hash=body.expected_ledger_hash,
         ),
         body.lake_generation_id,
     )
     return APIResponse(
+        read_semantics="pit_asof" if body.as_of_date else "latest_available",
         data=BatchSimulateResponse.model_validate(
             {
                 **asdict(result),
+                "account_id": body.account_id,
+                "ledger_hash": revision,
                 "phase": body.phase,
                 "as_of_date": body.as_of_date,
                 "lake_generation_id": generation,
             }
-        )
+        ),
     )
 
 

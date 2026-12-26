@@ -31,6 +31,9 @@ export type OrderDraftBatchResponse = components["schemas"]["OrderDraftBatchResp
 export type SaveOrderDraftBatchRequest = components["schemas"]["SaveOrderDraftBatchRequest"];
 
 export interface ListSignalPlansParams {
+	readonly valuation?:
+		| { readonly asOfDate: string; readonly phase: "PRE_OPEN" | "POST_CLOSE"; readonly ledgerHash?: string | undefined }
+		| undefined;
 	readonly accountId?: string | undefined;
 	readonly signalDate?: string | undefined;
 	readonly instrumentId?: number | undefined;
@@ -132,6 +135,7 @@ export async function listSignalPlans(
 	const data = await apiClient.get("/api/v1/portfolio/signal-plans", {
 		params: {
 			query: {
+				...(params.valuation ? { as_of_date: params.valuation.asOfDate, phase: params.valuation.phase } : {}),
 				...(params.accountId ? { account_id: params.accountId } : {}),
 				...(params.signalDate ? { signal_date: params.signalDate } : {}),
 				...(params.instrumentId !== undefined ? { instrument_id: params.instrumentId } : {}),
@@ -139,6 +143,12 @@ export async function listSignalPlans(
 			},
 		},
 	});
+	if (
+		!Array.isArray(data.plans) ||
+		data.plans.some((plan) => params.accountId && plan.account_id !== params.accountId) ||
+		(params.valuation?.ledgerHash && params.valuation.ledgerHash !== data.ledger_hash)
+	)
+		throw new Error("计划与账户流水不一致，请重新核对");
 	return data.plans;
 }
 
@@ -162,10 +172,20 @@ export async function withdrawSignalPlanConfirm(
 	planId: string,
 	body: components["schemas"]["WithdrawSignalPlanConfirmRequest"],
 ): Promise<WithdrawSignalPlanConfirmResponse> {
-	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/withdraw-confirm", {
+	const result = await apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/withdraw-confirm", {
 		body,
 		params: { path: { plan_id: planId } },
 	});
+	if (
+		result.plan?.account_id !== body.account_id ||
+		result.plan.plan_id !== planId ||
+		result.plan.plan_version !== body.expected_plan_version + 1 ||
+		result.plan.confirmed_pending !== null ||
+		!Number.isSafeInteger(result.cleared_shares) ||
+		result.cleared_shares < 1
+	)
+		throw new Error("撤回回执与原计划不符，请重读");
+	return result;
 }
 
 export async function bookSignalPlanLeg(
@@ -267,7 +287,7 @@ export async function batchSimulateSignals(
 	body: BatchSimulateInput,
 	signal?: AbortSignal,
 ): Promise<BatchSimulateResponse> {
-	return apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
+	const receipt = await apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
 		...(signal ? { signal } : {}),
 		body: {
 			max_industry_weight: 0.3,
@@ -277,6 +297,19 @@ export async function batchSimulateSignals(
 			items: body.items.map((it) => ({ exclude_unconfirmed_remaining: false, ...it })),
 		} as BatchSimulateRequest,
 	});
+	if (
+		receipt.account_id !== (body.account_id ?? null) ||
+		receipt.as_of_date !== (body.as_of_date ?? null) ||
+		receipt.phase !== (body.phase ?? "POST_CLOSE") ||
+		!Number.isSafeInteger(receipt.lake_generation_id) ||
+		receipt.lake_generation_id < 0 ||
+		(body.lake_generation_id != null && receipt.lake_generation_id !== body.lake_generation_id) ||
+		(body.expected_ledger_hash != null && receipt.ledger_hash !== body.expected_ledger_hash) ||
+		!Number.isFinite(receipt.starting_cash) ||
+		!Number.isFinite(receipt.full_batch_cash)
+	)
+		throw new Error("试算回执的账户、时点或余额与请求不符，请重新核对");
+	return receipt;
 }
 
 export async function previewSignalVeto(body: VetoPreviewInput): Promise<VetoPreviewResponse> {

@@ -19,7 +19,7 @@ export const signalsQueries = {
 	batchComparison: (body: BatchSimulateInput, ledgerHash: string | undefined, enabled: boolean) =>
 		queryOptions({
 			queryKey: [...comparisonKey, body, ledgerHash] as const,
-			queryFn: ({ signal }) => batchSimulateSignals(body, signal),
+			queryFn: ({ signal }) => batchSimulateSignals({ ...body, expected_ledger_hash: ledgerHash ?? null }, signal),
 			enabled,
 			retry: false,
 			gcTime: 0,

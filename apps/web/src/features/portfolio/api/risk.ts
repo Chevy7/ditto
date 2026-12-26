@@ -37,7 +37,7 @@ export async function fetchPortfolioRiskOverview(params: {
 	readonly consolidatedManual?: boolean | undefined;
 }): Promise<PortfolioRiskOverviewResponse> {
 	const consolidated = Boolean(params.consolidatedManual) || isConsolidatedManualAccountId(params.accountId);
-	return apiClient.get("/api/v1/portfolio/risk/overview", {
+	const receipt = await apiClient.get("/api/v1/portfolio/risk/overview", {
 		params: {
 			query: {
 				as_of_date: params.asOfDate,
@@ -51,12 +51,33 @@ export async function fetchPortfolioRiskOverview(params: {
 			},
 		},
 	});
+	const expectedAccount = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : params.accountId;
+	if (
+		(expectedAccount && receipt.account_id !== expectedAccount) ||
+		receipt.as_of_date !== params.asOfDate ||
+		receipt.phase !== (params.phase ?? "POST_CLOSE") ||
+		!Number.isSafeInteger(receipt.lake_generation_id) ||
+		receipt.lake_generation_id < 0 ||
+		(params.generation != null && receipt.lake_generation_id !== params.generation)
+	)
+		throw new Error("风险总览的账户、时相或行情代际不符，请重新核对");
+	return receipt;
 }
 
 export async function recomputeRiskScenario(
 	body: PortfolioRiskScenarioRecomputeRequest,
 ): Promise<PortfolioRiskScenarioRecomputeResponse> {
-	return apiClient.post("/api/v1/portfolio/risk/scenario-recompute", {
-		body,
-	});
+	const receipt = await apiClient.post("/api/v1/portfolio/risk/scenario-recompute", { body });
+	if (
+		(body.account_id && receipt.account_id !== body.account_id) ||
+		receipt.as_of_date !== body.as_of_date ||
+		receipt.phase !== (body.phase ?? "POST_CLOSE") ||
+		!Number.isSafeInteger(receipt.lake_generation_id) ||
+		receipt.lake_generation_id < 0 ||
+		(body.lake_generation_id != null && receipt.lake_generation_id !== body.lake_generation_id) ||
+		(body.expected_ledger_hash && receipt.ledger_hash !== body.expected_ledger_hash) ||
+		!["computed", "insufficient_history"].includes(receipt.status)
+	)
+		throw new Error("情景重算与风险总览不一致，请重新核对");
+	return receipt;
 }

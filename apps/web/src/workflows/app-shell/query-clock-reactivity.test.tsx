@@ -267,6 +267,9 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 				riskDates.push(d);
 				return HttpResponse.json({
 					data: {
+						phase: new URL(request.url).searchParams.get("phase"),
+						lake_generation_id: 42,
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
 						as_of_date: d,
 						account_id: "manual-a",
 						account_state: "ready",

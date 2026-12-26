@@ -1,9 +1,12 @@
 import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { server } from "@/test/setup-msw";
 import { RiskPage } from "./risk-page";
 
 function createWrapper() {
@@ -65,4 +68,49 @@ describe("RiskPage Stage N3A — Same-Starting-Point Mutually Exclusive Comparis
 		expect(honesty).toHaveTextContent("VaR：未重算");
 		expect(honesty).toHaveTextContent("压力测试：未重算");
 	});
+});
+
+it("restores the original three dates, plan and comparison after a new publication without replaying old prices on it", async () => {
+	const id = "risk-freeze";
+	useQueryClockStore.getState().setLiveBoundary("2026-12-24", "POST_CLOSE");
+	const plan = await upsertSignalPlan({
+		plan_id: id,
+		account_id: "manual-a",
+		signal_date: "2026-06-05",
+		basis_close_date: "2026-06-04",
+		earliest_executable_date: "2026-06-05",
+		instrument_id: 688981,
+		side: "buy",
+		planned_shares: 200,
+		plan_price: 95.64,
+	});
+	render(
+		<RiskPage
+			initialPlanId={id}
+			initialAccountId="manual-a"
+			initialSignalDate="2026-06-05"
+			initialAsOfDate="2026-06-05"
+			initialPhase="PRE_OPEN"
+			initialGeneration={9}
+			initialPlanVersion={plan.plan_version}
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	const initial = (await screen.findByTestId("risk-scenario-this-leg")).textContent;
+	expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("行情代际 9");
+	fireEvent.click(screen.getByTestId("risk-revalue-latest-btn"));
+	await waitFor(() => expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("行情代际 10"));
+	await screen.findByTestId("risk-scenario-this-leg");
+	let reads = 0;
+	server.use(
+		http.get("/api/v1/portfolio/risk/overview", () => {
+			reads++;
+			return HttpResponse.json({ detail: "generation retired" }, { status: 409 });
+		}),
+	);
+	fireEvent.click(screen.getByTestId("risk-restore-basis-btn"));
+	await waitFor(() => expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("原回执"));
+	expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("行情代际 9");
+	expect(screen.getByTestId("risk-scenario-this-leg").textContent).toBe(initial);
+	expect(reads).toBe(0);
 });

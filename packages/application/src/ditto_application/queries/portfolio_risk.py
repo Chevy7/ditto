@@ -86,7 +86,7 @@ from ditto_risk.portfolio_risk import (
 from ditto_strategy.specs.store import StrategySpecStorePort
 
 from ditto_application.contracts.lake_generation import require_lake_generation
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 
 __all__ = [
@@ -231,6 +231,7 @@ class PortfolioRiskScenarioRecomputeInput:
 
     as_of_date: date
     account_id: str | None = None
+    expected_ledger_hash: str | None = None
     trades: tuple[ScenarioTradeDraftInput, ...] = ()
     target_weights: Mapping[int, float] | None = None
     window_days: int = 120
@@ -244,6 +245,7 @@ class PortfolioRiskScenarioRecomputeView:
     account_id: str
     phase: QueryPhase
     lake_generation_id: int
+    ledger_hash: str
     as_of_date: date
     status: Literal["computed", "insufficient_history"]
     covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]
@@ -704,6 +706,13 @@ class PortfolioRiskOverviewQueryService:
             raise AppQueryError(
                 "no account available for scenario recompute", code="ACCOUNT_NOT_FOUND"
             )
+        if (
+            request.expected_ledger_hash is not None
+            and request.expected_ledger_hash != snap.ledger_hash
+        ):
+            raise AppConflictError(
+                "账户流水已更新。请重新核对风险总览", code="SIGNAL_PLAN_LEDGER_CHANGED"
+            )
         total_equity = float(snap.total_value)
         baseline_w: dict[int, float] = {}
         if total_equity > _EPS:
@@ -733,6 +742,7 @@ class PortfolioRiskOverviewQueryService:
                 weights=(), covariance=empty_cov, total_equity=total_equity
             )
             return PortfolioRiskScenarioRecomputeView(
+                ledger_hash=snap.ledger_hash,
                 phase=resolved_clock.phase,
                 lake_generation_id=require_lake_generation(
                     self._lake_query.latest_generation_id(), generation
@@ -767,6 +777,7 @@ class PortfolioRiskOverviewQueryService:
         )
         if cov_mat is None:
             return PortfolioRiskScenarioRecomputeView(
+                ledger_hash=snap.ledger_hash,
                 phase=resolved_clock.phase,
                 lake_generation_id=require_lake_generation(
                     self._lake_query.latest_generation_id(), generation
@@ -811,6 +822,7 @@ class PortfolioRiskOverviewQueryService:
             base_note=note,
         )
         return PortfolioRiskScenarioRecomputeView(
+            ledger_hash=snap.ledger_hash,
             phase=resolved_clock.phase,
             lake_generation_id=require_lake_generation(
                 self._lake_query.latest_generation_id(), generation

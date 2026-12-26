@@ -1,4 +1,16 @@
+import type { SignalPlanDetailResponse } from "@/entities/account";
 import type { ExposureBarItemResponse, FactorHealthLightResponse, PortfolioRiskOverviewResponse } from "../../api/risk";
+
+export function riskPlanTrade(plan: SignalPlanDetailResponse, shares?: number, price?: number) {
+	if (plan.confirmed_pending)
+		return { shares: plan.confirmed_pending.shares, price: Number(plan.confirmed_pending.price), confirmed: true };
+	const remaining = plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares;
+	return {
+		shares: shares != null && shares > 0 ? Math.min(shares, remaining) : remaining,
+		price: price != null && price > 0 ? price : Number(plan.plan_price),
+		confirmed: false,
+	};
+}
 
 export type RiskScenarioMode = "current" | "single" | "all_pending";
 

@@ -70,6 +70,7 @@ from ditto_strategy.specs.screener import (
     ScreenerSpec,
 )
 from ditto_strategy.specs.store import (
+    EodDataLineageSummary,
     EodSignalItem,
     EodSignalPackage,
     SQLiteEodSignalStore,
@@ -978,6 +979,11 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 strategy_name="V15 核心质量动量策略",
                 signal_date=D_END,
                 intended_trade_date=D_END,
+                data_lineage_summary=EodDataLineageSummary(
+                    aligned_business_date=D_PREV,
+                    max_lake_generation_id=0,
+                    referenced_dataset_count=1,
+                ),
                 spec_hash="n3-alpha-v1-hash",
                 created_at=now,
                 items=(

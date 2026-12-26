@@ -47,6 +47,7 @@ class TodaySignalRowResponse(BaseModel):
     strategy_name: str
     signal_date: date
     intended_trade_date: date
+    basis_close_date: date | None = None
     instrument_id: int
     ticker: str
     name: str

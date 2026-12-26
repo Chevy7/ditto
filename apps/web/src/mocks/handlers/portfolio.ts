@@ -1255,6 +1255,9 @@ export const portfolioHandlers: RequestHandler[] = [
 			data: {
 				as_of_date: asOfDate,
 				account_id: consolidated ? CONSOLIDATED_MANUAL_ID : reqAccountId,
+				phase: sp.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE",
+				lake_generation_id: Number(sp.get("lake_generation_id") ?? 10),
+				ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
 				account_state: "ready",
 				total_equity: consolidated ? 302_800 : 248_000,
 				cash_weight: consolidated ? 0.242 : 0.185,
@@ -1444,9 +1447,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				funding_state: "funded_positive_cash",
 				available_cash_cny: 44640,
 				ledger_event_count: 3,
-				ledger_hash: "mock-hash",
-				phase: sp.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE",
-				lake_generation_id: 10,
+
 				realized_drawdown_min_days: 20,
 			} satisfies PortfolioRiskOverviewResponse,
 		});
@@ -1459,6 +1460,7 @@ export const portfolioHandlers: RequestHandler[] = [
 			data: {
 				account_id: body.account_id ?? "manual-a",
 				as_of_date: body.as_of_date,
+				ledger_hash: body.expected_ledger_hash ?? "account-ledger:sha256:189c7d3e5f284f55",
 				status: "computed",
 				covariance_method_requested: method,
 				covariance_method_used: method,
