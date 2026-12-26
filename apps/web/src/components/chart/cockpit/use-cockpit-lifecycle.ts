@@ -55,7 +55,7 @@ import { DecisionBracketLiveBarOverlay, type LiveInFlightBarSpec } from "./decis
 import { type ChartDrawingItem, DrawingToolsOverlay } from "./drawing-tools-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
-import { computeIntradaySessionSeamTimes, computeLimitProximityLines } from "./quant-canvas-utils";
+import { computeIntradaySessionSeamTimes, computeLimitProximityLines } from "./quant-canvas-primitives";
 import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
 import type { CockpitInteractionState } from "./use-cockpit-interaction";

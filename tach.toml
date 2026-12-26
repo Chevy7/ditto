@@ -652,7 +652,7 @@ visibility = ["ditto_features", "ditto_features.di"]
 
 [[modules]]
 path = "ditto_strategy.storage.sqlite"
-depends_on = ["ditto_platform.foundation.db", "ditto_strategy.models", "ditto_platform", "ditto_platform.foundation.storage", "ditto_strategy", "ditto_strategy.errors"]
+depends_on = ["ditto_platform.foundation.db", "ditto_strategy.models", "ditto_platform", "ditto_platform.foundation.storage", "ditto_strategy"]
 visibility = ["ditto_strategy", "ditto_strategy.di"]
 
 [[modules]]
@@ -662,7 +662,7 @@ visibility = ["ditto_execution", "ditto_execution.di"]
 
 [[modules]]
 path = "ditto_strategy.services"
-depends_on = ["ditto_strategy.models", "ditto_strategy", "ditto_kernel", "ditto_strategy.contracts", "ditto_strategy.errors"]
+depends_on = ["ditto_strategy.models", "ditto_strategy", "ditto_kernel", "ditto_strategy.contracts"]
 
 [[modules]]
 path = "ditto_backtest.simulation"

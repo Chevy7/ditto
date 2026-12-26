@@ -1,81 +1,37 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/test/setup-msw";
-import type { mockDecisionBanner, mockHomePulse } from "../fixtures/home";
 import { homeHandlers } from "./home";
+import { handlers } from "./index";
 
 beforeEach(() => {
 	server.use(...homeHandlers);
 });
 
-describe("homeHandlers", () => {
-	it("GET /api/home/pulse 返回脉动数据", async () => {
-		const res = await fetch("/api/home/pulse");
-		const data = (await res.json()) as typeof mockHomePulse;
-
+describe("homeHandlers (/api/v1 live routes only)", () => {
+	it("serves /api/v1/system/close-readiness", async () => {
+		const res = await fetch("/api/v1/system/close-readiness?trade_date=2026-07-02");
+		const body = (await res.json()) as { data: { trade_date: string; calendar_status: string } };
 		expect(res.status).toBe(200);
-		expect(data.session).toBe("continuous");
-		expect(data.pendingActions).toBe(2);
-		expect(data.pnlToday).toBe(86472.5);
+		expect(body.data.trade_date).toBe("2026-07-02");
+		expect(body.data.calendar_status).toBe("open");
 	});
 
-	it("GET /api/home/decision-banner 返回决策横幅", async () => {
-		const res = await fetch("/api/home/decision-banner");
-		const data = (await res.json()) as typeof mockDecisionBanner;
-
+	it("serves /api/v1/today/summary", async () => {
+		const res = await fetch("/api/v1/today/summary?as_of_date=2026-12-11&phase=POST_CLOSE");
+		const body = (await res.json()) as { data: { clock: { as_of_date: string }; data_available: boolean } };
 		expect(res.status).toBe(200);
-		expect(data.marketRegime).toBe("mixed");
-		expect(data.totalEquity).toBe(25432180);
-		expect(typeof data.suggestion).toBe("string");
-		expect(data.suggestion.length).toBeGreaterThan(0);
+		expect(body.data.clock.as_of_date).toBe("2026-12-11");
+		expect(body.data.data_available).toBe(true);
 	});
 
-	it("GET /api/home/pending-actions 返回待处理事项", async () => {
-		const res = await fetch("/api/home/pending-actions");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.actions).toHaveLength(5);
-		expect(data.actions[0]?.priority).toBe("critical");
-	});
-
-	it("GET /api/home/alerts 返回告警列表", async () => {
-		const res = await fetch("/api/home/alerts");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.alerts.length).toBeGreaterThan(0);
-	});
-
-	it("GET /api/home/signals/recent 返回近期信号（空）", async () => {
-		const res = await fetch("/api/home/signals/recent");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.signals).toHaveLength(0);
-	});
-
-	it("GET /api/home/agent-findings 返回 Agent 发现", async () => {
-		const res = await fetch("/api/home/agent-findings");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.findings).toHaveLength(3);
-		expect(["insight", "warning", "info"]).toContain(data.findings[0]?.icon);
-	});
-
-	it("GET /api/home/data-health 返回数据健康状态", async () => {
-		const res = await fetch("/api/home/data-health");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.providers.length).toBeGreaterThan(0);
-	});
-
-	it("GET /api/market/indices 返回市场指数（空）", async () => {
-		const res = await fetch("/api/market/indices");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.indices).toHaveLength(0);
+	it("registers no extinct pre-/api/v1/ handlers (E5)", () => {
+		const paths = handlers
+			.map((h) =>
+				"info" in h && typeof h.info === "object" && h.info !== null && "path" in h.info ? String(h.info.path) : "",
+			)
+			.filter(Boolean);
+		for (const forbidden of ["/api/ai/", "/api/trading/", "/api/home/"]) {
+			expect(paths.filter((p) => p.startsWith(forbidden))).toEqual([]);
+		}
 	});
 });

@@ -11,7 +11,6 @@ from typing import Any
 
 import polars as pl
 import typer
-from ditto_application.commands.backtest import CancelRunHandler
 from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesCommand,
     ReconcileSourcesHandler,
@@ -933,67 +932,6 @@ def reset_trial_counters(
             )
         except DittoError as exc:
             typer.secho(f"归零失败: {exc}", fg=typer.colors.RED, err=True)
-            raise typer.Exit(1) from exc
-        finally:
-            container.close()
-
-
-@app.command("purge-legacy-backtest-runs")
-def purge_legacy_backtest_runs(
-    state_root: Path | None = typer.Option(
-        None,
-        "--state-root",
-        help="覆盖工作站 state_root (默认使用运行时配置)",
-    ),
-    reason: str = typer.Option(
-        "local_228_g2_pre_5block_legacy_purge",
-        "--reason",
-        help="清理审计原因标签 (写入归档快照)",
-    ),
-    archive_dir: Path | None = typer.Option(
-        None,
-        "--archive-dir",
-        help="归档快照输出目录 (默认 <state_root>/backups/legacy_backtest_purges)",
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        help="确认先导出归档快照再原子清理前 5 积木时代的旧 backtest_run/artifact 记录",
-    ),
-) -> None:
-    """归档并原子清空 workstation.sqlite 中非 Track 2 5 积木的旧开发期回测记录（G2）."""
-    if not yes:
-        output_json_dict(
-            {
-                "status": "confirmation_required",
-                "message": "Pass --yes to archive and purge pre-5-block backtest runs.",
-            }
-        )
-        raise typer.Exit(2)
-    scope = (
-        override_state_root(state_root.expanduser().resolve())
-        if state_root is not None
-        else nullcontext()
-    )
-    with scope:
-        resolved_paths = load_runtime_paths(get_environment())
-        out_dir = archive_dir or (
-            resolved_paths.state_root / "backups" / "legacy_backtest_purges"
-        )
-        out_dir.mkdir(parents=True, exist_ok=True)
-        now = datetime.datetime.now(datetime.UTC)
-        stamp = now.strftime("%Y%m%dT%H%M%SZ")
-        archive_path = out_dir / f"legacy_backtest_runs_{stamp}.json"
-        container = make_app_container()
-        try:
-            receipt = container.get(CancelRunHandler).purge_legacy_runs(
-                archive_path=archive_path,
-                reason=reason,
-                purged_at=now.isoformat(),
-            )
-            output_json_dict(receipt)
-        except DittoError as exc:
-            typer.secho(f"清理失败: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc
         finally:
             container.close()

@@ -681,32 +681,16 @@ async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
         # PRE_OPEN(end_s) strictly excludes end_s session!
         assert all(pt["trade_date"] < end_s for pt in rec_nav)
 
-        # 3. G2 CLI purge removes the 2 legacy rows while preserving Track 2 runs
+        # 3. Retired G2 purge CLI command is rejected (E5)
         runner = CliRunner()
+        ops_help = runner.invoke(cli_app, ["ops", "--help"])
+        assert ops_help.exit_code == 0, ops_help.output
+        assert "purge-legacy-backtest-runs" not in ops_help.output
         purge_res = runner.invoke(
             cli_app,
-            [
-                "ops",
-                "purge-legacy-backtest-runs",
-                "--state-root",
-                str(state),
-                "--yes",
-            ],
+            ["ops", "purge-legacy-backtest-runs", "--state-root", str(state), "--yes"],
         )
-        assert purge_res.exit_code == 0, purge_res.output
-        ro_pool = SQLitePool(
-            str(state / "workstation" / "workstation.sqlite"), read_only=True
-        )
-        try:
-            conn = ro_pool.get_connection()
-            rem_ids = {
-                r[0] for r in conn.execute("SELECT run_id FROM backtest_run").fetchall()
-            }
-            assert "leg-1" not in rem_ids
-            assert "leg-2" not in rem_ids
-            assert rec_id in rem_ids
-        finally:
-            ro_pool.close_all()
+        assert purge_res.exit_code != 0
 
 
 def test_z3_retired_cli_commands_and_v1_shadow_modules_absent() -> None:

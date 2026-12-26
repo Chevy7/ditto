@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.synthetic_alpha_stages import SelectionStage
 from ditto_backtest.steps import StepContext, StrategyStep, TradingStep
 from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_portfolio.accounting import Position
@@ -20,7 +21,6 @@ from ditto_portfolio.rebalancing import (
     EqualWeightAllocator,
     MaxTurnoverConstraint,
 )
-from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from packages.backtest.tests.unit._helpers import (
@@ -143,10 +143,13 @@ class TestStrategyStep:
 
 
 def test_empty_eligible_pool_produces_cash_target_without_losing_valuation_bars():
-    from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
-    from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
-    from ditto_strategy.alpha.builtins.selection import SelectionStage
-    from ditto_strategy.alpha.builtins.signal import SignalStage
+    from apps.backend.tests.fixtures.synthetic_alpha_stages import (
+        RiskLockFilter,
+        ScoringMethod,
+        ScoringStage,
+        SelectionStage,
+        SignalStage,
+    )
 
     slice_ = replace(_make_slice(), eligible_ids=frozenset())
     ctx = _make_ctx()

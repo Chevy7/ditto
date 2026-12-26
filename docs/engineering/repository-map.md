@@ -55,7 +55,7 @@
 | `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 唯一权威快照（单提交 `apiContractSha256` 精确身份匹配） | `task check-contract`；Web 构建内嵌单提交身份 |
 | `tooling/` | 内部工具包（**`local-228` `Z6` 起功能冻结，仅做 bugfix 与既有门禁维护**）：`agent_harness`（含 `policy.py`、`impact_scope.py`、`full_check.py`、`runner.py`、`shadow_receipt.py`）/ `ci`（含 `attempt_artifacts.py`、`ci.py`、`macos_platform_proof.py`、`main_evidence.py`、`platform_smoke_diagnosis.py`、`playwright_linux_deps.py`、`system_e2e_groups.py`）/ `contracts` / `dev`（含 `supervisor.py`、`system_tests.py`、`platform_smoke.py`、`verify_macos.py`）/ `quality`（含 `tach_check.py`、零历史白名单棘轮 `package_hygiene.py`、`frontend_gates.mjs`、`concurrency_budget.py`、`coverage_gate.py`、`platform_manifest.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
-| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
+| `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）与本地轨迹 Eval（`evals/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
 | `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
 | `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（9 条隔离车道，CI 经 `system_e2e_groups.py` 拆为 `primary` / `decision-factors` / `visual-backtest` / `markets-perf` 4 组并行并由 `system-e2e-verify` fail-closed 核验，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
@@ -66,7 +66,6 @@
 
 - `scripts/analyze_slow_tests.py`、`scripts/type.py`、`scripts/test.py`、`scripts/architecture/`：Taskfile 活跃引用，纳入 `[tool.ty.src].include`，保留。
 - `scripts/evals/`：6 条真实历史任务本地轨迹级 Agent Eval 回归集（非阻断、不入 CI，仅本地按需运行）。
-- `scripts/benchmarks/`：手动性能基准入口，无 Taskfile/CI 自动执行；仅在需要实测时使用。
 
 ## 本地运行时目录（gitignored，不进仓库）
 
@@ -84,6 +83,8 @@
 | `node_modules/`、`.venv/` | `task web-install` / `task python-install` | 可再生，重装耗时 |
 
 ## 已退役记录
+
+- **跟跑前终审闭环与深水区包袱清零（2026-12-26，`local-232` `F1–F3` + `local-231` `S2`）**：`F1`（PR #166 `8641f4811`）闭合 `PRE_OPEN` T+1 可卖股数、`D+1` 分笔与批量试算现金同步、Day-0 红利税基校验与未核实告警、风险 URL 与跨时钟草稿隔离；`F2`（PR #167 `b120ea5ab`）闭合因子三轴 `regime_rule_v1` 词表、`K/E` 比例、首月/动态顶部分组收益单源化、`G1` 残月排除与 ETF 零滞后同日净值；`F3` 拆除 `purge-legacy-backtest-runs` / `purge_legacy_runs`、删除 Barrel 遮蔽的 `ditto_strategy/alpha/builtins`（13 文件）、`StrategyTemplate`、3 个死适配/薄转发模块、空壳 `scripts/benchmarks/` 及前端前 `/api/v1/` MSW 死 Mock，正名 `quant-canvas-primitives.ts`，擦净 `"Markets v2"` 旧文档字符串，同步 `workstation v9` 文档并核销 `local-231` / `local-232`。
 
 - **Post-`Z6` 终审余项 `S1`（2026-12-26，`local-231` `S1`）**：闭合隔离内存 Track 2 回测 `PRE_OPEN`/自定义 `cost_config` 漏口（复用 `resolve_backtest_clock_cutoff` 并透传 `request.cost_config`）与 ETF 轮动全字段 `QueryClock` 入口门控（按 `nav_as_of_date` 精确绑定 `unit_nav` 并遵守 `share_available_date`）；移除已完成 `Z4`/`Z5` 切版使命的 `ledger_event.ticker` 原地重建钩子与 `reference.instrument.par_value` 动态补列钩子及缺列查询兜底；删除 16 个二阶孤立 Python 模块（`evaluation/evaluator/*`、`factor_signal_spec.py`、`eod_coordinator.py`、`eod_failure.py`、`signal_package_models.py`、`contracts/execution.py`、`portfolio/construction.py`、`contracts/dataset_inputs.py`、`services/market_status.py`、`ticker_format.py`、`ditto_risk/analytics.py`、`ditto_backtest/participation.py`、`alpha/production_guard.py`）与唯一调用旧风险分析的 `scripts/benchmarks/portfolio_risk.py` 及 10 个孤立单测，同步修剪 `tach.toml`。
 

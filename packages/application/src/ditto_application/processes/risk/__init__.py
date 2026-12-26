@@ -1,8 +1,5 @@
 """Application orchestration for continuous risk and reconciliation."""
 
-from ditto_application.processes.risk.backtest_adapter import (
-    ContinuousRiskBacktestAdapter,
-)
 from ditto_application.processes.risk.reconciliation import (
     PlannedOrder,
     ReconciliationFill,
@@ -12,7 +9,6 @@ from ditto_application.processes.risk.reconciliation import (
 )
 
 __all__ = [
-    "ContinuousRiskBacktestAdapter",
     "PlannedOrder",
     "ReconciliationFill",
     "ReconciliationInput",

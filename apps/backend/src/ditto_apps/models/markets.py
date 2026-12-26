@@ -1,4 +1,4 @@
-"""Strict Pydantic query/response models for Markets v2 and Risk-Minefield Profile."""
+"""Strict Pydantic query/response models for Markets and Risk-Minefield Profile."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ _RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True)
 
 
 class MarketsClockQueryParams(OptionalQueryClockParams):
-    """Optional paired ``QueryClock`` parameters for Markets v2 endpoints."""
+    """Optional paired ``QueryClock`` parameters for Markets endpoints."""
 
 
 class MacroQuadrantsQueryParams(OptionalQueryClockParams):

@@ -17,6 +17,13 @@ from datetime import UTC, datetime
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.synthetic_alpha_stages import (
+    RiskLockFilter,
+    ScoringMethod,
+    ScoringStage,
+    SelectionStage,
+    SignalStage,
+)
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed
@@ -42,10 +49,6 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
-from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
-from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
-from ditto_strategy.alpha.builtins.selection import SelectionStage
-from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 
 # ---------------------------------------------------------------------------

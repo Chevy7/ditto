@@ -8,9 +8,8 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
-from ditto_execution.audit import ExecutionAuditService, ExecutionRepairAuditSink
+from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.audit.models import AuditRecordType, RepairExecutionPayload
-from ditto_execution.reconciliation.executor import RepairActionExecutor
 from ditto_execution.reconciliation.types import (
     MismatchType,
     RepairActionRecord,
@@ -206,72 +205,3 @@ class TestSaveRepairExecutionLog:
         self, audit_service: ExecutionAuditService
     ) -> None:
         assert audit_service.save_repair_execution_log("run-001", ()) == 0
-
-
-class TestExecutionRepairAuditSink:
-    """Tests for adapting repair executor results to persistent audit rows."""
-
-    def test_records_repair_execution_result(
-        self,
-        audit_service: ExecutionAuditService,
-    ) -> None:
-        result = RepairExecutionResult.executed(
-            _action(),
-            message="imported broker fill fill-001",
-            effect_count=1,
-        )
-        sink = ExecutionRepairAuditSink(
-            audit_service=audit_service,
-            run_id="run-001",
-        )
-
-        sink.record_repair_execution(result)
-
-        rows = audit_service.query("run-001", record_type="repair_execution")
-        assert len(rows) == 1
-        payload = json.loads(rows[0]["payload"])
-        assert payload["report_id"] == "rec-001"
-        assert payload["action_id"] == "rec-001:0"
-        assert payload["trade_date"] == "2026-05-31"
-        assert payload["action_type"] == "import_broker_fill"
-        assert payload["order_id"] == "ord-001"
-        assert payload["fill_id"] == "fill-001"
-        assert payload["client_order_id"] == "client-001"
-        assert payload["broker_order_id"] == "broker-001"
-        assert payload["status"] == "executed"
-        assert payload["message"] == "imported broker fill fill-001"
-        assert payload["effect_count"] == 1
-        assert payload["correlation_id"] == "rec-001:0"
-        assert rows[0]["fill_id"] == "fill-001"
-
-    def test_repair_action_executor_writes_persistent_audit(
-        self,
-        audit_service: ExecutionAuditService,
-    ) -> None:
-        action = _action()
-        workflow_store = _OneActionWorkflowStore(action)
-        executor = RepairActionExecutor(
-            workflow_store=workflow_store,
-            handlers={RepairActionType.IMPORT_BROKER_FILL: _ExecuteHandler()},
-            audit_sink=ExecutionRepairAuditSink(
-                audit_service=audit_service,
-                run_id="run-001",
-            ),
-            executor_id="repair-worker-1",
-        )
-
-        result = executor.execute_action(action.action_id)
-
-        assert result.status == "executed"
-        assert workflow_store.marked == [
-            ("rec-001:0", "repair-worker-1", "imported broker fill fill-001")
-        ]
-        rows = audit_service.query("run-001", record_type="repair_execution")
-        assert len(rows) == 1
-        payload = json.loads(rows[0]["payload"])
-        assert payload["action_id"] == "rec-001:0"
-        assert payload["fill_id"] == "fill-001"
-        assert payload["client_order_id"] == "client-001"
-        assert payload["broker_order_id"] == "broker-001"
-        assert payload["status"] == "executed"
-        assert payload["message"] == "imported broker fill fill-001"

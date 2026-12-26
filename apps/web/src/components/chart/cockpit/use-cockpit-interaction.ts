@@ -16,7 +16,7 @@ import {
 	readPersistedDrawings,
 	snapTrialPrice,
 	writePersistedDrawings,
-} from "./quant-canvas-utils";
+} from "./quant-canvas-primitives";
 
 type PinnedAnchorDelta = ReturnType<typeof computePinnedAnchorDelta>;
 

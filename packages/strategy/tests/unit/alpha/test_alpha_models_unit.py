@@ -1,5 +1,6 @@
-"""Tests for StrategyRun / StrategyTemplate / StrategyVersion."""
+"""Tests for StrategyRun / StrategyVersion (and retired builtins/StrategyTemplate)."""
 
+import importlib
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -45,20 +46,15 @@ class TestStrategyVersion:
             ver.version = 2  # ty: ignore[invalid-assignment]
 
 
-class TestStrategyTemplate:
-    def test_create_template(self) -> None:
-        from ditto_strategy.alpha.models import StrategyTemplate
-
-        tpl = StrategyTemplate(
-            template_id="etf_rotation",
-            name="ETF Rotation",
-            description="ETF 轮动策略模板",
-            asset_class="etf",
-            required_signals=("momentum", "volatility"),
-            built_in_constraints=("max_weight_per_instrument", "max_turnover"),
-        )
-        assert tpl.template_id == "etf_rotation"
-        assert tpl.required_signals == ("momentum", "volatility")
+class TestRetiredAlphaBuiltins:
+    def test_builtins_and_strategy_template_retired(self) -> None:
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("ditto_strategy.alpha.builtins")
+        alpha_mod = importlib.import_module("ditto_strategy.alpha")
+        models_mod = importlib.import_module("ditto_strategy.alpha.models")
+        assert not hasattr(alpha_mod, "RegimeStage")
+        assert not hasattr(alpha_mod, "StrategyTemplate")
+        assert not hasattr(models_mod, "StrategyTemplate")
 
 
 class TestStrategyRun:
