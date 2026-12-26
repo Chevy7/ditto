@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import routeManifest from "../../apps/web/src/config/route-manifest.json" with { type: "json" };
 import { expectNoSeriousA11yBothThemes, expectReadablePlaceholdersBothThemes } from "./axe-helper";
@@ -90,6 +91,75 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		});
 
 		expect(browserErrors).toEqual([]);
+	});
+
+	test("rechecks the selected portfolio before each offline ETF file and clipboard", async ({page,context},testInfo)=>{
+		await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:webOrigin});
+		await page.setViewportSize({width:1366,height:768});
+		await page.goto(`${webOrigin}/portfolio/signals`,{waitUntil:"networkidle"});
+		await page.getByLabel("信号日期").fill("2026-06-03");
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-z-orders");
+		await page.getByRole("button", { name: "批量", exact: true }).click();
+		const etf=page.getByTestId("signal-batch-check-sig-n3-etf");
+		const mixed=page.getByTestId("signal-batch-check-sig-n3-over");
+		const download=page.getByTestId("signals-basket-export-csv-btn");
+		const copy=page.getByTestId("signals-basket-copy-btn");
+		const status=page.getByTestId("signals-order-check");
+		await expect(download).toBeDisabled();
+		await expect(page.locator("tr",{hasText:"510300.SH"}).first()).toContainText("6.212");
+		await etf.click();
+		await mixed.click();
+		await expect(status).toContainText("超预算");
+		await expect(download).toBeDisabled();
+		await expect(copy).toBeDisabled();
+		await testInfo.attach("mixed-rejected",{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
+        await mixed.click();
+        await expect(status).toContainText("已移出");
+        await page.getByLabel("指令预估费率百分比").fill("0");
+		await expect(status).toContainText("55908.00");
+		await expect(status).toContainText("9000 × 6.212");
+		const evidence=[];
+		for(const format of ["qmt","ptrade","ths","eastmoney"]){
+			await page.getByTestId("signals-basket-format-select").selectOption(format);
+			const recheck=()=>page.waitForResponse(r=>r.url().endsWith("/signals/batch-simulate") && r.request().postDataJSON()?.order_check);
+			const [file,reply]=await Promise.all([page.waitForEvent("download"),recheck(),download.click()]);
+			expect(reply.status()).toBe(200);
+			const csv=await readFile(await file.path(),"utf8");
+			expect(csv.startsWith("\uFEFF")).toBe(true);
+			expect(file.suggestedFilename()).toContain(format);
+			const cols=csv.split("\n")[1]?.split(",")??[];
+			const priceColumn=format==="qmt"||format==="ptrade"?3:4;
+			expect(cols[0]).toBe(priceColumn===3?"510300.SH":"510300");
+			expect(cols[priceColumn]).toBe("6.212");
+			expect(Number(cols[priceColumn-1])*Number(cols[priceColumn])).toBe(55908);
+			const [copyReply]=await Promise.all([recheck(),copy.click()]);
+			expect(copyReply.status()).toBe(200);
+			await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(csv.slice(1));
+			evidence.push({format,csv,request:reply.request().postDataJSON(),receipt:await reply.json()});
+			await testInfo.attach(`order-${format}.csv`,{body:csv,contentType:"text/csv"});
+		}
+        const before=await page.evaluate(()=>navigator.clipboard.readText());
+        const paused=barrier();
+        const release=barrier();
+        await page.route("**/signals/batch-simulate",async(route)=>{
+            const response=await route.fetch();
+            paused.resolve();
+            await release.promise;
+            await route.fulfill({response});
+        },{times:1});
+        await page.getByTestId("signals-basket-format-select").selectOption("qmt");
+        const pending=page.waitForResponse(r=>r.url().endsWith("/signals/batch-simulate") && !!r.request().postDataJSON()?.order_check);
+        await copy.focus();
+        await page.keyboard.press("Enter");
+        await paused.promise;
+        await page.getByTestId("signals-basket-format-select").selectOption("ths");
+        await page.getByTestId("signals-basket-format-select").selectOption("qmt");
+        release.resolve();
+        await pending;
+        await expect(copy).toBeEnabled();
+        expect(await page.evaluate(()=>navigator.clipboard.readText())).toEqual(before);
+        await testInfo.attach("offline-orders",{body:JSON.stringify(evidence),contentType:"application/json"});
+		await testInfo.attach("etf-qualified",{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
 	});
 
 	test("signal receipt retains PRE_OPEN across risk requests and reload", async ({ page }, testInfo) => {

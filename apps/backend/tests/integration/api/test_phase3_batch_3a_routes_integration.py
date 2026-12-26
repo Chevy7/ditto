@@ -573,6 +573,20 @@ def _exercise_signals_and_next_day_plan(
             "as_of_date": d_curr,
         },
     )
+    # The fixed 100k case is independent of this account after the deposits.
+    assert r_size_star.status_code == 422, r_size_star.text
+    assert r_size_star.json()["error_code"] == "ACCOUNT_BASE_OVERRIDE_FORBIDDEN"
+    r_size_star = client.post(
+        "/api/v1/portfolio/signals/size-1r",
+        json={
+            "total_capital": "100000",
+            "risk_rate": "0.01",
+            "entry_price": "50.00",
+            "stop_price": "47.14",
+            "ticker": "688981.SH",
+            "as_of_date": d_curr,
+        },
+    )
     assert r_size_star.status_code == 200, r_size_star.text
     assert r_size_star.json()["data"]["lot_step"] == 200
     assert r_size_star.json()["data"]["is_star_board"] is True

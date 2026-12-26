@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	type PreTrade1RApplyPayload,
@@ -71,10 +71,6 @@ export function useSignals1RSizer({
 	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
 	const effectiveManualIdRef = useRef(effectiveManualId);
 	effectiveManualIdRef.current = effectiveManualId;
-	const valuationKey = JSON.stringify([signalDate, valuationDate, clockPhase]);
-	const valuationRef = useRef(valuationKey);
-	valuationRef.current = valuationKey;
-
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [capitalOverride, setCapitalOverride] = useState<{
 		readonly accountId: string;
@@ -89,29 +85,18 @@ export function useSignals1RSizer({
 	});
 	const [standaloneCalcOpen, setStandaloneCalcOpen] = useState(false);
 
-	const effectiveCapitalStr = useMemo(() => {
-		if (capitalOverride && capitalOverride.accountId === effectiveManualId) {
-			return capitalOverride.value;
-		}
-		if (Number.isFinite(manualLedgerTotalValue) && manualLedgerTotalValue > 0) {
-			return String(Number(manualLedgerTotalValue.toFixed(2)));
-		}
-		return String(DEFAULT_1R_CAPITAL);
-	}, [capitalOverride, effectiveManualId, manualLedgerTotalValue]);
-
-	const effectiveCapitalNum = useMemo(() => {
-		const parsed = Number(effectiveCapitalStr);
-		return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_1R_CAPITAL;
-	}, [effectiveCapitalStr]);
-
-	const effectiveStartingCash = useMemo(() => {
-		if (hasManualLedger && Number.isFinite(manualLedgerAvailableCash)) {
-			return manualLedgerAvailableCash;
-		}
-		return Number.isFinite(manualLedgerAvailableCash) && manualLedgerAvailableCash >= 0 && effectiveManualId
+	const override = capitalOverride?.accountId === effectiveManualId ? capitalOverride : null;
+	const hypothetical = !effectiveManualId || override !== null;
+	const ledgerEquity =
+		hasManualLedger && Number.isFinite(manualLedgerTotalValue) ? Number(manualLedgerTotalValue.toFixed(2)) : 0;
+	const effectiveCapitalStr = override?.value ?? String(effectiveManualId ? ledgerEquity : DEFAULT_1R_CAPITAL);
+	const amount = Number(effectiveCapitalStr);
+	const effectiveCapitalNum = Number.isFinite(amount) && amount > 0 ? amount : 0;
+	const effectiveStartingCash = hypothetical
+		? effectiveCapitalNum
+		: hasManualLedger && Number.isFinite(manualLedgerAvailableCash)
 			? manualLedgerAvailableCash
-			: effectiveCapitalNum;
-	}, [effectiveCapitalNum, effectiveManualId, hasManualLedger, manualLedgerAvailableCash]);
+			: 0;
 
 	// Fail-closed draft isolation when account or signal date drifts within the same QueryClock session
 	useEffect(() => {
@@ -134,9 +119,29 @@ export function useSignals1RSizer({
 		[getPlanForRow, selectedSignal, standalonePlan],
 	);
 
-	const active1RNotional = useMemo(() => {
-		if (serverSizeResult && serverSizeResult.notionalAmount > 0) {
-			return serverSizeResult.notionalAmount;
+	const valuationKey = JSON.stringify([
+		signalDate,
+		valuationDate,
+		clockPhase,
+		selectedSignal?.signal_id,
+		effectiveManualId,
+		hypothetical,
+		effectiveCapitalStr,
+		effectiveStartingCash,
+		riskPctStr,
+		activePlan,
+	]);
+	const valuationRef = useRef(valuationKey);
+	useLayoutEffect(() => {
+		if (valuationRef.current !== valuationKey) {
+			valuationRef.current = valuationKey;
+			sizeRequestSeqRef.current += 1;
+			setServerSizeResult(null);
+		}
+	}, [valuationKey]);
+	const activeSizing = useMemo(() => {
+		if (serverSizeResult) {
+			return serverSizeResult;
 		}
 		if (!selectedSignal) return null;
 		const riskPctNum = Number(riskPctStr) / 100;
@@ -145,14 +150,16 @@ export function useSignals1RSizer({
 		const targetNum = activePlan.target.trim() ? Number(activePlan.target) : null;
 		const local = computeLocalPreTrade1R({
 			totalCapital: effectiveCapitalNum,
+			availableCash: effectiveStartingCash,
+			maxPositionWeight: 0.25,
 			riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
 			entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : selectedSignal.reference_price || 10,
 			stopPrice: Number.isFinite(stopNum) && stopNum > 0 ? stopNum : (selectedSignal.reference_price || 10) * 0.92,
 			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
 			instrumentCode: selectedSignal.ticker,
 		});
-		return local.valid && local.notionalAmount > 0 ? local.notionalAmount : null;
-	}, [activePlan, effectiveCapitalNum, riskPctStr, selectedSignal, serverSizeResult]);
+		return local.valid ? local : null;
+	}, [activePlan, effectiveStartingCash, effectiveCapitalNum, riskPctStr, selectedSignal, serverSizeResult]);
 
 	const updateActivePlanField = useCallback(
 		(field: keyof SignalPlanParams, value: string) => {
@@ -213,10 +220,13 @@ export function useSignals1RSizer({
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
 			if (input.targetPrice) payload.target_price = input.targetPrice;
-			if (effectiveManualId) payload.account_id = effectiveManualId;
+			if (!hypothetical) payload.account_id = effectiveManualId;
 			const res = await sizePreTrade1R(payload);
 			const mapped: PreTrade1RServerResult = {
 				lotStep: res.lot_step,
+				minBuyQty: res.min_buy_qty,
+				buyStepQty: res.buy_step_qty,
+				priceIncrement: Number(res.price_increment),
 				isStarBoard: res.is_star_board,
 				suggestedShares: res.suggested_shares,
 				notionalAmount: Number(res.notional_amount),
@@ -267,7 +277,7 @@ export function useSignals1RSizer({
 
 	const recordFillMutation = useMutation({
 		mutationFn: async (draft: ManualFillDraft) => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可写入实盘成交");
+			if (isHistoricalReadOnly || hypothetical) throw new Error("请先恢复当前实盘账户权益再登记成交");
 			if (!draft.accountId || draft.accountId !== effectiveManualId) {
 				throw new Error("目标 Manual 账户已变更或未选择，请重新核对账户后再录单");
 			}
@@ -330,7 +340,7 @@ export function useSignals1RSizer({
 
 	const openFillDraftFromRow = useCallback(
 		(row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
-			if (isHistoricalReadOnly) return;
+			if (isHistoricalReadOnly || hypothetical) return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
 			if (selectedSignalIdRef.current !== row.signal_id) {
@@ -356,17 +366,15 @@ export function useSignals1RSizer({
 				? null
 				: computeLocalPreTrade1R({
 						totalCapital: effectiveCapitalNum,
+						availableCash: effectiveStartingCash,
+						maxPositionWeight: 0.25,
 						riskPct: Number.isFinite(sharedRiskPct) && sharedRiskPct > 0 ? sharedRiskPct : DEFAULT_1R_RISK_PCT / 100,
 						entryPrice: refPrice,
 						stopPrice: defaultStop,
 						targetPrice: defaultTarget,
 						instrumentCode: row.ticker,
 					});
-			const defaultQty = prefill
-				? prefill.suggestedShares
-				: auto1r?.valid
-					? auto1r.suggestedShares
-					: (auto1r?.lotStep ?? 100);
+			const defaultQty = prefill ? prefill.suggestedShares : auto1r?.valid ? auto1r.suggestedShares : 0;
 			const defaultEntry = prefill ? prefill.entryPrice : refPrice;
 			const defaultStopPrice = prefill ? prefill.stopPrice : defaultStop;
 			const defaultTargetPrice = prefill ? (prefill.targetPrice ?? defaultTarget) : defaultTarget;
@@ -405,6 +413,8 @@ export function useSignals1RSizer({
 		},
 		[
 			activeManualAccountName,
+			hypothetical,
+			effectiveStartingCash,
 			effectiveCapitalNum,
 			effectiveManualId,
 			getPlanForRow,
@@ -449,9 +459,9 @@ export function useSignals1RSizer({
 		signalsQueries.lotDiagnostics({
 			signalDate: valuationDate,
 			clockPhase,
-			effectiveManualId,
+			effectiveManualId: hypothetical ? "" : effectiveManualId,
 			effectiveCapitalNum,
-			lotBasketItems,
+			lotBasketItems: effectiveCapitalNum > 0 ? lotBasketItems : [],
 		}),
 	);
 
@@ -467,6 +477,7 @@ export function useSignals1RSizer({
 	}, []);
 
 	return {
+		hypothetical,
 		effectiveCapitalStr,
 		effectiveCapitalNum,
 		effectiveStartingCash,
@@ -475,7 +486,8 @@ export function useSignals1RSizer({
 		setRiskPctStr,
 		getPlanForRow,
 		activePlan,
-		active1RNotional,
+		active1RNotional: activeSizing?.notionalAmount ?? null,
+		activeSuggestedShares: activeSizing?.suggestedShares ?? 0,
 		standalonePlan,
 		standaloneCalcOpen,
 		setStandaloneCalcOpen,

@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
 import type { BatchSignalItemRequest, SignalPlanDetailResponse } from "@/entities/account";
+import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import { QuantDecimal } from "@/lib/quant-decimal";
 import { downloadTextBlob } from "../../accounts/lib/download";
 import type { TodaySignalRowResponse } from "../../api/signals";
 import {
@@ -13,8 +15,7 @@ import {
 	type OrderBasketRowInput,
 } from "../lib/order-basket-export";
 import {
-	DEFAULT_1R_RISK_PCT,
-	DEFAULT_1R_STOP_RATIO,
+	type OrderProposal,
 	resolveSignalSide,
 	type SignalFeedback,
 	type SignalPlanParams,
@@ -29,6 +30,9 @@ export interface UseSignalsBatchBasketOptions {
 	readonly generation: number | null | undefined;
 	readonly factsPending: boolean;
 	readonly factsFailed: boolean;
+	readonly readOnly?: boolean;
+	readonly scope?: string;
+	readonly blockedInstruments?: ReadonlySet<number>;
 	readonly retryFacts: () => void;
 	readonly effectiveManualId: string;
 	readonly effectiveStartingCash: number;
@@ -53,6 +57,9 @@ export function useSignalsBatchBasket({
 	generation,
 	factsPending,
 	factsFailed,
+	readOnly = false,
+	blockedInstruments,
+	scope,
 	retryFacts,
 	effectiveManualId,
 	effectiveStartingCash,
@@ -73,18 +80,38 @@ export function useSignalsBatchBasket({
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [comparing, setComparing] = useState(false);
 
+	const [proposals, setProposals] = useState<ReadonlyMap<string, OrderProposal>>(new Map());
+	const currentProposal = selectedSignal ? proposals.get(selectedSignal.signal_id) : undefined;
+	const activeProposal =
+		currentProposal &&
+		currentProposal.planId === selectedPlan?.plan_id &&
+		currentProposal.version === selectedPlan.plan_version
+			? currentProposal
+			: undefined;
+	const changeProposal = (proposal: OrderProposal | null) => {
+		if (!selectedSignal) return;
+		setProposals((prev) => {
+			const next = new Map(prev);
+			if (proposal) next.set(selectedSignal.signal_id, proposal);
+			else next.delete(selectedSignal.signal_id);
+			return next;
+		});
+	};
 	const buildBatchItemForRow = useCallback(
 		(row: TodaySignalRowResponse): BatchSignalItemRequest => {
 			const plan = getPlanForSignal(row);
 			const localParams = getPlanForRow(row);
-			const entryNum = Number(localParams.entry) || row.reference_price || 10;
-			const stopNum = Number(localParams.stop) || Number((entryNum * DEFAULT_1R_STOP_RATIO).toFixed(2));
+			const entryNum = Number(localParams.entry);
+			const stopNum = Number(localParams.stop);
 			const side: "buy" | "sell" = plan?.side ?? resolveSignalSide(row);
 			if (plan) {
+				const proposed = proposals.get(row.signal_id);
+				const adopted = proposed?.planId === plan.plan_id && proposed?.version === plan.plan_version ? proposed : null;
 				const excludeRemaining = excludeRemainingInstrumentIds.includes(row.instrument_id);
 				return {
 					plan_id: plan.plan_id,
 					expected_plan_version: plan.plan_version,
+					...(adopted ? { proposed_shares: adopted.shares, proposed_stop: adopted.stop } : {}),
 					instrument_id: row.instrument_id,
 					ticker: row.ticker,
 					name: row.name,
@@ -97,12 +124,13 @@ export function useSignalsBatchBasket({
 					remaining_unconfirmed_shares: plan.progress.remaining_shares,
 					exclude_unconfirmed_remaining: excludeRemaining,
 					plan_price: Number(plan.plan_price),
-					stop_price: plan.stop_price != null ? Number(plan.stop_price) : stopNum,
+					stop_price: plan.stop_price != null ? Number(plan.stop_price) : null,
 				};
 			}
 			const local1r = computeLocalPreTrade1R({
 				totalCapital: effectiveCapitalNum,
-				riskPct: (Number(riskPctStr) || DEFAULT_1R_RISK_PCT) / 100,
+				riskPct: Number(riskPctStr) / 100,
+				maxPositionWeight: 0.25,
 				entryPrice: entryNum,
 				stopPrice: stopNum,
 				instrumentCode: row.ticker,
@@ -125,20 +153,37 @@ export function useSignalsBatchBasket({
 				stop_price: stopNum,
 			};
 		},
-		[effectiveCapitalNum, excludeRemainingInstrumentIds, getPlanForRow, getPlanForSignal, riskPctStr],
+		[effectiveCapitalNum, excludeRemainingInstrumentIds, getPlanForRow, getPlanForSignal, riskPctStr, proposals],
 	);
 
+	const rowsById = useMemo(() => new Map(signals.map((row) => [row.signal_id, row])), [signals]);
+	const orderSignals = useMemo(
+		() => batchSelectedIds.flatMap((id) => rowsById.get(id) ?? []),
+		[batchSelectedIds, rowsById],
+	);
 	const selectedBatchItems = useMemo(
-		() => signals.filter((row) => batchSelectedIds.includes(row.signal_id)).map(buildBatchItemForRow),
-		[batchSelectedIds, buildBatchItemForRow, signals],
+		() => orderSignals.map(buildBatchItemForRow),
+		[orderSignals, buildBatchItemForRow],
 	);
-
-	const toggleBatchSelection = useCallback((signalId: string) => {
-		setBatchRevision((rev) => rev + 1);
-		setBatchSelectedIds((prev) =>
-			prev.includes(signalId) ? prev.filter((id) => id !== signalId) : [...prev, signalId],
-		);
-	}, []);
+	const [removed, setRemoved] = useState<readonly string[]>([]);
+	const selectionBasis = JSON.stringify([signalDate, effectiveManualId, simPhase, simAsOfDate]);
+	useLayoutEffect(() => {
+		void selectionBasis;
+		setBatchSelectedIds([]);
+		setProposals(new Map());
+		setRemoved([]);
+		setExcludeRemainingInstrumentIds([]);
+		setComparing(false);
+	}, [selectionBasis]);
+	const toggleBatchSelection = useCallback(
+		(signalId: string) => {
+			setBatchRevision((rev) => rev + 1);
+			const deselect = batchSelectedIds.includes(signalId);
+			setRemoved((prev) => (deselect ? [...prev, signalId] : prev.filter((id) => id !== signalId)));
+			setBatchSelectedIds((prev) => (deselect ? prev.filter((id) => id !== signalId) : [...prev, signalId]));
+		},
+		[batchSelectedIds],
+	);
 
 	const removeFromBatch = useCallback((signalId: string) => {
 		setBatchSelectedIds((prev) => prev.filter((id) => id !== signalId));
@@ -148,7 +193,12 @@ export function useSignalsBatchBasket({
 		setBatchSelectedIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
 	}, []);
 
-	const ready = comparing && selectedBatchItems.length > 0 && !factsPending && !factsFailed;
+	const ready =
+		comparing &&
+		selectedBatchItems.length > 0 &&
+		selectedBatchItems.every((item) => !!item.planned_shares) &&
+		!factsPending &&
+		!factsFailed;
 	const comparison = useQuery(
 		signalsQueries.batchComparison(
 			{
@@ -174,77 +224,126 @@ export function useSignalsBatchBasket({
 	};
 	const clearBatchSimulation = useCallback(() => setComparing(false), []);
 
-	const { exportableBasketRows, excludedBasketRows } = useMemo(() => {
-		const actionableRows = signals.filter((row) => row.direction !== "hold" && !row.is_vetoed);
-		const targetRows =
-			batchSelectedIds.length > 0
-				? actionableRows.filter((row) => batchSelectedIds.includes(row.signal_id))
-				: actionableRows;
-		const executable: OrderBasketRowInput[] = [];
-		const excluded: { readonly ticker: string; readonly reason: string }[] = [];
-		for (const row of targetRows) {
-			const plan = getPlanForSignal(row);
-			if (excludeRemainingInstrumentIds.includes(row.instrument_id)) {
-				excluded.push({ ticker: row.ticker, reason: "已暂不执行未确认余量" });
-				continue;
+	const excludedBasketRows: { readonly ticker: string; readonly reason: string }[] = [];
+	for (const row of batchSelectedIds.length ? orderSignals : signals) {
+		const plan = getPlanForSignal(row);
+		let reason = "";
+		const adopted = proposals.get(row.signal_id);
+		if (adopted && (adopted.planId !== plan?.plan_id || adopted.version !== plan.plan_version))
+			reason = "原计划已变化，请清除旧试算";
+		else if (row.is_vetoed || plan?.status === "vetoed" || row.direction === "hold") reason = "已否决或持有";
+		else if (
+			blockedInstruments?.has(row.instrument_id) ||
+			row.is_suspended ||
+			row.is_one_word_limit ||
+			plan?.status === "blocked"
+		)
+			reason = "暂停执行";
+		else if (excludeRemainingInstrumentIds.includes(row.instrument_id)) reason = "已暂不执行未确认余量";
+		else if (plan && (plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares) <= 0)
+			reason = "无可继续操作余量";
+		else if (!plan && !(Number(getPlanForRow(row).entry) > 0)) reason = "缺少有效申报价";
+		if (reason) excludedBasketRows.push({ ticker: row.ticker, reason });
+	}
+	const [feePercent, setFeePercent] = useState("0.03");
+	const feeRate = QuantDecimal.from(feePercent).div(100).toFixed(6);
+	const empty = !batchSelectedIds.length;
+	const missing = selectedBatchItems.length !== batchSelectedIds.length;
+	const ineligible = !effectiveManualId || !ledgerHash || generation == null || readOnly;
+	const invalidFee = !/^\d+(?:\.\d{1,4})?$/.test(feePercent.trim()) || Number(feePercent) > 100;
+	const zero = selectedBatchItems.find((item) => !item.planned_shares);
+	const blocked = empty
+		? "请先勾选指令"
+		: missing
+			? "勾选对象已离开当前范围，请重选"
+			: ineligible
+				? "仅允许已核对的当前 Manual 账户"
+				: invalidFee
+					? "请填写 0–100% 的预估费率，最多 4 位小数"
+					: excludedBasketRows.length
+						? excludedBasketRows.map(({ ticker, reason }) => `${ticker} ${reason}`).join(" · ")
+						: zero
+							? `${zero.ticker} 可新报 0 股`
+							: null;
+	const eligibleForCheck = !blocked && !factsPending && !factsFailed;
+	const checkBody = {
+		account_id: effectiveManualId,
+		as_of_date: simAsOfDate,
+		phase: simPhase,
+		lake_generation_id: generation ?? null,
+		items: selectedBatchItems.map((item, i) => ({
+			...item,
+			signal_id: orderSignals[i]?.signal_id ?? null,
+			strategy_id: orderSignals[i]?.strategy_id ?? null,
+		})),
+		order_check: { signal_date: signalDate, fee_rate: feeRate },
+	};
+	const check = useQuery(signalsQueries.batchComparison(checkBody, ledgerHash, eligibleForCheck));
+	const receipt = eligibleForCheck && !check.isError && !check.isFetching ? check.data?.order_check : null;
+	const exportableBasketRows = receipt && !receipt.reasons.length ? receipt.rows : [];
+	const removedLabels = removed.map((id) => rowsById.get(id)?.ticker).filter(Boolean);
+	const orderSummary =
+		(removedLabels.length ? `已移出 ${removedLabels.join("、")} · ` : "") +
+		(blocked ??
+			(factsFailed || check.isError
+				? describeApiError(check.error, "账户或计划有变化，请重新核对")
+				: !receipt
+					? "正在核对申报条件…"
+					: receipt.reasons.length
+						? receipt.reasons.join(" · ")
+						: `预留待登记 ¥${Number(receipt.pending_buy_reserve).toFixed(2)} · 含费共需 ¥${Number(receipt.required_cash).toFixed(2)} · ${receipt.rows.map((row) => `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${formatTickPrice(Number(row.price), resolvePricePrecision({ priceIncrement: Number(row.price_increment) }))}`).join(" · ")}`));
+	// Invalidate in-flight actions on every change of selection, screen, quote or ledger, including A → B → A.
+	const identity = JSON.stringify([checkBody, ledgerHash, basketFormat, batchSelectedIds, eligibleForCheck, scope]);
+	const revision = useRef(0);
+	useLayoutEffect(() => {
+		void identity;
+		return () => {
+			revision.current += 1;
+		};
+	}, [identity]);
+	const issuing = useRef(false);
+	const issueOrder = async (action: "copy" | "download") => {
+		if (!receipt || !exportableBasketRows.length || issuing.current) return;
+		const started = revision.current;
+		issuing.current = true;
+		try {
+			const fresh = await check.refetch({ throwOnError: true });
+			if (started !== revision.current) return;
+			const order = fresh.data?.order_check;
+			if (!order || order.reasons.length || JSON.stringify(order) !== JSON.stringify(receipt)) {
+				onFeedback({ kind: "error", text: "指令条件已变化，请核对最新结果后重试" });
+				return;
 			}
-			const planPrice = plan ? Number(plan.plan_price) : Number(getPlanForRow(row).entry);
-			const price = Number.isFinite(planPrice) && planPrice > 0 ? planPrice : row.reference_price;
-			const shares = plan
-				? (plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares)
-				: (buildBatchItemForRow(row).planned_shares ?? 0);
-			if (!Number.isFinite(price) || price <= 0) {
-				excluded.push({ ticker: row.ticker, reason: "缺少有效价格" });
-				continue;
-			}
-			if (!Number.isFinite(shares) || shares <= 0) {
-				excluded.push({
-					ticker: row.ticker,
-					reason: plan ? "无可继续操作余量（已登记或已停止执行余量）" : "可买股数为 0（不足一手或受风控排除）",
-				});
-				continue;
-			}
-			const side = resolveSignalSide(row);
-			executable.push({
+			const rows: OrderBasketRowInput[] = order.rows.map((row, index) => ({
 				tsCode: row.ticker,
 				name: row.name,
-				side,
-				quantity: shares,
-				price,
-				strategyName: row.strategy_name,
-			});
-		}
-		return { exportableBasketRows: executable, excludedBasketRows: excluded };
-	}, [batchSelectedIds, buildBatchItemForRow, excludeRemainingInstrumentIds, getPlanForRow, getPlanForSignal, signals]);
-
-	const handleDownloadBasketCsv = useCallback(() => {
-		if (exportableBasketRows.length === 0) return;
-		const csv = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: true });
-		const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
-		const filename = `ditto-order-basket-${meta?.fileSuffix ?? basketFormat}-${signalDate}.csv`;
-		downloadTextBlob(csv, filename);
-		const excludedSuffix =
-			excludedBasketRows.length > 0 ? `，已自动排除 ${excludedBasketRows.length} 条不可执行标的` : "";
-		onFeedback({
-			kind: "ok",
-			text: `已导出 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条${excludedSuffix}，纯离线文件，不触发自动下单）。`,
-		});
-	}, [basketFormat, excludedBasketRows.length, exportableBasketRows, onFeedback, signalDate]);
-
-	const handleCopyBasketClipboard = useCallback(async () => {
-		if (exportableBasketRows.length === 0) return;
-		const text = formatOrderBasketCsv(basketFormat, exportableBasketRows, { includeBom: false });
-		try {
-			if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+				price: Number(row.price),
+				side: row.side,
+				quantity: row.quantity,
+				priceIncrement: Number(row.price_increment),
+				strategyName: orderSignals[index]?.strategy_name,
+			}));
+			const csv = formatOrderBasketCsv(basketFormat, rows, { includeBom: action === "download" });
 			const meta = ORDER_BASKET_FORMAT_OPTIONS.find((opt) => opt.id === basketFormat);
-			onFeedback({
-				kind: "ok",
-				text: `已复制 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条）至剪贴板，请至券商终端核对后手动导入。`,
-			});
-		} catch (err) {
-			onFeedback({ kind: "error", text: `复制指令篮子失败：${describeApiError(err)}` });
+			if (action === "copy") {
+				if (!navigator.clipboard?.writeText) throw new Error("剪贴板不可用");
+				await navigator.clipboard.writeText(csv);
+			} else {
+				downloadTextBlob(csv, `ditto-order-basket-${meta?.fileSuffix ?? basketFormat}-${signalDate}.csv`);
+			}
+			if (started === revision.current)
+				onFeedback({
+					kind: "ok",
+					text: `已${action === "copy" ? "复制" : "导出"} ${meta?.label ?? basketFormat} 指令篮子（${rows.length} 条，仅离线核对）。`,
+				});
+		} catch (error) {
+			if (started !== revision.current) return;
+			onFeedback({ kind: "error", text: `未能输出指令，请重新核对。 ${describeApiError(error)}` });
+			retryFacts();
+		} finally {
+			issuing.current = false;
 		}
-	}, [basketFormat, exportableBasketRows, onFeedback]);
+	};
 
 	const toggleExcludeRemaining = useCallback((instrumentId: number) => {
 		setBatchRevision((rev) => rev + 1);
@@ -253,8 +352,10 @@ export function useSignalsBatchBasket({
 		);
 	}, []);
 
-	const controlsReady = !factsPending && !factsFailed;
 	return {
+		activeProposal,
+		changeProposal,
+		staleProposal: !!currentProposal && !activeProposal,
 		basketFormat,
 		setBasketFormat,
 		batchSelectedIds,
@@ -275,12 +376,11 @@ export function useSignalsBatchBasket({
 				: null,
 		runComparison,
 		clearBatchSimulation,
-		exportableBasketRows: controlsReady ? exportableBasketRows : [],
-		handleDownloadBasketCsv: () => {
-			if (controlsReady) handleDownloadBasketCsv();
-		},
-		handleCopyBasketClipboard: () => {
-			if (controlsReady) return handleCopyBasketClipboard();
-		},
+		exportableBasketRows,
+		orderSummary,
+		feePercent,
+		setFeePercent,
+		handleDownloadBasketCsv: () => issueOrder("download"),
+		handleCopyBasketClipboard: () => issueOrder("copy"),
 	};
 }

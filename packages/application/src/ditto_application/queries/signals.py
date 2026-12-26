@@ -26,6 +26,10 @@ from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
 )
+from ditto_kernel.microstructure import (
+    InstrumentMicrostructure,
+    resolve_instrument_microstructure,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
@@ -82,6 +86,11 @@ class TodaySignalRow:
     is_suspended: bool
     has_recent_unlock_30d: bool
     is_vetoed: bool
+    price_increment: float | None = None
+    manual_industry_weight: float | None = None
+    asset_class: str | None = None
+    min_buy_qty: int | None = None
+    buy_step_qty: int | None = None
     basis_close_date: date | None = None
     veto_reason_code: str | None = None
 
@@ -199,12 +208,49 @@ class SignalsQueryFacade:
         )
         veto_by_key = {(v.signal_id, v.instrument_id): v for v in vetoes}
 
-        manual_weights = self._account_weights(manual_account_id, clock)
-        paper_weights = self._account_weights(paper_account_id, clock)
-
+        manual_weights, marked = self._account_weights(manual_account_id, clock)
+        paper_weights, _ = self._account_weights(paper_account_id, clock)
+        industries = (
+            load_industry_map(self._lake_query, clock) if marked and packages else {}
+        )
+        # Count the actual positions once, including names that have no signal.
+        exposure: dict[str, float] = {}
+        for iid, weight in manual_weights.items():
+            held = self._reference_store.get_instrument(iid)
+            if held is not None and held.asset_class != "stock":
+                continue
+            sector = industries.get(iid)
+            if not sector or sector == "Unclassified":
+                marked = False
+                break
+            exposure[sector] = exposure.get(sector, 0.0) + weight
+        terms: dict[int, InstrumentMicrostructure | None] = {}
         rows: list[TodaySignalRow] = []
         for pkg in packages:
             for item in pkg.items:
+                if item.instrument_id not in terms:
+                    master = self._reference_store.get_instrument(item.instrument_id)
+                    terms[item.instrument_id] = (
+                        resolve_instrument_microstructure(
+                            asset_class=master.asset_class,
+                            board=master.board,
+                            ticker=master.ticker,
+                            exchange=master.exchange,
+                            etf_category=master.etf_category,
+                            settlement_days=master.settlement_cycle,
+                        )
+                        if master
+                        else None
+                    )
+                micro = terms[item.instrument_id]
+                industry = industries.get(item.instrument_id)
+                if industry == "Unclassified":
+                    industry = None
+                weight = (
+                    exposure.get(industry, 0.0)
+                    if marked and industry and micro and micro.asset_class == "stock"
+                    else None
+                )
                 veto = veto_by_key.get((item.signal_id, item.instrument_id))
                 m_w = manual_weights.get(item.instrument_id, 0.0)
                 p_w = paper_weights.get(item.instrument_id, 0.0)
@@ -234,7 +280,12 @@ class SignalsQueryFacade:
                         score=item.score,
                         rank=item.rank,
                         reference_price=item.reference_price,
-                        industry=item.industry,
+                        price_increment=float(micro.price_increment) if micro else None,
+                        min_buy_qty=micro.min_buy_qty if micro else None,
+                        buy_step_qty=micro.buy_step_qty if micro else None,
+                        asset_class=micro.asset_class if micro else None,
+                        manual_industry_weight=weight,
+                        industry=industry or item.industry,
                         is_one_word_limit=item.is_one_word_limit,
                         is_suspended=item.is_suspended,
                         has_recent_unlock_30d=item.has_recent_unlock_30d,
@@ -511,11 +562,13 @@ class SignalsQueryFacade:
                     "account equity must be positive for 1R sizing",
                     code="ACCOUNT_UNFUNDED",
                 )
-            if (
-                avail_cash is None
-                and request.total_capital.quantize(Decimal("0.01")) == ledger_equity
-            ):
-                avail_cash = ledger_cash
+            if request.total_capital.quantize(Decimal("0.01")) != ledger_equity:
+                raise AppQueryError(
+                    "total_capital conflicts with server ledger equity",
+                    code="ACCOUNT_BASE_OVERRIDE_FORBIDDEN",
+                )
+            total_capital = ledger_equity
+            avail_cash = ledger_cash
             for pos in snap.positions:
                 holdings.append(
                     HoldingIndustryExposure(
@@ -571,15 +624,15 @@ class SignalsQueryFacade:
         self,
         account_id: str | None,
         clock: QueryClock,
-    ) -> dict[int, float]:
+    ) -> tuple[dict[int, float], bool]:
         if not account_id:
-            return {}
+            return {}, False
         account = self._journal.get_account(account_id)
         if account is None:
-            return {}
+            return {}, False
         events = self._journal.list_events(account_id)
         if not events:
-            return {}
+            return {}, False
         as_of = (
             clock.as_of_date - timedelta(days=1)
             if clock.phase == "PRE_OPEN"
@@ -594,8 +647,8 @@ class SignalsQueryFacade:
         )
         total = float(snap.total_value)
         if total <= 0.0:
-            return {}
+            return {}, False
         return {
             int(p.instrument_id): round(float(p.market_value) / total, 6)
             for p in snap.positions
-        }
+        }, snap.valuation_complete

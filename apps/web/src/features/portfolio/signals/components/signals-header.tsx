@@ -61,6 +61,9 @@ export interface SignalsHeaderProps {
 	readonly basketFormat: OrderBasketFormat;
 	readonly onBasketFormatChange: (fmt: OrderBasketFormat) => void;
 	readonly exportableBasketCount: number;
+	readonly orderSummary: string;
+	readonly feePercent: string;
+	readonly onFeeChange: (value: string) => void;
 	readonly batchSelectedCount: number;
 	readonly onDownloadBasketCsv: () => void;
 	readonly onCopyBasketClipboard: () => void;
@@ -116,6 +119,9 @@ export function SignalsHeader({
 	basketFormat,
 	onBasketFormatChange,
 	exportableBasketCount,
+	orderSummary,
+	feePercent,
+	onFeeChange,
 	batchSelectedCount,
 	onDownloadBasketCsv,
 	onCopyBasketClipboard,
@@ -310,8 +316,22 @@ export function SignalsHeader({
 					<div data-testid="signals-order-basket-bar" className="flex flex-wrap items-center gap-1.5">
 						<span className="hidden font-medium text-(--text-secondary) md:inline">离线指令篮子导出</span>
 						<span className="font-tabular text-(--text-tertiary)">
-							{batchSelectedCount > 0 ? `已选 ${exportableBasketCount} 条` : `共 ${exportableBasketCount} 条`}
+							已选 {batchSelectedCount} 条 · 可导出 {exportableBasketCount} 条
 						</span>
+						<label>
+							预估费率{" "}
+							<input
+								type="number"
+								aria-label="指令预估费率百分比"
+								className={`${SELECT_CLASS} w-20`}
+								min="0"
+								max="100"
+								step="0.0001"
+								value={feePercent}
+								onChange={(e) => onFeeChange(e.currentTarget.value)}
+							/>
+							%
+						</label>
 						<select
 							aria-label="指令篮子终端格式"
 							data-testid="signals-basket-format-select"
@@ -345,6 +365,13 @@ export function SignalsHeader({
 						>
 							复制指令篮子
 						</Button>
+						<span
+							data-testid="signals-order-check"
+							aria-live="polite"
+							className="basis-full text-sm text-(--text-primary)"
+						>
+							{orderSummary}
+						</span>
 					</div>
 				)}
 			</div>

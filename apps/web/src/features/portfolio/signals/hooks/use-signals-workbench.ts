@@ -263,6 +263,13 @@ export function useSignalsWorkbench(
 		for (const source of sources) void source.refetch();
 	};
 	const basket = useSignalsBatchBasket({
+		blockedInstruments: new Set(
+			[...preOpenByInstrumentId]
+				.filter(([, item]) => item.is_suspended || item.verdict === "halted_or_limit_blocked")
+				.map(([id]) => id),
+		),
+		scope: viewMode,
+		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
 		generation: signalsQuery.data?.lake_generation_id,
 		factsPending,
@@ -291,7 +298,7 @@ export function useSignalsWorkbench(
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
 		effectiveClockPhase: effectiveSimPhase,
-		isHistoricalReadOnly,
+		isHistoricalReadOnly: isHistoricalReadOnly || sizer.hypothetical,
 		effectiveManualId,
 		effectiveStartingCash: sizer.effectiveStartingCash,
 		effectiveCapitalNum: sizer.effectiveCapitalNum,
@@ -480,6 +487,7 @@ export function useSignalsWorkbench(
 		activeMicroItem,
 		activePlan: sizer.activePlan,
 		active1RNotional: sizer.active1RNotional,
+		activeSuggestedShares: sizer.activeSuggestedShares,
 		effectiveCapitalStr: sizer.effectiveCapitalStr,
 		effectiveCapitalNum: sizer.effectiveCapitalNum,
 		setCapitalOverride: sizer.setCapitalOverride,
@@ -498,8 +506,17 @@ export function useSignalsWorkbench(
 		preOpenMutation,
 		lotDiagnostics: sizer.lotDiagnostics,
 		checkedMicrostructure,
+		activeProposal: basket.activeProposal,
+		changeProposal: basket.changeProposal,
+		staleProposal: basket.staleProposal,
 		basketFormat: basket.basketFormat,
 		setBasketFormat: basket.setBasketFormat,
+		hypothetical: sizer.hypothetical,
+		activeManualAccountName,
+		availableCash: sizer.effectiveStartingCash,
+		orderSummary: basket.orderSummary,
+		feePercent: basket.feePercent,
+		setFeePercent: basket.setFeePercent,
 		exportableBasketRows: basket.exportableBasketRows,
 		handleDownloadBasketCsv: basket.handleDownloadBasketCsv,
 		handleCopyBasketClipboard: basket.handleCopyBasketClipboard,

@@ -13,6 +13,7 @@ import {
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
+import { buildPlanComparisonMatrix } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
 function createWrapper() {
@@ -49,6 +50,9 @@ const EXIT_SIGNAL = {
 
 const BUY_SMIC_SIGNAL = {
 	signal_id: "sig-buy-smic",
+	price_increment: 0.01,
+	asset_class: "stock",
+	manual_industry_weight: 0.314896,
 	strategy_id: "strat-v3-1",
 	strategy_name: "核心动量 v3",
 	signal_date: "2026-10-15",
@@ -323,13 +327,35 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const riskReadout = await screen.findByTestId("plan-1r-ratio-4dp");
 		await waitFor(() => expect(riskReadout).toHaveTextContent("1.0012%"));
 		expect(riskReadout).toHaveTextContent("超预算");
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("理论止损 ¥83.125");
+		expect(screen.getByTestId("plan-shrink-1r-btn")).toBeDisabled();
+		expect(screen.getByTestId("plan-shrink-limit")).toHaveTextContent("199.76");
+		expect(screen.getByTestId("plan-shrink-limit")).toHaveTextContent("可新报 0 股");
 
+		const stop = screen.getByLabelText("替代止损申报价");
+		const apply = screen.getByRole("button", { name: "按替代止损复算" });
+		fireEvent.change(stop, { target: { value: "83.125" } });
+		expect(apply).toBeDisabled();
+		fireEvent.change(stop, { target: { value: "83.13" } });
+		await user.click(apply);
+		expect(riskReadout).toHaveTextContent("1.0008%");
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("理论止损 ¥83.125");
+		fireEvent.change(stop, { target: { value: "83.14" } });
+		await user.click(apply);
+		expect(riskReadout).toHaveTextContent("1.0000%");
+		expect(screen.queryByTestId("plan-shrink-1r-btn")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "恢复原计划试算" }));
+		expect(riskReadout).toHaveTextContent("1.0012%");
 		// Crossing 1.00% line downward (95.64 -> 95.60 => 0.9980%) MUST NOT insert/remove any element before price input (0px jump)
 		const priceInput = screen.getByTestId("plan-draft-price-input");
 		const panelBefore = screen.getByTestId("signal-plan-execution-panel");
 		const nodesBeforePrice = Array.from(panelBefore.querySelectorAll("*")).indexOf(priceInput);
 		fireEvent.change(priceInput, { target: { value: "95.60" } });
 		expect(riskReadout).toHaveTextContent("0.9980%");
+		fireEvent.change(priceInput, { target: { value: "95.13" } });
+		expect(riskReadout).toHaveTextContent("39.1% / 30%");
+		expect(riskReadout).toHaveTextContent("9.1 pp");
+		fireEvent.change(priceInput, { target: { value: "95.60" } });
 		expect(riskReadout).not.toHaveTextContent("超预算");
 		expect(Array.from(panelBefore.querySelectorAll("*")).indexOf(priceInput)).toBe(nodesBeforePrice);
 	});
@@ -806,6 +832,23 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 				},
 			}),
 		),
+		http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+			HttpResponse.json({
+				data: {
+					snapshot: {
+						account_id: "manual-a",
+						account_kind: "manual",
+						as_of: signal.signal_date,
+						valuation_complete: true,
+						total_value: "250000.00",
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						cash: { available: "0.00", frozen: "0.00", settled: "0.00", unsettled: "0.00" },
+						positions: [],
+					},
+					events: [],
+				},
+			}),
+		),
 		http.delete("/api/v1/portfolio/signal-plans/:planId", () =>
 			HttpResponse.json({ detail: "conflict" }, { status: 409 }),
 		),
@@ -816,10 +859,12 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 	);
 	const confirm = await screen.findByTestId("plan-confirm-checkbox");
 	await waitFor(() => expect(confirm).toBeEnabled());
+	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(0));
 	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "100" } });
 	fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:21:00" } });
 	await user.click(confirm);
 	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(100);
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("依据 2026-10-14");
 	await user.click(withdraw);
 	const remove = await screen.findByTestId("plan-delete-pending-btn");
@@ -827,4 +872,93 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 	await screen.findByRole("button", { name: "重新核对计划" });
 	expect(remove).toBeDisabled();
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
+});
+
+it.each([
+	["688981.SH", 99500, 45, 0],
+	["688981.SH", 100000, 45, 200],
+	["688981.SH", 100500, 45, 201],
+	["688981.SH", 100000, 47.14, 349],
+	["688981.SH", 100000, 44, 0],
+	["920001.BJ", 50500, 45, 101],
+	["600519.SH", 100500, 45, 200],
+	["510300.SH", 100500, 45, 200],
+] as const)(
+	"limits fresh buys for %s, equity %d, stop %d to %d",
+	(instrumentCode, totalEquity, stopPrice, expected) => {
+		const result = buildPlanComparisonMatrix({
+			instrumentCode,
+			side: "buy",
+			totalEquity,
+			stopPrice,
+			planPrice: 50,
+			draftPrice: 50,
+			plannedShares: 500,
+			draftShares: 500,
+		});
+		expect(result.shrink?.shares ?? null).toBe(expected);
+	},
+);
+
+it("adopts 349 shares from a 500-share plan and rechecks that exact quantity for copy", async () => {
+	const user = userEvent.setup();
+	const row = {
+		...BUY_SMIC_SIGNAL,
+		signal_id: "reduce",
+		instrument_id: 688981,
+		reference_price: 50,
+		manual_industry_weight: 0,
+	};
+	await upsertSignalPlan({
+		plan_id: "p-reduce",
+		account_id: "manual-a",
+		signal_date: row.signal_date,
+		signal_id: row.signal_id,
+		strategy_id: row.strategy_id,
+		basis_close_date: "2026-10-14",
+		earliest_executable_date: row.signal_date,
+		instrument_id: 688981,
+		side: "buy",
+		planned_shares: 500,
+		plan_price: 50,
+		stop_price: 47.14,
+	});
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [row],
+					signal_date: row.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					lake_generation_id: 0,
+				},
+			}),
+		),
+	);
+	render(<SignalsPage receipt={{ accountId: "manual-a", signalId: "reduce", signalDate: row.signal_date }} />, {
+		wrapper: createWrapper(),
+	});
+	const shrink = await screen.findByTestId("plan-shrink-1r-btn");
+	await waitFor(() => expect(shrink).toBeEnabled());
+	await user.click(shrink);
+	expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(349);
+	expect(
+		screen.getByTestId("signal-plan-execution-panel").querySelector('a[href*="portfolio/risk"]')?.getAttribute("href"),
+	).toContain("shares=349");
+	await user.click(screen.getByRole("button", { name: "批量" }));
+	await user.click(screen.getByTestId("signal-batch-check-reduce"));
+	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("349 × 50.00"));
+	await user.clear(screen.getByLabelText("指令预估费率百分比"));
+	await user.type(screen.getByLabelText("指令预估费率百分比"), "0.70");
+	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("17572.15"));
+	const copy = screen.getByTestId("signals-basket-copy-btn");
+	await waitFor(() => expect(copy).toBeEnabled());
+	await user.click(copy);
+	await waitFor(async () => expect(await navigator.clipboard.readText()).toContain("349"));
+	expect(await navigator.clipboard.readText()).not.toContain(",500,");
+	await user.clear(screen.getByLabelText("指令预估费率百分比"));
+	await user.type(screen.getByLabelText("指令预估费率百分比"), "0.00001");
+	expect(copy).toBeDisabled();
+	expect(screen.getByTestId("signals-order-check")).toHaveTextContent("最多 4 位小数");
 });

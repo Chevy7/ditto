@@ -6,7 +6,7 @@ export function riskPlanTrade(plan: SignalPlanDetailResponse, shares?: number, p
 		return { shares: plan.confirmed_pending.shares, price: Number(plan.confirmed_pending.price), confirmed: true };
 	const remaining = plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares;
 	return {
-		shares: shares != null && shares > 0 ? Math.min(shares, remaining) : remaining,
+		shares: shares == null ? remaining : Math.max(0, Math.min(shares, remaining)),
 		price: price != null && price > 0 ? price : Number(plan.plan_price),
 		confirmed: false,
 	};

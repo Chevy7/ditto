@@ -1,5 +1,6 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import type { components } from "@/api/generated/schema";
+import { QuantDecimal, resolveBoardLotRules } from "@/lib/quant-decimal";
 
 type SignalPlanDetailResponse = components["schemas"]["SignalPlanDetailResponse"];
 type SignalPlanFillLegResponse = components["schemas"]["SignalPlanFillLegResponse"];
@@ -474,7 +475,40 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 				})()
 			: null;
 
+		const amounts = items.map((item) => {
+			const gross = QuantDecimal.from(item.plan_price)
+				.mul(item.proposed_shares ?? item.remaining_unconfirmed_shares ?? 0)
+				.round(2);
+			return { gross, fee: gross.mul(body.order_check?.fee_rate ?? 0).round(2) };
+		});
+		const need = items
+			.reduce(
+				(sum, item, i) => (item.side === "buy" ? sum.add(amounts[i]!.gross).add(amounts[i]!.fee) : sum),
+				QuantDecimal.ZERO,
+			)
+			.toNumber();
 		const response: BatchSimulateResponse = {
+			order_check: body.order_check
+				? {
+						...body.order_check,
+						fee_rate: String(body.order_check.fee_rate),
+						required_cash: String(need),
+						pending_buy_reserve: "0",
+						shortfall: String(Math.max(0, need - startingCash)),
+						reasons: need > startingCash ? ["可用现金不足"] : [],
+						rows: items.map((item, index) => ({
+							instrument_id: item.instrument_id ?? 0,
+							plan_id: item.plan_id ?? null,
+							ticker: item.ticker ?? "",
+							name: item.name ?? "",
+							side: item.side ?? "buy",
+							quantity: item.proposed_shares ?? item.remaining_unconfirmed_shares ?? 0,
+							price: String(item.plan_price ?? 0),
+							price_increment: String(resolveBoardLotRules(item.ticker).priceIncrement),
+							estimated_fee: amounts[index]!.fee.toFixed(2),
+						})),
+					}
+				: null,
 			account_id: body.account_id ?? null,
 			ledger_hash: body.expected_ledger_hash ?? null,
 			phase: body.phase,

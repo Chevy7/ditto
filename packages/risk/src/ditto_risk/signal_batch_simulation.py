@@ -482,8 +482,8 @@ def _compute_single_position_risks(
                     ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
-                    price=_q_money(eff_price),
-                    stop_price=_q_money(stop_price),
+                    price=float(eff_price),
+                    stop_price=float(stop_price),
                     risk_1r_cny=_q_money(risk_1r_cny),
                     risk_1r_rate=_q_ratio6(ratio),
                     risk_1r_budget_cny=_q_money(risk_budget_cny),
@@ -504,10 +504,8 @@ def _compute_single_position_risks(
                     ticker=item.ticker,
                     side=item.side,
                     shares=eval_shares,
-                    price=_q_money(eff_price),
-                    stop_price=(
-                        _q_money(stop_price) if stop_price is not None else None
-                    ),
+                    price=float(eff_price),
+                    stop_price=(float(stop_price) if stop_price is not None else None),
                     risk_1r_cny=None,
                     risk_1r_rate=None,
                     risk_1r_budget_cny=_q_money(risk_budget_cny),
@@ -556,7 +554,7 @@ def _build_same_origin_comparison(
     if focus.confirmed_pending_shares > 0:
         leg_shares = focus.confirmed_pending_shares
         leg_price = confirmed_price
-    elif focus.draft_leg_shares is not None and focus.draft_leg_shares > 0:
+    elif focus.draft_leg_shares is not None:
         leg_shares = focus.draft_leg_shares
         leg_price = (
             _d(focus.draft_leg_price, "draft_leg_price")
@@ -605,7 +603,7 @@ def _build_same_origin_comparison(
         this_leg_scenario=MutuallyExclusiveScenarioLeg(
             label=leg_label,
             shares=leg_shares,
-            price=_q_money(leg_price),
+            price=float(leg_price),
             cash_delta=_q_money(leg_cash_delta),
             ending_cash=_q_money(leg_ending_cash),
             industry_weight_after=_q_ratio6(leg_ind_after / total_equity),
@@ -613,7 +611,7 @@ def _build_same_origin_comparison(
         whole_plan_scenario=MutuallyExclusiveScenarioLeg(
             label=whole_label,
             shares=whole_shares,
-            price=_q_money(whole_price),
+            price=float(whole_price),
             cash_delta=_q_money(whole_cash_delta),
             ending_cash=_q_money(whole_ending_cash),
             industry_weight_after=_q_ratio6(whole_ind_after / total_equity),
@@ -692,7 +690,9 @@ def simulate_signal_batch(request: BatchSimulateInput) -> BatchSimulateResult:
         item_prices=item_prices,
         exposure_by_ind=exposure_by_ind,
         total_equity=total_equity,
-        risk_budget_cny=total_equity * risk_budget_pct,
+        risk_budget_cny=(total_equity * risk_budget_pct).quantize(
+            _Q_MONEY, rounding=ROUND_HALF_UP
+        ),
     )
 
     conflict_count = (

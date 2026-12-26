@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
 import pytest
+from ditto_kernel.reference import InstrumentMasterRow
+from ditto_risk.order_basket import (
+    OrderAccount,
+    PendingOrderLeg,
+    check_order_basket,
+)
 from ditto_risk.signal_batch_simulation import (
     BatchHoldingInput,
     BatchSignalItemInput,
@@ -410,3 +420,114 @@ def test_veto_preview_three_modes_single_in_batch_and_not_in_batch() -> None:
     )
     assert blocked_preview.can_veto is False
     assert blocked_preview.block_reason == "confirmed_pending_present"
+
+
+@pytest.mark.unit
+def test_orders_reserve_pending_buys_before_sales() -> None:
+    day = date(2026, 12, 15)
+    masters = {
+        iid: InstrumentMasterRow(
+            iid, f"{iid}.SH", str(iid), str(iid), "stock", "SSE", "main"
+        )
+        for iid in (603501, 600519, 600000)
+    }
+    buy = BatchSignalItemInput(
+        instrument_id=600519,
+        ticker="600519.SH",
+        name="买入",
+        side="buy",
+        planned_shares=1000,
+        booked_shares=0,
+        confirmed_pending_shares=0,
+        remaining_unconfirmed_shares=1000,
+        plan_price=10,
+        stop_price=9,
+        industry="电子",
+    )
+    sell = replace(
+        buy,
+        instrument_id=603501,
+        ticker="603501.SH",
+        side="sell",
+        planned_shares=501,
+        remaining_unconfirmed_shares=501,
+        plan_price=100,
+    )
+    portfolio = OrderAccount(
+        holdings=(
+            BatchHoldingInput(
+                instrument_id=603501,
+                market_value=50000,
+                industry="电子",
+                total_shares=501,
+                sellable_shares=501,
+            ),
+        ),
+        pending_legs=(PendingOrderLeg(600000, "buy", 2000, Decimal(10)),),
+        industries=dict.fromkeys(masters, "电子"),
+        equity=Decimal(250000),
+        available_cash=Decimal(200000),
+        valuation_complete=True,
+    )
+
+    def check(account: OrderAccount, *items: BatchSignalItemInput):
+        sim = simulate_signal_batch(
+            BatchSimulateInput(
+                starting_cash=200000,
+                total_equity=250000,
+                holdings=account.holdings,
+                items=items,
+            )
+        )
+        return check_order_basket(
+            signal_date=day,
+            fee_rate=Decimal("0"),
+            result=sim,
+            items=items,
+            masters=masters,
+            account=account,
+            execution_date=day,
+        )
+
+    assert check(portfolio, sell).reasons == ()
+    assert check(portfolio, buy, sell).reasons == (
+        "第 1 行 600519.SH 电子 超行业上限 2.0 个百分点",
+    )
+    assert check(replace(portfolio, pending_legs=()), buy).reasons == ()
+    assert "行业资料" in check(replace(portfolio, industries={}), buy).reasons[0]
+    assert (
+        "估值不完整"
+        in check(replace(portfolio, valuation_complete=False), buy).reasons[0]
+    )
+
+
+@pytest.mark.unit
+def test_explicit_zero_uses_no_cash_and_preserves_etf_order_precision() -> None:
+    etf = BatchSignalItemInput(
+        plan_id="etf",
+        instrument_id=510300,
+        ticker="510300.SH",
+        name="ETF",
+        side="buy",
+        planned_shares=9000,
+        booked_shares=0,
+        confirmed_pending_shares=0,
+        remaining_unconfirmed_shares=9000,
+        plan_price=6.212,
+        draft_leg_shares=0,
+    )
+    comparison = simulate_signal_batch(
+        BatchSimulateInput(
+            starting_cash=100000,
+            total_equity=100000,
+            holdings=(),
+            items=(etf,),
+            focus_plan_id="etf",
+        )
+    ).same_origin_comparison
+    assert comparison is not None
+    assert comparison.this_leg_scenario.shares == 0
+    assert comparison.this_leg_scenario.ending_cash == 100000
+    assert comparison.whole_plan_scenario.shares == 9000
+    assert comparison.whole_plan_scenario.price == pytest.approx(6.212)
+    assert comparison.whole_plan_scenario.ending_cash == 44092

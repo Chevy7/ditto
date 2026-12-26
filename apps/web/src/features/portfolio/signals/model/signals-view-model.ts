@@ -157,6 +157,13 @@ export function isAuctionAnomaly(row: TodaySignalRowResponse, precheck?: PreOpen
 	);
 }
 
+export interface OrderProposal {
+	readonly planId: string;
+	readonly version: number;
+	readonly shares: number;
+	readonly stop: string | null;
+}
+
 export interface PlanComparisonRow {
 	readonly label: string;
 	readonly original: string;
@@ -170,19 +177,26 @@ export interface PlanComparisonRow {
  * Exact BigInt fixed-point 5-column comparison matrix for the verification sheet:
  * 原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整
  */
+interface ShrinkSuggestion {
+	readonly shares: number;
+	readonly ceiling: number;
+}
+
 export function buildPlanComparisonMatrix(params: {
+	readonly lot?: { readonly minBuyQty: number; readonly buyStepQty: number };
 	readonly plannedShares: number;
 	readonly draftShares: number;
 	readonly planPrice: number;
 	readonly draftPrice: number;
 	readonly stopPrice: number | null;
 	readonly totalEquity: number;
-	readonly lotStep?: number;
+	readonly instrumentCode: string;
+	readonly side: "buy" | "sell";
 }): {
 	readonly rows: readonly PlanComparisonRow[];
-	readonly suggestedShrinkShares: number | null;
+	readonly shrink: ShrinkSuggestion | null;
 } {
-	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, lotStep = 100 } = params;
+	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, instrumentCode, side } = params;
 	const origPriceD = QuantDecimal.from(Math.max(0, planPrice));
 	const currPriceD = QuantDecimal.from(Math.max(0, draftPrice));
 	const stopD = stopPrice !== null && stopPrice > 0 ? QuantDecimal.from(stopPrice) : null;
@@ -202,18 +216,26 @@ export function buildPlanComparisonMatrix(params: {
 	const fmtPct4 = (risk: number) => (totalEquity > 0 ? `${((risk / totalEquity) * 100).toFixed(4)}%` : "—");
 
 	const sharesDelta = draftShares - plannedShares;
-	let suggestedShrinkShares: number | null = null;
-	if (stopPrice !== null && stopPrice > 0 && draftPrice > stopPrice && totalEquity > 0) {
+	let shrink: ShrinkSuggestion | null = null;
+	if (
+		side === "buy" &&
+		instrumentCode &&
+		stopPrice !== null &&
+		stopPrice > 0 &&
+		draftPrice > stopPrice &&
+		totalEquity > 0
+	) {
 		const sim = simulatePreTrade1R({
 			entryPrice: draftPrice,
 			stopPrice,
 			shares: draftShares,
 			navCny: totalEquity,
 			maxRiskRatio: 0.01,
-			lotSize: lotStep,
+			...(params.lot && { lotSize: params.lot.minBuyQty, buyStepQty: params.lot.buyStepQty }),
+			instrumentCode,
 		});
-		if (sim.isOverBudget && sim.maxAllowedShares > 0 && sim.maxAllowedShares < draftShares) {
-			suggestedShrinkShares = sim.maxAllowedShares;
+		if (sim.isOverBudget && sim.maxAllowedShares < draftShares) {
+			shrink = { shares: sim.maxAllowedShares, ceiling: sim.budgetCny.div(sim.riskPerShare).toNumber() };
 		}
 	}
 
@@ -244,5 +266,5 @@ export function buildPlanComparisonMatrix(params: {
 		},
 	];
 
-	return { rows, suggestedShrinkShares };
+	return { rows, shrink };
 }

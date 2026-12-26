@@ -160,7 +160,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("signal-fill-btn-sig-2026-06-05-100001")).toBeVisible();
 		await expect(page.getByTestId("signal-veto-btn-sig-2026-06-05-100003")).toBeVisible();
 
-		// Signals 1R single-source parity: change total capital to 50,000 in top calculator, verify inline fill matches identically
+		// The calculator can explore a 50,000 scenario, but only the real 500,000 ledger may feed Manual.
 		const capitalInput = page.getByLabel("总资金");
 		const calcToggle = page.locator("summary", { hasText: "展开 1R 头寸试算器" });
 		if ((await calcToggle.count()) > 0 && (await calcToggle.isVisible())) {
@@ -168,7 +168,16 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		}
 		await capitalInput.fill("50000");
 		await page.getByRole("button", { name: "核算行业集中度" }).click();
-		const topSharesText = (await page.getByTestId("pre-trade-1r-calculator-shares").innerText()).trim();
+		const suggestedShares = page.getByTestId("pre-trade-1r-calculator-shares");
+		await expect(suggestedShares).toHaveText("500 股");
+		await expect(page.getByTestId("signal-fill-btn-sig-2026-06-05-100001")).toBeDisabled();
+		await expect(page.getByTestId("signal-veto-btn-sig-2026-06-05-100003")).toBeDisabled();
+		await page.getByRole("button", { name: "恢复账户权益" }).click();
+		await expect(capitalInput).toHaveValue("500000");
+		await page.getByRole("button", { name: "核算行业集中度" }).click();
+		// 500,000 × 1% ÷ (12.00 − 11.04) = 5,208.33, rounded down to 52 lots.
+		await expect(suggestedShares).toHaveText("5,200 股");
+		const topSharesText = (await suggestedShares.innerText()).trim();
 		const topSharesMatch = topSharesText.replace(/,/g, "").match(/(\d+)/u);
 		const expectedShares = topSharesMatch?.[1];
 		expect(expectedShares).toBeTruthy();
@@ -435,16 +444,25 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		await expectNoSeriousA11yBothThemes(page);
 
-		// Portfolio Risk v2: real open position exposures (银行) + Active Strategy Factor IC health light
-		await page.goto(`${webOrigin}/portfolio/risk`, { waitUntil: "networkidle" });
+		// The only open position was bought at 14:45 on June 5. The same equity
+		// must not expose its industry before the fill, even on an overnight run.
+		const riskUrl = `${webOrigin}/portfolio/risk?as_of_date=2026-06-05`;
+		await page.goto(`${riskUrl}&phase=PRE_OPEN&account_id=manual-review`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("risk-basis-revaluation-banner")).toContainText("盘前");
+		await expect(page.getByText("¥248,000")).toBeVisible();
+		const industry = page.getByRole("region", { name: "申万一级行业暴露" });
+		await expect(industry).toContainText("当前评估日暂无持仓暴露");
+		await page.goto(`${riskUrl}&phase=POST_CLOSE`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("risk-basis-revaluation-banner")).toContainText("盘后");
 		await expect(page.getByTestId("portfolio-risk-v2-page")).toBeVisible();
-		await page.getByLabel("风险评估日").fill("2026-06-05");
+		await expect(page.getByLabel("风险评估日")).toHaveValue("2026-06-05");
+		await expect(page.getByLabel("风险评估日")).toBeDisabled();
 		await page.getByLabel("评估账户").selectOption("manual-review");
 
 		await expect(page.getByText("¥248,000")).toBeVisible();
 		await expect(page.getByTestId("risk-realized-drawdown")).toBeVisible();
 		await expect(page.getByTestId("risk-simulated-120d")).toBeVisible();
-		await expect(page.getByRole("region", { name: "申万一级行业暴露" })).toContainText("银行");
+		await expect(industry).toContainText("银行");
 		const factorHealthBadge = page.getByTestId("factor-health-strat-v3-live-mom_5d");
 		await expect(factorHealthBadge).toBeVisible();
 		await expect(factorHealthBadge).toContainText("样本不足 · 暂不评价长期状态");

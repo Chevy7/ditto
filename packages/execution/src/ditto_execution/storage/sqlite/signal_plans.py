@@ -110,7 +110,12 @@ SELECT
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
 FROM signal_execution_plan
 WHERE (? IS NULL OR account_id = ?)
-  AND (? IS NULL OR signal_date = ?)
+  AND (? IS NULL OR signal_date = ? OR (
+      signal_date <= ? AND confirmed_pending_json IS NOT NULL AND (
+          json_type(confirmed_pending_json, '$.pending') = 'object'
+          OR json_type(confirmed_pending_json, '$.shares') = 'integer'
+      )
+  ))
   AND (? IS NULL OR instrument_id = ?)
   AND (? IS NULL OR status = ?)
 ORDER BY signal_date DESC, created_at ASC, plan_id ASC
@@ -366,8 +371,9 @@ class SqliteSignalExecutionPlanStore:
         signal_date: str | None = None,
         instrument_id: int | None = None,
         status: str | None = None,
+        include_pending_through: str | None = None,
     ) -> tuple[SignalExecutionPlanRecord, ...]:
-        """List execution plans matching optional filters."""
+        """Also include open confirmations through the cutoff across signal dates."""
         if instrument_id is not None and not is_sqlite_int64(instrument_id):
             return ()
         conn = self._client.conn
@@ -378,6 +384,7 @@ class SqliteSignalExecutionPlanStore:
                 account_id,
                 signal_date,
                 signal_date,
+                include_pending_through,
                 instrument_id,
                 instrument_id,
                 status,

@@ -59,6 +59,11 @@ class TodaySignalRowResponse(BaseModel):
     score: float
     rank: int
     reference_price: float
+    price_increment: float | None = None
+    manual_industry_weight: float | None = None
+    asset_class: str | None = None
+    min_buy_qty: int | None = None
+    buy_step_qty: int | None = None
     industry: str
     is_one_word_limit: bool
     is_suspended: bool

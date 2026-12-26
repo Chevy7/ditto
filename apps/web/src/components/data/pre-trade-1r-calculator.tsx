@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { floorSharesToLot, resolveBoardLotRules } from "@/lib/quant-decimal";
+import { floorSharesToLot, QuantDecimal, resolveBoardLotRules } from "@/lib/quant-decimal";
 
 export interface PreTrade1RCalcInput {
 	readonly totalCapital: number;
@@ -38,6 +38,9 @@ export interface IndustryConcentrationItem {
 }
 
 export interface PreTrade1RServerResult {
+	readonly minBuyQty?: number | undefined;
+	readonly buyStepQty?: number | undefined;
+	readonly priceIncrement?: number | undefined;
 	readonly lotStep: number;
 	readonly isStarBoard: boolean;
 	readonly suggestedShares: number;
@@ -81,6 +84,8 @@ export interface PreTrade1RCalculatorProps {
 	readonly onTargetPriceChange?: ((value: string) => void) | undefined;
 	readonly standaloneMode?: boolean | undefined;
 	readonly disabledWrite?: boolean | undefined;
+	readonly writeDisabledReason?: string | undefined;
+	readonly maxPositionWeight?: number | undefined;
 	readonly availableCash?: number | null | undefined;
 	readonly serverResult?: PreTrade1RServerResult | null | undefined;
 	readonly isCalculatingServer?: boolean | undefined;
@@ -112,21 +117,24 @@ export function computeLocalPreTrade1R(input: PreTrade1RCalcInput): PreTrade1RLo
 		return invalidResult(lotStep, isStarBoard, "结构止损价须大于 0 且低于入场价");
 	}
 
-	const riskBudget = input.totalCapital * input.riskPct;
-	const riskPerShare = input.entryPrice - input.stopPrice;
-	const rawShares = Math.floor(riskBudget / riskPerShare);
+	const equity = QuantDecimal.from(input.totalCapital);
+	const budget = equity.mul(input.riskPct).round(2);
+	const riskBudget = budget.toNumber();
+	const loss = QuantDecimal.from(input.entryPrice).sub(input.stopPrice);
+	const riskPerShare = loss.toNumber();
+	const rawShares = budget.wholeUnitsAt(loss);
 	let cappedShares = rawShares;
 	let cappedByCash = false;
 	let cappedByWeight = false;
 
 	const maxWeight = input.maxPositionWeight ?? 1.0;
-	const weightCapShares = Math.floor((input.totalCapital * maxWeight) / input.entryPrice);
+	const weightCapShares = equity.mul(maxWeight).wholeUnitsAt(input.entryPrice);
 	if (weightCapShares < cappedShares) {
 		cappedShares = weightCapShares;
 		cappedByWeight = true;
 	}
 	if (input.availableCash !== undefined && input.availableCash !== null && input.availableCash >= 0) {
-		const cashCapShares = Math.floor(input.availableCash / input.entryPrice);
+		const cashCapShares = QuantDecimal.from(input.availableCash).wholeUnitsAt(input.entryPrice);
 		if (cashCapShares < cappedShares) {
 			cappedShares = cashCapShares;
 			cappedByCash = true;
@@ -134,9 +142,9 @@ export function computeLocalPreTrade1R(input: PreTrade1RCalcInput): PreTrade1RLo
 	}
 
 	const suggestedShares = floorSharesToLot(cappedShares, lotStep, buyStepQty);
-	const notionalAmount = suggestedShares * input.entryPrice;
+	const notionalAmount = QuantDecimal.from(input.entryPrice).mul(suggestedShares).round(2).toNumber();
 	const positionWeightPct = (notionalAmount / input.totalCapital) * 100;
-	const risk1r = suggestedShares * riskPerShare;
+	const risk1r = loss.mul(suggestedShares).round(2).toNumber();
 	const actualRiskPct = (risk1r / input.totalCapital) * 100;
 	const rewardRiskRatio =
 		input.targetPrice !== undefined && input.targetPrice !== null && input.targetPrice > input.entryPrice
@@ -213,6 +221,8 @@ export function PreTrade1RCalculator({
 	onTargetPriceChange,
 	standaloneMode = false,
 	disabledWrite = false,
+	writeDisabledReason,
+	maxPositionWeight,
 	availableCash = null,
 	serverResult = null,
 	isCalculatingServer = false,
@@ -265,8 +275,9 @@ export function PreTrade1RCalculator({
 			instrumentCode,
 			board,
 			availableCash,
+			...(maxPositionWeight === undefined ? {} : { maxPositionWeight }),
 		};
-	}, [availableCash, board, capitalStr, entryStr, instrumentCode, riskPctStr, stopStr, targetStr]);
+	}, [availableCash, maxPositionWeight, board, capitalStr, entryStr, instrumentCode, riskPctStr, stopStr, targetStr]);
 
 	const inputSignature = `${capitalStr}|${riskPctStr}|${entryStr}|${stopStr}|${targetStr}|${instrumentCode ?? ""}|${board ?? ""}|${availableCash ?? ""}`;
 	const [serverResultSig, setServerResultSig] = useState<string | null>(() => (serverResult ? inputSignature : null));
@@ -288,7 +299,12 @@ export function PreTrade1RCalculator({
 	const displayedNotional = activeServerResult?.notionalAmount ?? local.notionalAmount;
 	const displayedWeightPct = activeServerResult?.positionWeightPct ?? local.positionWeightPct;
 	const displayedRr = activeServerResult?.rewardRiskRatio ?? local.rewardRiskRatio;
-	const displayedLotStep = activeServerResult?.lotStep ?? local.lotStep;
+	const rules = resolveBoardLotRules(instrumentCode, board);
+	const lot = {
+		minBuyQty: activeServerResult?.minBuyQty ?? rules.minBuyQty,
+		buyStepQty: activeServerResult?.buyStepQty ?? rules.buyStepQty,
+	};
+	const quoteStep = activeServerResult?.priceIncrement || rules.priceIncrement;
 	const budgetPctThreshold = Number.isFinite(Number(riskPctStr)) && Number(riskPctStr) > 0 ? Number(riskPctStr) : 1.0;
 	const exceedsBudgetLine = local.valid && displayedActualRiskPct > budgetPctThreshold;
 	const budgetExcessCny = Math.max(0, displayedRisk1r - local.riskBudget);
@@ -306,7 +322,7 @@ export function PreTrade1RCalculator({
 					</h2>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						{instrumentCode ? `${instrumentCode} ${instrumentName} · ` : ""}
-						{local.isStarBoard ? "科创板 200 股向下取整" : "主板 / 创业板 / ETF 100 股向下取整"}
+						{local.isStarBoard ? "科创板" : "新买入"} · 理论止损参与试算
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
@@ -319,7 +335,7 @@ export function PreTrade1RCalculator({
 						</span>
 					)}
 					<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-data text-xs text-(--color-foreground-secondary)">
-						手数步长 {displayedLotStep} 股
+						起报 {lot.minBuyQty} 股 · 递增 {lot.buyStepQty} 股
 					</span>
 				</div>
 			</div>
@@ -354,7 +370,7 @@ export function PreTrade1RCalculator({
 					<input
 						aria-label="计划入场价"
 						type="number"
-						step="0.01"
+						step={quoteStep}
 						value={entryStr}
 						onChange={(e) => handleEntryChange(e.currentTarget.value)}
 						className={INPUT_CLASS}
@@ -432,8 +448,8 @@ export function PreTrade1RCalculator({
 					<div>
 						<div className="text-xs text-(--color-foreground-secondary)">买入后行业集中度</div>
 						<div className="mt-0.5 font-data text-sm tabular-nums text-(--color-foreground)">
-							{serverResult
-								? `${serverResult.instrumentIndustry} ${serverResult.preBuyIndustryWeightPct.toFixed(1)}% → ${serverResult.postBuyIndustryWeightPct.toFixed(1)}%`
+							{activeServerResult
+								? `${activeServerResult.instrumentIndustry} ${activeServerResult.preBuyIndustryWeightPct.toFixed(1)}% → ${activeServerResult.postBuyIndustryWeightPct.toFixed(1)}% / 30%${activeServerResult.postBuyIndustryWeightPct > 30 ? ` · 超 ${(activeServerResult.postBuyIndustryWeightPct - 30).toFixed(1)} 个百分点` : ""}`
 								: "点击试算核对申万一级"}
 						</div>
 					</div>
@@ -476,7 +492,7 @@ export function PreTrade1RCalculator({
 					<button
 						type="button"
 						disabled={!local.valid || displayedShares <= 0 || disabledWrite}
-						title={disabledWrite ? "历史快照只读模式已禁用实盘录单" : undefined}
+						title={disabledWrite ? (writeDisabledReason ?? "历史快照只读模式已禁用实盘录单") : undefined}
 						onClick={() =>
 							onApplyToOrder({
 								suggestedShares: displayedShares,
@@ -489,7 +505,7 @@ export function PreTrade1RCalculator({
 						className="rounded-(--radius-sm) bg-(--action-primary-bg) px-3 py-1.5 text-xs font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
 						{disabledWrite
-							? "历史只读 · 禁录单"
+							? (writeDisabledReason ?? "历史只读 · 禁录单")
 							: `带入实盘录单（${displayedShares} 股 / 1R ¥${fmtMoney(displayedRisk1r)}）`}
 					</button>
 				)}

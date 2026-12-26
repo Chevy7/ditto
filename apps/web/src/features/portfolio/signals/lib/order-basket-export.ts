@@ -3,6 +3,8 @@
  * Strictly read-only file/clipboard generation (never connects to or submits broker orders).
  */
 
+import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
+
 export type OrderBasketFormat = "qmt" | "ptrade" | "ths" | "eastmoney";
 
 export interface OrderBasketRowInput {
@@ -11,6 +13,7 @@ export interface OrderBasketRowInput {
 	readonly side: "buy" | "sell";
 	readonly quantity: number;
 	readonly price: number;
+	readonly priceIncrement: number;
 	readonly strategyName?: string | undefined;
 }
 
@@ -38,12 +41,15 @@ function bareCode6(tsCode: string): string {
 	return head.replace(/[^0-9A-Za-z]/g, "");
 }
 
-function formatPrice(price: number): string {
-	return Number.isFinite(price) && price > 0 ? price.toFixed(2) : "0.00";
-}
-
-function formatQty(quantity: number): number {
-	return Math.max(0, Math.round(quantity));
+function orderPrice(row: OrderBasketRowInput, index: number): string {
+	const { price, priceIncrement, quantity } = row;
+	const label = `第 ${index + 1} 行 ${row.tsCode}`;
+	if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error(`${label} 数量无效`);
+	if (priceIncrement !== 0.01 && priceIncrement !== 0.001) throw new Error(`${label} 缺少可用的申报价位`);
+	const text = formatTickPrice(price, resolvePricePrecision({ priceIncrement }));
+	if (!Number.isFinite(price) || price <= 0 || Number(text) !== price)
+		throw new Error(`${label} 价格不符合 ${priceIncrement} 元价位`);
+	return text;
 }
 
 /**
@@ -57,16 +63,17 @@ export function formatOrderBasketCsv(
 ): string {
 	const includeBom = options?.includeBom ?? true;
 	const lines: string[] = [];
+	if (!ORDER_BASKET_FORMAT_OPTIONS.some((option) => option.id === format)) throw new Error("不支持的指令格式");
 
 	if (format === "qmt") {
 		lines.push("证券代码,买卖方向,委托数量,委托价格,价格类型,策略备注");
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			lines.push(
 				[
 					csvCell(row.tsCode.trim().toUpperCase()),
 					row.side === "sell" ? "卖出" : "买入",
-					formatQty(row.quantity),
-					formatPrice(row.price),
+					row.quantity,
+					orderPrice(row, index),
 					"限价",
 					csvCell(row.strategyName ?? "Ditto"),
 				].join(","),
@@ -74,40 +81,40 @@ export function formatOrderBasketCsv(
 		}
 	} else if (format === "ptrade") {
 		lines.push("代码,方向,数量,价格,策略名称");
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			lines.push(
 				[
 					csvCell(row.tsCode.trim().toUpperCase()),
 					row.side === "sell" ? "2" : "1",
-					formatQty(row.quantity),
-					formatPrice(row.price),
+					row.quantity,
+					orderPrice(row, index),
 					csvCell(row.strategyName ?? "Ditto"),
 				].join(","),
 			);
 		}
 	} else if (format === "ths") {
 		lines.push("证券代码,证券名称,方向,数量,价格");
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			lines.push(
 				[
 					csvCell(bareCode6(row.tsCode)),
 					csvCell(row.name),
 					row.side === "sell" ? "卖出" : "买入",
-					formatQty(row.quantity),
-					formatPrice(row.price),
+					row.quantity,
+					orderPrice(row, index),
 				].join(","),
 			);
 		}
 	} else {
 		lines.push("股票代码,股票名称,买卖方向,委托数量,委托价格");
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			lines.push(
 				[
 					csvCell(bareCode6(row.tsCode)),
 					csvCell(row.name),
 					row.side === "sell" ? "卖出" : "买入",
-					formatQty(row.quantity),
-					formatPrice(row.price),
+					row.quantity,
+					orderPrice(row, index),
 				].join(","),
 			);
 		}

@@ -48,6 +48,15 @@ afterEach(() => {
 describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, Empty Queue, Outage)", () => {
 	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
 		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						account_id: params["accountId"],
+						account_type: "manual",
+						snapshot: { total_value: "50000", cash: { available: "50000" }, positions: [] },
+					},
+				}),
+			),
 			http.get("/api/v1/portfolio/signals/today", () =>
 				HttpResponse.json({
 					data: {
@@ -64,8 +73,15 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
-		// User sets capital to 50,000 in top 1R calculator (entry=12, stop=11.04 => risk/share=0.96 => 500 shares, 1R=480)
+		await waitFor(() => expect(screen.getByLabelText("总资金")).toHaveValue(50000));
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "1000000" } });
+		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeDisabled();
+		expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeDisabled();
+		expect(screen.getByTestId("signals-capital-source")).toHaveTextContent("独立假设");
 		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
+		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "恢复账户权益" }));
+		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeEnabled();
 		expect(screen.getByTestId("pre-trade-1r-calculator-shares")).toHaveTextContent("500 股");
 		expect(screen.getByTestId("pre-trade-1r-calculator-risk1r")).toHaveTextContent("¥480.00");
 
@@ -313,12 +329,12 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
-		// Mutate 1R capital override, check batch checkbox, and open veto draft mid-session
-		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
-		expect(screen.getByLabelText("总资金")).toHaveValue(50000);
 		fireEvent.click(screen.getByTestId("signal-batch-check-sig-12"));
 		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
 		expect(await screen.findByTestId("signal-veto-panel")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "50000" } });
+		expect(screen.getByLabelText("总资金")).toHaveValue(50000);
+		expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeDisabled();
 
 		// Switching QueryClock to a historical date remounts the session cleanly via composite key
 		act(() => {
@@ -352,10 +368,11 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 
 		// User edits signalDate, capital, and opens fill draft before /system/data-health resolves
 		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-15" } });
-		fireEvent.change(await screen.findByLabelText("总资金"), { target: { value: "60000" } });
+		await waitFor(() => expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeEnabled());
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
 		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
 
+		fireEvent.change(await screen.findByLabelText("总资金"), { target: { value: "60000" } });
 		// Cold-load live boundary hydration (null -> 2026-10-16 PRE_OPEN) must NOT clobber active work
 		act(() => {
 			useQueryClockStore.getState().setLiveBoundary("2026-10-16", "PRE_OPEN");

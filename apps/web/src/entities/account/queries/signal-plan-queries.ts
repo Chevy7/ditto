@@ -26,6 +26,7 @@ export const signalPlanQueries = {
 		params: {
 			readonly preferredAccountId?: string | undefined;
 			readonly asOfDate?: string | null | undefined;
+			readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 			readonly selectedMode?: "auto" | "paper" | "hypothetical" | undefined;
 			readonly selectedPaperAccountId?: string | undefined;
 		},
@@ -37,6 +38,7 @@ export const signalPlanQueries = {
 				"sizing-capital-basis",
 				params.preferredAccountId ?? "",
 				params.asOfDate ?? "",
+				params.phase ?? "POST_CLOSE",
 				params.selectedMode ?? "auto",
 				params.selectedPaperAccountId ?? "",
 			] as const,
