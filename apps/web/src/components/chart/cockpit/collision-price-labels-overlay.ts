@@ -9,6 +9,7 @@ import type {
 } from "lightweight-charts";
 import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 import { resolveCanvasUiColorFallback } from "@/lib/oklch";
+import { priceStrokeCenter } from "./reference-lines-overlay";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
@@ -117,7 +118,7 @@ export function resolveCollisionPriceLabels(
 	return sorted.map((entry, idx) => {
 		const clampedDesiredTop = Math.max(minTop, Math.min(maxTop, entry.rawY - LABEL_HEIGHT_PX / 2));
 		const top = tops[idx] ?? clampedDesiredTop;
-		const offscreen: "above" | "below" | null = entry.rawY < minTop ? "above" : entry.rawY > maxBottom ? "below" : null;
+		const offscreen: "above" | "below" | null = entry.rawY < 0 ? "above" : entry.rawY >= paneHeight ? "below" : null;
 		return {
 			id: entry.id,
 			label: entry.label,
@@ -185,7 +186,7 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 			if (!Number.isFinite(label.price)) continue;
 			const y = series.priceToCoordinate(label.price);
 			if (y !== null && Number.isFinite(y)) {
-				inputs.push({ ...label, rawY: y });
+				inputs.push({ ...label, rawY: priceStrokeCenter(y) });
 			}
 		}
 		this.resolvedInputs = inputs;

@@ -81,6 +81,16 @@ def _bars_frame(instrument_id: int, base: float) -> pl.DataFrame:
         if 40 <= index <= 45:
             continue
         close = round(base + ((index * 13) % 17) * 0.35 + index * 0.2, 2)
+        # Preserve the retained PIT sentinels. Exercise tick precision on the
+        # final ETF sessions and a distinct in-flight quote on the next morning.
+        if instrument_id == ETF_ID:
+            if day >= date(2026, 5, 15):
+                continue  # 09:42 fixture: the May 15 close does not exist.
+            close = round(4.0 + (index % 7 - 3) * 0.005, 3)
+            if day == date(2026, 5, 13):
+                close = 4.006
+            elif day == date(2026, 5, 14):
+                close = 3.978
         open_ = round(previous_close + (close - previous_close) * 0.3, 2)
         high = round(max(open_, close) + 1.2, 2)
         low = round(min(open_, close) - 1.1, 2)
@@ -427,11 +437,38 @@ _wl_inflight_5m = make_5m_bars_frame(
         }
     ]
 )
+_etf_slots = [
+    {
+        "bar_end": datetime(2026, 5, day, hour, minute, tzinfo=SHANGHAI_TZ),
+        "trade_date": date(2026, 5, day),
+        "open": op,
+        "high": max(op, cl) + 0.001,
+        "low": min(op, cl) - 0.001,
+        "close": cl,
+        "volume": 100000.0,
+        "amount": cl * 100000.0,
+    }
+    for day, hour, minute, op, cl in [
+        (14, 14, 50, 4.006, 3.991),
+        (14, 14, 55, 3.991, 3.984),
+        (14, 15, 0, 3.984, 3.978),
+        (15, 9, 35, 3.978, 3.980),
+        (15, 9, 40, 3.980, 3.981),
+        (15, 9, 45, 3.981, 3.984),
+    ]
+]
 install_fixture_intraday_provider(
     app,
+    business_clock=lambda: _wl_now,
     stub=StubIntradaySource(
         now_cst=_wl_now,
-        bars_by_symbol={"600519.SH": (_wl_closed_5m, _wl_inflight_5m)},
+        bars_by_symbol={
+            "600519.SH": (_wl_closed_5m, _wl_inflight_5m),
+            "510300.SH": (
+                make_5m_bars_frame(_etf_slots[:-1]),
+                make_5m_bars_frame(_etf_slots[-1:]),
+            ),
+        },
         ticks_by_key={
             ("600519.SH", date(2026, 5, 15)): generate_day_ticks(
                 date(2026, 5, 15), base_price=101.5

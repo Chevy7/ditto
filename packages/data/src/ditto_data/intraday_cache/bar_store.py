@@ -36,8 +36,12 @@ from ditto_data.intraday_cache.protocols import (
     IntradayFallbackPeriod,
     IntradayFreshnessSemantics,
     IntradayPeriod,
+    align_5m_session_ends,
 )
-from ditto_data.intraday_cache.resampler import apply_qfq_adjustment, resample_5m_bars
+from ditto_data.intraday_cache.resampler import (
+    apply_qfq_adjustment,
+    resample_5m_bars,
+)
 from ditto_data.intraday_cache.singleflight import SingleflightGroup
 
 __all__ = ["IntradayBarCacheStore"]
@@ -95,7 +99,9 @@ def _read_parquet_if_exists(path: Path) -> pl.DataFrame | None:
     if not path.is_file():
         return None
     try:
-        return pl.read_parquet(path).cast(BARS_5M_SCHEMA)
+        return align_5m_session_ends(
+            pl.read_parquet(path).cast(BARS_5M_SCHEMA), one_feed=False
+        )
     except FileNotFoundError:
         return None
 
@@ -380,11 +386,10 @@ class IntradayBarCacheStore:
         combined = _truncate_to_as_of_date(combined, ctx.as_of_date)
         resampled = resample_5m_bars(combined, ctx.period, now_cst=ctx.now_cst)
         adjusted = self._maybe_apply_qfq(resampled, ctx)
-        has_incomplete = bool(
-            not adjusted.is_empty() and not adjusted.get_column("is_complete").all()
-        )
+        # A truncated historical bucket is not evidence of a live overlay.
+        forming = not adjusted.is_empty() and adjusted["bar_end"][-1] > ctx.now_cst
         freshness: IntradayFreshnessSemantics = (
-            "intraday_live_overlay" if has_incomplete else "intraday_cached_closed"
+            "intraday_live_overlay" if forming else "intraday_cached_closed"
         )
         return IntradayBarsResponse(
             instrument_id=ctx.instrument_id,

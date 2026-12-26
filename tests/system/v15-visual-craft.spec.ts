@@ -918,6 +918,18 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		expect(controlStrip.passed, `positive control strip MUST pass: ${controlStrip.reason}`).toBe(true);
 		expect(controlStrip.pillsChecked).toBe(2);
 
+		// At DPR 2 the dark digit strokes can split one opaque label into two
+		// apparently empty bands. They are one label, including its final digits.
+		for (const legible of [true, false]) {
+			const plate = makeSolidBitmap(360, 160, [19, 19, 21]);
+			fillRect(plate, 360, 76, 52, 272, 48, [130, 169, 201]);
+			if (legible) for (let x = 88; x < 330; x += 24) fillRect(plate, 360, x, 68, 8, 12, [19, 19, 21]);
+			const actual = auditPriceTagStripPills(plate, 360, 160, { dpr: 2 });
+			expect(actual.pillsChecked).toBe(1);
+			expect(actual.pills[0]).toMatchObject({ x: 76, y: 52, width: 272, height: 48 });
+			expect(actual.passed).toBe(legible);
+		}
+
 		// Fault 2: 704px overflow:hidden ancestor clipping a 712px time-axis element (reading real computed overflowY)
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.setContent(`
@@ -1079,4 +1091,228 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			"positive control (independent scenario) MUST pass",
 		).toBe(true);
 	});
+});
+
+test("the final composite keeps both trial handles on their price line across paints", async ({
+	browser,
+}, testInfo) => {
+	test.setTimeout(150000);
+	const url = `${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&source=signals&observeDate=2026-06-05&account_id=manual-n3-primary&plan_id=plan-n3-exit-700&plan_version=1`;
+	const chartId = `instrument-candles-${MAOTAI_ID}`;
+	for (const dpr of [1, 2]) {
+		const page = await browser.newPage({ deviceScaleFactor: dpr, viewport: { width: 1536, height: 920 } });
+		try {
+			await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+			await page.getByTestId("theme-pair-carbon").click();
+			await expect(page.locator("html")).toHaveAttribute("data-theme", "carbon");
+			const host = page.locator(`[data-chart-interaction-contract="${chartId}"]`);
+			const entry = page.getByTestId(`chart-trial-drag-entry-${chartId}`);
+			const stop = page.getByTestId(`chart-trial-drag-stop-${chartId}`);
+			const settle = async () =>
+				page.evaluate(async () => {
+					await document.fonts.ready;
+					await new Promise<void>((finish) => requestAnimationFrame(() => requestAnimationFrame(() => finish())));
+				});
+			const capture = async (stage: string, fault = false) => {
+				const shot = await page.screenshot();
+				const name = `plan-${dpr}x-${stage}`;
+				const metrics = await host.evaluate(
+					async (node, { png, id }) => {
+						const picture = new Image();
+						picture.src = `data:image/png;base64,${png}`;
+						await picture.decode();
+						const bitmap = document.createElement("canvas");
+						bitmap.width = picture.width;
+						bitmap.height = picture.height;
+						const ctx = bitmap.getContext("2d", { willReadFrequently: true });
+						if (!ctx) throw Error("Missing composite");
+						ctx.drawImage(picture, 0, 0);
+						const ratio = picture.width / innerWidth;
+						const rect = node.getBoundingClientRect();
+						const layers = [...node.querySelectorAll("canvas")]
+							.map((layer) => layer.getBoundingClientRect())
+							.filter((r) => r.width > rect.width * 0.6 && r.height > 8)
+							.sort((a, b) => a.y - b.y);
+						const panes = layers.filter((p, i) => !i || Math.abs(p.top - layers[i - 1]!.top) > 1);
+						const main = panes[0];
+						if (!main) throw Error("Empty candle pane");
+						const labels = ["entry", "stop"].map((kind) => {
+							const el = document.querySelector(`[data-testid="chart-trial-drag-${kind}-${id}"]`);
+							if (!el) throw Error("Missing handle");
+							const box = el.getBoundingClientRect();
+							const marker=el.querySelector("[data-price-anchor]")?.getBoundingClientRect();
+                            if(!marker)throw Error("Missing price anchor");
+                            const center=marker.top+marker.height/2;
+							const x = Math.floor((main.left + main.width * 0.31) * ratio);
+							const width = Math.floor(main.width * 0.35 * ratio);
+							const anchor = main.top + Number(el.getAttribute("data-anchor-y"));
+							let matched = 0,
+								low = Infinity,
+								high = -Infinity;
+							// Locate the coloured horizontal stroke in the page bitmap, independently of DOM y.
+							const start = Math.floor((anchor - 4) * ratio),
+								end = Math.ceil((anchor + 4) * ratio);
+							for (let line = start; line <= end; line++) {
+								const pixels = ctx.getImageData(x, line, width, 1).data;
+								let n = 0;
+								for (let k = 0; k < pixels.length; k += 4) {
+									const red = pixels[k]!,
+										green = pixels[k + 1]!,
+										blue = pixels[k + 2]!;
+									if (Math.max(red, green, blue) - Math.min(red, green, blue) > 28) n++;
+								}
+								if (n > matched) {
+									matched = n;
+									low = high = line;
+								} else if (n === matched) high = line;
+							}
+							const stroke = (low + high + 1) / 2 / ratio;
+							// Sample the numeric suffix alone. The diamond, focus ring
+							// and colored outline must not count as readable digits.
+							const suffix = el.textContent?.trim().split(" ").at(-1) ?? "";
+							const text = el.lastChild;
+							if (!suffix || !text || text.nodeType !== Node.TEXT_NODE || !text.textContent?.endsWith(suffix))
+								throw Error("Missing handle value");
+							const range = document.createRange();
+							range.setStart(text, text.textContent.length - suffix.length);
+							range.setEnd(text, text.textContent.length);
+							const digits = range.getBoundingClientRect();
+							const dw = Math.ceil(digits.width * ratio),
+								dh = Math.ceil(digits.height * ratio);
+							const rgba = Array.from(
+								ctx.getImageData(Math.floor(digits.x * ratio), Math.floor(digits.y * ratio), dw, dh).data,
+							);
+							return {
+								kind,
+								text: el.textContent,
+								edge: el.getAttribute("data-edge"),
+								center,
+								anchor,
+								stroke,
+								dw,
+								dh,
+								rgba,
+								digits: digits.toJSON(),
+								matched,
+								width,
+								left: box.left,
+								right: box.right,
+								top: box.top,
+								bottom: box.bottom,
+							};
+						});
+						return {
+							ratio,
+							strip: (() => {
+								const w = Math.round(180 * ratio),
+									h = Math.round(main.height * ratio);
+								const x = Math.round(main.right * ratio) - w;
+								const y = Math.round(main.top * ratio);
+								const data = ctx.getImageData(x, y, w, h).data;
+								const chunks: string[] = [];
+								for (let i = 0; i < data.length; i += 8192)
+									chunks.push(String.fromCharCode(...data.subarray(i, i + 8192)));
+								return { w, h, x, y, bytes: btoa(chunks.join("")) };
+							})(),
+							theme: document.documentElement.dataset["theme"],
+							font: document.fonts.status,
+							host: rect.toJSON(),
+							panes: panes.map((r) => r.toJSON()),
+							labels,
+						};
+					},
+					{ png: shot.toString("base64"), id: chartId },
+				);
+				await testInfo.attach(name, { body: shot, contentType: "image/png" });
+				const { strip, labels, ...frame } = metrics;
+				const tagReport = auditPriceTagStripPills(
+					new Uint8ClampedArray(Buffer.from(strip.bytes, "base64")),
+					strip.w,
+					strip.h,
+					{ dpr, threshold: 4.5, minContrastPixels: 8 },
+				);
+				const readings = labels.map(({ rgba, dw, dh, ...row }) => ({
+					...row,
+					contrast: analyzePriceTagImageContrast(rgba, dw, dh, { insetPx: 0, threshold: 4.5, minContrastPixels: 8 }),
+				}));
+				const evidence = { ...frame, labels: readings, stripOrigin: [strip.x, strip.y], tagReport };
+				await testInfo.attach(name + "-metrics", { body: JSON.stringify(evidence), contentType: "application/json" });
+				expect(metrics.ratio).toBe(dpr);
+				const aligned = metrics.labels.every(
+					(l) => l.edge === "inside" && Math.abs(l.center - l.stroke) * dpr <= 1 && l.matched > l.width * 0.18,
+				);
+				expect(aligned, JSON.stringify(readings)).toBe(!fault);
+				if (fault) return;
+				for (const row of readings)
+					expect(row.contrast.passed, name + " " + row.kind + " " + row.contrast.reason).toBe(true);
+				expect(tagReport.pillsChecked, name + " " + tagReport.reason).toBeGreaterThanOrEqual(2);
+				expect(tagReport.passed, name + " " + JSON.stringify(tagReport)).toBe(true);
+				expect(metrics.host.y).toBeLessThanOrEqual(175);
+				expect(metrics.panes.length).toBeGreaterThanOrEqual(3);
+				const height = page.viewportSize()!.height;
+				const clip = await collectClipState(page, `[data-chart-interaction-contract="${chartId}"]`, height);
+				if (!clip) throw Error("missing clip evidence");
+				const actualBounds = evaluateClipChain({
+					elementRect: clip.elementRect,
+					clipAncestors: clip.ancestors,
+					viewportMaxBottom: height - 32,
+					viewportBounds: { minTop: 44, minLeft: 0, maxRight: page.viewportSize()!.width, maxBottom: height - 32 },
+					fixedOccluders: clip.fixedOccluders,
+				});
+				await testInfo.attach(name + "-clip", {
+					body: JSON.stringify({ clip, actualBounds }),
+					contentType: "application/json",
+				});
+				expect(actualBounds.ok, actualBounds.reason).toBe(true);
+				expect(metrics.panes.at(-1).bottom).toBeLessThanOrEqual(height - 32);
+				for (const label of metrics.labels) {
+					expect(label.right).toBeLessThan(metrics.panes[0].right);
+					expect(label.left).toBeGreaterThanOrEqual(metrics.panes[0].left);
+					expect(Math.abs(label.center - label.anchor) * dpr).toBeLessThanOrEqual(1);
+				}
+			};
+			await page.goto(url, { waitUntil: "domcontentloaded" });
+			await entry.waitFor({ state: "visible" });
+			await stop.waitFor({ state: "visible" });
+			await capture("open");
+			await settle();
+			await expect(entry).toContainText("60.00");
+			await expect(stop).toContainText("55.00");
+			await capture("fonts");
+			await host.press("+");
+			await settle();
+			await capture("zoom");
+			await host.press("-");
+			await settle();
+			await page.setViewportSize({ width: 1366, height: 768 });
+			await settle();
+			await capture("resize");
+			await page.getByTestId("theme-pair-mist").click();
+			await expect(page.locator("html")).toHaveAttribute("data-theme", "mist");
+			await settle();
+			await capture("mist");
+			await entry.evaluate((e) => {
+				e.style.transform = "translateY(-40px)";
+			});
+			await capture("displaced", true);
+			await entry.evaluate((e) => e.style.removeProperty("transform"));
+			await capture("restored");
+			await entry.press("ArrowUp");
+			await expect(entry).toContainText("60.01");
+			await settle();
+			await capture("keyboard");
+			const previous = await stop.boundingBox();
+			if (!previous) throw new Error("stop handle");
+			await page.mouse.move(previous.x + 10, previous.y + 10);
+			await page.mouse.down();
+			await page.mouse.move(previous.x + 10, previous.y - 8, { steps: 4 });
+			await page.mouse.up();
+			await expect(stop).toContainText(/试算止损 55\.[6-9]\d/);
+			await page.mouse.move(40, 40);
+			await settle();
+			await capture("drag");
+		} finally {
+			await page.close();
+		}
+	}
 });

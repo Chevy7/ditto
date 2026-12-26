@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Final, Literal, Protocol
@@ -491,6 +491,7 @@ class SystemDataHealthQueryService:
         lake_reader: LakePartitionReader | None = None,
         strategy_store: _ActiveStrategyStorePort | None = None,
         backup_service: WorkstationBackupService | None = None,
+        cst_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._reference_store = reference_store
         self._catalog_store = catalog_store
@@ -500,6 +501,7 @@ class SystemDataHealthQueryService:
         self._lake_reader = lake_reader
         self._strategy_store = strategy_store
         self._backup_service = backup_service
+        self._cst_clock = cst_clock or (lambda: datetime.now(_SHANGHAI_TZ))
         self._hole_audit_cache: (
             tuple[
                 tuple[
@@ -1101,7 +1103,7 @@ class SystemDataHealthQueryService:
 
     def get_data_health(self) -> SystemDataHealthView:
         """Assemble the full read-only System v2 data health snapshot."""
-        now_shanghai = datetime.now(_SHANGHAI_TZ)
+        now_shanghai = self._cst_clock()
         phase: Literal["PRE_OPEN", "POST_CLOSE"] = (
             "POST_CLOSE" if now_shanghai.hour >= _A_SHARE_CLOSE_HOUR else "PRE_OPEN"
         )

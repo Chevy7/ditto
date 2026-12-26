@@ -250,10 +250,13 @@ async def get_instrument_dual_context(
                 as_of_date=view.clock.as_of_date.isoformat(),
                 phase=view.clock.phase,
             ),
+            is_trading_day=view.is_trading_day,
+            next_trading_date=view.next_trading_date,
             has_both_objects=view.has_both_objects,
             candidate_object=(
                 DualContextCandidateResponse(
                     source=view.candidate_object.source,
+                    screening_phase=view.candidate_object.screening_phase,
                     temporal_context=DualContextTemporalTriadResponse.model_validate(
                         view.candidate_object.temporal_context
                     ),

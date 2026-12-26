@@ -60,10 +60,10 @@ export type CockpitInteractionState = {
 	readonly visibleRangeLabel: string;
 	readonly setVisibleRangeLabel: (label: string) => void;
 	readonly draggingTrial: "entry" | "stop" | null;
-	readonly setDraggingTrial: (kind: "entry" | "stop" | null) => void;
-	readonly applyTrialDragAtClientY: (kind: "entry" | "stop", clientY: number) => void;
-	readonly trialCoords: { readonly entryY: number | null; readonly stopY: number | null };
-	readonly syncTrialCoordsRef: MutableRefObject<() => void>;
+	readonly setDraggingTrial: (kind: "entry" | "stop" | null, clientY?: number) => void;
+	readonly entryHandle: MutableRefObject<HTMLButtonElement | null>;
+	readonly stopHandle: MutableRefObject<HTMLButtonElement | null>;
+	readonly projectTrialHandles: (centres: ReadonlyMap<string, number>) => void;
 	readonly selection: { readonly from: number; readonly to: number } | null;
 	readonly dragSelectArmed: boolean;
 	readonly setDragSelectArmed: (updater: boolean | ((prev: boolean) => boolean)) => void;
@@ -75,6 +75,32 @@ export type CockpitInteractionState = {
 	readonly cancelSelection: () => void;
 };
 
+function placeTrialHandle(
+	button: HTMLButtonElement | null,
+	center: number | undefined,
+	paneHeight: number,
+	otherTop?: number,
+): number | undefined {
+	if (!button) return;
+	if (center === undefined || paneHeight < 21) {
+		button.style.visibility = "hidden";
+		return;
+	}
+	const top = Math.max(0, Math.min(paneHeight - 21, center - 10.5));
+	// Label lanes may change; the price anchor never yields to another label.
+	const crowded = otherTop !== undefined && Math.abs(otherTop - top) < 23;
+	const edge = center < 0 ? "above" : center >= paneHeight ? "below" : "inside";
+	if (button.dataset["anchorY"] !== String(center)) button.dataset["anchorY"] = String(center);
+	if (button.dataset["edge"] !== edge) button.dataset["edge"] = edge;
+	const anchor = `${edge === "inside" ? center - top : 10.5}px`;
+	if (button.style.getPropertyValue("--trial-anchor") !== anchor) button.style.setProperty("--trial-anchor", anchor);
+	const x = crowded ? "160px" : "8px";
+	if (button.style.left !== x) button.style.left = x;
+	if (button.style.top !== `${top}px`) button.style.top = `${top}px`;
+	if (button.style.visibility !== "visible") button.style.visibility = "visible";
+	return top;
+}
+
 export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteractionState {
 	const {
 		chartId,
@@ -84,12 +110,10 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		comparisonActive,
 		onComparisonActiveChange,
 		drawingPersistenceKey = null,
-		trialLevels = null,
 		subPanes = EMPTY_SUBPANES,
 		pinnedTime: controlledPinnedTime,
 		onRangeSelect,
 		timeVisible = false,
-		height = 320,
 	} = props;
 
 	const hostRef = useRef<HTMLDivElement | null>(null);
@@ -252,47 +276,36 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 	}, []);
 
 	const [visibleRangeLabel, setVisibleRangeLabel] = useState("");
-	const [draggingTrial, setDraggingTrial] = useState<"entry" | "stop" | null>(null);
-	const [trialCoords, setTrialCoords] = useState<{ readonly entryY: number | null; readonly stopY: number | null }>({
-		entryY: null,
-		stopY: null,
-	});
-	const syncTrialCoords = useCallback(() => {
-		void visibleRangeLabel;
-		void seriesDatasetKey;
-		void effectiveScaleMode;
-		void height;
-		const primary = primarySeriesRef.current;
-		if (!primary || typeof primary.priceToCoordinate !== "function" || !trialLevels) {
-			setTrialCoords((prev) => (prev.entryY === null && prev.stopY === null ? prev : { entryY: null, stopY: null }));
-			return;
+	const [draggingTrial, setTrial] = useState<"entry" | "stop" | null>(null);
+	const pointerOrigin = useRef({ pointer: 0, ordinate: 0, moved: false });
+	const setDraggingTrial = (kind: "entry" | "stop" | null, clientY = 0) => {
+		if (kind) {
+			const price = propsRef.current.trialLevels?.[kind];
+			const ordinate = price != null ? primarySeriesRef.current?.priceToCoordinate(price) : null;
+			if (ordinate == null || !Number.isFinite(ordinate)) return;
+			pointerOrigin.current = { pointer: clientY, ordinate, moved: false };
 		}
-		const rawEntry =
-			trialLevels.entry != null && Number.isFinite(trialLevels.entry)
-				? (primary.priceToCoordinate(trialLevels.entry) as unknown)
-				: null;
-		const entryY = typeof rawEntry === "number" && Number.isFinite(rawEntry) ? rawEntry : null;
-		const rawStop =
-			trialLevels.stop != null && Number.isFinite(trialLevels.stop)
-				? (primary.priceToCoordinate(trialLevels.stop) as unknown)
-				: null;
-		const stopY = typeof rawStop === "number" && Number.isFinite(rawStop) ? rawStop : null;
-		setTrialCoords((prev) => (prev.entryY === entryY && prev.stopY === stopY ? prev : { entryY, stopY }));
-	}, [effectiveScaleMode, height, seriesDatasetKey, trialLevels, visibleRangeLabel]);
-	const syncTrialCoordsRef = useRef(syncTrialCoords);
-	syncTrialCoordsRef.current = syncTrialCoords;
-
-	useEffect(() => {
-		syncTrialCoords();
-	}, [syncTrialCoords]);
+		setTrial(kind);
+	};
+	const entryHandle = useRef<HTMLButtonElement | null>(null);
+	const stopHandle = useRef<HTMLButtonElement | null>(null);
+	// Position in the chart's layout pass. React state would lag a painted frame on resize.
+	const projectTrialHandles = useCallback((centres: ReadonlyMap<string, number>) => {
+		const paneHeight = chartRef.current?.panes()[0]?.getHeight() ?? 0;
+		const entryTop = placeTrialHandle(entryHandle.current, centres.get("trial-entry-drag"), paneHeight);
+		placeTrialHandle(stopHandle.current, centres.get("trial-stop-drag"), paneHeight, entryTop);
+	}, []);
 
 	const applyTrialDragAtClientY = useCallback((kind: "entry" | "stop", clientY: number) => {
 		const host = hostRef.current;
 		const primary = primarySeriesRef.current;
 		const cb = propsRef.current.trialLevels?.onTrialLevelChange;
 		if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
-		const bounds = host.getBoundingClientRect();
-		const rawPrice = primary.coordinateToPrice(clientY - bounds.top);
+		const origin = pointerOrigin.current;
+		const delta = clientY - origin.pointer;
+		if (!delta && !origin.moved) return;
+		origin.moved = true;
+		const rawPrice = primary.coordinateToPrice(origin.ordinate + delta);
 		if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
 			cb(kind, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
 		}
@@ -303,7 +316,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		const onWindowMouseMove = (event: MouseEvent) => {
 			applyTrialDragAtClientY(draggingTrial, event.clientY);
 		};
-		const onWindowMouseUp = () => setDraggingTrial(null);
+		const onWindowMouseUp = () => setTrial(null);
 		window.addEventListener("mousemove", onWindowMouseMove);
 		window.addEventListener("mouseup", onWindowMouseUp);
 		return () => {
@@ -451,9 +464,9 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		setVisibleRangeLabel,
 		draggingTrial,
 		setDraggingTrial,
-		applyTrialDragAtClientY,
-		trialCoords,
-		syncTrialCoordsRef,
+		entryHandle,
+		stopHandle,
+		projectTrialHandles,
 		selection,
 		dragSelectArmed,
 		setDragSelectArmed,

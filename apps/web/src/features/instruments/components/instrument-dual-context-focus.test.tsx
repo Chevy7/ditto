@@ -19,11 +19,13 @@ vi.mock("@/components/chart", async () => {
 			chartId,
 			series,
 			referenceLines,
+			trialLevels,
 			priceLabels,
 			identity,
 		}: {
 			readonly chartId: string;
 			readonly series: readonly { readonly bars: readonly unknown[] }[];
+			readonly trialLevels?: { readonly onTrialLevelChange?: (kind: "entry", value: number) => void } | null;
 			readonly referenceLines?: readonly { readonly id: string; readonly label: string }[];
 			readonly priceLabels?: readonly { readonly id: string; readonly label: string; readonly valueText: string }[];
 			readonly identity: { readonly period?: string | null };
@@ -34,7 +36,11 @@ vi.mock("@/components/chart", async () => {
 				data-bar-count={String(series[0]?.bars.length ?? 0)}
 				data-ref-labels={(referenceLines ?? []).map((l) => l.label).join("|")}
 				data-price-labels={(priceLabels ?? []).map((l) => `${l.label} ${l.valueText}`).join("|")}
-			/>
+			>
+				<button type="button" onClick={() => trialLevels?.onTrialLevelChange?.("entry", 60.01)}>
+					微调入场
+				</button>
+			</div>
 		),
 	};
 });
@@ -54,6 +60,7 @@ afterEach(() => {
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
 	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '今日已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
 		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
 		// Seed a today plan for instrument 1000001 so dual-context has BOTH tomorrow candidate + today plan
 		await upsertSignalPlan({
 			plan_id: "plan-chart-700",
@@ -133,6 +140,15 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		);
 		expect(screen.getByTestId("chart-dual-object-switch-btn")).toHaveTextContent("切回明日候选");
 
+		const readLabels = () =>
+			screen.getByTestId("mock-cockpit-instrument-candles-1000001").getAttribute("data-price-labels");
+		expect(readLabels()).toContain("计划+试算入场 60.00");
+		expect(readLabels()).toContain("计划+试算止损 55.00");
+		await user.click(screen.getByRole("button", { name: "微调入场" }));
+		expect(readLabels()).toContain("计划入场 60.00");
+		expect(readLabels()).not.toContain("计划+试算入场");
+		expect(readLabels()).toContain("计划+试算止损 55.00");
+
 		// When only ONE object exists (no today plan), switcher MUST NOT render
 		server.use(
 			http.get("/api/v1/instruments/:instrumentId/dual-context", ({ params }) =>
@@ -194,8 +210,12 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 	] as const)("keeps the source decision and prohibits a second draft for %s", async (kind) => {
 		const date = "2026-12-15";
 		const returnTo = "/portfolio/signals?account_id=manual-a&signal_id=src&signal_date=2026-12-15";
+		const chartReads: URLSearchParams[] = [];
 		const reads: URLSearchParams[] = [];
 		server.use(
+			http.get("/api/v1/instruments/:id/dual-context", ({ request }) => {
+				chartReads.push(new URL(request.url).searchParams);
+			}),
 			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
 				reads.push(new URL(request.url).searchParams);
 			}),
@@ -250,6 +270,8 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		};
 		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
 		if (kind === "live" || kind === "historical") {
+			expect(chartReads.length).toBeGreaterThan(0);
+			for (const r of chartReads) expect([r.get("as_of_date"), r.get("phase")]).toEqual([date, "POST_CLOSE"]);
 			expect(reads.map((read) => [read.get("account_id"), read.get("as_of_date"), read.get("phase")])).toEqual([
 				["manual-a", kind === "live" ? "2026-12-16" : date, kind === "live" ? "PRE_OPEN" : "POST_CLOSE"],
 			]);
@@ -265,61 +287,99 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 
-	it.each(["stopped", "blocked", "available", "failure"] as const)(
-		"only transfers actionable quantity from a fresh plan for %s",
-		async (kind) => {
-			const saved = await upsertSignalPlan({
-				plan_id: "direct-chart",
-				account_id: "manual-a",
-				signal_date: "2026-12-15",
-				basis_close_date: "2026-12-14",
-				earliest_executable_date: "2026-12-15",
-				instrument_id: 1000001,
-				side: "sell",
-				planned_shares: 700,
-				plan_price: 60,
-				stop_price: 55,
-				status: kind === "blocked" ? "blocked" : "pending",
-			});
-			let down = kind === "failure";
+	it.each([
+		"stopped",
+		"blocked",
+		"available",
+		"failure",
+		"stale",
+		"holiday",
+		"missing",
+		"tomorrow",
+		"carried",
+	] as const)("only transfers actionable quantity from a fresh plan for %s", async (kind) => {
+		useQueryClockStore
+			.getState()
+			.setLiveBoundary(kind === "stale" ? "2026-12-16" : "2026-12-15", kind === "tomorrow" ? "POST_CLOSE" : "PRE_OPEN");
+		const saved = await upsertSignalPlan({
+			plan_id: "direct-chart",
+			account_id: "manual-a",
+			signal_date: kind === "carried" ? "2026-12-14" : "2026-12-15",
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: kind === "tomorrow" ? "2026-12-16" : "2026-12-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+			status: kind === "blocked" ? "blocked" : "pending",
+		});
+		if (kind === "holiday" || kind === "missing") {
 			server.use(
-				http.get("/api/v1/portfolio/signal-plans", () => {
-					if (down) return HttpResponse.json({ error: { message: "重读失败" } }, { status: 500 });
-					const stopped = kind === "stopped" ? 300 : 0;
-					const progress = {
-						...saved.progress,
-						booked_shares: 400,
-						remaining_shares: 300,
-						stopped_remaining_shares: stopped,
-						actionable_remaining_shares: 300 - stopped,
-					};
-					return HttpResponse.json({ data: { plans: [{ ...saved, progress }], ledger_hash: "checked" } });
-				}),
+				http.get("/api/v1/instruments/:id/dual-context", () =>
+					HttpResponse.json({
+						data: {
+							instrument_id: 1000001,
+							name: "茅台",
+							ticker: "600519.SH",
+							asset_class: "stock",
+							is_suspended: false,
+							clock: { as_of_date: "2026-12-15", phase: "PRE_OPEN" },
+							is_trading_day: kind === "holiday" ? false : null,
+							next_trading_date: null,
+							candidate_object: null,
+							has_both_objects: false,
+							today_plan_object: saved,
+						},
+					}),
+				),
 			);
-			render(<InstrumentChartView id="1000001" observeDate="2026-12-15" accountId="manual-a" />, {
-				wrapper: createWrapper(),
-			});
-			if (down) {
-				const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
-				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
-				down = false;
-				fireEvent.click(retry);
-			}
-			if (kind === "available" || kind === "failure") {
-				expect(await screen.findByTestId("chart-transfer-manual-draft")).toHaveAttribute(
-					"href",
-					expect.stringContaining("draft_quantity=300"),
-				);
-			} else {
-				await waitFor(() =>
-					expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
-						kind === "blocked" ? "已拦截" : "余量已停执",
-					),
-				);
-				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
-			}
-		},
-	);
+		}
+		let down = kind === "failure";
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () => {
+				if (down) return HttpResponse.json({ error: { message: "重读失败" } }, { status: 500 });
+				const stopped = kind === "stopped" ? 300 : 0;
+				const progress = {
+					...saved.progress,
+					booked_shares: 400,
+					remaining_shares: 300,
+					stopped_remaining_shares: stopped,
+					actionable_remaining_shares: 300 - stopped,
+				};
+				return HttpResponse.json({ data: { plans: [{ ...saved, progress }], ledger_hash: "checked" } });
+			}),
+		);
+		render(<InstrumentChartView id="1000001" observeDate="2026-12-15" accountId="manual-a" />, {
+			wrapper: createWrapper(),
+		});
+		if (down) {
+			const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+			down = false;
+			fireEvent.click(retry);
+		}
+		if (kind === "holiday" || kind === "missing" || kind === "stale" || kind === "tomorrow") {
+			await waitFor(() =>
+				expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
+					kind === "holiday" ? "休市" : kind === "missing" ? "日历待核" : "非当前交易日",
+				),
+			);
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+		} else if (kind === "available" || kind === "carried" || kind === "failure") {
+			expect(await screen.findByTestId("chart-transfer-manual-draft")).toHaveAttribute(
+				"href",
+				expect.stringContaining("draft_quantity=300"),
+			);
+		} else {
+			await waitFor(() =>
+				expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
+					kind === "blocked" ? "已拦截" : "余量已停执",
+				),
+			);
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+		}
+	});
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
 		const user = userEvent.setup();
 		const fallbackTrailPop = vi.fn(() => true);

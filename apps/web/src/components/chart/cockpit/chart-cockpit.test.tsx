@@ -15,6 +15,7 @@ import { ChartCockpit, type CockpitSeriesSpec } from "./chart-cockpit";
 import { ChartLegend } from "./chart-legend";
 import { broadcastCrosshairTime, joinRangeGroup } from "./cockpit-link";
 import { PriceZones } from "./price-zones";
+import { ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { RightEndLabels, resolveLabelPositions } from "./right-end-labels";
 
 /**
@@ -1337,6 +1338,7 @@ describe("ChartCockpit 导出", () => {
 		];
 		const props = {
 			chartId: "intraday-prim",
+			pricePrecision: { precision: 3, minMove: 0.001 },
 			rangeId: "intraday-prim",
 			ariaLabel: "分钟图原语测试",
 			timeVisible: true,
@@ -1369,6 +1371,9 @@ describe("ChartCockpit 导出", () => {
 		};
 
 		const { rerender, unmount } = render(<ChartCockpit {...props} />);
+		expect(screen.queryByTestId("chart-readout-intraday-prim-ohlc")).not.toBeInTheDocument();
+		expect(screen.getByTestId("chart-data-window-intraday-prim")).toHaveTextContent("C 96.200");
+		expect(screen.getByTestId("chart-data-window-intraday-prim")).toHaveTextContent("未完柱");
 		expect(screen.getByTestId("chart-data-window-intraday-prim").textContent).toContain("10-16 10:30");
 		expect(seriesAttachPrimitive).toHaveBeenCalledTimes(4);
 
@@ -1623,10 +1628,15 @@ describe("ChartCockpit 导出", () => {
 		const stopBtn = screen.getByTestId("chart-trial-drag-stop-trial-drag-window");
 		const host = screen.getByRole("img", { name: "拖拽试算止损测试" });
 
+		fireEvent.keyDown(entryBtn, { key: "ArrowUp" });
+		expect(onTrialLevelChange).toHaveBeenCalledWith("entry", 100.01);
+		onTrialLevelChange.mockClear();
+
 		// Drag entry via window mousemove + host mousemove, then release on window mouseup
 		fireEvent.mouseDown(entryBtn);
 		fireEvent.mouseMove(window, { clientY: 90 });
 		fireEvent.mouseMove(host, { clientY: 92 });
+		expect(onTrialLevelChange).toHaveBeenCalledTimes(2);
 		expect(onTrialLevelChange).toHaveBeenCalledWith("entry", expect.any(Number));
 		onTrialLevelChange.mockClear();
 		fireEvent.mouseUp(window);
@@ -1640,6 +1650,101 @@ describe("ChartCockpit 导出", () => {
 		fireEvent.mouseLeave(host);
 		fireEvent.mouseMove(host, { clientY: 60 });
 		expect(onTrialLevelChange).not.toHaveBeenCalled();
+	});
+
+	it("converts pointer deltas on the candle even while a 3000 point benchmark owns a line", () => {
+		const change = vi.fn();
+		const t = Date.UTC(2026, 9, 13) / 1000;
+		const row = (p: number) => ({ time: t, open: p, high: p, low: p, close: p, volume: 1000 });
+		const start = chartStub.addSeries.mock.results.length;
+		render(
+			<ChartCockpit
+				chartId="relative-axis"
+				rangeId="relative-axis"
+				ariaLabel="基准对照"
+				comparisonActive
+				series={[{ id: "stock", kind: "candle", color: "var(--chart-series-up)", bars: [row(60)] }]}
+				comparisonSeries={[{ id: "index", kind: "line", color: "var(--brand-accent)", bars: [row(3000)] }]}
+				trialLevels={{ entry: 60, stop: 55, tickSize: 0.01, onTrialLevelChange: change }}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const candle = chartStub.addSeries.mock.results[start]?.value;
+		const comparison = chartStub.addSeries.mock.results[start + 1]?.value;
+		if (!candle || !comparison) throw new Error("expected both scales");
+		candle.priceToCoordinate.mockReturnValue(0.5);
+		candle.coordinateToPrice.mockImplementation((y: number) => 60 - (y - 0.5));
+		comparison.coordinateToPrice.mockReturnValue(3000);
+		const entry = screen.getByTestId("chart-trial-drag-entry-relative-axis");
+		fireEvent.mouseDown(entry, { clientY: 16 });
+		fireEvent.mouseMove(window, { clientX: 50, clientY: 16 });
+		expect(change).not.toHaveBeenCalled();
+		fireEvent.mouseMove(window, { clientX: 50, clientY: 17 });
+		fireEvent.mouseUp(window);
+		expect(candle.coordinateToPrice).toHaveBeenCalledWith(1.5);
+		expect(comparison.coordinateToPrice).not.toHaveBeenCalled();
+		expect(change).toHaveBeenCalledWith("entry", 59);
+	});
+
+	it("tracks the ordinate used by the final canvas pass after the first price scale layout", async () => {
+		const bars = [{ time: Date.UTC(2026, 9, 13) / 1000, open: 60, high: 65, low: 55, close: 62, volume: 1000 }];
+		render(
+			<ChartCockpit
+				chartId="late-layout"
+				identity={{ dataSourceName: "daily", period: "daily" }}
+				rangeId="late-layout"
+				height={520}
+				ariaLabel="首帧价格坐标"
+				series={[{ id: "prices", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				trialLevels={{ entry: 60, stop: 55, tickSize: 0.01, onTrialLevelChange: vi.fn() }}
+			/>,
+		);
+		const source = chartStub.addSeries.mock.results.at(-1)?.value;
+		const primitive = seriesAttachPrimitive.mock.calls.flat().find((o) => o instanceof ReferenceLinesOverlay);
+		if (!source || !(primitive instanceof ReferenceLinesOverlay)) throw new Error("missing reference levels");
+		const entry = screen.getByTestId("chart-trial-drag-entry-late-layout");
+		const stop = screen.getByTestId("chart-trial-drag-stop-late-layout");
+		primitive.attached({ series: source, requestUpdate: vi.fn() });
+		paneStubs[0]?.getHeight.mockReturnValue(510);
+		for (const [y60, y55] of [
+			[229, 274],
+			[340, 476],
+			[152, 255],
+			[340, 476],
+		] as const) {
+			source.priceToCoordinate.mockImplementation((price: number) => (price === 60 ? y60 : y55));
+			await act(async () => {
+				primitive.updateAllViews();
+				await new Promise<void>((done) => window.requestAnimationFrame(() => done()));
+			});
+			expect(Number.parseFloat(entry.style.top) + 10).toBe(y60);
+			expect(Number.parseFloat(stop.style.top) + 10).toBe(y55);
+		}
+		source.priceToCoordinate.mockImplementation((p: number) => (p === 60 ? 0 : 509));
+		primitive.updateAllViews();
+		for (const [button, y] of [
+			[entry, 0.5],
+			[stop, 509.5],
+		] as const) {
+			expect(button).toHaveAttribute("data-edge", "inside");
+			expect(button.querySelector("[data-price-anchor]")).toBeInTheDocument();
+			expect(
+				Number.parseFloat(button.style.top) + Number.parseFloat(button.style.getPropertyValue("--trial-anchor")),
+			).toBe(y);
+		}
+		source.priceToCoordinate.mockReturnValue(128);
+		primitive.updateAllViews();
+		expect(entry.style.top).toBe(stop.style.top);
+		expect(entry.style.left).not.toBe(stop.style.left);
+		source.priceToCoordinate.mockImplementation((p: number) => (p === 60 ? -12 : 688));
+		primitive.updateAllViews();
+		expect(entry).toHaveAttribute("data-edge", "above");
+		expect(stop).toHaveAttribute("data-edge", "below");
+		expect(stop.style.top).toBe("489px");
+		source.priceToCoordinate.mockReturnValue(Number.NaN);
+		primitive.updateAllViews();
+		expect(entry.style.visibility).toBe("hidden");
+		paneStubs[0]?.getHeight.mockReturnValue(247);
 	});
 
 	it("re-synchronizes trial drag handle Y coordinates after priceScale mode switches without pan/zoom", () => {
@@ -1657,14 +1762,21 @@ describe("ChartCockpit 导出", () => {
 			/>,
 		);
 		const entryBtn = screen.getByTestId("chart-trial-drag-entry-trial-scale-sync");
+		const primary = chartStub.addSeries.mock.results.at(-1)?.value;
+		const attached = seriesAttachPrimitive.mock.calls.flat().find((o) => o instanceof ReferenceLinesOverlay);
+		if (!primary || !(attached instanceof ReferenceLinesOverlay)) throw new Error("missing trial scale");
+		attached.attached({ series: primary, requestUpdate: vi.fn() });
+		attached.updateAllViews();
 		// Linear mode (0): entryY = 200 - 100 = 100 -> style.top = (100 - 10)px = 90px
 		expect(entryBtn.style.top).toBe("90px");
 
 		fireEvent.click(screen.getByTestId("chart-scale-log-trial-scale-sync"));
+		attached.updateAllViews();
 		// Logarithmic mode (1): entryY = 200 - log10(100)*30 = 140 -> style.top = (140 - 10)px = 130px
 		expect(entryBtn.style.top).toBe("130px");
 
 		fireEvent.click(screen.getByTestId("chart-scale-normal-trial-scale-sync"));
+		attached.updateAllViews();
 		expect(entryBtn.style.top).toBe("90px");
 	});
 });

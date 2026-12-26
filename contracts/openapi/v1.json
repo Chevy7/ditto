@@ -19331,6 +19331,21 @@
             ],
             "title": "Screener Name"
           },
+          "screening_phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PRE_OPEN",
+                  "POST_CLOSE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Phase"
+          },
           "source": {
             "enum": [
               "screener",
@@ -19362,6 +19377,7 @@
         },
         "required": [
           "source",
+          "screening_phase",
           "temporal_context"
         ],
         "title": "DualContextCandidateResponse",
@@ -19443,8 +19459,15 @@
             "type": "string"
           },
           "earliest_executable_date": {
-            "title": "Earliest Executable Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Executable Date"
           },
           "observation_date": {
             "title": "Observation Date",
@@ -25847,9 +25870,31 @@
             "title": "Is Suspended",
             "type": "boolean"
           },
+          "is_trading_day": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Trading Day"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "next_trading_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Trading Date"
           },
           "ticker": {
             "title": "Ticker",
@@ -25873,6 +25918,8 @@
           "asset_class",
           "is_suspended",
           "clock",
+          "is_trading_day",
+          "next_trading_date",
           "has_both_objects",
           "candidate_object",
           "today_plan_object"

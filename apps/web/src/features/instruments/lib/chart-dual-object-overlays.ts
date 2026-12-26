@@ -2,6 +2,7 @@ import type { CollisionPriceLabelSpec, OffsetBracketSpec, ReferenceLineSpec } fr
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import type { SignalPlanDetailResponse } from "@/entities/account";
 import { INTRADAY_LABEL_PRIORITY } from "@/entities/instrument";
+import { formatLevelPrice } from "@/lib/format-market";
 import type { InstrumentDualContextResponse } from "../api/dual-context";
 import { tradeDateToUnix } from "./chart-mapping";
 
@@ -60,10 +61,12 @@ export function buildDualObjectChartOverlays(
 	activeObjectMode: ChartObjectMode,
 	syncedPlan: SignalPlanDetailResponse | undefined,
 	dualContext: InstrumentDualContextResponse | null,
+	presentation: { readonly digits: number; readonly entry: number | null; readonly stop: number | null },
 ): {
 	readonly referenceLines: readonly ReferenceLineSpec[];
 	readonly priceLabels: readonly CollisionPriceLabelSpec[];
 } {
+	const { digits } = presentation;
 	const refs: ReferenceLineSpec[] = [];
 	const labels: CollisionPriceLabelSpec[] = [];
 	if (activeObjectMode === "today_plan") {
@@ -94,9 +97,9 @@ export function buildDualObjectChartOverlays(
 			});
 			labels.push({
 				id: "dual-lbl-entry",
-				label: "计划入场",
+				label: presentation.entry === planPrice ? "计划+试算入场" : "计划入场",
 				price: planPrice,
-				valueText: planPrice.toFixed(2),
+				valueText: formatLevelPrice(planPrice, digits),
 				color: "var(--brand-accent)",
 				priority: INTRADAY_LABEL_PRIORITY.plan,
 				solid: true,
@@ -112,9 +115,9 @@ export function buildDualObjectChartOverlays(
 			});
 			labels.push({
 				id: "dual-lbl-stop",
-				label: "止损",
+				label: presentation.stop === stopPrice ? "计划+试算止损" : "计划止损",
 				price: stopPrice,
-				valueText: stopPrice.toFixed(2),
+				valueText: formatLevelPrice(stopPrice, digits),
 				color: "var(--market-down-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.stop,
 			});
@@ -131,7 +134,7 @@ export function buildDualObjectChartOverlays(
 				id: "dual-lbl-target",
 				label: "目标",
 				price: targetPrice,
-				valueText: targetPrice.toFixed(2),
+				valueText: formatLevelPrice(targetPrice, digits),
 				color: "var(--market-up-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.note,
 			});
@@ -149,7 +152,7 @@ export function buildDualObjectChartOverlays(
 			id: "dual-lbl-cand",
 			label: "明日候选",
 			price: candPrice,
-			valueText: candPrice.toFixed(2),
+			valueText: formatLevelPrice(candPrice, digits),
 			color: "var(--chart-series-neutral)",
 			priority: INTRADAY_LABEL_PRIORITY.note,
 		});

@@ -60,4 +60,4 @@ export {
 } from "./model/price-precision";
 export { useInstrumentSearchOptions } from "./model/use-instrument-search";
 export { useLiveMicrostructure, useLiveQuotes, useTodayLivePulse } from "./model/use-live-quotes";
-export { instrumentEntityQueries } from "./queries/instrument-entity-queries";
+export { chartMinuteClock, instrumentEntityQueries } from "./queries/instrument-entity-queries";

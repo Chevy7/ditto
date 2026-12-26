@@ -45,8 +45,6 @@ __all__ = [
     "WatchlistItemView",
 ]
 
-_WEEKEND_START = 5
-
 
 @dataclass(frozen=True, slots=True)
 class DualContextTemporalTriad:
@@ -54,7 +52,7 @@ class DualContextTemporalTriad:
 
     observation_date: str
     basis_close_date: str
-    earliest_executable_date: str
+    earliest_executable_date: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +122,7 @@ class DualContextCandidateView:
     """Tomorrow/observation candidate object on Chart dual-context."""
 
     source: Literal["screener", "observation", "watchlist"]
+    screening_phase: Literal["PRE_OPEN", "POST_CLOSE"] | None
     temporal_context: DualContextTemporalTriad
     screener_id: str | None = None
     screener_name: str | None = None
@@ -171,6 +170,8 @@ class InstrumentDualContextView:
     asset_class: str
     is_suspended: bool
     clock: QueryClock
+    is_trading_day: bool | None
+    next_trading_date: str | None
     has_both_objects: bool
     candidate_object: DualContextCandidateView | None
     today_plan_object: DualContextTodayPlanView | None
@@ -271,23 +272,11 @@ class MarketWorkspaceService:
         self._lake = lake_query
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 
-    def _next_trading_day(self, day: date) -> date:
+    def _next_trading_day(self, day: date) -> str | None:
         try:
-            return self._reference_store.next_trading_day(day)
+            return self._reference_store.next_trading_day(day).isoformat()
         except LookupError:
-            cur = day + timedelta(days=1)
-            while cur.weekday() >= _WEEKEND_START:
-                cur += timedelta(days=1)
-            return cur
-
-    def _prev_trading_day(self, day: date) -> date:
-        try:
-            return self._reference_store.prev_trading_day(day)
-        except LookupError:
-            cur = day - timedelta(days=1)
-            while cur.weekday() >= _WEEKEND_START:
-                cur -= timedelta(days=1)
-            return cur
+            return None
 
     def _resolve_clock(self, clock: QueryClock | None) -> QueryClock:
         if clock is not None:
@@ -539,11 +528,12 @@ class MarketWorkspaceService:
                     basis_close_date=screener_snap.trade_date.isoformat(),
                     earliest_executable_date=self._next_trading_day(
                         screener_snap.trade_date
-                    ).isoformat(),
+                    ),
                 )
             )
             return DualContextCandidateView(
                 source="screener",
+                screening_phase=screener_snap.as_of_phase,
                 temporal_context=triad,
                 screener_id=screener_snap.screener_id,
                 screener_name=screener_snap.screener_name,
@@ -581,6 +571,7 @@ class MarketWorkspaceService:
         if latest_obs is not None:
             return DualContextCandidateView(
                 source="observation",
+                screening_phase=None,
                 temporal_context=DualContextTemporalTriad(
                     observation_date=latest_obs.observation_ts.date().isoformat(),
                     basis_close_date=latest_obs.basis_close_date,
@@ -597,10 +588,11 @@ class MarketWorkspaceService:
             as_of_iso = as_of.isoformat()
             return DualContextCandidateView(
                 source="watchlist",
+                screening_phase=None,
                 temporal_context=DualContextTemporalTriad(
                     observation_date=as_of_iso,
                     basis_close_date=as_of_iso,
-                    earliest_executable_date=self._next_trading_day(as_of).isoformat(),
+                    earliest_executable_date=self._next_trading_day(as_of),
                 ),
                 planned_entry=wl_item.planned_entry,
                 planned_stop=wl_item.planned_stop,
@@ -652,10 +644,15 @@ class MarketWorkspaceService:
                 status=chosen.status,
                 progress=progress,
             )
-        prev_day = self._prev_trading_day(as_of)
+        try:
+            prev_day = self._reference_store.prev_trading_day(as_of)
+        except LookupError:
+            prev_day = None
         # PRE_OPEN(D) must never read date-D POST_CLOSE Wave 2 signals!
         sig_days = (prev_day,) if is_pre_open else (as_of, prev_day)
         for sig_day in sig_days:
+            if sig_day is None:
+                continue
             for pkg in self._signals.list_by_date(sig_day):
                 sig_item = next(
                     (
@@ -716,7 +713,15 @@ class MarketWorkspaceService:
         today_plan_obj = self._resolve_today_plan_object(
             instrument_id, clock=resolved_clock, account_id=account_id
         )
+        try:
+            is_trading_day = self._reference_store.is_trading_day(
+                resolved_clock.as_of_date
+            )
+        except LookupError:
+            is_trading_day = None
         return InstrumentDualContextView(
+            is_trading_day=is_trading_day,
+            next_trading_date=self._next_trading_day(resolved_clock.as_of_date),
             instrument_id=instrument_id,
             ticker=ts_code,
             name=name,

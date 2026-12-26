@@ -22,12 +22,13 @@ export function useInstrumentPlan(
 	const historical = mode === "historical";
 	const valid = Number.isSafeInteger(instrumentId) && instrumentId > 0;
 	const anchor = observeDate && isValidIsoCalendarDate(observeDate) ? observeDate : undefined;
-	const asOfDate = historical ? date : anchor;
+	const asOfDate = historical || (date && anchor && date < anchor) ? date : (anchor ?? date);
+	const observationPhase = asOfDate && date && asOfDate < date ? "POST_CLOSE" : phase;
 	const contextQuery = useQuery(
 		instrumentQueries.dualContext(
 			valid ? instrumentId : 0,
 			instrumentId,
-			{ ...(asOfDate ? { asOfDate, phase } : {}), accountId },
+			{ ...(asOfDate ? { asOfDate, phase: observationPhase } : {}), accountId },
 			valid,
 		),
 	);

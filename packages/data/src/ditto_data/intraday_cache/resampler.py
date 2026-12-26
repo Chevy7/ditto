@@ -11,7 +11,16 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from ditto_data.errors import AdjustmentFactorMissingError
-from ditto_data.intraday_cache.protocols import BARS_5M_SCHEMA, IntradayPeriod
+from ditto_data.intraday_cache.protocols import (
+    AFTERNOON_CLOSE_MIN,
+    AFTERNOON_OPEN_MIN,
+    BARS_5M_SCHEMA,
+    BASE_PERIOD_MINUTES,
+    MORNING_CLOSE_MIN,
+    MORNING_OPEN_MIN,
+    IntradayPeriod,
+    session_atoms,
+)
 
 __all__ = [
     "PERIOD_MINUTES",
@@ -20,12 +29,6 @@ __all__ = [
 ]
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
-_MORNING_OPEN_MIN: Final = 9 * 60 + 30  # 570
-_MORNING_CLOSE_MIN: Final = 11 * 60 + 30  # 690
-_AFTERNOON_OPEN_MIN: Final = 13 * 60  # 780
-_AFTERNOON_CLOSE_MIN: Final = 15 * 60  # 900
-_BASE_PERIOD_MINUTES: Final = 5
-
 PERIOD_MINUTES: Final[dict[IntradayPeriod, int]] = {
     "5m": 5,
     "15m": 15,
@@ -62,8 +65,8 @@ def resample_5m_bars(
         return _empty_bars(has_complete)
 
     period_mins = PERIOD_MINUTES[period]
-    ordered = bars_5m.sort("bar_end")
-    if period_mins == _BASE_PERIOD_MINUTES:
+    ordered = session_atoms(bars_5m).sort("bar_end")
+    if period_mins == BASE_PERIOD_MINUTES:
         if has_complete and now_cst is not None:
             cutoff = _to_cst(now_cst)
             return ordered.with_columns(
@@ -78,20 +81,20 @@ def resample_5m_bars(
     ).dt.minute().cast(pl.Int32)
     bucket_end_min = (
         pl.when(
-            (minute_of_day > _MORNING_OPEN_MIN) & (minute_of_day <= _MORNING_CLOSE_MIN)
+            (minute_of_day > MORNING_OPEN_MIN) & (minute_of_day <= MORNING_CLOSE_MIN)
         )
         .then(
-            _MORNING_OPEN_MIN
-            + (((minute_of_day - _MORNING_OPEN_MIN - 1) // period_mins) + 1)
+            MORNING_OPEN_MIN
+            + (((minute_of_day - MORNING_OPEN_MIN - 1) // period_mins) + 1)
             * period_mins
         )
         .when(
-            (minute_of_day > _AFTERNOON_OPEN_MIN)
-            & (minute_of_day <= _AFTERNOON_CLOSE_MIN)
+            (minute_of_day > AFTERNOON_OPEN_MIN)
+            & (minute_of_day <= AFTERNOON_CLOSE_MIN)
         )
         .then(
-            _AFTERNOON_OPEN_MIN
-            + (((minute_of_day - _AFTERNOON_OPEN_MIN - 1) // period_mins) + 1)
+            AFTERNOON_OPEN_MIN
+            + (((minute_of_day - AFTERNOON_OPEN_MIN - 1) // period_mins) + 1)
             * period_mins
         )
         .otherwise(None)
@@ -111,7 +114,13 @@ def resample_5m_bars(
         pl.col("amount").sum().alias("amount"),
     ]
     if has_complete:
-        agg_exprs.append(pl.col("is_complete").all().alias("is_complete"))
+        agg_exprs.append(
+            (
+                pl.col("is_complete").fill_null(False).all()
+                & (pl.len() == period_mins // BASE_PERIOD_MINUTES)
+                & (pl.col("bar_end").n_unique() == period_mins // BASE_PERIOD_MINUTES)
+            ).alias("is_complete")
+        )
 
     grouped = (
         tagged.group_by(["trade_date", "_bucket_end_min"], maintain_order=True)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -160,6 +160,39 @@ def test_clean_trade_batch_strips_status_5_after_hours_and_normalizes_units() ->
     # Volume converted from hands (100, 200, 100) -> shares (10_000, 20_000, 10_000)
     assert df["volume"].to_list() == pytest.approx([10_000.0, 20_000.0, 10_000.0])
     assert df["amount"].to_list() == pytest.approx([40_600.0, 81_400.0, 40_800.0])
+
+
+def test_shifted_session_evidence_applies_before_the_live_split() -> None:
+    previous = datetime(2026, 12, 24, 13, 10, tzinfo=CST)
+    first = datetime(2026, 12, 25, 9, 40, tzinfo=CST)
+    stamps = [previous + timedelta(minutes=i * 5) for i in range(24)]
+    stamps.extend([first, first + timedelta(minutes=5)])
+    bars = [_FakeBar(t, 4.00, 4.02, 3.99, 4.006, 1000.0, 10.0, 4006.0) for t in stamps]
+    closed, forming = normalize_and_split_5m_bars(
+        bars, now_cst=first - timedelta(minutes=2)
+    )
+    assert closed["bar_end"].to_list()[-2:] == [
+        previous.replace(hour=15, minute=0),
+        first.replace(minute=35),
+    ]
+    assert forming is not None
+    assert forming["bar_end"].to_list() == [first]
+    assert forming["volume"].sum() == 1000
+
+
+def test_bad_close_is_removed_before_cache_or_live_split() -> None:
+    start = datetime(2026, 12, 25, 9, 35, tzinfo=CST)
+    bars = [
+        _FakeBar(
+            start + timedelta(minutes=d), 4.00, 4.02, 3.99, 4.006, 1000.0, 10.0, 4006.0
+        )
+        for d in (0, 5, 7)
+    ]
+    closed, forming = normalize_and_split_5m_bars(
+        bars, now_cst=start + timedelta(minutes=5)
+    )
+    assert closed.height == 2
+    assert forming is None
 
 
 def test_normalize_and_split_5m_bars_separates_in_progress_bars() -> None:
@@ -491,7 +524,6 @@ def test_eltdx_adapter_end_to_end_bars_quotes_and_etf_auction() -> None:
 
 def test_eltdx_5m_bar_time_end_excludes_inflight_and_preserves_opening_bars() -> None:
     """Regression (#1): eltdx requests bar_time='end' and start-mode converts +5m."""
-    from datetime import timedelta
 
     from ditto_data.intraday_cache import resample_5m_bars
 

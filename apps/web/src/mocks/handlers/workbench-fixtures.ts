@@ -869,8 +869,11 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 			asset_class: meta.asset_class,
 			is_suspended: false,
 			clock: { as_of_date: asOfDate, phase },
+			is_trading_day: true,
+			next_trading_date: asOfDate === "2026-12-15" ? "2026-12-16" : null,
 			has_both_objects: hasBoth,
 			candidate_object: {
+				screening_phase: phase,
 				source: "screener",
 				screener_id: "screener-momentum-clean",
 				screener_name: "动量与排雷精选",

@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 
@@ -12,6 +13,8 @@ vi.mock("@/components/chart", async () => {
 		...actual,
 		ChartCockpit: ({
 			chartId,
+			ariaLabel,
+			exportName,
 			timeVisible,
 			series,
 			referenceLines,
@@ -19,17 +22,22 @@ vi.mock("@/components/chart", async () => {
 			identity,
 		}: {
 			readonly chartId: string;
+			readonly ariaLabel: string;
+			readonly exportName: string;
 			readonly timeVisible?: boolean;
-			readonly series: readonly { readonly bars: readonly unknown[] }[];
+			readonly series: readonly { readonly bars: readonly { readonly close: number | null }[] }[];
 			readonly referenceLines?: readonly unknown[];
 			readonly volumeProfile?: unknown;
 			readonly identity: { readonly period?: string | null };
 		}) => (
 			<div
 				data-testid={`mock-cockpit-${chartId}`}
+				data-aria={ariaLabel}
+				data-export={exportName}
 				data-time-visible={String(Boolean(timeVisible))}
 				data-period={identity.period ?? ""}
 				data-bar-count={String(series[0]?.bars.length ?? 0)}
+				data-last-close={series[0]?.bars.at(-1)?.close}
 				data-ref-count={String(referenceLines?.length ?? 0)}
 				data-has-vp={String(Boolean(volumeProfile))}
 			/>
@@ -46,9 +54,200 @@ function renderWithQuery(ui: React.ReactElement) {
 
 afterEach(() => {
 	server.resetHandlers();
+	useQueryClockStore.getState().reset();
 });
 
 describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallback", () => {
+	it.each([
+		["2026-12-25", "PRE_OPEN", "PRE_OPEN"],
+		["2026-12-25", "POST_CLOSE", "POST_CLOSE"],
+		["2026-12-24", "POST_CLOSE", "POST_CLOSE"],
+		["2026-12-22", "PRE_OPEN", "POST_CLOSE"],
+	] as const)("limits minutes on %s by both historical clock and observation %s", async (day, phase, expected) => {
+		useQueryClockStore.getState().enterHistorical("2026-12-25", phase);
+		const reads: URLSearchParams[] = [];
+		server.use(
+			http.get("/api/v1/instruments/:id/intraday/bars", ({ request }) => {
+				reads.push(new URL(request.url).searchParams);
+			}),
+		);
+		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" observeDate={day} />);
+		await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+		expect(reads[0]?.get("as_of_date")).toBe(day);
+		expect(reads[0]?.get("phase")).toBe(expected);
+	});
+	it.each([
+		["1+2", "daily", true],
+		["single", "15m", true],
+		["single", "15m", false],
+	] as const)("shows independently sourced ETF readings in %s %s complete=%s", async (layout, period, complete) => {
+		const date = "2026-12-25";
+		const daily = {
+			trade_date: date,
+			first_trade_date: date,
+			last_trade_date: date,
+			partial: false,
+			open: 4.006,
+			high: 4.007,
+			low: 3.97,
+			close: 3.978,
+			amount: 18000,
+			volume: 4200,
+			published_at: `${date}T15:40:00+08:00`,
+			available_at: `${date}T17:45:00+08:00`,
+			source_snapshot_ids: ["bar-1326"],
+		};
+		const minute = {
+			trade_date: date,
+			bar_end: `${date}T07:00:00Z`,
+			open: 3.978,
+			high: 3.984,
+			low: 3.971,
+			close: 3.984,
+			volume: 180,
+			amount: 713,
+			is_complete: complete,
+		};
+		server.use(
+			http.get("/api/v1/instruments/:id/chart", () =>
+				HttpResponse.json({
+					data: {
+						instrument_id: 1000004,
+						period: "daily",
+						adjustment: "none",
+						bars: [daily],
+						latest_price_date: date,
+						sources: ["tushare"],
+						timezone: "Asia/Shanghai",
+						as_of: daily.available_at,
+						publication_cutoff: daily.available_at,
+						knowledge_cutoff: daily.available_at,
+						source_snapshot_ids: ["bar-1326"],
+						calendar_snapshot_ids: ["calendar-1"],
+						missing_sessions: [],
+						missing_adjustment_sessions: [],
+						provisional_adjustment: false,
+						stale_reason: null,
+					},
+				}),
+			),
+			http.get("/api/v1/instruments/:id/intraday/bars", () =>
+				HttpResponse.json({
+					data: {
+						instrument_id: 1000004,
+						ticker: "510300.SH",
+						name: "沪深300ETF",
+						period: "15m",
+						adjustment: "none",
+						bars: [minute],
+						freshness_semantics: complete ? "intraday_cached_closed" : "intraday_live_overlay",
+						source: "eltdx",
+						fetched_at: `${date}T07:00:00Z`,
+						cache_hit: true,
+						is_partial_depth: false,
+						fallback_to_daily: false,
+					},
+				}),
+			),
+		);
+		renderWithQuery(<InstrumentChartView id="1000004" initialLayout={layout} initialPeriod={period} />);
+		const primary = await screen.findByTestId("mock-cockpit-instrument-candles-1000004");
+		await waitFor(() => expect(primary).toHaveAttribute("data-last-close", layout === "1+2" ? "3.978" : "3.984"));
+		if (layout === "1+2")
+			expect(await screen.findByTestId("mock-cockpit-instrument-multi-intraday-1000004")).toHaveAttribute(
+				"data-last-close",
+				"3.984",
+			);
+		const basis = await screen.findByTestId("chart-quote-basis");
+		await waitFor(() => expect(basis).toHaveTextContent("日线 12-25 收盘 3.978"));
+		expect(basis).toHaveTextContent("tushare");
+		expect(basis).toHaveTextContent("15m 12-25 15:00 3.984");
+		expect(basis).toHaveTextContent("eltdx");
+		expect(basis).toHaveTextContent("未复权");
+		expect(basis).toHaveTextContent(complete ? "已完柱" : "未完柱");
+		if (layout === "1+2") {
+			await userEvent.setup().click(screen.getByTestId("instrument-bar-replay-toggle"));
+			expect(screen.queryByTestId("chart-quote-basis")).not.toBeInTheDocument();
+			expect(screen.queryByTestId("mock-cockpit-instrument-multi-intraday-1000004")).not.toBeInTheDocument();
+		}
+	});
+
+	it.each(["daily", "minutes"] as const)(
+		"separates a %s source failure from empty history and retries",
+		async (source) => {
+			let failed = true;
+			const path = source === "minutes" ? "intraday/bars" : "chart";
+			server.use(
+				http.get(`/api/v1/instruments/:id/${path}`, () => {
+					if (failed) return HttpResponse.json({ detail: "暂不可用" }, { status: 500 });
+				}),
+			);
+			renderWithQuery(
+				<InstrumentChartView
+					id="1"
+					initialLayout={source === "minutes" ? "1+2" : "single"}
+					initialPeriod={source === "minutes" ? "daily" : "15m"}
+				/>,
+			);
+			const basis = await screen.findByTestId("chart-quote-basis");
+			const message = source === "minutes" ? "分钟读取失败" : "日线读取失败";
+			await waitFor(() => expect(basis).toHaveTextContent(message));
+			failed = false;
+			const retry =
+				source === "minutes"
+					? screen.getByTestId("intraday-retry-button")
+					: screen.getByRole("button", { name: "重读日线" });
+			await userEvent.setup().click(retry);
+			await waitFor(() => expect(basis).not.toHaveTextContent(message));
+		},
+	);
+
+	it.each(["weekly", "monthly"] as const)("uses the published daily watermark in %s", async (period) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/instruments/:id/dual-context", () =>
+				HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						ticker: "600519.SH",
+						asset_class: "stock",
+						clock: { as_of_date: "2026-03-10", phase: "POST_CLOSE" },
+						candidate_object: null,
+						today_plan_object: null,
+						has_both_objects: false,
+						is_trading_day: true,
+						next_trading_date: "2026-03-11",
+					},
+				}),
+			),
+		);
+		renderWithQuery(<InstrumentChartView id="1000001" initialPeriod={period} />);
+		await waitFor(() => expect(screen.getByTestId("chart-save-observation-btn")).toBeEnabled());
+		expect(screen.getByTestId("chart-observation-state")).not.toHaveTextContent("待 03-10 日线发布");
+		expect(screen.getByTestId("chart-observation-state")).toHaveTextContent("03-10 未见筛选候选");
+	});
+	it("names each exported pane after the actual frequency", async () => {
+		renderWithQuery(<InstrumentChartView id="1" initialLayout="1+2" initialPeriod="5m" />);
+		expect(await screen.findByTestId("mock-cockpit-instrument-candles-1")).toHaveAttribute(
+			"data-export",
+			"instrument-1-daily",
+		);
+		expect(await screen.findByTestId("mock-cockpit-instrument-multi-intraday-1")).toHaveAttribute(
+			"data-export",
+			"instrument-1-5m",
+		);
+	});
+	it("retains the daily adjustment but announces unadjusted minutes", async () => {
+		const user = userEvent.setup();
+		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" />);
+		await user.click(await screen.findByTestId("chart-range-adj-popover-trigger"));
+		await user.click(screen.getByText("后复权"));
+		await user.keyboard("{Escape}");
+		const main = await screen.findByTestId("mock-cockpit-instrument-candles-1");
+		await waitFor(() => expect(main.getAttribute("data-aria")).toContain("15mK 线（原始价）"));
+		expect(screen.getByTestId("chart-range-adj-popover-trigger")).toHaveTextContent("分钟原始 · 日线（后复权）");
+	});
+
 	it("switches 日 → 60m → 15m → 5m, toggles VPOC/VWAP/reference lines, and suppresses VPOC during minute replay", async () => {
 		const user = userEvent.setup();
 		renderWithQuery(<InstrumentChartView id="1" />);

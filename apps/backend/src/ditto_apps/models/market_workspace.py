@@ -155,7 +155,7 @@ class DualContextTemporalTriadResponse(BaseModel):
 
     observation_date: str
     basis_close_date: str
-    earliest_executable_date: str
+    earliest_executable_date: str | None
 
 
 class DualContextCandidateResponse(BaseModel):
@@ -164,6 +164,7 @@ class DualContextCandidateResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     source: Literal["screener", "observation", "watchlist"]
+    screening_phase: Literal["PRE_OPEN", "POST_CLOSE"] | None
     temporal_context: DualContextTemporalTriadResponse
     screener_id: str | None = None
     screener_name: str | None = None
@@ -213,6 +214,8 @@ class InstrumentDualContextResponse(BaseModel):
     asset_class: str
     is_suspended: bool
     clock: QueryClockBoundaryResponse
+    is_trading_day: bool | None
+    next_trading_date: str | None
     has_both_objects: bool
     candidate_object: DualContextCandidateResponse | None
     today_plan_object: DualContextTodayPlanResponse | None

@@ -7,6 +7,7 @@ export type IntradayPeriodLiteral = components["schemas"]["IntradayPeriodLiteral
 export type IntradayAdjustmentLiteral = components["schemas"]["IntradayAdjustmentLiteral"];
 type IntradayBarsQuery = NonNullable<operations["instruments_get_intraday_bars"]["parameters"]["query"]>;
 type IntradayVolumeProfileQuery = operations["instruments_get_intraday_volume_profile"]["parameters"]["query"];
+export type IntradayPhase = NonNullable<IntradayBarsQuery["phase"]>;
 export type IntradayOverlayLiteral = NonNullable<NonNullable<IntradayBarsQuery["overlays"]>>[number];
 export type IntradayFreshnessSemanticsLiteral = components["schemas"]["IntradayFreshnessSemanticsLiteral"];
 
@@ -86,6 +87,8 @@ export const intradayQueryKeys = {
 		readonly adjustment: IntradayAdjustmentLiteral;
 		readonly clockMode: ClockModeLiteral;
 		readonly asOfDate: string | null;
+		readonly phase: IntradayPhase;
+		readonly lookbackDays: number;
 		readonly overlays: readonly IntradayOverlayLiteral[];
 	}) =>
 		[
@@ -94,11 +97,28 @@ export const intradayQueryKeys = {
 			params.instrumentId,
 			params.period,
 			params.adjustment,
-			`${params.clockMode}:${params.asOfDate ?? ""}`,
+			`${params.clockMode}:${params.asOfDate ?? ""}:${params.phase}:${params.lookbackDays}`,
 			[...params.overlays].sort().join(","),
 		] as const,
-	volumeProfile: (instrumentId: number, tradeDate: string, asOfDate: string | null) =>
-		[...intradayQueryKeys.all, "volume-profile", instrumentId, `${tradeDate}:${asOfDate ?? ""}`] as const,
+	volumeProfile: ({
+		keyInstrumentId,
+		tradeDate,
+		asOfDate,
+		phase,
+		numBins = 32,
+	}: {
+		keyInstrumentId: number;
+		tradeDate: string;
+		asOfDate: string | null;
+		phase: IntradayPhase;
+		numBins?: number | undefined;
+	}) =>
+		[
+			...intradayQueryKeys.all,
+			"volume-profile",
+			keyInstrumentId,
+			`${tradeDate}:${asOfDate ?? ""}:${phase}:${numBins}`,
+		] as const,
 	microstructure: (instrumentIds: readonly number[], clockMode: ClockModeLiteral, asOfDate: string | null) =>
 		[
 			...intradayQueryKeys.all,

@@ -246,6 +246,19 @@ describe("CollisionPriceLabelsOverlay (ISeriesPrimitive)", () => {
 		expect(resolved[1]!.top - (resolved[0]!.top + resolved[0]!.height)).toBeGreaterThanOrEqual(4);
 	});
 
+	it("keeps the first and last visible price rows connected inside the padded label lane", () => {
+		const row = { label: "试算", price: 60, valueText: "60.00", color: "#2a5478", priority: 0 as const };
+		const resolved = resolveCollisionPriceLabels(
+			[
+				{ ...row, id: "first", rawY: 0.5 },
+				{ ...row, id: "last", rawY: 319.5 },
+			],
+			320,
+		);
+		expect(resolved.map((p) => p.offscreen)).toEqual([null, null]);
+		expect(resolved[0]?.top).toBeGreaterThan(0);
+		expect(resolved[1]?.centerY).toBeLessThan(319);
+	});
 	it("marks offscreen labels with ↑/↓ indicators and renders elbow connectors for shifted in-frame labels", () => {
 		const resolved = resolveCollisionPriceLabels(
 			[

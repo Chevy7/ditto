@@ -5,6 +5,7 @@ import { type DepthLevelItem, OrderBookDepthLadder, ShareConservationScale } fro
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanProgressResponse, signalPlanQueries } from "@/entities/account";
 import type { WatchlistItemResponse } from "@/entities/instrument";
+import { formatLevelPrice } from "@/lib/format-market";
 import { simulatePreTrade1R } from "@/lib/quant-decimal";
 import type {
 	DualContextPlanProgressResponse,
@@ -23,6 +24,10 @@ export interface InstrumentChartDecisionRailProps {
 	readonly ticker: string;
 	readonly name: string;
 	readonly anchoredEndDate: string | null;
+	readonly observationState: string;
+	readonly observationReady: boolean;
+
+	readonly quoteDigits: number;
 	readonly hasRouter: boolean;
 	readonly clockMode: "live" | "historical";
 	readonly activeObjectMode: "tomorrow_candidate" | "today_plan";
@@ -102,7 +107,6 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 
 	const [sizingMode, setSizingMode] = useState<"auto" | "paper" | "hypothetical">("auto");
 	const clock = useActiveQueryClockKey();
-	const isPostCloseOrHistorical = clock.asOfDate !== null && clock.phase === "POST_CLOSE";
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
 	const valuationDay = clock.asOfDate ?? anchoredEndDate;
@@ -182,132 +186,30 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				</div>
 			)}
 
-			{trialEntry !== null && trialStop !== null && trialEntry > trialStop && (
-				<div data-testid="chart-trial-1r-card" className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
-					<div className="flex items-center justify-between gap-2">
-						<span className="font-semibold text-(--status-warn-fg)">◇ 图上拖拽 1R 试算</span>
-						{onResetTrialLevels && (
-							<button
-								type="button"
-								onClick={onResetTrialLevels}
-								className="text-(--text-tertiary) underline underline-offset-2 hover:text-(--text-primary)"
-							>
-								复位
-							</button>
-						)}
-					</div>
-					<dl className="grid grid-cols-2 gap-1.5 font-data tabular-nums">
-						<div>
-							<dt className="text-(--text-tertiary)">试算入场 / 止损</dt>
-							<dd className="text-(--text-primary)">
-								{trialEntry} / {trialStop}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-(--text-tertiary)">1% 风险预算可报</dt>
-							<dd className="text-(--text-primary)">
-								{isStaleAccount ? "账户已失效" : trialSizing ? `${trialSizing.maxAllowedShares} 股` : "待核对"}
-							</dd>
-						</div>
-					</dl>
-					<div className="flex flex-wrap items-center gap-1.5 text-(--text-tertiary)">
-						<button
-							type="button"
-							onClick={() => setSizingMode("auto")}
-							className={`underline underline-offset-2 ${sizingMode === "auto" ? "font-semibold text-(--brand-accent)" : ""}`}
-						>
-							自动(实盘优先)
-						</button>
-						<button
-							type="button"
-							onClick={() => setSizingMode("hypothetical")}
-							className={`underline underline-offset-2 ${sizingMode === "hypothetical" ? "font-semibold text-(--brand-accent)" : ""}`}
-						>
-							假设本金
-						</button>
-						<button
-							type="button"
-							onClick={() => setSizingMode("paper")}
-							className="min-h-6 underline"
-							aria-pressed={sizingMode === "paper"}
-						>
-							Paper 账户
-						</button>
-						{sizingMode === "paper" && (capitalBasis?.paperOptions.length ?? 0) > 0 && (
-							<select
-								aria-label="选取 Paper 账户权益"
-								value={selectedPaperAccountId}
-								onChange={(e) => {
-									setSelectedPaperAccountId(e.currentTarget.value);
-									setSizingMode("paper");
-								}}
-								className="h-6 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1 text-xs text-(--text-primary)"
-							>
-								<option value="">Paper…</option>
-								{(capitalBasis?.paperOptions ?? []).map((p) => (
-									<option key={p.accountId} value={p.accountId}>
-										{p.accountName}
-									</option>
-								))}
-							</select>
-						)}
-					</div>
-					<p className={isStaleAccount ? "text-(--status-danger-fg)" : "text-(--text-tertiary)"}>{trialCapitalLabel}</p>
-					{capitalBasis?.status === "hypothetical" && (
-						<label className="grid gap-1 text-(--text-tertiary)">
-							<span>编辑假设本金（元）</span>
-							<input
-								type="number"
-								aria-label="假设本金（元）"
-								data-testid="chart-trial-capital-input"
-								min="1000"
-								step="10000"
-								value={hypotheticalCapitalStr}
-								onChange={(e) => setHypotheticalCapitalStr(e.currentTarget.value)}
-								className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary)"
-							/>
-						</label>
-					)}
-				</div>
-			)}
-
 			{dualContext &&
 				(activeObjectMode === "tomorrow_candidate" ? (
 					<>
 						<div className="space-y-1 border-b border-(--border-subtle) pb-2">
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
 								<span className="text-sm font-semibold text-(--text-primary)">
-									{(() => {
-										const obsMd = fmtMd(
-											dualContext.candidate_object?.temporal_context.observation_date ?? anchoredEndDate,
-										);
-										return obsMd ? `${obsMd} 候选观察` : "明日候选观察";
-									})()}
+									{dualContext.candidate_object?.source === "screener"
+										? `${fmtMd(dualContext.candidate_object.temporal_context.observation_date)} 候选观察`
+										: "标的观察"}
 								</span>
-								<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
-									{(() => {
-										const tc = dualContext.candidate_object?.temporal_context;
-										const basisMd = fmtMd(tc?.basis_close_date);
-										const execMd = fmtMd(tc?.earliest_executable_date);
-										if (basisMd && execMd) {
-											return isPostCloseOrHistorical
-												? `已收 ${basisMd} 确认 · 最早 ${execMd}`
-												: `待 ${basisMd} 收盘 · 最早 ${execMd}`;
-										}
-										return isPostCloseOrHistorical
-											? "观察候选 · 已收盘确认 · 最早下一交易日开盘"
-											: "观察中 · 待收盘确认 · 最早下一交易日开盘";
-									})()}
+								<span
+									data-testid="chart-observation-state"
+									className="text-sm font-medium leading-relaxed text-(--text-primary)"
+								>
+									{props.observationState}
 								</span>
 							</div>
-							{dualContext.candidate_object && (
-								<p className="font-data text-xs text-(--text-secondary)">
+							{dualContext.candidate_object?.source === "screener" && (
+								<p className="font-data text-sm text-(--text-secondary)">
 									{dualContext.candidate_object.screener_name ?? "观察候选"} · 排名{" "}
 									{dualContext.candidate_object.prev_rank != null
 										? `#${dualContext.candidate_object.prev_rank} → `
 										: ""}
-									{dualContext.candidate_object.rank != null ? `#${dualContext.candidate_object.rank}` : "—"} ·
-									最早可执行 {dualContext.candidate_object.temporal_context.earliest_executable_date}
+									{dualContext.candidate_object.rank != null ? `#${dualContext.candidate_object.rank}` : "—"}
 								</p>
 							)}
 						</div>
@@ -320,7 +222,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 								placeholder="记录结构位、突破量能或明日开盘验证条件…"
 								value={observationNote}
 								onChange={(e) => onObservationNoteChange(e.currentTarget.value)}
-								className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							/>
 						</label>
 
@@ -329,7 +231,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							size="sm"
 							variant="default"
 							data-testid="chart-save-observation-btn"
-							disabled={savingObservation || clockMode === "historical"}
+							disabled={savingObservation || clockMode === "historical" || !props.observationReady}
 							onClick={onSaveObservation}
 							className="w-full"
 						>
@@ -338,13 +240,15 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 
 						{clockMode === "historical" ? (
 							<p>历史只读，不能保存观察</p>
+						) : !props.observationReady ? (
+							<p>缺少依据日或下一交易日，暂不能保存观察</p>
 						) : isHalted ? (
 							<p>停牌中，可记录观察，暂不准备委托</p>
 						) : (
 							<p>仅保存候选观察，既有计划保持不变</p>
 						)}
 						{observationFeedback && (
-							<p role="status" className="text-xs text-(--text-secondary)">
+							<p role="status" className="text-sm text-(--text-secondary)">
 								{observationFeedback}
 							</p>
 						)}
@@ -355,7 +259,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 								<ul className="divide-y divide-(--border-subtle)">
 									{observations.map((obs) => (
 										<li key={obs.observation_id} className="space-y-0.5 py-1.5">
-											<div className="font-data text-xs text-(--text-tertiary)">
+											<div className="font-data text-sm text-(--text-tertiary)">
 												基准收盘 {obs.basis_close_date} · 最早 {obs.earliest_executable_date}
 											</div>
 											<p className="text-(--text-primary)">{obs.thesis}</p>
@@ -386,7 +290,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 								</span>
 							</div>
 							{activeTodayPlanProgress && (
-								<p className="font-data text-xs text-(--brand-accent)">
+								<p className="font-data text-sm text-(--brand-accent)">
 									{formatPlanProgressShort(activeTodayPlanProgress)}
 								</p>
 							)}
@@ -404,18 +308,24 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							<dl className="grid grid-cols-2 gap-2 border-y border-(--border-subtle) py-2 font-data tabular-nums">
 								<div>
 									<dt className="text-(--text-tertiary)">计划入场价</dt>
-									<dd className="text-(--text-primary)">¥{activeTodayPlanMeta.plan_price}</dd>
+									<dd className="text-(--text-primary)">
+										¥{formatLevelPrice(Number(activeTodayPlanMeta.plan_price), props.quoteDigits)}
+									</dd>
 								</div>
 								<div>
 									<dt className="text-(--text-tertiary)">结构止损</dt>
 									<dd className="text-(--text-primary)">
-										{activeTodayPlanMeta.stop_price ? `¥${activeTodayPlanMeta.stop_price}` : "—"}
+										{activeTodayPlanMeta.stop_price
+											? `¥${formatLevelPrice(Number(activeTodayPlanMeta.stop_price), props.quoteDigits)}`
+											: "—"}
 									</dd>
 								</div>
 								<div>
 									<dt className="text-(--text-tertiary)">计划目标</dt>
 									<dd className="text-(--text-primary)">
-										{activeTodayPlanMeta.target_price ? `¥${activeTodayPlanMeta.target_price}` : "—"}
+										{activeTodayPlanMeta.target_price
+											? `¥${formatLevelPrice(Number(activeTodayPlanMeta.target_price), props.quoteDigits)}`
+											: "—"}
 									</dd>
 								</div>
 								<div>
@@ -469,6 +379,96 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 					</>
 				))}
 
+			{trialEntry !== null && trialStop !== null && trialEntry > trialStop && (
+				<div data-testid="chart-trial-1r-card" className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
+					<div className="flex items-center justify-between gap-2">
+						<span className="font-semibold text-(--status-warn-fg)">◇ 图上拖拽 1R 试算</span>
+						{onResetTrialLevels && (
+							<button
+								type="button"
+								onClick={onResetTrialLevels}
+								className="text-(--text-tertiary) underline underline-offset-2 hover:text-(--text-primary)"
+							>
+								复位
+							</button>
+						)}
+					</div>
+					<dl className="grid grid-cols-2 gap-1.5 font-data tabular-nums">
+						<div>
+							<dt className="text-(--text-tertiary)">试算入场 / 止损</dt>
+							<dd className="text-(--text-primary)">
+								{formatLevelPrice(Number(trialEntry), props.quoteDigits)} /{" "}
+								{formatLevelPrice(Number(trialStop), props.quoteDigits)}
+							</dd>
+						</div>
+						<div>
+							<dt className="text-(--text-tertiary)">1% 风险预算可报</dt>
+							<dd className="text-(--text-primary)">
+								{isStaleAccount ? "账户已失效" : trialSizing ? `${trialSizing.maxAllowedShares} 股` : "待核对"}
+							</dd>
+						</div>
+					</dl>
+					<div className="flex flex-wrap items-center gap-1.5 text-(--text-tertiary)">
+						<button
+							type="button"
+							onClick={() => setSizingMode("auto")}
+							className={`underline underline-offset-2 ${sizingMode === "auto" ? "font-semibold text-(--brand-accent)" : ""}`}
+						>
+							自动(实盘优先)
+						</button>
+						<button
+							type="button"
+							onClick={() => setSizingMode("hypothetical")}
+							className={`underline underline-offset-2 ${sizingMode === "hypothetical" ? "font-semibold text-(--brand-accent)" : ""}`}
+						>
+							假设本金
+						</button>
+						<button
+							type="button"
+							onClick={() => setSizingMode("paper")}
+							className="min-h-6 underline"
+							aria-pressed={sizingMode === "paper"}
+						>
+							Paper 账户
+						</button>
+						{sizingMode === "paper" && (capitalBasis?.paperOptions.length ?? 0) > 0 && (
+							<select
+								aria-label="选取 Paper 账户权益"
+								value={selectedPaperAccountId}
+								onChange={(e) => {
+									setSelectedPaperAccountId(e.currentTarget.value);
+									setSizingMode("paper");
+								}}
+								className="h-6 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1 text-sm text-(--text-primary)"
+							>
+								<option value="">Paper…</option>
+								{(capitalBasis?.paperOptions ?? []).map((p) => (
+									<option key={p.accountId} value={p.accountId}>
+										{p.accountName}
+									</option>
+								))}
+							</select>
+						)}
+					</div>
+					<p className={isStaleAccount ? "text-(--status-danger-fg)" : "text-(--text-tertiary)"}>{trialCapitalLabel}</p>
+					{capitalBasis?.status === "hypothetical" && (
+						<label className="grid gap-1 text-(--text-tertiary)">
+							<span>编辑假设本金（元）</span>
+							<input
+								type="number"
+								aria-label="假设本金（元）"
+								data-testid="chart-trial-capital-input"
+								min="1000"
+								step="10000"
+								value={hypotheticalCapitalStr}
+								onChange={(e) => setHypotheticalCapitalStr(e.currentTarget.value)}
+								className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-sm text-(--text-primary)"
+							/>
+						</label>
+					)}
+				</div>
+			)}
+
 			{watchlistItems.length > 0 && (
 				<div data-testid="instrument-watchlist-quick-switcher" className="hairline-divider space-y-1.5 border-t pt-2.5">
 					<div className="flex items-center justify-between gap-2">
@@ -490,7 +490,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 											}}
 											aria-current={active ? "page" : undefined}
 											data-row-selected={active ? "true" : undefined}
-											className={`flex items-center justify-between gap-2 px-2 py-1.5 text-xs transition-colors ${
+											className={`flex items-center justify-between gap-2 px-2 py-1.5 text-sm transition-colors ${
 												active
 													? "font-semibold text-(--text-primary)"
 													: "text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg)"
@@ -504,7 +504,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 											href={`/instruments/${item.instrument_id}?tab=chart`}
 											aria-current={active ? "page" : undefined}
 											data-row-selected={active ? "true" : undefined}
-											className={`flex items-center justify-between gap-2 px-2 py-1.5 text-xs ${
+											className={`flex items-center justify-between gap-2 px-2 py-1.5 text-sm ${
 												active ? "font-semibold text-(--text-primary)" : "text-(--text-secondary)"
 											}`}
 										>

@@ -20,6 +20,7 @@ vi.mock("@/components/chart", () => ({
 }));
 
 vi.mock("@/features/instruments", () => ({
+	useInstrumentDetail: () => ({ data: { instrument_id: 1, price_increment: "0.001", asset_class: "stock" } }),
 	useInstrumentChart: () => ({
 		isLoading: false,
 		isError: false,
@@ -82,6 +83,7 @@ describe("LinkedQuickChartWorkflow extensions", () => {
 		expect(await screen.findByTestId("mock-quick-cockpit")).toBeInTheDocument();
 		expect(screen.getByTestId("quick-chart-extra-panels")).toHaveTextContent("排雷胶囊与成交证据");
 		const lastProps = capturedCockpitProps[capturedCockpitProps.length - 1]!;
+		expect(lastProps["pricePrecision"]).toMatchObject({ precision: 3, minMove: 0.001 });
 		expect(lastProps["markers"]).toHaveLength(1);
 		expect(lastProps["priceZones"]).toHaveLength(1);
 		expect(lastProps["initialFocusTime"]).toBe(1731024000);

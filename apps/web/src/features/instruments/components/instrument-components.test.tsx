@@ -237,7 +237,7 @@ describe("InstrumentChartView", () => {
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 		// 截至哪天由服务端给出并标出；旧价格日本身不算 stale
-		expect(screen.getByText("数据截至 2026-03-10")).toBeInTheDocument();
+		expect(screen.getByText(/日线截至 2026-03-10 收盘/)).toBeInTheDocument();
 		expect(screen.queryByTestId("stale-indicator")).not.toBeInTheDocument();
 	});
 

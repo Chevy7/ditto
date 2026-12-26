@@ -761,6 +761,9 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
         dual_data = dual_r.json()["data"]
         assert dual_data["has_both_objects"] is True
         assert dual_data["candidate_object"]["rank"] == 7
+        assert dual_data["candidate_object"]["screening_phase"] == "POST_CLOSE"
+        assert dual_data["is_trading_day"] is True
+        assert dual_data["next_trading_date"] == "2026-12-16"
         assert dual_data["today_plan_object"]["plan_id"] == "plan-http-603501"
         assert dual_data["today_plan_object"]["progress"]["booked_shares"] == 200
 

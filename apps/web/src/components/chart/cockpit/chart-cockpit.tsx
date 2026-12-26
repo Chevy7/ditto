@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { formatLevelPrice } from "@/lib/format-market";
 import { FRESHNESS_THRESHOLDS, mergedGapRanges } from "./chart-data";
 import { useChartTheme } from "./chart-theme";
 import { exportCockpitCsv, exportCockpitPng, exportIfAllowed } from "./cockpit-export";
@@ -12,6 +13,7 @@ import {
 	EMPTY_OVERLAYS,
 	EMPTY_SUBPANES,
 } from "./cockpit-types";
+import { snapTrialPrice, trialDigits } from "./quant-canvas-primitives";
 import { useCockpitInteraction } from "./use-cockpit-interaction";
 import { useCockpitLifecycle } from "./use-cockpit-lifecycle";
 
@@ -87,8 +89,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		visibleRangeLabel,
 		draggingTrial,
 		setDraggingTrial,
-		applyTrialDragAtClientY,
-		trialCoords,
+		entryHandle,
+		stopHandle,
 		selection,
 		dragSelectArmed,
 		setDragSelectArmed,
@@ -215,11 +217,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					onDoubleClick={handleDoubleClick}
 					onMouseDownCapture={beginSelection}
 					onMouseMove={(event) => {
-						if (draggingTrial) {
-							applyTrialDragAtClientY(draggingTrial, event.clientY);
-							return;
-						}
-						moveSelection(event);
+						// The window listener consumes the bubbling drag once, including outside the plot.
+						if (!draggingTrial) moveSelection(event);
 					}}
 					onMouseUp={() => {
 						if (draggingTrial) {
@@ -245,46 +244,55 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						/>
 					)}
 				</div>
-				{trialLevels?.onTrialLevelChange && trialCoords.entryY !== null && (
-					<button
-						type="button"
-						aria-label="拖拽调整试算入场价"
-						data-testid={`chart-trial-drag-entry-${chartId}`}
-						onMouseDown={(e) => {
-							e.stopPropagation();
-							setDraggingTrial("entry");
-						}}
-						style={{ top: Math.max(4, Math.min(height - 24, trialCoords.entryY - 10)) }}
-						className="absolute right-2 z-20 cursor-ns-resize rounded-(--radius-2) border border-(--status-warn-fg) bg-(--status-warn-bg) px-1.5 py-0.5 font-data text-xs font-medium text-(--status-warn-fg)"
-					>
-						◇ 入场 {trialLevels.entry?.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}
-					</button>
-				)}
-				{trialLevels?.onTrialLevelChange && trialCoords.stopY !== null && (
-					<button
-						type="button"
-						aria-label="拖拽调整试算止损价"
-						data-testid={`chart-trial-drag-stop-${chartId}`}
-						onMouseDown={(e) => {
-							e.stopPropagation();
-							setDraggingTrial("stop");
-						}}
-						style={{ top: Math.max(4, Math.min(height - 24, trialCoords.stopY - 10)) }}
-						className="absolute right-2 z-20 cursor-ns-resize rounded-(--radius-2) border border-(--status-danger-fg) bg-(--status-danger-bg) px-1.5 py-0.5 font-data text-xs font-medium text-(--status-danger-fg)"
-					>
-						◇ 止损 {trialLevels.stop?.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}
-					</button>
-				)}
+				{trialLevels?.onTrialLevelChange &&
+					(["entry", "stop"] as const).map((kind) => {
+						const price = trialLevels[kind];
+						if (price == null || !Number.isFinite(price)) return null;
+						const tick = trialLevels.tickSize ?? 0.01;
+						const value = formatLevelPrice(price, trialDigits(pricePrecision?.precision, tick));
+						const isEntry = kind === "entry";
+						const label = isEntry ? "试算入场" : "试算止损";
+						return (
+							<button
+								key={kind}
+								ref={isEntry ? entryHandle : stopHandle}
+								type="button"
+								aria-label={`拖拽调整${label}价 ${value}，上下键微调`}
+								data-testid={`chart-trial-drag-${kind}-${chartId}`}
+								onMouseDown={(e) => {
+									e.stopPropagation();
+									setDraggingTrial(kind, e.clientY);
+								}}
+								onKeyDown={(e) => {
+									if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+									e.preventDefault();
+									e.stopPropagation();
+									trialLevels.onTrialLevelChange?.(
+										kind,
+										snapTrialPrice(Math.max(tick, price + (e.key === "ArrowUp" ? tick : -tick)), tick),
+									);
+								}}
+								className={`invisible absolute z-20 flex h-[21px] cursor-ns-resize items-center gap-1 whitespace-nowrap rounded-(--radius-2) border bg-(--surface-canvas) px-1.5 font-data text-sm font-medium text-(--text-primary) before:content-['◇'] data-[edge=above]:before:content-['↑'] data-[edge=below]:before:content-['↓'] focus-visible:outline-2 focus-visible:outline-(--border-focus) ${isEntry ? "border-(--status-warn-fg)" : "border-(--status-danger-fg)"}`}
+							>
+								<span
+									aria-hidden="true"
+									data-price-anchor=""
+									className="pointer-events-none absolute -left-1.5 h-px w-2 bg-current"
+									style={{ top: "calc(var(--trial-anchor) - 1.5px)" }}
+								/>
+								{label} {value}
+							</button>
+						);
+					})}
 			</div>
-			<div className="mt-0.5 flex flex-nowrap items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
-				<p
-					className="min-w-0 truncate"
-					title={`键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 · ${onRangeSelect ? "Shift+拖拽框选对比区间（滚轮缩放不改选区）" : "Shift+拖拽框选缩放"} · 双击复位；断口 = 数据缺失（不插值）`}
-				>
-					键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 ·{" "}
-					{onRangeSelect ? "Shift+拖拽框选对比区间（滚轮缩放不改选区）" : "Shift+拖拽框选缩放"} · 双击复位；断口 =
-					数据缺失（不插值）
-				</p>
+			<div className="mt-0.5 flex flex-nowrap items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
+				<details className="min-w-0 overflow-x-auto">
+					<summary className="cursor-pointer">键盘与鼠标</summary>
+					<p className="whitespace-normal">
+						方向键平移 · +/− 缩放 · Home/End 首尾 · 点击或 Enter 钉住 · Esc 取消 ·{" "}
+						{onRangeSelect ? "Shift + 拖拽框选区间" : "Shift + 拖拽缩放"} · 双击复位 · 断口表示缺失
+					</p>
+				</details>
 				<a
 					href="https://www.tradingview.com/"
 					target="_blank"
