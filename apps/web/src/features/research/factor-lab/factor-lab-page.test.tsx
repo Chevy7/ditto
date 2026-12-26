@@ -453,7 +453,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		// Restore a scratchpad run
 		fireEvent.click(screen.getByTestId("factor-subtab-scratchpad"));
 		fireEvent.click(screen.getAllByRole("button", { name: "回退恢复" })[0]!);
-		expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument();
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(2));
+		expect(await screen.findByTestId("factor-quadrant-diagnostics")).toBeInTheDocument();
 	});
 
 	it("parses backend expression:L:C error format, tokenizes DSL syntax, and fails closed on empty universe / cross-asset errors", async () => {
@@ -503,7 +504,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		const chooseButtons = await screen.findAllByRole("button", { name: "选用" });
 		fireEvent.click(chooseButtons[0]!);
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
-		expect(await screen.findByTestId("factor-dsl-error")).toHaveTextContent("fail-closed");
+		expect(await screen.findByTestId("factor-pool-issue")).toHaveTextContent(/无有效成员|正在按分析截止日/);
+		expect(screen.queryByTestId("factor-dsl-error")).toBeNull();
 		expect(evalSpy).not.toHaveBeenCalled();
 
 		// Clear empty universe via drawer, evaluate, verify stock mode excludes etf preset, chip toggle doesn't invert, and errors surface

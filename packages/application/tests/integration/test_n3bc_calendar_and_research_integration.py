@@ -602,6 +602,166 @@ def _make_research_service(
 
 
 @pytest.mark.integration
+def test_eighteen_month_study_keeps_coverage_pairs_and_positive_row(
+    tmp_path: Path,
+) -> None:
+    ctx = _seed_workspace(tmp_path)
+    try:
+        svc = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            reference_store=ctx["reference_store"],
+            catalog_store=ctx["catalog_store"],
+        )
+        months = tuple(f"{2025 + i // 12}-{1 + i % 12:02d}" for i in range(3, 21))
+        crash = {"2025-09": -0.02, "2026-03": -0.03, "2026-09": 0.1}
+        observations = [
+            {
+                "month": m,
+                "raw_ic": crash.get(m, 0.0),
+                "regime": "crash" if m in crash else "oscillation",
+                "post_filter_ic": 0.01 if m == "2025-09" else None,
+            }
+            for m in months
+        ]
+        draft = svc.create_study_draft(
+            CreateStudyDraftCommand(
+                preset_key="v15",
+                formula="eq.close",
+                universe_scope="csi800",
+                date_start="2025-04-01",
+                date_end="2026-10-15",
+                cost_bps=15,
+                question_type="crash_breadth",
+                active_month="2026-09",
+                observation_months=months,
+                validation_scope="all_target_regime",
+                origin_snapshot={
+                    "rule_version": "regime_rule_v1",
+                    "target_regime": "crash",
+                    "monthly_observations": observations,
+                },
+            )
+        )
+        assert draft.scope_evaluation is not None
+        assert draft.scope_evaluation.coverage_ratio_label == "3 / 18"
+        assert draft.scope_evaluation.scope_ratio_label == "3 / 3"
+        for highlight in ("上行", "震荡"):
+            narrowed = svc.update_study_draft(
+                draft.study_id,
+                UpdateStudyDraftCommand(
+                    validation_scope="failed_only", regime_highlight=highlight
+                ),
+            )
+            scope = narrowed.scope_evaluation
+            assert scope is not None
+            assert scope.scope_ratio_label == "2 / 3"
+            assert scope.paired_ratio_label == "1 / 2"
+            assert scope.mean_ic_delta == pytest.approx(0.03)
+            assert tuple(row.month for row in scope.rows) == months
+            assert scope.rows[-1].included is False
+            assert scope.rows[-1].raw_ic == 0.1
+            assert narrowed.active_month == "2026-09"
+        restored = svc.update_study_draft(
+            draft.study_id,
+            UpdateStudyDraftCommand(validation_scope="all_target_regime"),
+        )
+        assert restored.scope_evaluation == draft.scope_evaluation
+        unpaired = svc.update_study_draft(
+            draft.study_id,
+            UpdateStudyDraftCommand(
+                validation_scope="failed_only",
+                origin_snapshot={
+                    **draft.origin_snapshot,
+                    "monthly_observations": [
+                        {**row, "post_filter_ic": None} for row in observations
+                    ],
+                },
+            ),
+        )
+        assert unpaired.scope_evaluation is not None
+        assert unpaired.scope_evaluation.paired_ratio_label == "0 / 2"
+        assert unpaired.scope_evaluation.mean_ic_delta is None
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_custom_pool_reopens_original_validation_and_pressure_months(
+    tmp_path: Path,
+) -> None:
+    ctx = _seed_workspace(tmp_path)
+    try:
+        svc = _make_research_service(
+            research_store=ctx["research_store"],
+            lake_query=ctx["lake_query"],
+            reference_store=ctx["reference_store"],
+            catalog_store=ctx["catalog_store"],
+        )
+        draft = svc.create_study_draft(
+            CreateStudyDraftCommand(
+                preset_key="test",
+                formula="-ts_pct_change(eq.close, 5)",
+                universe_scope="custom_core",
+                date_start="2025-01-01",
+                date_end="2026-12-15",
+                cost_bps=15,
+                question_type="concentration",
+                regime_highlight="震荡",
+                validation_scope="failed_only",
+                ablated_months=("2026-03", "2026-09"),
+                observation_months=("2025-09", "2026-03", "2026-09"),
+                active_month="2026-09",
+                origin_snapshot={
+                    "rule_version": "regime_rule_v1",
+                    "target_regime": "急跌",
+                    "validation_excluded_months": ["2025-09"],
+                    "holding_period": 20,
+                    "monthly_observations": [
+                        {
+                            "month": "2025-09",
+                            "raw_ic": -0.02,
+                            "regime": "crash",
+                            "post_filter_ic": 0.01,
+                        },
+                        {
+                            "month": "2026-03",
+                            "raw_ic": -0.03,
+                            "regime": "crash",
+                            "q5_return": 0.03,
+                        },
+                        {
+                            "month": "2026-09",
+                            "raw_ic": 0.10,
+                            "regime": "crash",
+                            "q5_return": 0.04,
+                        },
+                    ],
+                },
+            )
+        )
+        for reopened in [
+            svc.get_study_draft(draft.study_id),
+            svc.list_study_drafts(month_query="26-09")[0],
+        ]:
+            assert reopened.universe_scope == "custom_core"
+            assert reopened.ablated_months == ("2026-03", "2026-09")
+            assert reopened.origin_snapshot["holding_period"] == 20
+            scope = reopened.scope_evaluation
+            assert scope is not None
+            assert scope.target_regime == "crash"
+            assert scope.scope_ratio_label == "1 / 3"
+            assert scope.paired_ratio_label == "0 / 1"
+            assert scope.mean_ic_delta is None
+            assert [row.included for row in scope.rows] == [False, True, False]
+            assert scope.rows[2].raw_ic == 0.1
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
 def test_research_study_drafts_scope_search_notes_and_ablation(
     tmp_path: Path,
 ) -> None:
@@ -625,11 +785,13 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
                 date_end="2026-12-15",
                 cost_bps=15.0,
                 question_type="crash_breadth",
-                regime_highlight="crash",
+                regime_highlight="上行",
+                ablated_months=("2026-03",),
                 validation_scope="all_target_regime",
                 observation_months=("2026-03", "2026-06", "2026-09"),
                 active_month="2026-09",
                 origin_snapshot={
+                    "target_regime": "急跌",
                     "rule_version": "regime_rule_v1",
                     "monthly_observations": [
                         {
@@ -698,11 +860,40 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
                     origin_snapshot={"rule_version": "regime_rule_v1"},
                 ),
             )
+        # A highlight alone never establishes the historical scope.
+        no_target = svc.create_study_draft(
+            CreateStudyDraftCommand(
+                preset_key="highlight-only",
+                formula="close",
+                universe_scope="custom-shanghai",
+                date_start="2025-01-01",
+                date_end="2026-01-01",
+                cost_bps=15,
+                question_type="custom",
+                regime_highlight="上行",
+                validation_scope="failed_only",
+                origin_snapshot={
+                    "rule_version": "regime_rule_v1",
+                    "monthly_observations": [
+                        {"month": "2025-09", "regime": "uptrend", "raw_ic": -0.1}
+                    ],
+                },
+            )
+        )
+        assert no_target.requires_reevaluation is True
+        assert no_target.scope_evaluation is None
+        with pytest.raises(AppConflictError):
+            svc.update_study_draft(
+                no_target.study_id, UpdateStudyDraftCommand(validation_scope="full")
+            )
         # Strict validation rejects bad month, non-dict entry, and bad direction_sign
         for bad_snap in (
             {"monthly_observations": [{"month": "2026-13"}]},
             {"monthly_observations": ["not-an-object"]},
             {"direction_sign": 0},
+            {"target_regime": "unknown"},
+            {"validation_excluded_months": ["2025-09"], "monthly_observations": []},
+            {"validation_excluded_months": "2025-09"},
         ):
             with pytest.raises(AppValidationError):
                 svc.create_study_draft(

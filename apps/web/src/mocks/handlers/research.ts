@@ -627,14 +627,16 @@ export const researchHandlers: RequestHandler[] = [
 	}),
 	http.post("/api/v1/research/factors/concentration-ablation", async ({ request }) => {
 		const body = (await request.json()) as ConcentrationAblationRequest;
-		const pts = body.monthly_points ?? [
-			{ month: "2026-01", q5_return: 0.024, q4_return: 0.015, rank_ic: 0.042, regime: "震荡" },
-			{ month: "2026-02", q5_return: 0.068, q4_return: 0.032, rank_ic: 0.088, regime: "上行" },
-			{ month: "2026-03", q5_return: -0.021, q4_return: 0.008, rank_ic: -0.062, regime: "急跌" },
-			{ month: "2026-06", q5_return: 0.012, q4_return: 0.034, rank_ic: -0.048, regime: "急跌" },
-			{ month: "2026-08", q5_return: 0.059, q4_return: 0.025, rank_ic: 0.075, regime: "上行" },
-			{ month: "2026-09", q5_return: 0.031, q4_return: 0.019, rank_ic: 0.1, regime: "急跌" },
-		];
+		const pts = [
+			...(body.monthly_points ?? [
+				{ month: "2026-01", q5_return: 0.024, q4_return: 0.015, rank_ic: 0.042, regime: "震荡" },
+				{ month: "2026-02", q5_return: 0.068, q4_return: 0.032, rank_ic: 0.088, regime: "上行" },
+				{ month: "2026-03", q5_return: -0.021, q4_return: 0.008, rank_ic: -0.062, regime: "急跌" },
+				{ month: "2026-06", q5_return: 0.012, q4_return: 0.034, rank_ic: -0.048, regime: "急跌" },
+				{ month: "2026-08", q5_return: 0.059, q4_return: 0.025, rank_ic: 0.075, regime: "上行" },
+				{ month: "2026-09", q5_return: 0.031, q4_return: 0.019, rank_ic: 0.1, regime: "急跌" },
+			]),
+		].sort((a, b) => a.month.localeCompare(b.month));
 		const topK = body.top_k ?? 2;
 		const ablatedSet = new Set(
 			body.explicit_ablated_months ??
@@ -651,33 +653,33 @@ export const researchHandlers: RequestHandler[] = [
 			if (!isAblated) ablatedNav *= 1 + pt.q5_return;
 			return {
 				month: pt.month,
-				full_q5_nav: Number(fullNav.toFixed(4)),
-				ablated_q5_nav: Number(ablatedNav.toFixed(4)),
-				q5_return_rate: Number(pt.q5_return.toFixed(4)),
+				full_q5_nav: Number(fullNav.toFixed(8)),
+				ablated_q5_nav: Number(ablatedNav.toFixed(8)),
+				q5_return_rate: Number(pt.q5_return.toFixed(8)),
 				is_ablated: isAblated,
 			};
 		});
-		const fullRate = Number((fullNav - 1).toFixed(4));
-		const ablatedRate = Number((ablatedNav - 1).toFixed(4));
-		const reductionPp = Number(((fullRate - ablatedRate) * 100).toFixed(2));
+		const fullRate = Number((fullNav - 1).toFixed(8));
+		const ablatedRate = Number((ablatedNav - 1).toFixed(8));
+		const reductionPp = Number(((fullNav - ablatedNav) * 100).toFixed(6));
 		const inversions = pts
 			.filter((pt) => pt.q4_return != null && pt.q4_return > pt.q5_return)
 			.map((pt) => ({
 				month: pt.month,
-				q4_return_rate: Number((pt.q4_return ?? 0).toFixed(4)),
-				q5_return_rate: Number(pt.q5_return.toFixed(4)),
-				inversion_gap_pp: Number((((pt.q4_return ?? 0) - pt.q5_return) * 100).toFixed(2)),
+				q4_return_rate: Number((pt.q4_return ?? 0).toFixed(8)),
+				q5_return_rate: Number(pt.q5_return.toFixed(8)),
+				inversion_gap_pp: Number((((pt.q4_return ?? 0) - pt.q5_return) * 100).toFixed(6)),
 				rank_ic: pt.rank_ic ?? null,
 				regime: pt.regime ?? null,
 			}));
 		const response: ConcentrationAblationResponse = {
 			ablation: {
 				top_k: topK,
-				ablated_months: [...ablatedSet],
+				ablated_months: pts.filter((pt) => ablatedSet.has(pt.month)).map((pt) => pt.month),
 				full_total_return_rate: fullRate,
 				ablated_total_return_rate: ablatedRate,
 				return_reduction_pp: reductionPp,
-				concentration_share_ratio: fullRate !== 0 ? Number(((fullRate - ablatedRate) / fullRate).toFixed(4)) : null,
+				concentration_share_ratio: fullNav !== 1 ? Number(((fullNav - ablatedNav) / (fullNav - 1)).toFixed(6)) : null,
 				curve_points: curvePoints,
 			},
 			q4_q5_inversions: inversions,

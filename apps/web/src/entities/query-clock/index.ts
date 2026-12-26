@@ -2,6 +2,7 @@ export { type DataLineageSummaryDto, mapDataLineageDtoToViewModel } from "./api/
 export * from "./api/research-workspace";
 export * from "./model/decision-context";
 export * from "./model/query-clock-store";
+export * from "./model/study-regime";
 export { researchWorkspaceQueries } from "./queries/research-workspace-queries";
 export {
 	PrivateResearchNotesPanel,

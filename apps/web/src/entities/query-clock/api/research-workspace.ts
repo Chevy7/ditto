@@ -86,11 +86,13 @@ export function listStudyDrafts(
 	});
 }
 
-export function getStudyDraft(studyId: string, signal?: AbortSignal): Promise<ResearchStudyDraftResponse> {
-	return apiClient.get("/api/v1/research/study-drafts/{study_id}", {
+export async function getStudyDraft(studyId: string, signal?: AbortSignal): Promise<ResearchStudyDraftResponse> {
+	const draft = await apiClient.get("/api/v1/research/study-drafts/{study_id}", {
 		params: { path: { study_id: studyId } },
 		...(signal ? { signal } : {}),
 	});
+	if (draft.study_id !== studyId) throw new Error("返回的研究草稿与请求不符");
+	return draft;
 }
 
 export function createStudyDraft(

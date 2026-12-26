@@ -4,30 +4,35 @@ import { HoldingDecayZeroBars } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
-	computeFactorConcentrationAblation,
 	createStudyDraft,
+	REGIME_RULE_V1_DISPLAY_OPTIONS,
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
-} from "@/entities/query-clock";
-import type { FactorEvaluateResult } from "../api/factor-lab";
-import {
-	buildMonthlyIcObservations,
-	REGIME_RULE_V1_DISPLAY_OPTIONS,
 	UNDETERMINED_REGIME_LABEL,
-} from "./factor-monthly-ic-slider";
+} from "@/entities/query-clock";
+import { EVALUATION_COST_BPS, type FactorEvaluateResult } from "../api/factor-lab";
+import { evaluateMonthlyPressure } from "../queries/factor-lab-queries";
+import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
 
 export interface FactorResearchQuestionsPanelProps {
 	readonly result: FactorEvaluateResult;
+	readonly monthEnds: ReadonlyMap<string, string>;
 	readonly presetKey: string;
 	readonly assetClass?: "stock" | "etf" | undefined;
 	readonly universeScope: string;
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly costBps?: number | null | undefined;
+	readonly validationTarget: string;
+	readonly onValidationTargetChange: (label: string) => void;
 	readonly regimeHighlight: string | null;
 	readonly onRegimeHighlightChange: (regime: string | null) => void;
 	readonly observationMonth: string | null;
+	readonly hoverMonth?: string | null;
+	readonly pinnedMonth?: string | null;
+	readonly excludedMonths: readonly string[];
+	readonly toggleExclusion: (month: string) => void;
 	readonly onObservationMonthChange: (ym: string) => void;
 	readonly validationScope: StudyValidationScopeLiteral;
 	readonly onValidationScopeChange: (scope: StudyValidationScopeLiteral) => void;
@@ -63,15 +68,22 @@ function formatSigned(value: number, digits = 3): string {
  */
 export function FactorResearchQuestionsPanel({
 	result,
+	monthEnds,
 	presetKey,
 	assetClass = "stock",
 	universeScope,
 	startDate,
 	endDate,
-	costBps,
+	costBps = EVALUATION_COST_BPS,
+	validationTarget,
+	onValidationTargetChange,
 	regimeHighlight,
 	onRegimeHighlightChange,
 	observationMonth,
+	hoverMonth,
+	pinnedMonth,
+	excludedMonths,
+	toggleExclusion,
 	onObservationMonthChange,
 	validationScope,
 	onValidationScopeChange,
@@ -88,44 +100,58 @@ export function FactorResearchQuestionsPanel({
 
 	const observations = useMemo(() => buildMonthlyIcObservations(result.monthlyIc, regimeOptions), [result.monthlyIc]);
 
-	const ablatedSet = useMemo(
-		() => new Set<string>(ablationActive && ablationResult ? ablationResult.ablation.ablated_months : []),
-		[ablationActive, ablationResult],
+	const targetMonths = observations.filter((o) => o.regime === validationTarget);
+	const selected = observations.find((o) => o.ym === observationMonth) ?? observations.at(-1);
+	const current = hoverMonth ? (observations.find((o) => o.ym === hoverMonth) ?? selected) : selected;
+	const points = observations.flatMap((o) =>
+		o.q5Return == null || !Number.isFinite(o.q5Return)
+			? []
+			: [
+					{
+						month: o.ym,
+						q5_return: o.q5Return,
+						q4_return: o.q4Return,
+						rank_ic: o.meanIc,
+						regime: o.regime,
+						benchmark_return: o.benchmarkReturn,
+					},
+				],
 	);
-
-	const crashMonths = useMemo(() => {
-		return observations.filter((o) => o.regime === "急跌");
-	}, [observations]);
+	const missing = observations.filter((o) => o.q5Return == null || !Number.isFinite(o.q5Return));
+	const withoutDates = observations.filter((o) => !monthEnds.has(o.ym));
+	const reason = missing.length
+		? `缺少 ${missing.map((o) => o.ym).join("、")} 的 Q5 收益，无法剔除`
+		: withoutDates.length
+			? `缺少 ${withoutDates.map((o) => o.ym).join("、")} 的净值日期，无法绘制压力曲线`
+			: points.length < 2 || points.length > 240
+				? "剔除需要 2 至 240 个有效月份"
+				: null;
 
 	const scopeDenominators = useMemo(() => {
 		const totalMonths = observations.length;
 		const undeterminedMonths = observations.filter((o) => o.regime === UNDETERMINED_REGIME_LABEL).length;
-		const targetLabel = regimeHighlight ?? "急跌";
-		const targetMonths = observations.filter((o) => o.regime === targetLabel);
-		const includedTargetMonths = targetMonths.filter((o) => !ablatedSet.has(o.ym));
-		const failedTargetCount = includedTargetMonths.filter((o) => o.meanIc < 0).length;
+		const eligible = observations.filter((o) => o.regime === validationTarget);
+		const included = eligible.filter((o) => !excludedMonths.includes(o.ym));
+		const failedTargetCount = included.filter((o) => o.meanIc < 0).length;
 		return {
 			totalMonths,
 			undeterminedMonths,
-			targetCount: targetMonths.length,
-			includedTargetCount: includedTargetMonths.length,
+			targetCount: eligible.length,
+			includedTargetCount: included.length,
 			failedTargetCount,
-			determinedCount: totalMonths - undeterminedMonths,
+			fullCount: totalMonths - excludedMonths.length,
 		};
-	}, [ablatedSet, observations, regimeHighlight]);
+	}, [observations, validationTarget, excludedMonths]);
 
 	const ablationMutation = useMutation({
-		mutationFn: () =>
-			computeFactorConcentrationAblation({
-				expression: result.expression,
-				start_date: startDate,
-				end_date: endDate,
-				asset_class: assetClass === "etf" ? "etf" : "stock",
+		mutationFn: async () => {
+			if (reason) throw new Error(reason);
+			return evaluateMonthlyPressure({
+				monthly_points: points,
+				asset_class: assetClass,
 				top_k: 2,
 				min_inversion_gap: 0,
-			}),
-		onSuccess: (data) => {
-			onAblationChange(true, data);
+			});
 		},
 	});
 
@@ -134,7 +160,7 @@ export function FactorResearchQuestionsPanel({
 			createStudyDraft({
 				preset_key: presetKey || "custom-factor",
 				formula: result.expression,
-				universe_scope: universeScope || "csi800",
+				universe_scope: universeScope,
 				start_date: startDate,
 				end_date: endDate,
 				cost_bps: costBps ?? 0,
@@ -142,14 +168,19 @@ export function FactorResearchQuestionsPanel({
 				regime_highlight: regimeHighlight,
 				validation_scope: validationScope,
 				ablated_months: ablationActive && ablationResult ? [...ablationResult.ablation.ablated_months] : [],
-				observation_months: crashMonths.map((m) => m.ym),
-				active_month: observationMonth ?? crashMonths.at(-1)?.ym ?? null,
+				observation_months: observations.map((m) => m.ym),
+				active_month: pinnedMonth ?? selected?.ym ?? null,
 				origin_snapshot: {
+					target_regime: validationTarget,
+					validation_excluded_months: excludedMonths,
+					holding_period: result.holdingPeriod,
+					asset_class: assetClass,
+					direction_sign: 1,
 					meanRankIc: result.meanRankIc,
 					icIr: result.icIr,
 					latestDate: result.latestDate,
 					rule_version: observations.find((o) => o.ruleVersion)?.ruleVersion ?? null,
-					cost_basis: costBps != null ? "user_specified" : "unspecified",
+					cost_basis: costBps != null ? "evaluation" : "unspecified",
 					monthly_observations: observations.map((obs) => ({
 						month: obs.ym,
 						raw_ic: obs.meanIc,
@@ -172,17 +203,7 @@ export function FactorResearchQuestionsPanel({
 
 	// Build Q4/Q5 inversion zoom inset bars strictly from monthly observations or ablation (never copy full-sample annualReturn)
 	const q4Q5Inset = useMemo(() => {
-		const detected = ablationResult?.q4_q5_inversions[0];
-		if (detected) {
-			return {
-				month: detected.month,
-				q4Pct: detected.q4_return_rate * 100,
-				q5Pct: detected.q5_return_rate * 100,
-				gapPp: detected.inversion_gap_pp,
-			};
-		}
-		const activeObs =
-			(observationMonth ? observations.find((o) => o.ym === observationMonth) : observations.at(-1)) ?? null;
+		const activeObs = current;
 		if (activeObs?.q4Return != null && activeObs?.q5Return != null) {
 			return {
 				month: activeObs.ym,
@@ -192,7 +213,7 @@ export function FactorResearchQuestionsPanel({
 			};
 		}
 		return null;
-	}, [ablationResult?.q4_q5_inversions, observationMonth, observations]);
+	}, [current]);
 
 	const handleToggleAblation = () => {
 		if (ablationActive) {
@@ -203,7 +224,8 @@ export function FactorResearchQuestionsPanel({
 			onAblationChange(true, ablationResult);
 			return;
 		}
-		ablationMutation.mutate();
+		// Per-call observers are detached when this evaluation is superseded.
+		ablationMutation.mutate(undefined, { onSuccess: (data) => onAblationChange(true, data) });
 	};
 
 	return (
@@ -212,12 +234,17 @@ export function FactorResearchQuestionsPanel({
 			data-testid="factor-research-questions"
 			className="space-y-2 rounded-(--radius-4) border border-(--border-default) bg-(--surface-panel-base) p-2.5 text-xs"
 		>
-			{/* 3-Axis Strict Decoupling Control Bar */}
+			<div className="flex flex-wrap items-baseline justify-between gap-1">
+				<h3 className="text-sm font-semibold">{validationTarget}时，因子有几个月失效？</h3>
+				<strong className="tabular-nums">
+					{targetMonths.length ? `${scopeDenominators.failedTargetCount} 个月` : "—"}
+				</strong>
+			</div>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 				<div className="flex flex-wrap items-center gap-3">
 					{/* Axis 1: Regime Highlight Band */}
 					<fieldset aria-label="轴一：环境高亮色带" className="inline-flex flex-wrap items-center gap-1 border-0 p-0">
-						<span className="font-medium text-(--text-secondary)">① 环境色带：</span>
+						<span className="font-medium text-(--text-secondary)">环境色带：</span>
 						<button
 							type="button"
 							aria-pressed={regimeHighlight === null}
@@ -251,14 +278,26 @@ export function FactorResearchQuestionsPanel({
 
 					{/* Axis 3: Validation Scope */}
 					<fieldset aria-label="轴三：验证纳入范围" className="inline-flex flex-wrap items-center gap-1 border-0 p-0">
-						<span className="font-medium text-(--text-secondary)">③ 验证范围：</span>
+						<label>
+							验证环境{" "}
+							<select
+								aria-label="验证环境"
+								className="bg-(--surface-panel-base) text-(--text-primary)"
+								value={validationTarget}
+								onChange={(event) => onValidationTargetChange(event.currentTarget.value)}
+							>
+								{regimeOptions.map((label) => (
+									<option key={label}>{label}</option>
+								))}
+							</select>
+						</label>
 						{VALIDATION_SCOPES.map((scope) => {
 							const ratioSuffix =
 								scope.id === "all_target_regime"
 									? ` (${scopeDenominators.includedTargetCount}/${scopeDenominators.targetCount})`
 									: scope.id === "failed_only"
 										? ` (${scopeDenominators.failedTargetCount}/${scopeDenominators.targetCount})`
-										: ` (${scopeDenominators.determinedCount}/${scopeDenominators.totalMonths})`;
+										: ` (${scopeDenominators.fullCount}/${scopeDenominators.totalMonths})`;
 							return (
 								<button
 									key={scope.id}
@@ -273,7 +312,9 @@ export function FactorResearchQuestionsPanel({
 									}`}
 								>
 									{scope.label}
-									{ratioSuffix}
+									{scopeDenominators.totalMonths === 0 || (scopeDenominators.targetCount === 0 && scope.id !== "full")
+										? " —"
+										: ratioSuffix}
 								</button>
 							);
 						})}
@@ -288,10 +329,42 @@ export function FactorResearchQuestionsPanel({
 					</fieldset>
 				</div>
 
-				<div className="flex shrink-0 items-center gap-2">
-					<span className="font-data text-xs text-(--text-secondary)">
-						② 观察月：<strong className="text-(--text-primary)">{observationMonth ?? "—"}</strong>
+				<div className="flex min-w-0 flex-wrap items-center gap-2">
+					<span className="min-w-0 basis-full break-words font-data text-xs text-(--text-secondary)">
+						{!current
+							? "暂无有效月份"
+							: hoverMonth === current.ym
+								? "悬停"
+								: observationMonth === current.ym
+									? "观察月"
+									: "末月预览"}{" "}
+						<strong className="text-(--text-primary)">{current?.ym ?? "—"}</strong>
+						{pinnedMonth && <span> · 已固定 {pinnedMonth}</span>}
+						{current && ` · IC ${formatSigned(current.meanIc)} · ${current.regime} · ${current.regimeReason ?? ""}`}
+						{current && (
+							<span>
+								{" "}
+								·{" "}
+								{excludedMonths.includes(current.ym)
+									? "手动排除"
+									: validationScope === "full" ||
+											(current.regime === validationTarget &&
+												(validationScope === "all_target_regime" || current.meanIc < 0))
+										? "纳入"
+										: "未纳入"}{" "}
+								· {current.q4Return == null || current.q5Return == null ? "缺分组对照" : "Q4 / Q5 可比"} · 过滤后 IC
+								待对照
+								{ablationActive && ablationResult?.ablation.ablated_months.includes(current.ym)
+									? " · 压力收益置零"
+									: ""}
+							</span>
+						)}
 					</span>
+					{current && (
+						<Button type="button" size="xs" variant="outline" onClick={() => toggleExclusion(current.ym)}>
+							{excludedMonths.includes(current.ym) ? "恢复" : "排除"} {current.ym} 验证
+						</Button>
+					)}
 					<Button
 						type="button"
 						size="xs"
@@ -309,13 +382,17 @@ export function FactorResearchQuestionsPanel({
 				{/* Q1: Crash Failure Month Localization & Study Draft Save */}
 				<article data-testid="factor-question-crash" className="flex flex-col gap-1.5 py-2">
 					<div className="space-y-1.5">
-						<h4 className="font-semibold text-(--text-primary)">问题 ① · 急跌失效月专项定位</h4>
 						<p className="text-(--text-secondary)">
-							点击定位特定月份观察游标（绝不重置环境色带与验证范围），并可一键落库为策略研究草稿。
+							环境覆盖 {observations.length ? `${targetMonths.length}/${observations.length}` : "—"}
+							{targetMonths.length === 0
+								? scopeDenominators.undeterminedMonths
+									? " · 有未判定月份"
+									: " · 未出现目标环境"
+								: null}
 						</p>
 						<div className="flex flex-wrap gap-1.5">
-							{crashMonths.map((item) => {
-								const isActive = observationMonth === item.ym;
+							{targetMonths.map((item) => {
+								const isActive = current?.ym === item.ym;
 								return (
 									<button
 										key={item.ym}
@@ -342,7 +419,7 @@ export function FactorResearchQuestionsPanel({
 								type="button"
 								size="xs"
 								data-testid="factor-save-study-draft"
-								disabled={saveDraftMutation.isPending}
+								disabled={saveDraftMutation.isPending || !current}
 								onClick={() => saveDraftMutation.mutate()}
 							>
 								{saveDraftMutation.isPending ? "保存研究草稿…" : "保存为研究草稿"}
@@ -359,7 +436,8 @@ export function FactorResearchQuestionsPanel({
 								data-testid="factor-study-draft-receipt"
 								className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-1 font-data text-xs text-(--text-primary)"
 							>
-								已入库研究草稿 {savedDraftReceipt.study_id}（观察月 {savedDraftReceipt.active_month ?? "—"}）
+								已保存研究草稿 · 观察月 {savedDraftReceipt.active_month ?? "—"}
+								<span className="sr-only">编号 {savedDraftReceipt.study_id}</span>
 							</p>
 						)}
 					</div>
@@ -369,7 +447,7 @@ export function FactorResearchQuestionsPanel({
 				<article data-testid="factor-q4q5-inversion-inset" className="flex flex-col gap-1.5 py-2">
 					{q4Q5Inset ? (
 						<HoldingDecayZeroBars
-							title="问题 ② · Q4 / Q5 倒挂局部放大"
+							title={q4Q5Inset.gapPp > 0 ? "Q4 / Q5 倒挂" : "Q4 / Q5 同月收益"}
 							subtitle={`窗口 ${q4Q5Inset.month}`}
 							items={[
 								{
@@ -396,40 +474,37 @@ export function FactorResearchQuestionsPanel({
 						/>
 					) : (
 						<div className="space-y-1">
-							<h4 className="font-semibold text-(--text-primary)">问题 ② · Q4 / Q5 倒挂局部放大</h4>
-							<p className="text-(--text-tertiary)">
-								当前观察月缺少独立的月度 Q4 / Q5 分组收益读数，暂不作倒挂判定（绝不将全期年化收益复制到单月）。
-							</p>
+							<h4 className="font-semibold text-(--text-primary)">Q4 / Q5 同月收益</h4>
+							<p className="text-(--text-tertiary)">当前月缺少 Q4 或 Q5 收益，无法判断倒挂。</p>
 						</div>
 					)}
 				</article>
 
+				{(reason || ablationMutation.isError) && <p role="alert">{reason ?? ablationMutation.error?.message}</p>}
 				{/* Q3: Top-2 Concentration Ablation Toggle */}
 				<article data-testid="factor-question-concentration" className="flex flex-col gap-1.5 py-2">
 					<div className="space-y-1.5">
-						<h4 className="font-semibold text-(--text-primary)">问题 ③ · 收益集中度 Top-2 消融</h4>
-						<p className="text-(--text-secondary)">
-							一键检验多头超额是否过度依赖少数极端月份；开启后在分位图叠加压力 Q5 曲线并量化缩水百分点。
-						</p>
+						<h4 className="font-semibold text-(--text-primary)">收益是否依赖表现最好的两个月？</h4>
+						<p className="text-(--text-secondary)">将 Q5 收益最高的两个月置零，比较两条净值曲线。</p>
 						{ablationActive && ablationResult ? (
 							<div
 								data-testid="factor-ablation-summary"
 								className="space-y-1 rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) p-2 font-data text-xs tabular-nums text-(--text-primary)"
 							>
-								<div>已剔除最佳 2 月：{ablationResult.ablation.ablated_months.join("、") || "—"}</div>
+								<div>收益置零 · {ablationResult.ablation.ablated_months.join("、") || "—"}</div>
 								<div>
 									全样本 {(ablationResult.ablation.full_total_return_rate * 100).toFixed(2)}% → 压力{" "}
 									{(ablationResult.ablation.ablated_total_return_rate * 100).toFixed(2)}%
 								</div>
 								<div className="font-semibold text-(--status-warn-fg)">
-									收益缩水 −{Math.abs(ablationResult.ablation.return_reduction_pp).toFixed(2)} pp
+									压力变化 {formatSigned(-ablationResult.ablation.return_reduction_pp, 2)} pp
 									{ablationResult.ablation.concentration_share_ratio !== null
 										? `（集中度占比 ${(ablationResult.ablation.concentration_share_ratio * 100).toFixed(1)}%）`
 										: ""}
 								</div>
 							</div>
 						) : (
-							<p className="text-(--text-tertiary)">当前为全样本 Q5 视图；点击下方按钮执行 Top-2 月度剔除压力测试。</p>
+							<p className="text-(--text-tertiary)">按当前评估的 Q5 月收益试算，验证范围保持不变。</p>
 						)}
 					</div>
 					<div>
@@ -438,7 +513,7 @@ export function FactorResearchQuestionsPanel({
 							size="xs"
 							variant={ablationActive ? "default" : "outline"}
 							data-testid="factor-top2-ablation-toggle"
-							disabled={ablationMutation.isPending}
+							disabled={ablationMutation.isPending || Boolean(reason)}
 							onClick={handleToggleAblation}
 						>
 							{ablationMutation.isPending ? "计算消融中…" : ablationActive ? "恢复全样本" : "剔除表现最好的两个月"}

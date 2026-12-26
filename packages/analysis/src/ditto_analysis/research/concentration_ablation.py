@@ -317,7 +317,7 @@ def _evaluate_row_inclusion(
         return False, False, reason
 
     if obs.month in ablated_set:
-        return True, False, "本次未纳入 · 收益集中度消融剔除月"
+        return True, False, "本次未纳入 · 本次验证已手动排除"
 
     if validation_scope == "failed_only":
         if failure_status == "pending":

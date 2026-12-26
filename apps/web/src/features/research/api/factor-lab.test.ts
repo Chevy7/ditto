@@ -67,6 +67,24 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 		expect(presets[0]?.assetClass).toBe("etf");
 	});
 
+	it.each([
+		{ expression: "eq.close", holding_period: 5 },
+		{ expression: "eq.open", holding_period: 20 },
+	])(
+		"rejects an evaluation that belongs to another formula or horizon ($expression, $holding_period)",
+		async (wrong) => {
+			server.use(http.post("*/api/v1/research/factors/evaluate", () => HttpResponse.json({ data: wrong })));
+			await expect(
+				evaluateFactorExpression({
+					expression: "eq.close",
+					startDate: "2025-11-03",
+					endDate: "2026-06-05",
+					assetClass: "stock",
+					holdingPeriod: 20,
+				}),
+			).rejects.toThrow("评估回执的公式或持有期不符");
+		},
+	);
 	it("evaluates factors, correlation matrix, and combiner with both full and minimal payloads", async () => {
 		let evalCall = 0;
 		server.use(
@@ -76,6 +94,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 					return HttpResponse.json({
 						data: {
 							expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+							holding_period: 5,
 							dependencies: ["eq.close"],
 							lookback: 20,
 							elapsed_ms: 412,
@@ -146,6 +165,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 				return HttpResponse.json({
 					data: {
 						expression: "eq.close",
+						holding_period: 2,
 						dependencies: [],
 						lookback: 1,
 						elapsed_ms: 10,
@@ -266,8 +286,9 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 			startDate: "2024-01-01",
 			endDate: "2024-02-01",
 			assetClass: "etf",
-			holdingPeriod: 5,
+			holdingPeriod: 1,
 		});
+		expect(minEval.holdingPeriod).toBe(2);
 		expect(minEval.latestDate).toBeNull();
 
 		const corr = await computeFactorCorrelationMatrix(
@@ -345,6 +366,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 				return HttpResponse.json({
 					data: {
 						expression: "cs_rank(fin.roe_ttm)",
+						holding_period: 5,
 						dependencies: ["fin.roe_ttm"],
 						lookback: 20,
 						elapsed_ms: 210,

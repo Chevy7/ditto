@@ -196,3 +196,61 @@ def test_g1_inversion_pair_excludes_unclosed_or_short_months() -> None:
         row = by_month[excluded_ym]
         assert row.included is False
         assert row.exclusion_reason == "本次未纳入 · 当月未完结或有效交易日不足 10 日"
+
+
+@pytest.mark.unit
+def test_seven_month_holding_period_controls() -> None:
+    for rates, omitted, full, stressed in [
+        (
+            [
+                0.004265,
+                0.01593671,
+                0.01585535,
+                0.01430443,
+                0.03150379,
+                0.0461286,
+                0.02786027,
+            ],
+            ("2026-03", "2026-04"),
+            16.60,
+            8.06,
+        ),
+        (
+            [
+                0.00231152,
+                0.00136725,
+                0.00118202,
+                0.00263124,
+                0.0004784,
+                0.02288393,
+                0.02553877,
+            ],
+            ("2026-04", "2026-05"),
+            5.74,
+            0.80,
+        ),
+    ]:
+        months = (
+            "2025-11",
+            "2025-12",
+            "2026-01",
+            "2026-02",
+            "2026-03",
+            "2026-04",
+            "2026-05",
+        )
+        points = tuple(
+            MonthlyReturnPoint(month=month, q5_return=rate)
+            for month, rate in zip(months, rates, strict=True)
+        )
+        curve = compute_top_k_concentration_ablation(points, top_k=2)
+        assert tuple(sorted(curve.ablated_months)) == omitted
+        base = stress = 1.0
+        for row, pt in zip(curve.curve_points, points, strict=True):
+            base *= 1 + pt.q5_return
+            stress *= 1 + (0 if pt.month in omitted else pt.q5_return)
+            assert row.month == pt.month
+            assert row.full_q5_nav == pytest.approx(base, abs=1e-8)
+            assert row.ablated_q5_nav == pytest.approx(stress, abs=1e-8)
+        assert round((base - 1) * 100, 2) == full
+        assert round((stress - 1) * 100, 2) == stressed

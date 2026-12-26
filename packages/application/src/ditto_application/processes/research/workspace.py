@@ -14,7 +14,10 @@ from decimal import Decimal
 from typing import Protocol, cast, runtime_checkable
 from uuid import uuid4
 
-from ditto_analysis.research.benchmark_regime import normalize_regime_label
+from ditto_analysis.research.benchmark_regime import (
+    REGIME_RULE_VERSION,
+    normalize_regime_label,
+)
 from ditto_analysis.research.blind_replay import (
     BlindReplayBar,
     BlindReplayDecisionAction,
@@ -463,10 +466,44 @@ def _extract_study_observations(
     return tuple(obs)
 
 
+def _study_target(snapshot: Mapping[str, object]) -> str | None:
+    raw = snapshot.get("target_regime")
+    if isinstance(raw, str):
+        target = normalize_regime_label(raw)
+        if target != "undetermined":
+            return target
+    return None
+
+
+def _needs_study_reevaluation(
+    snapshot: Mapping[str, object], scope: StudyValidationScope
+) -> bool:
+    if snapshot.get("rule_version") != REGIME_RULE_VERSION:
+        return True
+    return (
+        scope in {"failed_only", "all_target_regime"}
+        and _study_target(snapshot) is None
+    )
+
+
+def _study_exclusions(snapshot: Mapping[str, object]) -> tuple[str, ...]:
+    raw = snapshot.get("validation_excluded_months", [])
+    if not isinstance(raw, list) or any(not isinstance(m, str) for m in raw):
+        raise AppValidationError(
+            "invalid validation_excluded_months", error_code="STUDY_DRAFT_INVALID"
+        )
+    return tuple(raw)
+
+
 def _validate_study_snapshot_observations(
     origin_snapshot: Mapping[str, object],
 ) -> None:
     """Reject duplicate or malformed monthly observation rows on write."""
+    if "target_regime" in origin_snapshot and _study_target(origin_snapshot) is None:
+        raise AppValidationError(
+            "invalid target_regime", error_code="STUDY_DRAFT_INVALID"
+        )
+    excluded = _study_exclusions(origin_snapshot)
     raw_dir = origin_snapshot.get("direction_sign")
     if raw_dir is not None and (isinstance(raw_dir, bool) or raw_dir not in (1, -1)):
         raise AppValidationError(
@@ -474,7 +511,7 @@ def _validate_study_snapshot_observations(
             error_code="STUDY_DRAFT_INVALID",
         )
     raw_list = origin_snapshot.get("monthly_observations")
-    if raw_list is None:
+    if raw_list is None and not excluded:
         return
     if not isinstance(raw_list, list):
         raise AppValidationError(
@@ -508,6 +545,11 @@ def _validate_study_snapshot_observations(
                 f"monthly_observations[{norm_m}].is_unclosed must be bool",
                 error_code="STUDY_DRAFT_INVALID",
             )
+    if len(set(excluded)) != len(excluded) or not set(excluded).issubset(seen):
+        raise AppValidationError(
+            "validation exclusions must be distinct observation months",
+            error_code="STUDY_DRAFT_INVALID",
+        )
 
 
 def _serialize_bars(bars: Sequence[BlindReplayBar]) -> str:
@@ -860,19 +902,21 @@ class ResearchWorkspaceService:
             if isinstance(raw_rule_ver, str) and raw_rule_ver.strip()
             else None
         )
-        requires_reevaluation = rule_version is None
-        raw_target_regime = record.regime_highlight or "crash"
+        target = _study_target(snapshot)
+        requires_reevaluation = _needs_study_reevaluation(
+            snapshot, record.validation_scope
+        )
         try:
             scope_eval = (
                 evaluate_study_validation_scope(
                     obs_inputs,
                     validation_scope=record.validation_scope,
-                    ablated_months=ablated,
-                    target_regime=raw_target_regime,
+                    ablated_months=_study_exclusions(snapshot),
+                    target_regime=target or "undetermined",
                     direction_sign=direction_sign,
                     rule_version=rule_version,
                 )
-                if obs_inputs
+                if obs_inputs and not requires_reevaluation
                 else None
             )
         except ValueError as exc:
@@ -972,15 +1016,23 @@ class ResearchWorkspaceService:
         if existing is None:
             raise AppNotFoundError(f"research study draft not found: {study_id}")
         existing_snap = _loads_dict(existing.origin_snapshot_json)
-        existing_rule_ver = existing_snap.get("rule_version")
-        if not isinstance(existing_rule_ver, str) or not existing_rule_ver.strip():
+        next_snap = (
+            existing_snap
+            if command.origin_snapshot is None
+            else command.origin_snapshot
+        )
+        if command.origin_snapshot is not None:
+            _validate_study_snapshot_observations(command.origin_snapshot)
+        if _needs_study_reevaluation(
+            existing_snap, existing.validation_scope
+        ) or _needs_study_reevaluation(
+            next_snap, command.validation_scope or existing.validation_scope
+        ):
             raise AppConflictError(
-                f"study draft {study_id} lacks rule provenance and is read-only "
+                f"study draft {study_id} lacks validation provenance and is read-only "
                 "until re-evaluated as a new draft under regime_rule_v1",
                 code="STUDY_DRAFT_REEVALUATION_REQUIRED",
             )
-        if command.origin_snapshot is not None:
-            _validate_study_snapshot_observations(command.origin_snapshot)
         updated = ResearchStudyDraftRecord(
             study_id=existing.study_id,
             preset_key=existing.preset_key,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { toDisplayRegime } from "@/entities/query-clock";
 import type { FactorEvaluateResult } from "../api/factor-lab";
 
 type MonthlyIcPoint = FactorEvaluateResult["monthlyIc"][number];
@@ -16,43 +17,24 @@ export interface MonthlyIcObservation {
 	readonly ruleVersion: string | null;
 }
 
-export const REGIME_RULE_V1_DISPLAY_OPTIONS = ["急跌", "修复", "上行", "震荡"] as const;
-export const UNDETERMINED_REGIME_LABEL = "环境未判定";
-
-const REGIME_DISPLAY_MAP: Readonly<Record<string, string>> = {
-	crash: "急跌",
-	急跌: "急跌",
-	recovery: "修复",
-	修复: "修复",
-	uptrend: "上行",
-	上行: "上行",
-	oscillation: "震荡",
-	震荡: "震荡",
-	undetermined: UNDETERMINED_REGIME_LABEL,
-	未判定: UNDETERMINED_REGIME_LABEL,
-	环境未判定: UNDETERMINED_REGIME_LABEL,
-};
-
-function toDisplayRegime(raw: string | null | undefined): string {
-	if (!raw) return UNDETERMINED_REGIME_LABEL;
-	const key = raw.trim().toLowerCase();
-	return REGIME_DISPLAY_MAP[key] ?? UNDETERMINED_REGIME_LABEL;
-}
-
 export interface FactorMonthlyIcSliderProps {
 	readonly monthlyIc: readonly MonthlyIcPoint[];
 	readonly regimeNames: readonly string[];
 	readonly regimeHighlight: string | null;
 	readonly observationMonth: string | null;
+	readonly hoverMonth?: string | null;
+	readonly onHoverMonth?: (month: string | null) => void;
+	readonly onPinMonth?: (month: string | null) => void;
+	readonly pinnedMonth?: string | null;
 	readonly onObservationMonthChange: (ym: string) => void;
 	readonly autoFocusTargetMonth?: string | null | undefined;
 }
 
-const SVG_W = 540;
-const SVG_H = 132;
-const PAD_X = 18;
-const PAD_TOP = 20;
-const PAD_BOTTOM = 26;
+const SVG_W = 640;
+const SVG_H = 64;
+const PAD_X = 24;
+const PAD_TOP = 8;
+const PAD_BOTTOM = 20;
 const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
 function pad2(n: number): string {
@@ -102,6 +84,10 @@ export function FactorMonthlyIcSlider({
 	regimeNames,
 	regimeHighlight,
 	observationMonth,
+	hoverMonth,
+	onHoverMonth,
+	onPinMonth,
+	pinnedMonth,
 	onObservationMonthChange,
 	autoFocusTargetMonth = null,
 }: FactorMonthlyIcSliderProps) {
@@ -112,12 +98,13 @@ export function FactorMonthlyIcSlider({
 
 	const activeIndex = useMemo(() => {
 		if (observations.length === 0) return -1;
-		if (observationMonth) {
-			const idx = observations.findIndex((o) => o.ym === observationMonth);
+		const selected = hoverMonth ?? observationMonth;
+		if (selected) {
+			const idx = observations.findIndex((o) => o.ym === selected);
 			if (idx >= 0) return idx;
 		}
 		return observations.length - 1;
-	}, [observationMonth, observations]);
+	}, [hoverMonth, observationMonth, observations]);
 
 	const activeObs = activeIndex >= 0 ? observations[activeIndex] : null;
 
@@ -135,18 +122,22 @@ export function FactorMonthlyIcSlider({
 	}, [autoFocusTargetMonth, observationMonth, observations, onObservationMonthChange]);
 
 	if (observations.length === 0 || !activeObs) {
-		return null;
+		return <p>暂无有效月份</p>;
 	}
 
 	const maxAbs = Math.max(0.05, ...observations.map((o) => Math.abs(o.meanIc)));
 	const zeroY = PAD_TOP + PLOT_H / 2;
 	const slotW = (SVG_W - PAD_X * 2) / observations.length;
 	const barW = Math.min(28, slotW * 0.62);
+	const labelEvery = Math.max(1, Math.ceil(48 / slotW));
 
 	const stepTo = (nextIdx: number) => {
 		const clamped = Math.max(0, Math.min(observations.length - 1, nextIdx));
 		const next = observations[clamped];
-		if (next) onObservationMonthChange(next.ym);
+		if (next) {
+			onHoverMonth?.(null);
+			onObservationMonthChange(next.ym);
+		}
 	};
 
 	return (
@@ -156,7 +147,7 @@ export function FactorMonthlyIcSlider({
 		>
 			<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
-					<h3 className="font-semibold text-(--text-primary)">月度 Rank IC 观察游标（单停靠点 ←/→/Home/End）</h3>
+					<h3 className="font-semibold text-(--text-primary)">月度 Rank IC</h3>
 					{regimeHighlight && (
 						<span
 							data-testid="factor-monthly-regime-band-badge"
@@ -170,7 +161,11 @@ export function FactorMonthlyIcSlider({
 					data-testid="factor-monthly-ic-readout"
 					className="flex items-center gap-2 font-data text-xs text-(--text-secondary) tabular-nums"
 				>
-					<strong className="text-(--text-primary)">{activeObs.ym}</strong>
+					<strong className="text-(--text-primary)">
+						{hoverMonth === activeObs.ym ? "悬停" : activeObs.ym === observationMonth ? "观察月" : "末月预览"}{" "}
+						{activeObs.ym}
+					</strong>
+					{pinnedMonth && <span>已固定 {pinnedMonth}</span>}
 					<span>IC {formatSigned(activeObs.meanIc)}</span>
 					<span>
 						({activeObs.days}日 · {activeObs.regime})
@@ -207,9 +202,19 @@ export function FactorMonthlyIcSlider({
 						stepTo(observations.length - 1);
 					}
 				}}
+				onPointerMove={(event) => {
+					const el = event.target;
+					if (el instanceof Element)
+						onHoverMonth?.(el.closest("[data-month-ym]")?.getAttribute("data-month-ym") ?? null);
+				}}
+				onPointerLeave={() => onHoverMonth?.(null)}
 				onClick={(event) => {
-					const ym = (event.target as Element | null)?.closest?.("[data-month-ym]")?.getAttribute("data-month-ym");
+					const ym =
+						event.target instanceof Element
+							? event.target.closest("[data-month-ym]")?.getAttribute("data-month-ym")
+							: null;
 					if (ym) {
+						onHoverMonth?.(null);
 						onObservationMonthChange(ym);
 						sliderRef.current?.focus({ preventScroll: true });
 					}
@@ -223,7 +228,7 @@ export function FactorMonthlyIcSlider({
 						const centerX = slotX + slotW / 2;
 						const isActive = idx === activeIndex;
 						const inHighlightedRegime = Boolean(regimeHighlight && obs.regime === regimeHighlight);
-						const h = Math.max(2, (Math.abs(obs.meanIc) / maxAbs) * (PLOT_H / 2 - 4));
+						const h = obs.meanIc === 0 ? 0 : Math.max(1, (Math.abs(obs.meanIc) / maxAbs) * (PLOT_H / 2 - 4));
 						const y = obs.meanIc >= 0 ? zeroY - h : zeroY;
 						const fill = obs.meanIc >= 0 ? "var(--st-p3)" : "var(--st-n3)";
 						return (
@@ -260,10 +265,7 @@ export function FactorMonthlyIcSlider({
 									stroke={isActive ? "var(--border-focus)" : "none"}
 									strokeWidth={isActive ? 1.5 : 0}
 								/>
-								{(isActive ||
-									idx === 0 ||
-									idx === observations.length - 1 ||
-									idx % Math.max(1, Math.ceil(observations.length / 10)) === 0) && (
+								{(isActive || (idx % labelEvery === 0 && Math.abs(idx - activeIndex) >= labelEvery)) && (
 									<text
 										x={centerX}
 										y={SVG_H - 6}
@@ -290,9 +292,18 @@ export function FactorMonthlyIcSlider({
 					})}
 				</svg>
 			</div>
-			<p className="mt-0.5 text-xs leading-tight text-(--text-tertiary)">
-				Tab 离开图表后不再拦截方向键；⌘K 搜索按 Esc 取消将精准恢复当前观察月焦点。
-			</p>
+			<div className="flex min-h-6 items-center gap-2 text-xs text-(--text-secondary)">
+				{onPinMonth && (
+					<button
+						type="button"
+						onClick={() => onPinMonth(pinnedMonth ? null : activeObs.ym)}
+						className="min-h-6 text-(--brand-accent)"
+					>
+						{pinnedMonth ? `取消固定 ${pinnedMonth}` : `固定 ${activeObs.ym}`}
+					</button>
+				)}
+				<span>← → 浏览 · Home / End 首尾</span>
+			</div>
 		</section>
 	);
 }

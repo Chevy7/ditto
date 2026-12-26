@@ -86,8 +86,24 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 		{ tradeDate: "2026-09-30", ic: 0.1, rollingIr: 0.72 },
 	],
 	monthlyIc: [
-		{ year: 2026, month: 1, days: 20, meanIc: 0.042, regime: "oscillation", ruleVersion: "regime_rule_v1" },
-		{ year: 2026, month: 2, days: 18, meanIc: 0.088, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+		{
+			year: 2026,
+			month: 1,
+			days: 20,
+			meanIc: 0.042,
+			q5Return: 0.0234,
+			regime: "oscillation",
+			ruleVersion: "regime_rule_v1",
+		},
+		{
+			year: 2026,
+			month: 2,
+			days: 18,
+			meanIc: 0.088,
+			q5Return: 0.0234,
+			regime: "uptrend",
+			ruleVersion: "regime_rule_v1",
+		},
 		{
 			year: 2026,
 			month: 3,
@@ -108,7 +124,15 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 			q5Return: -0.02,
 			ruleVersion: "regime_rule_v1",
 		},
-		{ year: 2026, month: 8, days: 21, meanIc: 0.075, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+		{
+			year: 2026,
+			month: 8,
+			days: 21,
+			meanIc: 0.075,
+			q5Return: 0.0234,
+			regime: "uptrend",
+			ruleVersion: "regime_rule_v1",
+		},
 		{
 			year: 2026,
 			month: 9,
@@ -119,7 +143,15 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 			q5Return: 0.018,
 			ruleVersion: "regime_rule_v1",
 		},
-		{ year: 2026, month: 10, days: 10, meanIc: 0.034, regime: "oscillation", ruleVersion: "regime_rule_v1" },
+		{
+			year: 2026,
+			month: 10,
+			days: 10,
+			meanIc: 0.034,
+			q5Return: 0.0234,
+			regime: "oscillation",
+			ruleVersion: "regime_rule_v1",
+		},
 	],
 	annualIcMatrix: [{ year: 2026, meanIc: 0.036, icIr: 0.53, hitRate: 0.61, days: 180 }],
 	famaMacbeth: { meanSlope: 0.003, nwTStat: 2.4, pValue: 0.017, periods: 180, nwLags: 5, rSquaredAvg: 0.018 },
@@ -180,6 +212,284 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		});
 		expect(parseFactorLabRouteSearch({ month: "2026-13" })).toEqual({});
 		expect(parseFactorLabRouteSearch({ month: "invalid" })).toEqual({});
+	});
+
+	it.each([
+		{
+			holdingPeriod: 20,
+			rates: [0.004265, 0.01593671, 0.01585535, 0.01430443, 0.03150379, 0.0461286, 0.02786027],
+			removed: ["2026-03", "2026-04"],
+			summary: "16.60% → 压力 8.06%",
+		},
+		{
+			holdingPeriod: 5,
+			rates: [0.00231152, 0.00136725, 0.00118202, 0.00263124, 0.0004784, 0.02288393, 0.02553877],
+			removed: ["2026-04", "2026-05"],
+			summary: "5.74% → 压力 0.80%",
+		},
+	])(
+		"preserves every monthly Q5 point in the $holdingPeriod-session evaluation",
+		async ({ holdingPeriod, rates, removed, summary }) => {
+			const user = userEvent.setup();
+			const monthlyIc = N3C_EVAL_RESULT.monthlyIc.map((point, i) => ({
+				...point,
+				year: i < 2 ? 2025 : 2026,
+				month: ((i + 10) % 12) + 1,
+				q5Return: rates[i] ?? null,
+			}));
+			vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+				...N3C_EVAL_RESULT,
+				holdingPeriod,
+				dates: ["2025-11-28", "2025-12-31", "2026-01-30", "2026-02-27", "2026-03-31", "2026-04-30", "2026-05-29"],
+				monthlyIc,
+			});
+			const compute = vi.spyOn(researchWorkspaceApi, "computeFactorConcentrationAblation");
+			renderWithQuery(<FactorLabPage />);
+			await user.click(screen.getByTestId("factor-eval-run"));
+			await user.click(await screen.findByTestId("factor-top2-ablation-toggle"));
+			expect(await screen.findByTestId("factor-ablation-summary")).toHaveTextContent(summary);
+			const call = compute.mock.settledResults[0];
+			if (call?.type !== "fulfilled") throw new Error("Missing pressure curve");
+			const result = call.value.ablation;
+			expect(result.ablated_months).toEqual(removed);
+			let full = 1,
+				stressed = 1;
+			for (const [index, rate] of rates.entries()) {
+				const month = new Date(Date.UTC(2025, 10 + index, 1)).toISOString().slice(0, 7);
+				full *= 1 + rate;
+				if (!removed.includes(month)) stressed *= 1 + rate;
+				const row = result.curve_points[index];
+				expect(row).toMatchObject({ month, q5_return_rate: rate, is_ablated: removed.includes(month) });
+				expect(row?.full_q5_nav).toBeCloseTo(full, 7);
+				expect(row?.ablated_q5_nav).toBeCloseTo(stressed, 7);
+			}
+		},
+	);
+
+	it("keeps failed-only at zero of two through color and pin changes, with a missing benchmark separate", async () => {
+		const user = userEvent.setup();
+		const monthlyIc = N3C_EVAL_RESULT.monthlyIc.map((row, index) => ({
+			...row,
+			meanIc: index === 0 ? 0 : 0.03,
+			regime: index < 2 ? "crash" : index === 6 ? "undetermined" : "uptrend",
+			regimeReason: index === 6 ? "基准缺测" : null,
+		}));
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({ ...N3C_EVAL_RESULT, monthlyIc });
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		await user.click(await screen.findByTestId("factor-axis-scope-failed_only"));
+		const panel = screen.getByTestId("factor-research-questions");
+		expect(panel).toHaveTextContent("末月预览 2026-10");
+		expect(panel).toHaveTextContent("急跌时，因子有几个月失效？");
+		expect(panel).toHaveTextContent("过滤后 IC 待对照");
+		expect(panel).toHaveTextContent("基准缺测");
+		await user.click(screen.getByRole("button", { name: "固定 2026-10" }));
+		for (const display of ["none", "上行", "震荡"]) {
+			await user.click(screen.getByTestId(`factor-axis-regime-${display}`));
+			expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(0/2)");
+			expect(panel).toHaveTextContent("环境覆盖 2/7");
+			expect(panel).toHaveTextContent("已固定 2026-10");
+		}
+		await user.selectOptions(screen.getByLabelText("验证环境"), "修复");
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("—");
+		expect(panel).toHaveTextContent("有未判定月份");
+		expect(panel).not.toHaveTextContent("0/0");
+	});
+	it("never reuses a late pressure curve after switching from 5 to 20 sessions", async () => {
+		const user = userEvent.setup();
+		const twenty = {
+			...N3C_EVAL_RESULT,
+			holdingPeriod: 20,
+			monthlyIc: N3C_EVAL_RESULT.monthlyIc.map((m) => ({ ...m, q5Return: m.month === 3 ? 0.12 : 0.01 })),
+		};
+		vi.spyOn(factorLabApi, "evaluateFactorExpression")
+			.mockResolvedValueOnce(N3C_EVAL_RESULT)
+			.mockResolvedValueOnce(twenty);
+		const release: { done?: () => void } = {};
+		const gate = new Promise<void>((resolve) => {
+			release.done = resolve;
+		});
+		const compute = researchWorkspaceApi.computeFactorConcentrationAblation;
+		const spy = vi
+			.spyOn(researchWorkspaceApi, "computeFactorConcentrationAblation")
+			.mockImplementationOnce(async (input) => {
+				const old = await compute(input);
+				await gate;
+				return old;
+			});
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		await user.click(await screen.findByTestId("factor-top2-ablation-toggle"));
+		await user.click(screen.getByTestId("factor-horizon-btn-20"));
+		await user.click(await screen.findByTestId("factor-top2-ablation-toggle"));
+		expect(await screen.findByTestId("factor-ablation-summary")).toHaveTextContent("2026-03");
+		await act(async () => {
+			release.done?.();
+			await spy.mock.results[0]?.value;
+		});
+		expect(screen.getByTestId("factor-ablation-summary")).toHaveTextContent("2026-03");
+		expect(spy).toHaveBeenCalledTimes(2);
+	});
+
+	it("blocks a successful response for a different saved study", async () => {
+		server.use(
+			http.get("/api/v1/research/study-drafts/second", () =>
+				HttpResponse.json({
+					data: {
+						study_id: "first",
+						formula: "eq.close",
+						universe_scope: "all_stock",
+						start_date: "2026-01-01",
+						end_date: "2026-06-05",
+						validation_scope: "full",
+						origin_snapshot: {},
+						observation_months: [],
+						ablated_months: [],
+						requires_reevaluation: true,
+					},
+				}),
+			),
+		);
+		renderWithQuery(<FactorLabPage initialStudyId="second" />);
+		expect(await screen.findByText(/指定研究草稿读取失败/)).toBeInTheDocument();
+		expect(screen.queryByText(/原研究的验证条件待核/)).not.toBeInTheDocument();
+		await userEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+	});
+	it("reopens the exact stored month without broadening a missing custom universe", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/research/study-drafts/custom", () =>
+				HttpResponse.json({
+					data: {
+						study_id: "custom",
+						preset_key: "s",
+						universe_scope: "custom_removed",
+						start_date: "2025-11-03",
+						end_date: "2026-06-05",
+						formula: "-ts_pct_change(eq.close, 5)",
+						origin_snapshot: { target_regime: "急跌", holding_period: 20, asset_class: "stock" },
+						validation_scope: "failed_only",
+						regime_highlight: "上行",
+						active_month: "2026-03",
+						observation_months: ["2026-03", "2026-05"],
+						ablated_months: ["2026-05"],
+						scope_evaluation: {
+							validation_scope: "failed_only",
+							target_regime: "crash",
+							scope_ratio_label: "1 / 2",
+							coverage_ratio_label: "2 / 2",
+							paired_ratio_label: "0 / 1",
+							mean_ic_delta: null,
+							rows: [
+								{
+									month: "2026-03",
+									raw_ic: -0.03,
+									q5_return: 0.025,
+									post_filter_ic: null,
+									regime: "crash",
+									included: true,
+								},
+								{
+									month: "2026-05",
+									q5_return: 0.05,
+									raw_ic: 0.1,
+									post_filter_ic: null,
+									regime: "crash",
+									included: false,
+									exclusion_reason: "读数为正",
+								},
+							],
+						},
+					},
+				}),
+			),
+		);
+		renderWithQuery(<FactorLabPage initialStudyId="custom" initialMonth="2026-05" />);
+		const row = await screen.findByTestId("saved-observation-2026-05");
+		expect(row).toHaveTextContent("收益置零");
+		expect(screen.queryByTestId("factor-lab-empty-state")).toBeNull();
+		expect(await screen.findByText("1.07625000 / 1.02500000")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "2026-05" })).toHaveFocus();
+		await user.keyboard("{Home}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "2026-03" })).toHaveFocus());
+		await user.keyboard("{End}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "2026-05" })).toHaveFocus());
+		expect(row).toHaveTextContent("+0.100");
+		expect(row).toHaveTextContent("读数为正");
+		expect(row).toHaveTextContent("待对照");
+		await user.click(screen.getByTestId("factor-eval-run"));
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+		expect(screen.getByTestId("saved-observation-2026-03")).toHaveTextContent("-0.030");
+		fireEvent.keyDown(screen.getByRole("button", { name: "2026-05" }), { key: "ArrowLeft" });
+		await waitFor(() => expect(screen.getByRole("button", { name: "2026-03" })).toHaveFocus());
+		fireEvent.keyDown(screen.getByRole("button", { name: "2026-03" }), { key: "ArrowRight" });
+		await waitFor(() => expect(screen.getByRole("button", { name: "2026-05" })).toHaveFocus());
+	});
+	it("requires a real chart session for every pressure month", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			dates: N3C_EVAL_RESULT.dates.slice(1),
+		});
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		expect(await screen.findByTestId("factor-top2-ablation-toggle")).toBeDisabled();
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("缺少 2026-01 的净值日期");
+	});
+	it("does not invent a session date when an entire Q5 month has no NAV", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			quantileNav: { "5": [1, 1.068, null, 1.057, 1.12, 1.155, 1.184] },
+		});
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		expect(await screen.findByTestId("factor-top2-ablation-toggle")).toBeDisabled();
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("缺少 2026-03 的净值日期");
+	});
+	it("leaves no simulated current month, ratio or draft when observations are unavailable", async () => {
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({ ...N3C_EVAL_RESULT, monthlyIc: [] });
+		renderWithQuery(<FactorLabPage />);
+		await userEvent.click(screen.getByTestId("factor-eval-run"));
+		const panel = await screen.findByTestId("factor-research-questions");
+		expect(screen.getAllByText(/暂无有效月份/)).toHaveLength(2);
+		expect(panel).not.toHaveTextContent("0/0");
+		expect(screen.getByTestId("factor-save-study-draft")).toBeDisabled();
+		expect(screen.queryByTestId("factor-monthly-ic-slider")).toBeNull();
+	});
+	it("keeps an observation pinned while browsing, and refuses incomplete Q5 series", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			monthlyIc: N3C_EVAL_RESULT.monthlyIc.map((m) => (m.month === 1 ? { ...m, q5Return: null } : m)),
+		});
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		const current = await screen.findByTestId("factor-monthly-ic-readout");
+		expect(current).toHaveTextContent("末月预览 2026-10");
+		await user.click(screen.getByRole("button", { name: "固定 2026-10" }));
+		const slider = screen.getByTestId("factor-monthly-ic-slider");
+		fireEvent.keyDown(slider, { key: "Home" });
+		expect(current).toHaveTextContent("2026-01");
+		expect(current).toHaveTextContent("已固定 2026-10");
+		const march = slider.querySelector('[data-month-ym="2026-03"]');
+		if (!march) throw new Error("Missing March observation");
+		fireEvent.pointerMove(march);
+		expect(current).toHaveTextContent("悬停 2026-03");
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("悬停 2026-03");
+		expect(current).toHaveTextContent("已固定 2026-10");
+		fireEvent.pointerLeave(slider);
+		expect(current).toHaveTextContent("观察月 2026-01");
+		fireEvent.click(march);
+		expect(slider).toHaveFocus();
+		expect(current).toHaveTextContent("观察月 2026-03");
+		expect(current).toHaveTextContent("已固定 2026-10");
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("已固定 2026-10");
+		expect(screen.getByTestId("factor-top2-ablation-toggle")).toBeDisabled();
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("缺少 2026-01 的 Q5");
+		await user.click(screen.getByRole("button", { name: "取消固定 2026-10" }));
+		expect(screen.getByTestId("factor-research-questions")).not.toHaveTextContent("已固定");
 	});
 
 	it("decouples regime highlight, observation month, and validation scope without cross-resetting", async () => {
@@ -339,15 +649,15 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await waitFor(() => {
 			expect(screen.getByTestId("factor-top2-ablation-toggle")).toHaveTextContent("恢复全样本");
 		});
-		// N3-1: frontend must send real factor expression + dates to backend, never synthetic monthly_points
 		expect(ablationSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
-				expression: N3C_EVAL_RESULT.expression,
-				asset_class: "stock",
 				top_k: 2,
+				monthly_points: N3C_EVAL_RESULT.monthlyIc.map((m) =>
+					expect.objectContaining({ month: `${m.year}-${String(m.month).padStart(2, "0")}`, q5_return: m.q5Return }),
+				),
 			}),
 		);
-		expect(ablationSpy.mock.calls[0]?.[0]).not.toHaveProperty("monthly_points");
+		expect(ablationSpy.mock.calls[0]?.[0]).not.toHaveProperty("expression");
 		expect(screen.getByTestId("factor-ablation-summary")).toHaveTextContent("pp");
 		expect(screen.getByTestId("mock-chart-factor-lab-quantiles").getAttribute("data-series-ids")).toContain(
 			"q5-top2-ablated",
@@ -366,6 +676,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		const originSnapshot = savedStudyPayload?.["origin_snapshot"] as Record<string, unknown> | undefined;
 		const monthlyObs = originSnapshot?.["monthly_observations"];
 		expect(Array.isArray(monthlyObs) && monthlyObs.length > 0).toBe(true);
+		expect(originSnapshot?.["target_regime"]).toBe("急跌");
 		expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("study-saved-1");
 
 		// Open live-mode private research notes toggle
@@ -423,13 +734,30 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
 	});
 
-	it("renders canonical regime_rule_v1 4-state buttons, undetermined badge, and dynamic K/E ablation ratios (E4)", async () => {
+	it("keeps validation scope independent from highlighting and concentration pressure", async () => {
 		const user = userEvent.setup();
 		const e4Result: factorLabApi.FactorEvaluateResult = {
 			...N3C_EVAL_RESULT,
+			dates: ["2026-01-30", "2026-02-27", "2026-03-31", "2026-04-30", "2026-05-29", "2026-06-30", "2026-07-31"],
 			monthlyIc: [
-				{ year: 2026, month: 1, days: 20, meanIc: 0.04, regime: "oscillation", ruleVersion: "regime_rule_v1" },
-				{ year: 2026, month: 2, days: 18, meanIc: 0.08, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+				{
+					year: 2026,
+					month: 1,
+					days: 20,
+					meanIc: 0.04,
+					q5Return: 0.0234,
+					regime: "oscillation",
+					ruleVersion: "regime_rule_v1",
+				},
+				{
+					year: 2026,
+					month: 2,
+					days: 18,
+					meanIc: 0.08,
+					q5Return: 0.0234,
+					regime: "uptrend",
+					ruleVersion: "regime_rule_v1",
+				},
 				{
 					year: 2026,
 					month: 3,
@@ -450,9 +778,33 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 					q5Return: 0.09,
 					ruleVersion: "regime_rule_v1",
 				},
-				{ year: 2026, month: 5, days: 21, meanIc: 0.03, regime: "recovery", ruleVersion: "regime_rule_v1" },
-				{ year: 2026, month: 6, days: 20, meanIc: 0.07, regime: "uptrend", ruleVersion: "regime_rule_v1" },
-				{ year: 2026, month: 7, days: 5, meanIc: 0.02, regime: "undetermined", ruleVersion: "regime_rule_v1" },
+				{
+					year: 2026,
+					month: 5,
+					days: 21,
+					meanIc: 0.03,
+					q5Return: 0.0234,
+					regime: "recovery",
+					ruleVersion: "regime_rule_v1",
+				},
+				{
+					year: 2026,
+					month: 6,
+					days: 20,
+					meanIc: 0.07,
+					q5Return: 0.0234,
+					regime: "uptrend",
+					ruleVersion: "regime_rule_v1",
+				},
+				{
+					year: 2026,
+					month: 7,
+					days: 5,
+					meanIc: 0.02,
+					q5Return: 0.0234,
+					regime: "undetermined",
+					ruleVersion: "regime_rule_v1",
+				},
 			],
 			// Realistic daily macro quadrant labels must NEVER leak into Axis 1 buttons
 			regimeIc: [
@@ -461,19 +813,6 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 			],
 		};
 		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(e4Result);
-		vi.spyOn(researchWorkspaceApi, "computeFactorConcentrationAblation").mockResolvedValue({
-			ablation: {
-				top_k: 1,
-				ablated_months: ["2026-04"],
-				full_total_return_rate: 0.12,
-				ablated_total_return_rate: 0.03,
-				return_reduction_pp: 9.0,
-				concentration_share_ratio: 0.75,
-				curve_points: [],
-			},
-			q4_q5_inversions: [],
-		});
-
 		renderWithQuery(<FactorLabPage initialMonth="2026-03" />);
 		await user.click(screen.getByTestId("factor-eval-run"));
 		await screen.findByTestId("factor-research-questions");
@@ -483,14 +822,26 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		}
 		expect(screen.queryByTestId("factor-axis-regime-erp_high")).not.toBeInTheDocument();
 		expect(screen.getByTestId("factor-undetermined-months-badge")).toHaveTextContent("待判 1 月");
-		expect(screen.getByTestId("factor-axis-scope-full")).toHaveTextContent("(6/7)");
+		expect(screen.getByTestId("factor-axis-scope-full")).toHaveTextContent("(7/7)");
 		expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(2/2)");
 		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(1/2)");
 
-		// Ablating 1 of the 2 crash months dynamically shifts K/E from (2/2) to (1/2)
+		for (const highlight of ["上行", "震荡", "none"]) {
+			await user.click(screen.getByTestId(`factor-axis-regime-${highlight}`));
+			expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(2/2)");
+			expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(1/2)");
+		}
+		await user.selectOptions(screen.getByLabelText("验证环境"), "修复");
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(0/1)");
+		await user.selectOptions(screen.getByLabelText("验证环境"), "急跌");
+		await user.click(screen.getByRole("button", { name: "排除 2026-03 验证" }));
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(0/2)");
+		await user.click(screen.getByRole("button", { name: "恢复 2026-03 验证" }));
+		// Concentration excludes only Q5 return contributions.
 		await user.click(screen.getByTestId("factor-top2-ablation-toggle"));
+		expect(await screen.findByTestId("factor-ablation-summary")).toHaveTextContent("2026-04");
 		await waitFor(() => {
-			expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(1/2)");
+			expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(2/2)");
 		});
 		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(1/2)");
 	});
