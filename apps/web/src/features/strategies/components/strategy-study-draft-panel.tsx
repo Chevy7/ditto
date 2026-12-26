@@ -10,6 +10,7 @@ import {
 	toDisplayRegime,
 	updateStudyDraft,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { studyDraftsQueryOptions } from "../queries/strategy-queries";
 
 export interface StrategyStudyDraftPanelProps {
@@ -93,7 +94,8 @@ export function StrategyStudyDraftPanel({
 				regime_highlight: activeDraft?.regime_highlight ?? null,
 				validation_scope: scope,
 				ablated_months: activeDraft ? [...activeDraft.ablated_months] : [],
-				observation_months: activeDraft ? [...activeDraft.observation_months] : [],
+				observation_months:
+					activeDraft && activeDraft.observation_months.length <= 60 ? [...activeDraft.observation_months] : [],
 				active_month: activeMonth ?? activeDraft?.active_month ?? null,
 				...(activeDraft?.origin_snapshot ? { origin_snapshot: activeDraft.origin_snapshot } : {}),
 			}),
@@ -218,9 +220,15 @@ export function StrategyStudyDraftPanel({
 				</div>
 			</header>
 
+			{updateScopeMutation.isError && (
+				<p role="alert">范围未保存。{describeApiError(updateScopeMutation.error)} 请重试。</p>
+			)}
+			{saveAsDistinctDraftMutation.isError && (
+				<p role="alert">另存失败。{describeApiError(saveAsDistinctDraftMutation.error)} 请重试。</p>
+			)}
 			{draftsQuery.isError ? (
 				<p role="alert">
-					草稿暂时无法读取。
+					草稿暂时无法读取。{describeApiError(draftsQuery.error)}
 					<Button type="button" onClick={() => void draftsQuery.refetch()}>
 						重试
 					</Button>

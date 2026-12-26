@@ -44,6 +44,10 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly onSelectHorizon: (horizon: number) => void;
 	readonly scratchpad: readonly ScratchpadEntry[];
 	readonly onRestoreScratchpad: (entry: ScratchpadEntry) => void;
+	readonly excludedMonths: readonly string[];
+	readonly toggleExclusion: (month: string) => void;
+	readonly pinnedMonth: string | null;
+	readonly setPinnedMonth: (month: string | null) => void;
 	readonly diagnosticsTab: "primary" | "secondary";
 	readonly onDiagnosticsTabChange: (tab: "primary" | "secondary") => void;
 	readonly activeBottomTab: "scratchpad" | "cross-section" | "combiner";
@@ -122,6 +126,10 @@ export function FactorQuadrantDiagnostics({
 	onSelectHorizon,
 	scratchpad,
 	onRestoreScratchpad,
+	excludedMonths,
+	toggleExclusion,
+	pinnedMonth,
+	setPinnedMonth,
 	diagnosticsTab,
 	onDiagnosticsTabChange,
 	activeBottomTab,
@@ -159,10 +167,6 @@ export function FactorQuadrantDiagnostics({
 	regimeDimension = "erp",
 	onRegimeDimensionChange,
 }: FactorQuadrantDiagnosticsProps) {
-	const [excludedMonths, setExcludedMonths] = useState<readonly string[]>([]);
-	const toggleExclusion = (month: string) =>
-		setExcludedMonths((old) => (old.includes(month) ? old.filter((item) => item !== month) : [...old, month]));
-	const [pinnedMonth, setPinnedMonth] = useState<string | null>(null);
 	const [hoverMonth, setHoverMonth] = useState<string | null>(null);
 	const [crossSectionSide, setCrossSectionSide] = useState<"top" | "bottom">("top");
 	const [activeHoldingKey, setActiveHoldingKey] = useState<string | null>(null);

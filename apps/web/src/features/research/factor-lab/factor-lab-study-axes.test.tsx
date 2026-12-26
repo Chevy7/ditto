@@ -426,6 +426,36 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		fireEvent.keyDown(screen.getByRole("button", { name: "2026-03" }), { key: "ArrowRight" });
 		await waitFor(() => expect(screen.getByRole("button", { name: "2026-05" })).toHaveFocus());
 	});
+	it("refuses to compound only the months with an IC when another Q5 month has NAV", async () => {
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			monthlyIc: N3C_EVAL_RESULT.monthlyIc.filter((item) => item.month !== 3),
+		});
+		renderWithQuery(<FactorLabPage />);
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(await screen.findByTestId("factor-top2-ablation-toggle")).toBeDisabled();
+		expect(screen.getByTestId("factor-research-questions")).toHaveTextContent("2026-03 的月度 IC");
+	});
+	it("retains the same validation and pin on reversible edits without re-evaluation", async () => {
+		const user = userEvent.setup();
+		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(N3C_EVAL_RESULT);
+		renderWithQuery(<FactorLabPage />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		await user.click(await screen.findByRole("button", { name: "固定 2026-10" }));
+		await user.click(screen.getByRole("button", { name: "排除 2026-10 验证" }));
+		await user.click(screen.getByTestId("factor-expand-editor-btn"));
+		const end = screen.getByLabelText("评估截止日");
+		if (!(end instanceof HTMLInputElement)) throw new Error("评估截止日缺少输入框");
+		const initial = end.value;
+		fireEvent.change(end, { target: { value: initial === "2026-04-30" ? "2026-04-29" : "2026-04-30" } });
+		await user.click(screen.getByTestId("factor-collapse-editor-btn"));
+		expect(await screen.findByTestId("factor-stale-inputs-badge")).toBeInTheDocument();
+		await user.click(screen.getByTestId("factor-expand-editor-btn"));
+		fireEvent.change(screen.getByLabelText("评估截止日"), { target: { value: initial } });
+		expect(await screen.findByTestId("factor-research-questions")).toHaveTextContent("已固定 2026-10");
+		expect(screen.getByRole("button", { name: "恢复 2026-10 验证" })).toBeEnabled();
+		expect(evalSpy).toHaveBeenCalledTimes(1);
+	});
 	it("requires a real chart session for every pressure month", async () => {
 		const user = userEvent.setup();
 		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
@@ -678,6 +708,12 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(Array.isArray(monthlyObs) && monthlyObs.length > 0).toBe(true);
 		expect(originSnapshot?.["target_regime"]).toBe("急跌");
 		expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("study-saved-1");
+		server.use(
+			http.post("/api/v1/research/study-drafts", () => HttpResponse.json({ detail: "test failure" }, { status: 409 })),
+		);
+		await user.click(screen.getByTestId("factor-save-study-draft"));
+		expect(await screen.findByText(/研究草稿未保存/)).toBeInTheDocument();
+		expect(screen.queryByTestId("factor-study-draft-receipt")).toBeNull();
 
 		// Open live-mode private research notes toggle
 		await user.click(screen.getByTestId("factor-private-notes-toggle"));

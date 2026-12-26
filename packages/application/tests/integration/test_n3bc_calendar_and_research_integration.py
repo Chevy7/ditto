@@ -792,6 +792,7 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
                 active_month="2026-09",
                 origin_snapshot={
                     "target_regime": "急跌",
+                    "validation_excluded_months": [],
                     "rule_version": "regime_rule_v1",
                     "monthly_observations": [
                         {
@@ -892,6 +893,7 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
             {"monthly_observations": ["not-an-object"]},
             {"direction_sign": 0},
             {"target_regime": "unknown"},
+            {"target_regime": "非急跌"},
             {"validation_excluded_months": ["2025-09"], "monthly_observations": []},
             {"validation_excluded_months": "2025-09"},
         ):

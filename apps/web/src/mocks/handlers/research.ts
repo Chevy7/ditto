@@ -514,6 +514,8 @@ export const researchHandlers: RequestHandler[] = [
 	}),
 	http.post("/api/v1/research/study-drafts", async ({ request }) => {
 		const body = (await request.json()) as CreateStudyDraftRequest;
+		if (body.study_id && mockStudyDrafts.some((d) => d.study_id === body.study_id))
+			return HttpResponse.json({ detail: "草稿编号已存在", error_code: "STUDY_DRAFT_ALREADY_EXISTS" }, { status: 409 });
 		const scope = body.validation_scope ?? "all_target_regime";
 		const created: ResearchStudyDraftResponse = {
 			study_id: body.study_id ?? `study-${Date.now().toString(36)}`,
@@ -546,6 +548,7 @@ export const researchHandlers: RequestHandler[] = [
 		}
 		const body = (await request.json()) as UpdateStudyDraftRequest;
 		const existing = mockStudyDrafts[idx]!;
+		if (existing.requires_reevaluation) return HttpResponse.json({ detail: "原验证条件待核" }, { status: 409 });
 		const nextScope = body.validation_scope ?? existing.validation_scope;
 		const updated: ResearchStudyDraftResponse = {
 			...existing,

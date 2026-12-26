@@ -517,9 +517,17 @@ class FactorLabService:
                 mask_config=request.mask,
             )
         )
+        diag_cfg = PracticalDiagnosticsConfig(
+            holding_period=request.holding_period,
+            n_quantiles=request.n_quantiles,
+            rolling_ir_window=request.rolling_ir_window,
+            cost_bps_one_way=request.cost_bps_one_way,
+            top_k=request.top_k,
+            regime_dimension=request.regime_dimension,
+        )
         if panel.is_empty():
             empty_mask = TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-            diag = compute_practical_factor_diagnostics(panel)
+            diag = compute_practical_factor_diagnostics(panel, config=diag_cfg)
             return FactorEvaluationOutput(
                 expression=request.expression,
                 dependencies=compiled.analysis.dependencies,
@@ -561,14 +569,8 @@ class FactorLabService:
             end_date=request.end_date,
             dimension=request.regime_dimension,
         )
-        diag_cfg = PracticalDiagnosticsConfig(
-            holding_period=request.holding_period,
-            n_quantiles=request.n_quantiles,
-            rolling_ir_window=request.rolling_ir_window,
-            cost_bps_one_way=request.cost_bps_one_way,
-            top_k=request.top_k,
-            regime_dimension=request.regime_dimension,
-            regime_fallback_reason=macro_regimes.fallback_reason,
+        diag_cfg = replace(
+            diag_cfg, regime_fallback_reason=macro_regimes.fallback_reason
         )
         # The benchmark must span the sessions of the factor's own forward returns, so
         # the entry mode and the T+1-clamped horizons are resolved before it is loaded.

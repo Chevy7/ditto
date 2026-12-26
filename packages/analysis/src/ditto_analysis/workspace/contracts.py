@@ -137,9 +137,9 @@ class ResearchWorkspaceStorePort(Protocol):
         ...
 
     def upsert_study_draft(
-        self, record: ResearchStudyDraftRecord
-    ) -> ResearchStudyDraftRecord:
-        """Insert or update one study draft."""
+        self, record: ResearchStudyDraftRecord, *, create_only: bool = False
+    ) -> ResearchStudyDraftRecord | None:
+        """Return None if a create-only write would replace an existing draft."""
         ...
 
     def delete_study_draft(self, study_id: str) -> bool:

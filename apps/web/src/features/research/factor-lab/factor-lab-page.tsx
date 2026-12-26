@@ -202,6 +202,10 @@ export function FactorLabPage({
 
 	// Stage N3C strictly decoupled 3-axis research state (changing one NEVER resets the other two)
 	const [validationTarget, setValidationTarget] = useState("急跌");
+	const [excludedMonths, setExcludedMonths] = useState<readonly string[]>([]);
+	const toggleExclusion = (month: string) =>
+		setExcludedMonths((old) => (old.includes(month) ? old.filter((item) => item !== month) : [...old, month]));
+	const [pinnedMonth, setPinnedMonth] = useState<string | null>(null);
 	const [diagnosticsTab, setDiagnosticsTab] = useState<"primary" | "secondary">("primary");
 	const [evaluationId, setEvaluationId] = useState(0);
 	const [regimeHighlight, setRegimeHighlight] = useState<string | null>(null);
@@ -405,6 +409,8 @@ export function FactorLabPage({
 						if (abortRef.current !== controller) return;
 						setAblationActive(false);
 						setAblationResult(null);
+						setExcludedMonths([]);
+						setPinnedMonth(null);
 						setEvaluationId((id) => id + 1);
 						setLongFormulaExpanded(false);
 						setEvalResult(res);
@@ -755,7 +761,8 @@ export function FactorLabPage({
 					<FactorOpenResearchPanel
 						currentExpression={expression}
 						assetClass={assetClass}
-						evalResult={evalResult}
+						evalResult={evalInputsStale ? null : evalResult}
+						stale={evalInputsStale}
 						legacyScratchpad={scratchpad}
 						onLoadExpression={(expr, nextAsset) => {
 							setExpression(expr);
@@ -984,6 +991,10 @@ export function FactorLabPage({
 			) : evalResult ? (
 				<FactorQuadrantDiagnostics
 					key={evaluationId}
+					excludedMonths={excludedMonths}
+					toggleExclusion={toggleExclusion}
+					pinnedMonth={pinnedMonth}
+					setPinnedMonth={setPinnedMonth}
 					diagnosticsTab={diagnosticsTab}
 					onDiagnosticsTabChange={setDiagnosticsTab}
 					validationTarget={validationTarget}

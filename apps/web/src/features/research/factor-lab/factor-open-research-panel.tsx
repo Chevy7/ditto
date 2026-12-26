@@ -16,6 +16,7 @@ export interface FactorOpenResearchPanelProps {
 	readonly currentExpression: string;
 	readonly assetClass: AssetClassParam;
 	readonly evalResult: FactorEvaluateResult | null;
+	readonly stale?: boolean;
 	readonly legacyScratchpad: readonly ScratchpadEntry[];
 	readonly onLoadExpression: (expression: string, assetClass: AssetClassParam) => void;
 	readonly onInsertSnippet: (snippet: string) => void;
@@ -37,6 +38,7 @@ export function FactorOpenResearchPanel({
 	currentExpression,
 	assetClass,
 	evalResult,
+	stale = false,
 	legacyScratchpad,
 	onLoadExpression,
 	onInsertSnippet,
@@ -58,7 +60,7 @@ export function FactorOpenResearchPanel({
 	const handleSaveFactor = async () => {
 		const trimmedName = factorName.trim();
 		const trimmedExpr = currentExpression.trim();
-		if (!trimmedName || !trimmedExpr) return;
+		if (stale || !trimmedName || !trimmedExpr) return;
 		setFeedback(null);
 		try {
 			const saved = await upsertFactorMutation.mutateAsync({
@@ -196,13 +198,14 @@ export function FactorOpenResearchPanel({
 						size="xs"
 						variant="default"
 						data-testid="factor-library-save-btn"
-						disabled={!factorName.trim() || !currentExpression.trim() || upsertFactorMutation.isPending}
+						disabled={stale || !factorName.trim() || !currentExpression.trim() || upsertFactorMutation.isPending}
 						onClick={() => void handleSaveFactor()}
 					>
 						保存当前公式
 					</Button>
 				</div>
 
+				{stale && <p role="status">当前公式尚未重评，核对后再保存指标。</p>}
 				{customFactors.length === 0 ? (
 					<p className="text-sm text-(--text-tertiary)">暂无已保存的自定义因子。</p>
 				) : (

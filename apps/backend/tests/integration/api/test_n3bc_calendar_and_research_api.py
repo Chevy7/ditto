@@ -806,6 +806,68 @@ def test_n3c_research_workspace_and_divergence_http(
     """HTTP tests for study drafts 3/3->2/3, ablation, divergence & private notes."""
     client, ctx = _make_client(tmp_path)
     try:
+        endpoint = "/api/v1/research/study-drafts"
+        for validation_scope in ("full", "inversion_pair", "failed_only"):
+            original = {
+                "study_id": f"archived-{validation_scope}",
+                "formula": "old",
+                "preset_key": "custom",
+                "start_date": "2025-01-01",
+                "end_date": "2025-04-30",
+                "validation_scope": validation_scope,
+                "ablated_months": ["2025-01"],
+                "origin_snapshot": {
+                    "rule_version": "regime_rule_v1",
+                    "monthly_observations": [
+                        {"month": "2025-01", "raw_ic": 0.1, "regime": "crash"}
+                    ],
+                },
+            }
+            old = client.post(endpoint, json=original)
+            assert old.status_code == 201
+            prior = old.json()["data"]
+            assert prior["requires_reevaluation"] is True
+            url = f"{endpoint}/{prior['study_id']}"
+            assert client.put(url, json={"formula": "patch"}).status_code == 409
+            assert (
+                client.post(endpoint, json={**original, "formula": "new"}).status_code
+                == 409
+            )
+            assert client.get(url).json()["data"] == prior
+        for length in (60, 61, 120):
+            months = [f"{2014 + i // 12:04d}-{i % 12 + 1:02d}" for i in range(length)]
+            saved = client.post(
+                endpoint,
+                json={
+                    "preset_key": "long-study",
+                    "formula": "eq.close",
+                    "start_date": "2014-01-01",
+                    "end_date": "2025-01-31",
+                    "validation_scope": "full",
+                    "observation_months": [months[-1]],
+                    "origin_snapshot": {
+                        "rule_version": "regime_rule_v1",
+                        "validation_excluded_months": [],
+                        "monthly_observations": [
+                            {
+                                "month": month,
+                                "raw_ic": 0.1,
+                                "q5_return": 0.013,
+                                "regime": "undetermined",
+                            }
+                            for month in months
+                        ],
+                    },
+                },
+            )
+            assert saved.status_code == 201, saved.text
+            saved_study = saved.json()["data"]
+            assert saved_study["observation_months"] == months
+            assert len(saved_study["scope_evaluation"]["rows"]) == length
+            hits = client.get(endpoint, params={"month_query": months[0][2:]}).json()[
+                "data"
+            ]["drafts"]
+            assert saved_study["study_id"] in {d["study_id"] for d in hits}
         # 1. Study draft CRUD + 3/3 -> 2/3 scope + Cmd+K month filter.
         st_r = client.post(
             "/api/v1/research/study-drafts",
@@ -823,6 +885,7 @@ def test_n3c_research_workspace_and_divergence_http(
                 "active_month": "2026-09",
                 "origin_snapshot": {
                     "rule_version": "regime_rule_v1",
+                    "target_regime": "急跌",
                     "monthly_observations": [
                         {
                             "month": "2026-03",

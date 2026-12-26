@@ -19,7 +19,7 @@ function FactorLabRouteComponent() {
 			returnFocusEl={quickChart.returnFocusEl}
 		>
 			<FactorLabPage
-				key={studyId ?? ""}
+				key={studyId ? JSON.stringify([studyId, month]) : ""}
 				{...(factor !== undefined ? { initialFactor: factor } : {})}
 				{...(preset !== undefined ? { initialPreset: preset } : {})}
 				{...(tab !== undefined ? { initialTab: tab } : {})}

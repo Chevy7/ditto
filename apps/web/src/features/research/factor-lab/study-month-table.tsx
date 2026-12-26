@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { toDisplayRegime } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { factorLabQueries } from "../queries/factor-lab-queries";
 
 function signed(value: number | null) {
@@ -21,6 +22,7 @@ export function StudyMonthTable({
 	const scope = draft.scope_evaluation;
 	const pressure = useQuery(factorLabQueries.savedPressure(draft));
 	const active = useRef<HTMLButtonElement>(null);
+	const pin = draft.origin_snapshot["pinned_month"];
 	const rows = scope?.rows ?? [];
 	const current = rows.findIndex((row) => row.month === month);
 	useEffect(() => {
@@ -42,16 +44,21 @@ export function StudyMonthTable({
 					? "全样本"
 					: scope.validation_scope === "inversion_pair"
 						? "Q4 / Q5 倒挂"
-						: toDisplayRegime(scope.target_regime)}{" "}
+						: `${toDisplayRegime(scope.target_regime)} · ${scope.validation_scope === "failed_only" ? "仅失效月" : "全部目标月"}`}{" "}
 				· 环境覆盖 {scope.coverage_ratio_label} · 专项纳入 {scope.scope_ratio_label} · 配对 {scope.paired_ratio_label} ·
 				配对变化 {signed(scope.mean_ic_delta)}
+			</p>
+			<p>
+				观察 {month ?? "—"} · 原固定 {typeof pin === "string" ? pin : "未固定"} · 高亮 {draft.regime_highlight ?? "无"}
 			</p>
 			{current < 0 && <p role="status">{rows.length === 0 ? "暂无有效月份" : "原表没有所选月份"}</p>}
 			{draft.ablated_months.length > 0 && !pressure.data && (
 				<p role="status">
 					{pressure.isFetching
 						? "正在复核保存的压力曲线"
-						: (pressure.error?.message ?? "缺少保存时的 Q5 月点或资产类别，无法复算压力曲线")}
+						: pressure.error
+							? describeApiError(pressure.error)
+							: "缺少保存时的 Q5 月点或资产类别，无法复算压力曲线"}
 				</p>
 			)}
 			<div className="max-h-56 overflow-auto">

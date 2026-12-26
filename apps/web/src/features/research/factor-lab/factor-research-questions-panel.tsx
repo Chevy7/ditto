@@ -1,16 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { HoldingDecayZeroBars } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
 	createStudyDraft,
 	REGIME_RULE_V1_DISPLAY_OPTIONS,
-	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
 	UNDETERMINED_REGIME_LABEL,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { EVALUATION_COST_BPS, type FactorEvaluateResult } from "../api/factor-lab";
 import { evaluateMonthlyPressure } from "../queries/factor-lab-queries";
 import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
@@ -94,7 +94,6 @@ export function FactorResearchQuestionsPanel({
 	onNavigateToStrategyLibrary,
 }: FactorResearchQuestionsPanelProps) {
 	const queryClient = useQueryClient();
-	const [savedDraftReceipt, setSavedDraftReceipt] = useState<ResearchStudyDraftResponse | null>(null);
 
 	const regimeOptions = REGIME_RULE_V1_DISPLAY_OPTIONS;
 
@@ -119,13 +118,16 @@ export function FactorResearchQuestionsPanel({
 	);
 	const missing = observations.filter((o) => o.q5Return == null || !Number.isFinite(o.q5Return));
 	const withoutDates = observations.filter((o) => !monthEnds.has(o.ym));
+	const withoutIC = [...monthEnds.keys()].filter((month) => !observations.some((o) => o.ym === month));
 	const reason = missing.length
 		? `缺少 ${missing.map((o) => o.ym).join("、")} 的 Q5 收益，无法剔除`
 		: withoutDates.length
 			? `缺少 ${withoutDates.map((o) => o.ym).join("、")} 的净值日期，无法绘制压力曲线`
-			: points.length < 2 || points.length > 240
-				? "剔除需要 2 至 240 个有效月份"
-				: null;
+			: withoutIC.length && observations.length
+				? `缺少 ${withoutIC.join("、")} 的月度 IC，无法核对完整收益月份`
+				: points.length < 2 || points.length > 240
+					? "剔除需要 2 至 240 个有效月份"
+					: null;
 
 	const scopeDenominators = useMemo(() => {
 		const totalMonths = observations.length;
@@ -168,10 +170,12 @@ export function FactorResearchQuestionsPanel({
 				regime_highlight: regimeHighlight,
 				validation_scope: validationScope,
 				ablated_months: ablationActive && ablationResult ? [...ablationResult.ablation.ablated_months] : [],
-				observation_months: observations.map((m) => m.ym),
+				// Bookmarks are bounded. The server indexes every observation in the original snapshot.
+				observation_months: selected ? [selected.ym] : [],
 				active_month: pinnedMonth ?? selected?.ym ?? null,
 				origin_snapshot: {
 					target_regime: validationTarget,
+					pinned_month: pinnedMonth,
 					validation_excluded_months: excludedMonths,
 					holding_period: result.holdingPeriod,
 					asset_class: assetClass,
@@ -195,12 +199,12 @@ export function FactorResearchQuestionsPanel({
 					})),
 				},
 			}),
-		onSuccess: (created) => {
-			setSavedDraftReceipt(created);
+		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: researchWorkspaceKeys.all });
 		},
 	});
 
+	const savedDraftReceipt = saveDraftMutation.data;
 	// Build Q4/Q5 inversion zoom inset bars strictly from monthly observations or ablation (never copy full-sample annualReturn)
 	const q4Q5Inset = useMemo(() => {
 		const activeObs = current;
@@ -209,7 +213,7 @@ export function FactorResearchQuestionsPanel({
 				month: activeObs.ym,
 				q4Pct: Number((activeObs.q4Return * 100).toFixed(2)),
 				q5Pct: Number((activeObs.q5Return * 100).toFixed(2)),
-				gapPp: Number(((activeObs.q4Return - activeObs.q5Return) * 100).toFixed(2)),
+				gapPp: (activeObs.q4Return - activeObs.q5Return) * 100,
 			};
 		}
 		return null;
@@ -347,11 +351,13 @@ export function FactorResearchQuestionsPanel({
 								·{" "}
 								{excludedMonths.includes(current.ym)
 									? "手动排除"
-									: validationScope === "full" ||
-											(current.regime === validationTarget &&
-												(validationScope === "all_target_regime" || current.meanIc < 0))
-										? "纳入"
-										: "未纳入"}{" "}
+									: validationScope === "inversion_pair"
+										? "倒挂范围请按已保存月表核对"
+										: validationScope === "full" ||
+												(current.regime === validationTarget &&
+													(validationScope === "all_target_regime" || current.meanIc < 0))
+											? "纳入"
+											: "未纳入"}{" "}
 								· {current.q4Return == null || current.q5Return == null ? "缺分组对照" : "Q4 / Q5 可比"} · 过滤后 IC
 								待对照
 								{ablationActive && ablationResult?.ablation.ablated_months.includes(current.ym)
@@ -430,6 +436,9 @@ export function FactorResearchQuestionsPanel({
 								</Button>
 							)}
 						</div>
+						{saveDraftMutation.isError && (
+							<p role="alert">研究草稿未保存。{describeApiError(saveDraftMutation.error)} 请核对并重试。</p>
+						)}
 						{savedDraftReceipt && (
 							<p
 								role="status"
@@ -468,7 +477,7 @@ export function FactorResearchQuestionsPanel({
 							differenceBracket={{
 								fromKey: "Q4",
 								toKey: "Q5",
-								label: `Q4 − Q5 = ${q4Q5Inset.gapPp >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.gapPp).toFixed(2)} pp`,
+								label: `Q4 − Q5 = ${q4Q5Inset.gapPp >= 0 ? "+" : "−"}${Math.abs(q4Q5Inset.gapPp).toFixed(q4Q5Inset.gapPp !== 0 && Math.abs(q4Q5Inset.gapPp) < 0.01 ? 5 : 2)} pp`,
 							}}
 							testId="factor-q4q5-zero-bars"
 						/>
@@ -480,7 +489,9 @@ export function FactorResearchQuestionsPanel({
 					)}
 				</article>
 
-				{(reason || ablationMutation.isError) && <p role="alert">{reason ?? ablationMutation.error?.message}</p>}
+				{(reason || ablationMutation.isError) && (
+					<p role="alert">{reason ?? describeApiError(ablationMutation.error)}</p>
+				)}
 				{/* Q3: Top-2 Concentration Ablation Toggle */}
 				<article data-testid="factor-question-concentration" className="flex flex-col gap-1.5 py-2">
 					<div className="space-y-1.5">

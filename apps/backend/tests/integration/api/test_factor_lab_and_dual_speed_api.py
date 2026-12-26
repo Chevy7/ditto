@@ -807,6 +807,7 @@ def test_factor_evaluate_and_ablation_single_source_first_month_and_dynamic_quan
             assert r_eval.status_code == 200, r_eval.text
             monthly = r_eval.json()["data"]["monthly_ic"]
             assert len(monthly) >= 2
+            assert all(m["rule_version"] == "regime_rule_v1" for m in monthly)
             assert monthly[0]["q4_return"] is not None
             assert monthly[0]["q5_return"] is not None
 
