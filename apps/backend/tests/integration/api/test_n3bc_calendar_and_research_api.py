@@ -142,6 +142,7 @@ def _seed_backtest_run(
     strategy_id: str,
     nav_rows: list[dict[str, object]],
     fills: list[dict[str, object]],
+    config_json: str = "{}",
 ) -> None:
     run_dir = artifacts_root / "backtest-reports" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -168,7 +169,7 @@ def _seed_backtest_run(
             status="completed",
             started_at="2026-10-08T00:00:00+00:00",
             completed_at="2026-10-20T00:00:00+00:00",
-            config_json="{}",
+            config_json=config_json,
         )
     )
     artifact_writer.save(
@@ -958,6 +959,9 @@ def test_n3c_research_workspace_and_divergence_http(
         )
         assert div_r.status_code == 200, div_r.text
         div_data = div_r.json()["data"]["analysis"]
+        assert div_data["comparison_status"] == "divergent_short_window"
+        assert div_data["post_window_observed_days"] == 2
+        assert div_data["post_5d_cumulative_diff_pp"] is None
         assert div_data["first_divergence_date"] == "2026-10-12"
         assert "2026-10-12" not in div_data["post_5d_window_dates"]
         assert div_data["post_5d_window_dates"] == ["2026-10-13", "2026-10-14"]
@@ -1440,6 +1444,204 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
             ).status_code
             == 409
         )
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_first_divergence_status_over_http(tmp_path: Path) -> None:
+    client, ctx = _make_client(tmp_path)
+    days = [
+        "2026-10-08",
+        "2026-10-09",
+        "2026-10-12",
+        "2026-10-13",
+        "2026-10-14",
+        "2026-10-15",
+        "2026-10-16",
+        "2026-10-19",
+    ]
+    route = "/api/v1/backtests/compare-divergence"
+    try:
+        for count, status in [
+            (1, "incomparable_no_overlap"),
+            (2, "divergent_short_window"),
+            (4, "divergent_short_window"),
+            (6, "divergent_short_window"),
+            (7, "divergent"),
+            (8, "divergent"),
+        ]:
+            for reverse in (True, False):
+                for run, num in (("run-base", 300.0), ("run-var", 300.45)):
+                    path = (
+                        tmp_path
+                        / "artifacts"
+                        / "backtest-reports"
+                        / run
+                        / "nav.parquet"
+                    )
+                    values = [300.0] + [num] * (count - 1)
+                    if num > 300.0 and count >= 7:
+                        values[6] = num * 1.01
+                    if count == 8:
+                        values[7] = 600.0
+                    pl.DataFrame(
+                        {"trade_date": days[:count], "nav": values}
+                    ).write_parquet(path)
+                b, v = ("run-var", "run-base") if reverse else ("run-base", "run-var")
+                params = {"baseline_run_id": b, "variant_run_id": v}
+                response = client.get(route, params=params)
+                assert response.status_code == 200, response.text
+                info = response.json()["data"]["analysis"]
+                assert info["comparison_status"] == status
+                if count == 1:
+                    assert info["same_day_return_diff_pp"] is None
+                    continue
+                assert info["common_date_count"] == count
+                assert info["first_divergence_date"] == days[1]
+                assert info["same_day_return_diff_pp"] == pytest.approx(
+                    -0.15 if reverse else 0.15
+                )
+                assert info["post_window_observed_days"] == min(count - 2, 5)
+                assert info["post_5d_window_dates"] == days[2 : min(count, 7)]
+                if count < 7:
+                    assert info["post_5d_cumulative_diff_pp"] is None
+                else:
+                    assert info["post_5d_cumulative_diff_pp"] == pytest.approx(
+                        -1.0 if reverse else 1.0
+                    )
+        identity = {"baseline_run_id": "run-base", "variant_run_id": "run-var"}
+        for invalid in (
+            {"significance_threshold_pp": "-0.01"},
+            {"post_window_days": "4"},
+        ):
+            assert client.get(route, params={**identity, **invalid}).status_code == 422
+        coincident = client.get(
+            route, params={**identity, "significance_threshold_pp": "3"}
+        )
+        assert (
+            coincident.json()["data"]["analysis"]["comparison_status"] == "coincident"
+        )
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+def test_first_divergence_status_missing_inputs(tmp_path: Path) -> None:
+    client, ctx = _make_client(tmp_path)
+    days = [
+        "2026-10-08",
+        "2026-10-09",
+        "2026-10-12",
+        "2026-10-13",
+        "2026-10-14",
+        "2026-10-15",
+        "2026-10-16",
+        "2026-10-19",
+    ]
+    route = "/api/v1/backtests/compare-divergence"
+    try:
+        identity = {"baseline_run_id": "run-base", "variant_run_id": "run-var"}
+        for run_id, trim in [
+            ("lost-start", slice(1, None)),
+            ("lost-end", slice(None, -1)),
+            ("lost-middle", slice(None, None, 2)),
+            ("full-span", slice(None)),
+        ]:
+            _seed_backtest_run(
+                run_writer=SQLiteStrategyRunWriter(ctx["meta_pool"]),
+                artifact_writer=SQLiteStrategyArtifactWriter(ctx["meta_pool"]),
+                artifacts_root=tmp_path / "artifacts",
+                run_id=run_id,
+                strategy_id="strat-1",
+                nav_rows=[{"trade_date": day, "nav": 300.0} for day in days[trim]],
+                fills=[],
+                config_json=json.dumps({"planned_sessions": days}),
+            )
+        _seed_backtest_run(
+            run_writer=SQLiteStrategyRunWriter(ctx["meta_pool"]),
+            artifact_writer=SQLiteStrategyArtifactWriter(ctx["meta_pool"]),
+            artifacts_root=tmp_path / "artifacts",
+            run_id="bad-config",
+            strategy_id="strat-1",
+            nav_rows=[{"trade_date": day, "nav": 300.0} for day in days],
+            fills=[],
+            config_json="[]",
+        )
+        for run_id in ["lost-start", "lost-end", "lost-middle", "bad-config"]:
+            lost = client.get(
+                route, params={"baseline_run_id": "full-span", "variant_run_id": run_id}
+            )
+            assert lost.status_code == 200, lost.text
+            result_data = lost.json()["data"]["analysis"]
+            assert result_data["comparison_status"] == "incomparable_no_overlap"
+            assert result_data["cost_breakdown"] is None
+        for name, config in (
+            ("usd", '{"currency":"USD"}'),
+            ("invalid-ccy", '{"currency": 42}'),
+        ):
+            _seed_backtest_run(
+                run_writer=SQLiteStrategyRunWriter(ctx["meta_pool"]),
+                artifact_writer=SQLiteStrategyArtifactWriter(ctx["meta_pool"]),
+                artifacts_root=tmp_path / "artifacts",
+                run_id=name,
+                strategy_id="strat-1",
+                nav_rows=[{"trade_date": day, "nav": 300.0} for day in days],
+                fills=[],
+                config_json=config,
+            )
+            evidence = (
+                tmp_path
+                / "artifacts"
+                / "backtest-reports"
+                / name
+                / "backtest_report.json"
+            )
+            report = json.loads(evidence.read_bytes())
+            report["fee_statement"]["currency"] = "CNY"
+            evidence.write_text(json.dumps(report), encoding="utf-8")
+            mismatch = client.get(
+                route, params={"baseline_run_id": "full-span", "variant_run_id": name}
+            )
+            assert mismatch.status_code == 200, mismatch.text
+            assert (
+                mismatch.json()["data"]["analysis"]["comparison_status"]
+                == "incomparable_no_overlap"
+            )
+        for run_id, currency in [("run-base", "CNY"), ("run-var", "USD")]:
+            file = (
+                tmp_path
+                / "artifacts"
+                / "backtest-reports"
+                / run_id
+                / "backtest_report.json"
+            )
+            payload = json.loads(file.read_bytes())
+            payload["fee_statement"]["currency"] = currency
+            file.write_text(json.dumps(payload), encoding="utf-8")
+        conflict = client.get(route, params=identity)
+        assert conflict.status_code == 200, conflict.text
+        entry = conflict.json()["data"]["analysis"]
+        assert entry["comparison_status"] == "incomparable_no_overlap"
+        assert "币种" in entry["summary_sentence"]
+        assert entry["cost_breakdown"] is None
+        payload["fee_statement"]["currency"] = "CNY"
+        file.write_text(json.dumps(payload), encoding="utf-8")
+        for timestamps, levels in [
+            (days[:3], [100.0, 0.0, 100.0]),
+            (days[:3], [100.0, None, 100.0]),
+            ([days[0], days[0], days[1]], [100.0, 100.0, 100.0]),
+            (["broken", days[0], days[1]], [100.0, 100.0, 100.0]),
+        ]:
+            pl.DataFrame({"trade_date": timestamps, "nav": levels}).write_parquet(
+                tmp_path / "artifacts" / "backtest-reports" / "run-base" / "nav.parquet"
+            )
+            result = client.get(route, params=identity)
+            assert result.status_code == 200, result.text
+            missing = result.json()["data"]["analysis"]
+            assert missing["comparison_status"] == "incomparable_no_overlap"
+            assert missing["same_day_return_diff_pp"] is None
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

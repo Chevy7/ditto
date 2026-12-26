@@ -15,7 +15,7 @@ export const BACKTEST_EXECUTION_STAGES: readonly StageStep[] = [
 export interface StageProgressBarProps {
 	readonly title: string;
 	readonly currentStage: string;
-	readonly progressPct: number;
+	readonly progressPct: number | null;
 	readonly stages?: readonly StageStep[];
 	readonly detailText?: string;
 	readonly cancellable?: boolean;
@@ -35,7 +35,8 @@ export function StageProgressBar({
 	onCancel,
 	testId = "stage-progress-bar",
 }: StageProgressBarProps) {
-	const clampedPct = Math.max(0, Math.min(100, Number.isFinite(progressPct) ? progressPct : 0));
+	const clampedPct =
+		progressPct !== null && Number.isFinite(progressPct) && progressPct >= 0 && progressPct <= 100 ? progressPct : null;
 	const activeIndex = stages.findIndex((step) => step.id === currentStage);
 
 	return (
@@ -48,9 +49,11 @@ export function StageProgressBar({
 			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
 					<span className="text-xs font-semibold text-(--color-foreground)">{title}</span>
-					<span className="font-data text-xs font-medium text-(--brand-accent) tabular-nums">
-						{clampedPct.toFixed(0)}%
-					</span>
+					{clampedPct !== null && (
+						<span className="font-data text-xs font-medium text-(--brand-accent) tabular-nums">
+							{clampedPct.toFixed(0)}%
+						</span>
+					)}
 					{detailText && (
 						<span className="font-data text-xs text-(--color-foreground-secondary) tabular-nums">{detailText}</span>
 					)}
@@ -74,7 +77,7 @@ export function StageProgressBar({
 				aria-label={title}
 				aria-valuemin={0}
 				aria-valuemax={100}
-				aria-valuenow={Math.round(clampedPct)}
+				aria-valuenow={clampedPct === null ? undefined : Math.round(clampedPct)}
 				className="w-full"
 			>
 				<svg
@@ -84,14 +87,14 @@ export function StageProgressBar({
 					className="h-2 w-full rounded-(--radius-xs)"
 				>
 					<rect x="0" y="0" width="100" height="6" rx="1" fill="var(--color-surface-strip)" />
-					<rect x="0" y="0" width={clampedPct} height="6" rx="1" fill="var(--brand-accent)" />
+					{clampedPct !== null && <rect x="0" y="0" width={clampedPct} height="6" rx="1" fill="var(--brand-accent)" />}
 				</svg>
 			</div>
 
 			<ol className="mt-2 flex flex-wrap items-center gap-2 text-xs">
 				{stages.map((step, index) => {
-					const isDone = activeIndex > index || clampedPct >= 100;
-					const isActive = activeIndex === index && clampedPct < 100;
+					const isDone = activeIndex > index || clampedPct === 100;
+					const isActive = activeIndex === index && clampedPct !== 100;
 					return (
 						<li
 							key={step.id}

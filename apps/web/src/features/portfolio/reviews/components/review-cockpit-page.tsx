@@ -63,7 +63,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const evidenceRailTrades =
 		activeWaterfallLeg && activeWaterfallLeg.linked_trade_ids.length > 0
 			? rc.allTrades.filter((t) => activeWaterfallLeg.linked_trade_ids.includes(t.trade_id))
-			: rc.allTrades.slice(0, 4);
+			: [];
 
 	const tagColumns = useMemo<readonly DittoTableColumn<TagExpectancyRowResponse>[]>(
 		() => [

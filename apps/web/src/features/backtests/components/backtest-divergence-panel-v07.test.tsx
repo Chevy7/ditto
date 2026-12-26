@@ -5,6 +5,8 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/setup-msw";
+import { fetchBacktestCompareDivergence } from "../api/backtest-divergence";
+import { backtestDivergenceHeadlineQueryOptions } from "../queries/backtest-queries";
 import { BacktestDivergencePanel } from "./backtest-divergence-panel";
 
 function renderWithQuery(ui: ReactNode) {
@@ -96,4 +98,60 @@ describe("BacktestDivergencePanel error states & two-step delete confirmation (V
 			expect(screen.queryByText("滑点造成首分歧日回撤差")).not.toBeInTheDocument();
 		});
 	});
+});
+
+it.each([
+	["incomparable_no_overlap", null, null, 0, "不可比较"],
+	["coincident", null, null, 0, "未达阈值"],
+	["divergent_short_window", 0.15, null, 2, "后续仅 2 / 5 日"],
+	["divergent", -0.15, 1.12, 5, "后续 5 日复合收益差"],
+] as const)("shows only supported readings for %s", async (status, d0, post, n, text) => {
+	const cost = { commission: 0, stamp_duty: 0, transfer_fee: 0, slippage: 0, total_cost: 0 };
+	server.use(
+		http.get("/api/v1/backtests/compare-divergence", () =>
+			HttpResponse.json({
+				data: {
+					baseline_run_id: "v3.3",
+					variant_run_id: "v3.4",
+					analysis: {
+						comparison_status: status,
+						summary_sentence: "按共同交易日比较",
+						is_coincident: status === "coincident",
+						common_date_count: status === "incomparable_no_overlap" ? 1 : 8,
+						missing_trading_days: [],
+						first_divergence_date: d0 === null ? null : "2026-06-02",
+						same_day_return_diff_pp: d0,
+						post_window_observed_days: n,
+						post_5d_window_dates: ["2026-06-03", "2026-06-04", "2026-06-05", "2026-06-08", "2026-06-09"].slice(0, n),
+						post_5d_cumulative_diff_pp: post,
+						post_5d_impact_contributors: [],
+						aligned_series: [],
+						cost_breakdown: { baseline: cost, variant: cost, delta: cost },
+					},
+				},
+			}),
+		),
+	);
+	renderWithQuery(
+		<BacktestDivergencePanel
+			baselineRunId="v3.3"
+			variantRunId="v3.4"
+			activeSubTab="compare"
+			cursorDate={null}
+			zoomStart=""
+			zoomEnd=""
+			onJumpToDate={vi.fn()}
+			onApplyEvidence={vi.fn()}
+		/>,
+	);
+	expect(await screen.findByTestId("divergence-reading")).toHaveTextContent(text);
+	const { queryFn, select } = backtestDivergenceHeadlineQueryOptions("v3.3", "v3.4", true);
+	expect(queryFn).toBeDefined();
+	expect(select).toBeDefined();
+	const response = await fetchBacktestCompareDivergence({ baselineRunId: "v3.3", variantRunId: "v3.4" });
+	expect(select?.(response)).toMatchObject({
+		reading: text === "未达阈值" ? "全窗未达阈值" : expect.stringContaining(text),
+	});
+	if (status === "incomparable_no_overlap") expect(screen.queryByTestId("divergence-cost-breakdown-table")).toBeNull();
+	if (post == null) expect(screen.getByTestId("divergence-reading")).not.toHaveTextContent("0.00");
 });

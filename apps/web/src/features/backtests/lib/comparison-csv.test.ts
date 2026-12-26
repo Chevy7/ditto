@@ -99,3 +99,36 @@ describe("toComparisonCsv", () => {
 		expect(csv).toContain("# unverified_axes=资产池、费用口径（成员双方均未记录，未核对）");
 	});
 });
+
+it.each([
+	["incomparable_no_overlap", null, null, 0],
+	["coincident", null, null, 0],
+	["divergent_short_window", 0.15, null, 2],
+	["divergent", -0.15, 0, 5],
+] as const)("includes direction, status and observed days without substituting zero for %s", (status, day, post, n) => {
+	const comparison = {
+		baseline: "v3.3",
+		variant: "v3.4",
+		analysis: {
+			comparison_status: status,
+			first_divergence_date: day == null ? null : "2026-06-02",
+			same_day_return_diff_pp: day,
+			post_5d_cumulative_diff_pp: post,
+			post_window_observed_days: n,
+			common_date_count: 8,
+			missing_trading_days: [],
+		},
+	};
+	const record = toComparisonCsv(rows, partition, {
+		reports: new Map(),
+		commonWindow: null,
+		commonWindowUnavailable: null,
+		comparison,
+	});
+	expect(record).toContain(`# first_divergence=${status}`);
+	expect(record).toContain("v3.4 − v3.3");
+	expect(record).toContain(`d0_pp=${day ?? "NA"}`);
+	expect(record).toContain(`observed=${n}/5`);
+	expect(record).toContain(`post5_pp=${post ?? "NA"}`);
+	expect(record).not.toContain("v2.1");
+});

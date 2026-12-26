@@ -1091,6 +1091,82 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(banner).toContainText("最早可执行 2026-06-08");
 	});
 
+	test("separates cash NAV, per-unit exports, missing benchmark closes and independent historical notes", async ({
+		page,
+	}) => {
+		test.setTimeout(75000);
+		const reports = [
+			["n3-bt-base", "按初始资金逐日复算", "未找到冻结基准轨迹"],
+			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 复算"],
+			["n3-bt-gap", "按初始资金逐日复算", "000300.SH"],
+			["n3-bt-units", "末值或净值单位不一致", "未找到冻结基准轨迹"],
+		] as const;
+		for (const [id, verdict, benchmark] of reports) {
+			const results = new Map<string, import("@playwright/test").Response>();
+			const record = (response: import("@playwright/test").Response) => {
+				const path = new URL(response.url()).pathname;
+				if (path.startsWith(`/api/v1/backtests/runs/${id}`)) results.set(path, response);
+			};
+			page.on("response", record);
+			await page.goto(`${webOrigin}/research/backtests/${id}`, { waitUntil: "networkidle" });
+			page.off("response", record);
+			const evidence = page.getByTestId("drawdown-evidence");
+			await expect(evidence).toContainText(verdict);
+			const readout = page.locator('[data-info-unit="nav-summary"]');
+			await expect(readout).toContainText("−0.08%");
+			await expect(page.getByText(benchmark, { exact: false }).first()).toBeVisible();
+			if (id === "n3-bt-matched") await expect(readout).toContainText("1.0260");
+			else await expect(readout).not.toContainText("0.00% · 复算");
+			await readout.getByText("运行、成本与冻结来源").click();
+			await expect(readout).toContainText("n3-audit-fixture");
+			await expect(readout).toContainText(id);
+			await test
+				.info()
+				.attach(id, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+			const exchanged = Object.fromEntries(
+				await Promise.all([...results].map(async ([path, res]) => [path, await res.json()])),
+			);
+			expect(exchanged[`/api/v1/backtests/runs/${id}/nav`].data).toHaveLength(40);
+			await test
+				.info()
+				.attach(`${id}-sources`, {
+					body: JSON.stringify({ exchanged, text: await readout.innerText() }),
+					contentType: "application/json",
+				});
+		}
+		const saved = "独立报告研究手记 · 样本截至五月六日";
+		await page.goto(`${webOrigin}/research/backtests/n3-bt-history?pinnedDate=2026-03-02`, {
+			waitUntil: "networkidle",
+		});
+		const snapshot = async () => {
+			await page.getByTestId("query-clock-pill").click();
+			await page.getByTestId("query-clock-date-input").fill("2026-05-20");
+			await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+			await page.keyboard.press("Escape");
+		};
+		await snapshot();
+		const strip = page.getByTestId("backtest-temporal-layers-strip");
+		for (const date of ["2026-05-20", "2026-05-06", "2026-03-02"]) await expect(strip).toContainText(date);
+		await expect(strip).toContainText("独立报告");
+		const notes = page.getByTestId("private-notes-panel");
+		await expect(notes).toContainText("n3-bt-history");
+		await page.getByTestId("private-note-input").fill(saved);
+		await page.getByTestId("private-note-save").click();
+		await expect(notes).toContainText(saved);
+		await page.reload({ waitUntil: "networkidle" });
+		if (!(await page.getByTestId("independent-backtest-report").isVisible())) await snapshot();
+		await expect(notes).toContainText(saved);
+		await expect(notes).toContainText("n3-bt-history");
+		await test
+			.info()
+			.attach("historical-report-notes", {
+				body: await page.screenshot({ animations: "disabled" }),
+				contentType: "image/png",
+			});
+		await page.getByTestId("query-clock-banner-return-live").click();
+		await expect(page.getByTestId("independent-backtest-report")).toHaveCount(0);
+	});
+
 	test("4. Stage N3C (T06-T11): Factor Lab 3-axis/ablation/Cmd+K month search/Esc focus return, Strategy 3/3 vs 2/3, Backtest first-divergence & evidence reopen, Review waterfall & full-canvas anti-peeking Blind Replay 0px radio stability, Historical 3-layer & writable Private Notes", async ({
 		page,
 	}) => {
@@ -1399,13 +1475,27 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const cmpDialog = page.getByRole("dialog", { name: "回测对比" });
 		await expect(cmpDialog.getByTestId("backtest-divergence-panel")).toBeVisible();
 		await expect(cmpDialog.getByTestId("divergence-same-day-diff")).toContainText("分歧当日收益差");
-		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日持仓影响");
+		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日复合收益差");
 		const costTable = cmpDialog.getByTestId("divergence-cost-breakdown-table");
 		await expect(costTable).toContainText("佣金");
 		await expect(costTable).toContainText("印花税");
 		await expect(costTable).toContainText("过户费");
 		await expect(costTable).toContainText("滑点");
 
+		for (const [label, ext, mime] of [
+			["导出对比 CSV", "csv", "text/csv"],
+			["导出 Markdown", "md", "text/markdown"],
+		] as const) {
+			const [download] = await Promise.all([
+				page.waitForEvent("download"),
+				cmpDialog.getByRole("button", { name: label }).click(),
+			]);
+			const body = await readFile(await download.path(), "utf8");
+			expect(body).toContain("first_divergence=divergent");
+			expect(body).toContain("n3-bt-var − n3-bt-base");
+			expect(body).toContain("observed=5/5");
+			await test.info().attach(`comparison.${ext}`, { body, contentType: mime });
+		}
 		// Save comparison evidence -> reload -> reopen!
 		await cmpDialog.getByTestId("evidence-judgment-input").fill("变体在首分歧日显著降低滑点损耗");
 		await cmpDialog.getByTestId("evidence-save-btn").click();
@@ -1417,6 +1507,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expectNoSeriousA11yBothThemes(page);
 		await page.keyboard.press("Escape");
 
+		const reviewSize = page.viewportSize();
+		await page.setViewportSize({ width: 1366, height: 768 });
 		// 4. Review Single-Stop Keyboard Waterfall + Full-Canvas Anti-Peeking Blind Replay (0px Radio Stability + Zero Future Leakage!)
 		await page.goto(
 			`${webOrigin}/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,
@@ -1430,7 +1522,48 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
-		await expect(page.getByTestId("review-waterfall-evidence-rail")).toBeVisible();
+		const rail = page.getByTestId("review-waterfall-evidence-rail");
+		await expect(rail).toBeVisible();
+		await page.keyboard.press("ArrowRight");
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "4");
+		await expect(wfSlider).toHaveAttribute("aria-valuetext", /主动否决.*\+1\.12 个百分点/);
+		await expect(rail).toContainText("+1.12 个百分点");
+		await expect(page.getByRole("button", { name: /当前按「主动否决」筛选/ })).toBeVisible();
+		const activeCase = rail.getByRole("button", { name: /招商银行.*前高受阻/ });
+		await expect(activeCase).toBeVisible();
+		await expect(rail.locator('[data-testid^="waterfall-evidence-case-"]')).toHaveCount(0);
+		await page.keyboard.press("Tab");
+		await expect(activeCase).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(rail).toContainText("sig-n3-archived-cmb");
+		await page.keyboard.press("Escape");
+		await expect(wfSlider).toBeFocused();
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "4");
+		await page.evaluate(() => document.fonts.ready);
+		const reviewBounds = await page
+			.locator('[data-slot="split-pane-left"]')
+			.filter({ has: wfSlider })
+			.evaluate((el) => ({
+				h: el.clientHeight,
+				total: el.scrollHeight,
+				ratio: el.scrollHeight / el.clientHeight,
+				top: el.scrollTop,
+			}));
+		await test
+			.info()
+			.attach("review-veto-4", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+		await test
+			.info()
+			.attach("review-veto-4-row", {
+				body: JSON.stringify({
+					reviewBounds,
+					rail: await rail.innerText(),
+					step: await wfSlider.getAttribute("aria-valuetext"),
+				}),
+				contentType: "application/json",
+			});
+		expect(reviewBounds.ratio, JSON.stringify(reviewBounds)).toBeLessThanOrEqual(1.3);
+		if (reviewSize) await page.setViewportSize(reviewSize);
 
 		// Enter Full-Canvas Anti-Peeking Blind Replay and inspect real HTTP payload to prove ZERO future bar leakage!
 		const createBlindRespPromise = page.waitForResponse(
@@ -1505,6 +1638,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const strip = page.getByTestId("backtest-temporal-layers-strip");
 		await expect(strip).toContainText("快照日");
 		await expect(strip).toContainText("2026-06-03");
+		await expect(strip).toContainText("2026-06-05");
+		await expect(strip).toContainText("独立报告 · 不属于 2026-06-03 当时可知信息");
 		await expect(strip).toContainText("末样本日");
 		await expect(strip).toContainText("游标读数日");
 

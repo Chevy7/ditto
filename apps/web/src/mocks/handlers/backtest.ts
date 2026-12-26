@@ -167,6 +167,10 @@ export const backtestHandlers: RequestHandler[] = [
 				variant_strategy_id: "strat-variant",
 				analysis: {
 					is_coincident: false,
+					comparison_status: "divergent",
+					common_date_count: 7,
+					post_window_observed_days: 5,
+					missing_trading_days: [],
 					summary_sentence: "首个分歧日为 2026-06-12，当日收益差 +0.42 pp；分歧后 5 日持仓影响 +1.35 pp。",
 					first_divergence_date: "2026-06-12",
 					same_day_return_diff_pp: 0.42,

@@ -838,17 +838,15 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
 
 
 # =====================================================================
-# get_benchmark_return — 从 alpha_stats 提取基准收益率
+# get_benchmark_return — 仅用冻结基准序列计算区间收益率
 # =====================================================================
 
 
 class TestBacktestQueryFacadeGetBenchmarkReturn:
-    """BacktestQueryFacade.get_benchmark_return — 从 alpha_stats 提取基准相关数据."""
+    """BacktestQueryFacade.get_benchmark_return — 区间收益不可用年化指标替代."""
 
-    def test_get_benchmark_return_extracts_from_alpha_stats(self) -> None:
-        """report 含基准数据时提取 benchmark annualized return."""
-        # alpha = R - beta * Rb  =>  Rb = (R - alpha) / beta
-        # R=15.0, alpha=5.0, beta=0.8  =>  Rb = (15.0 - 5.0) / 0.8 = 12.5
+    def test_annualized_regression_is_not_a_benchmark_period_return(self) -> None:
+        """Even a finite implied annualized return is not a saved period return."""
         report = {
             "alpha_stats": {
                 "annualized_return": 15.0,
@@ -863,8 +861,8 @@ class TestBacktestQueryFacadeGetBenchmarkReturn:
 
         result = facade.get_benchmark_return("run-001")
 
-        assert result is not None
-        assert result == pytest.approx(0.125)
+        assert result is None
+        assert facade.get_benchmark("run-001")[1] is None
 
     def test_get_benchmark_return_returns_none_when_no_benchmark(self) -> None:
         """report 无基准数据（beta=None）时返回 None."""
@@ -921,6 +919,16 @@ def _benchmark_bars_frame() -> pl.DataFrame:
 class TestBacktestQueryFacadeGetBenchmarkNavSeries:
     """BacktestQueryFacade.get_benchmark_nav_series — 基准 NAV 序列."""
 
+    def test_one_captured_level_has_no_return_window(self) -> None:
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [_make_artifact_record()]
+        reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_parquet.return_value = pl.DataFrame(
+            {"trade_date": ["2026-10-08"], "nav": [100.0], "benchmark_nav": [4000.0]}
+        )
+        facade = _make_facade(artifact_service=service, artifact_reader=reader)
+        assert facade.get_benchmark("run-001") == ([("2026-10-08", 1.0)], None)
+
     def test_captured_benchmark_survives_changed_market_data(self) -> None:
         artifact = _make_artifact_record()
         service = MagicMock(spec=["list_for_runs"])
@@ -945,6 +953,39 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
             ("2026-10-08", 1.0),
             ("2026-10-09", 1.01),
         ]
+        market.find_bars.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("dates", "levels"),
+        [
+            (["2026-10-08", "2026-10-08"], [9.0, 8.0]),
+            (["2026-10-09", "2026-10-08"], [9.0, 8.0]),
+            (["2026-10-07", "2026-10-08"], [0.0, 8.0]),
+            (["2026-10-07", "2026-10-08"], [9.0, None]),
+        ],
+    )
+    def test_corrupt_benchmark_is_not_a_return(
+        self, dates: list[str], levels: list[float | None]
+    ) -> None:
+        from ditto_application.exceptions import AppQueryError
+
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [_make_artifact_record()]
+        reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_parquet.return_value = pl.DataFrame(
+            {"trade_date": dates, "nav": [100.0, 101.0], "benchmark_nav": levels}
+        )
+        facade = _make_facade(artifact_service=service, artifact_reader=reader)
+        with pytest.raises(AppQueryError):
+            facade.get_benchmark("run-001")
+
+    def test_unfrozen_market_cannot_supply_historical_performance(self) -> None:
+        run_model = MagicMock(spec=["list_runs", "get_run"])
+        run_model.get_run.return_value = _run_with_config(benchmark_id=2_000_001)
+        market = MagicMock(spec=["find_bars"])
+        market.find_bars.return_value = _benchmark_bars_frame()
+        facade = _inject_market(_make_facade(run_model=run_model), market)
+        assert facade.get_benchmark("run-001") == (None, None)
         market.find_bars.assert_not_called()
 
     def test_normalizes_configured_benchmark_close_to_unit_base(self) -> None:

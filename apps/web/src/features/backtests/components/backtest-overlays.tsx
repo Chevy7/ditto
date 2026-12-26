@@ -3,8 +3,9 @@ import { useState } from "react";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
+import { useReportComparison } from "../hooks/use-report-comparison";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
-import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
+import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
@@ -95,7 +96,7 @@ export function BacktestOverlays({
 }
 
 export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: () => void; readonly open: boolean }) {
-	const { runIds, error, setIncluded } = useBacktestComparison();
+	const { runIds, error, setIncluded } = useReportComparison();
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
 		baselineRunId: null,
 		variantRunId: null,

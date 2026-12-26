@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -912,7 +913,19 @@ class BacktestQueryFacade:
             for key in ("decision_dates", "financial_coverage"):
                 if key in inputs.metadata:
                     report[key] = inputs.metadata[key]
+        if report.get("run_id") not in (None, "", run_id):
+            raise AppQueryError(
+                "stored backtest report run identity differs",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
         if include_yearly:
+            config = _saved_run_config(run)
+            report["run_id"] = run_id
+            report["artifact_created_at"] = record.created_at or None
+            benchmark_id = config.get("benchmark_id")
+            report["benchmark_instrument_id"] = (
+                benchmark_id if type(benchmark_id) is int and benchmark_id > 0 else None
+            )
             nav_rows = self._read_nav(record, report)
             report["yearly_performance"] = self._yearly_from_nav(nav_rows, report)
             report["coverage"] = _saved_report_coverage(
@@ -1126,48 +1139,23 @@ class BacktestQueryFacade:
         self, run_id: str
     ) -> tuple[list[tuple[str, float]] | None, float | None]:
         """Read the curve and period return from the same verified NAV once."""
-        captured, indexed = self._read_saved_benchmark(run_id)
-        if indexed or captured is not None:
-            return _normalized_benchmark(captured), _benchmark_return(captured)
-        return self._legacy_benchmark_series(run_id), self._legacy_benchmark_return(
-            run_id
-        )
+        captured, _ = self._read_saved_benchmark(run_id)
+        return _normalized_benchmark(captured), _benchmark_return(captured)
 
     def get_benchmark_return(self, run_id: str) -> float | None:
-        """Return captured period return; retain legacy alpha-based fallback."""
-        captured, indexed = self._read_saved_benchmark(run_id)
-        if indexed or captured is not None:
-            return _benchmark_return(captured)
-        return self._legacy_benchmark_return(run_id)
-
-    def _legacy_benchmark_return(self, run_id: str) -> float | None:
-        report = self.get_report(run_id)
-        if report is None:
-            return None
-
-        alpha_stats = report.get("alpha_stats")
-        if alpha_stats is None:
-            return None
-
-        try:
-            beta = alpha_stats.get("beta")
-            if not isinstance(beta, (int, float)) or beta == 0:
-                return None
-            ann_return = alpha_stats.get("annualized_return", 0.0)
-            alpha_ann = alpha_stats.get("alpha_annualized", 0.0) or 0.0
-            return ((float(ann_return) - float(alpha_ann)) / float(beta)) / 100.0
-        except (AttributeError, TypeError, ValueError):
-            return None
+        """Only a saved period can attest a return. Regression terms are annualized."""
+        captured, _ = self._read_saved_benchmark(run_id)
+        return _benchmark_return(captured)
 
     def get_benchmark_nav_series(self, run_id: str) -> list[tuple[str, float]] | None:
         """
         优先返回执行时冻结的基准，归一到首点 1.0。
 
-        旧报告没有冻结列时保持既有 config_json/market 查询兼容。
+        仅供单独研究行情。旧报告可按配置查今天的行情，不得用于运行回执或绩效。
         未配置返回 None，已配置但缺行情返回空列表。
         """
         captured, indexed = self._read_saved_benchmark(run_id)
-        if indexed or captured is not None:
+        if indexed or captured:
             return _normalized_benchmark(captured)
         return self._legacy_benchmark_series(run_id)
 
@@ -1219,6 +1207,10 @@ class BacktestQueryFacade:
                     return [], True
             elif run is not None and _benchmark_request(run) is not None:
                 return [], True
+        if not indexed and captured is None and rows:
+            # A legacy run exists, but no curve was frozen with it. An empty
+            # result keeps it distinct from an unknown run (404).
+            return [], False
         return captured, indexed
 
 
@@ -1310,7 +1302,11 @@ def _normalized_benchmark(
 
 
 def _benchmark_return(captured: list[tuple[str, float]] | None) -> float | None:
-    return (captured[-1][1] / captured[0][1] - 1.0) if captured else None
+    return (
+        (captured[-1][1] / captured[0][1] - 1.0)
+        if captured and len(captured) >= 2
+        else None
+    )
 
 
 def _archived_benchmark_status(
@@ -1384,13 +1380,23 @@ def _captured_benchmark_levels(
     rows: list[dict[str, object]],
 ) -> list[tuple[str, float]] | None:
     """Reject corrupt captured evidence instead of silently querying a newer series."""
-    if not rows or "benchmark_nav" not in rows[0]:
+    if not any("benchmark_nav" in row for row in rows):
         return None
     result: list[tuple[str, float]] = []
     for row in rows:
         value = row.get("benchmark_nav")
+        day = row.get("trade_date")
+        try:
+            normalized = (
+                date.fromisoformat(day).isoformat() if isinstance(day, str) else None
+            )
+        except ValueError:
+            normalized = None
         if (
-            not isinstance(value, (int, float))
+            not normalized
+            or day != normalized
+            or (result and normalized <= result[-1][0])
+            or not isinstance(value, (int, float))
             or isinstance(value, bool)
             or not math.isfinite(value)
             or value <= 0
@@ -1399,7 +1405,7 @@ def _captured_benchmark_levels(
                 "captured benchmark is incomplete or invalid",
                 category=AppErrorCategory.BAD_REQUEST,
             )
-        result.append((str(row["trade_date"]), float(value)))
+        result.append((normalized, float(value)))
     return result
 
 

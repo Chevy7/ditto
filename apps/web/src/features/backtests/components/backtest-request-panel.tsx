@@ -45,7 +45,9 @@ const statuses: Readonly<Record<string, string>> = {
 
 export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const recoverable = run.status === "failed" || run.status === "cancelled";
-	const [open, setOpen] = useState(recoverable || run.reportState === "missing");
+	const [open, setOpen] = useState(
+		recoverable || run.reportState === "missing" || (!!run.reportAvailability && run.reportAvailability !== "ready"),
+	);
 	const [storageError, setStorageError] = useState("");
 	const [participationDate, setParticipationDate] = useState("");
 	const [showParticipation, setShowParticipation] = useState(false);

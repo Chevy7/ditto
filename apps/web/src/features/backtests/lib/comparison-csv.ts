@@ -5,6 +5,7 @@ import {
 	type ComparabilityPartition,
 	commonWindowBasis,
 } from "./comparability";
+import { type ComparisonReadings, divergenceRecord } from "./divergence-readings";
 import { coverageFacts } from "./export-context";
 import type { MultiRunMetricsRow } from "./multi-run-mapping";
 
@@ -22,6 +23,7 @@ export function toComparisonCsv(
 	rows: readonly MultiRunMetricsRow[],
 	partition: ComparabilityPartition,
 	evidence?: {
+		readonly comparison?: ComparisonReadings | null;
 		readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
 		readonly commonWindow: CommonWindowComparison | null;
 		readonly commonWindowUnavailable: string | null;
@@ -96,6 +98,7 @@ export function toComparisonCsv(
 			? [`# shared_window=${common.start} 至 ${common.end} · ${common.sessions} 个交易日 · ${commonWindowBasis}`]
 			: []),
 		...(evidence?.commonWindowUnavailable ? [`# shared_window_unavailable=${evidence.commonWindowUnavailable}`] : []),
+		...(evidence?.comparison ? [`# ${divergenceRecord(evidence.comparison)}`] : []),
 		header.join(","),
 		...dataRows,
 	].join("\r\n");

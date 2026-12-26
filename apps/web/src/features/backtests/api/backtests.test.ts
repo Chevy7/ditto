@@ -225,7 +225,9 @@ it.each(["valid", "taxFree"])("maps saved distribution evidence over HTTP: %s", 
 	if (field === "taxFree") statement.events[0]!.share_tax_basis = "";
 	vi.stubGlobal(
 		"fetch",
-		vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } })),
+		vi.fn<typeof fetch>(async () =>
+			Response.json({ data: { ...mockBacktestReport, run_id: "run-1", dividend_statement: statement } }),
+		),
 	);
 	const report = await fetchBacktestReport("run-1");
 	expect(report.dividendStatement?.events[0]).toMatchObject({
@@ -295,7 +297,9 @@ it("maps saved share-conversion evidence over HTTP", async () => {
 	};
 	vi.stubGlobal(
 		"fetch",
-		vi.fn<typeof fetch>(async () => Response.json({ data: { ...mockBacktestReport, dividend_statement: statement } })),
+		vi.fn<typeof fetch>(async () =>
+			Response.json({ data: { ...mockBacktestReport, run_id: "run-1", dividend_statement: statement } }),
+		),
 	);
 	const report = await fetchBacktestReport("run-1");
 	expect(report.dividendStatement?.conversions[0]).toMatchObject({

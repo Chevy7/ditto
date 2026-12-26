@@ -69,6 +69,23 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		const evidenceRail = screen.getByTestId("review-waterfall-evidence-rail");
 		expect(evidenceRail).toBeInTheDocument();
 
+		await user.tab();
+		expect(document.activeElement).toHaveAttribute("data-testid", "waterfall-evidence-case-trd-1");
+		await user.tab({ shift: true });
+		expect(slider).toHaveFocus();
+		await user.keyboard("{ArrowRight}");
+		expect(slider).toHaveAttribute("aria-valuenow", "4");
+		expect(evidenceRail).toHaveTextContent("+0.40 个百分点");
+		expect(evidenceRail).toHaveTextContent("等待公告落地");
+		expect(evidenceRail).not.toHaveTextContent("无关记录");
+		expect(evidenceRail.querySelector('[data-testid^="waterfall-evidence-case-"]')).toBeNull();
+		await user.tab();
+		expect(document.activeElement).toHaveTextContent("贵州茅台");
+		expect(document.activeElement).toHaveTextContent("等待公告落地");
+		await user.keyboard("{Escape}");
+		expect(slider).toHaveFocus();
+		expect(slider).toHaveAttribute("aria-valuenow", "4");
+		await user.keyboard("{ArrowLeft}");
 		const caseLink = evidenceRail.querySelector<HTMLButtonElement>('[data-testid^="waterfall-evidence-case-"]');
 		expect(caseLink).not.toBeNull();
 		if (caseLink) {

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: da347075e9f99b1f61728f9622aba59571e3a611bda202afb08d7e707e3b9612
+ * Schema SHA-256: 361a43f3e7583a1cf312bad58a2ff1110dcc96ffd0dd5d29853601dc1be41817
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7303,26 +7303,19 @@ export interface components {
         BacktestDivergenceAnalysisResponse: {
             /** Aligned Series */
             aligned_series: components["schemas"]["DivergencePointSeriesItemResponse"][];
-            /**
-             * Common Date Count
-             * @default 0
-             */
+            /** Common Date Count */
             common_date_count: number;
             /**
              * Comparison Status
-             * @default coincident
              * @enum {string}
              */
             comparison_status: "incomparable_no_overlap" | "coincident" | "divergent_short_window" | "divergent";
-            cost_breakdown: components["schemas"]["BacktestCostComparisonResponse"];
+            cost_breakdown: components["schemas"]["BacktestCostComparisonResponse"] | null;
             /** First Divergence Date */
             first_divergence_date: string | null;
             /** Is Coincident */
             is_coincident: boolean;
-            /**
-             * Missing Trading Days
-             * @default []
-             */
+            /** Missing Trading Days */
             missing_trading_days: string[];
             /** Post 5D Cumulative Diff Pp */
             post_5d_cumulative_diff_pp: number | null;
@@ -7330,10 +7323,7 @@ export interface components {
             post_5d_impact_contributors: components["schemas"]["Post5dImpactContributorResponse"][];
             /** Post 5D Window Dates */
             post_5d_window_dates: string[];
-            /**
-             * Post Window Observed Days
-             * @default 0
-             */
+            /** Post Window Observed Days */
             post_window_observed_days: number;
             /** Same Day Return Diff Pp */
             same_day_return_diff_pp: number | null;
@@ -7404,7 +7394,11 @@ export interface components {
             aggregated_trade_stats?: components["schemas"]["AggregatedTradeStatsResponse"] | null;
             /** @description 绩效分析统计 */
             alpha_stats?: components["schemas"]["AlphaStatsResponse"] | null;
+            /** Artifact Created At */
+            artifact_created_at?: string | null;
             benchmark_gap?: components["schemas"]["BacktestBenchmarkGapResponse"] | null;
+            /** Benchmark Instrument Id */
+            benchmark_instrument_id?: number | null;
             /** Benchmark Status */
             benchmark_status?: ("complete" | "unavailable" | "not_configured") | null;
             coverage?: components["schemas"]["BacktestRunCoverageResponse"] | null;

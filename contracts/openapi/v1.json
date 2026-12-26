@@ -9115,12 +9115,10 @@
             "type": "array"
           },
           "common_date_count": {
-            "default": 0,
             "title": "Common Date Count",
             "type": "integer"
           },
           "comparison_status": {
-            "default": "coincident",
             "enum": [
               "incomparable_no_overlap",
               "coincident",
@@ -9131,7 +9129,14 @@
             "type": "string"
           },
           "cost_breakdown": {
-            "$ref": "#/components/schemas/BacktestCostComparisonResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestCostComparisonResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "first_divergence_date": {
             "anyOf": [
@@ -9149,7 +9154,6 @@
             "type": "boolean"
           },
           "missing_trading_days": {
-            "default": [],
             "items": {
               "type": "string"
             },
@@ -9182,7 +9186,6 @@
             "type": "array"
           },
           "post_window_observed_days": {
-            "default": 0,
             "title": "Post Window Observed Days",
             "type": "integer"
           },
@@ -9211,7 +9214,11 @@
           "post_5d_cumulative_diff_pp",
           "post_5d_impact_contributors",
           "cost_breakdown",
-          "aligned_series"
+          "aligned_series",
+          "comparison_status",
+          "common_date_count",
+          "post_window_observed_days",
+          "missing_trading_days"
         ],
         "title": "BacktestDivergenceAnalysisResponse",
         "type": "object"
@@ -9358,6 +9365,17 @@
             ],
             "description": "绩效分析统计"
           },
+          "artifact_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Created At"
+          },
           "benchmark_gap": {
             "anyOf": [
               {
@@ -9367,6 +9385,18 @@
                 "type": "null"
               }
             ]
+          },
+          "benchmark_instrument_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Instrument Id"
           },
           "benchmark_status": {
             "anyOf": [
@@ -53102,8 +53132,8 @@
             "required": false,
             "schema": {
               "default": 5,
-              "maximum": 30,
-              "minimum": 1,
+              "maximum": 5,
+              "minimum": 5,
               "title": "Post Window Days",
               "type": "integer"
             }

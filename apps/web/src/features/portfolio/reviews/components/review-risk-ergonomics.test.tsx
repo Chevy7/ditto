@@ -207,7 +207,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 		// Short axis labels inside SVG (no long overlapping Chinese names on X-axis)
 		expect(within(svg).getByText("残差")).toBeInTheDocument();
-		expect(within(svg).getByText("否决")).toBeInTheDocument();
+		expect(within(svg).getByText("主动否决")).toBeInTheDocument();
 		expect(within(svg).getByText("Paper")).toBeInTheDocument();
 		expect(screen.getByTestId("execution-alpha-waterfall-veto-rule")).toHaveTextContent(
 			"fixed_horizon_t5_with_paper_costs",

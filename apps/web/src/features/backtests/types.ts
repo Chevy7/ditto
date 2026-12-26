@@ -326,6 +326,8 @@ export interface BacktestRunCoverage {
 }
 
 export interface BacktestReport {
+	readonly artifactCreatedAt?: string | null;
+	readonly benchmarkInstrumentId?: number | null;
 	readonly coverage?: BacktestRunCoverage | null;
 	readonly decisionCoverage?:
 		| readonly {

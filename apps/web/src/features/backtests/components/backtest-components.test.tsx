@@ -277,6 +277,7 @@ describe("BacktestOverview", () => {
 				HttpResponse.json({
 					data: {
 						...mockBacktestReport,
+						run_id: "bt-empty-bench",
 						benchmark_status: "unavailable",
 						benchmark_gap: {
 							benchmark_instrument_id: 2000001,
@@ -298,7 +299,7 @@ describe("BacktestOverview", () => {
 	it("基准已配置但行情无覆盖（200 空序列）时给出不可得状态", async () => {
 		render(<BacktestOverview jobId="bt-empty-bench" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("净值 vs 基准")).resolves.toBeInTheDocument();
-		expect(await screen.findByText("基准已配置，但本地行情无覆盖（基准数据不可得）")).toBeInTheDocument();
+		expect(await screen.findByText("未找到冻结基准轨迹，无法复算")).toBeInTheDocument();
 	});
 
 	it("不展示没有公共资源支撑的持仓", async () => {

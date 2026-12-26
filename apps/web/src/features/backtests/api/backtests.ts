@@ -159,6 +159,7 @@ export async function fetchBacktestRun(runId: string, signal?: AbortSignal): Pro
 		params: { path: { run_id: runId } },
 		...(signal ? { signal } : {}),
 	});
+	if (dto.run_id !== runId) throw new Error("返回的运行编号与请求不一致");
 	return mapBacktestRun(dto);
 }
 
@@ -275,6 +276,8 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	}
 	return {
 		runId: dto.run_id,
+		artifactCreatedAt: dto.artifact_created_at ?? null,
+		benchmarkInstrumentId: dto.benchmark_instrument_id ?? null,
 		coverage: coverage
 			? {
 					requestedStart: coverage.requested_start_date ?? null,
@@ -550,6 +553,7 @@ export async function fetchBacktestReport(runId: string): Promise<BacktestReport
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/report", {
 		params: { path: { run_id: runId } },
 	});
+	if (dto.run_id !== runId) throw new Error("报告运行身份不一致，请重新核对");
 	return mapBacktestReport(dto);
 }
 
@@ -564,6 +568,7 @@ export async function fetchBacktestBenchmark(runId: string): Promise<BacktestBen
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/benchmark", {
 		params: { path: { run_id: runId } },
 	});
+	if (dto.run_id !== runId) throw new Error("基准不属于当前运行");
 	return {
 		runId: dto.run_id,
 		dates: dto.dates ?? [],

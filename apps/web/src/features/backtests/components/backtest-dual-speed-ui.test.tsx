@@ -564,6 +564,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		fireEvent.click(screen.getByTestId("pinned-date-next"));
 		fireEvent.change(screen.getByLabelText("开始"), { target: { value: "2024-10-08" } });
 		fireEvent.change(screen.getByLabelText("结束"), { target: { value: "2024-11-15" } });
+		await waitFor(() => expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeEnabled());
 		fireEvent.click(screen.getByRole("button", { name: "导出 Markdown" }));
 		fireEvent.click(screen.getByRole("button", { name: "导出对比 CSV" }));
 		expect(createObjectURLSpy).toHaveBeenCalledTimes(2);
@@ -707,7 +708,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 
 		render(<BacktestPage routeSearch={{ tab: "sweep", compareTab: "1" }} />, { wrapper: createWrapper() });
 
-		expect(await screen.findByTestId("backtest-live-progress")).toBeInTheDocument();
+		expect(await screen.findByTestId("backtest-live-progress")).toHaveTextContent("15 / 30 交易日");
 		expect(isIndependentCompareTab()).toBe(true);
 		expect(await screen.findByTestId("backtest-parameter-sweep")).toBeInTheDocument();
 

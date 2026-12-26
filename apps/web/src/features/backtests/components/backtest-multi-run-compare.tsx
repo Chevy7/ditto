@@ -16,6 +16,7 @@ import {
 	type ReportReadOutcome,
 } from "../lib/comparability";
 import { toComparisonCsv } from "../lib/comparison-csv";
+import { divergenceRecord } from "../lib/divergence-readings";
 import { downloadTextBlob } from "../lib/download";
 import { backtestExportContext } from "../lib/export-context";
 import {
@@ -30,14 +31,11 @@ import {
 	runLineStyle,
 	variantMinusBaselinePointSeries,
 } from "../lib/multi-run-mapping";
-import {
-	alignedBenchmarkPoints,
-	archivedBenchmarkLabel,
-	drawdownPoints,
-	formatSignedPercent,
-} from "../lib/nav-chart-mapping";
+import { alignedBenchmarkPoints, drawdownPoints, formatSignedPercent } from "../lib/nav-chart-mapping";
+import { benchmarkPath, validNav } from "../lib/report-evidence";
 import {
 	backtestBenchmarkQueryOptions,
+	backtestCompareDivergenceQueryOptions,
 	backtestNavQueryOptions,
 	backtestReportQueryOptions,
 	backtestTradesByDateQueryOptions,
@@ -181,18 +179,18 @@ export function BacktestMultiRunCompare({
 	);
 
 	const effectiveBaselineId = useMemo(() => {
-		const pool = memberResources.length >= 2 ? memberResources : resources;
+		const pool = memberResources;
 		if (baselineId && pool.some((item) => item.run.runId === baselineId)) return baselineId;
 		return pool[0]?.run.runId ?? null;
-	}, [baselineId, memberResources, resources]);
+	}, [baselineId, memberResources]);
 
 	const effectiveVariantId = useMemo(() => {
-		const pool = memberResources.length >= 2 ? memberResources : resources;
+		const pool = memberResources;
 		if (variantId && variantId !== effectiveBaselineId && pool.some((item) => item.run.runId === variantId)) {
 			return variantId;
 		}
 		return pool.find((item) => item.run.runId !== effectiveBaselineId)?.run.runId ?? null;
-	}, [effectiveBaselineId, memberResources, resources, variantId]);
+	}, [effectiveBaselineId, memberResources, variantId]);
 
 	const baselineResource = resources.find((item) => item.run.runId === effectiveBaselineId) ?? null;
 	const variantResource = resources.find((item) => item.run.runId === effectiveVariantId) ?? null;
@@ -210,7 +208,12 @@ export function BacktestMultiRunCompare({
 
 	const baselineHasBenchmark =
 		baselineResource !== null &&
-		(baselineResource.run.benchmarkReturn !== null || archivedBenchmarkLabel(baselineResource.report) !== null);
+		!baselineResource.report?.benchmarkGap &&
+		baselineResource.report?.benchmarkStatus !== "not_configured" &&
+		baselineResource.report?.benchmarkStatus !== "unavailable" &&
+		(baselineResource.run.benchmarkReturn !== null ||
+			baselineResource.report?.benchmarkInstrumentId != null ||
+			baselineResource.report?.benchmarkStatus === "complete");
 	const benchmarkQuery = useQuery(
 		backtestBenchmarkQueryOptions(
 			effectiveBaselineId ?? "",
@@ -234,7 +237,14 @@ export function BacktestMultiRunCompare({
 		const varNav = variantResource?.nav ?? [];
 		const anchorBase = baseNav[0]?.nav ?? 0;
 		const anchorVar = varNav[0]?.nav ?? 0;
-		if (anchorBase <= 0 || anchorVar <= 0) return;
+		if (
+			anchorBase <= 0 ||
+			anchorVar <= 0 ||
+			!validNav(baseNav) ||
+			!validNav(varNav) ||
+			baseNav[0]?.tradeDate !== varNav[0]?.tradeDate
+		)
+			return;
 		const href = buildBacktestCompareHref({
 			primaryRunId: effectiveBaselineId,
 			tab: "compare",
@@ -276,33 +286,59 @@ export function BacktestMultiRunCompare({
 		variantResource,
 	]);
 
+	const pairQuery = useQuery(
+		backtestCompareDivergenceQueryOptions(effectiveBaselineId ?? "", effectiveVariantId ?? ""),
+	);
+	const comparison = useMemo(
+		() =>
+			effectiveBaselineId && effectiveVariantId && pairQuery.data && !pairQuery.isError
+				? {
+						baseline: pairQuery.data.baseline_run_id,
+						variant: pairQuery.data.variant_run_id,
+						analysis: pairQuery.data.analysis,
+					}
+				: null,
+		[pairQuery.data, pairQuery.isError, effectiveBaselineId, effectiveVariantId],
+	);
 	const commonRequested = Boolean(commonStart && commonEnd);
-	const exportPending = resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
+	const exportPending =
+		pairQuery.isFetching || resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
+	const verifiedCurve = useMemo(() => {
+		const path = benchmarkQuery.data;
+		if (!baselineHasBenchmark || !path || benchmarkQuery.isError) return undefined;
+		const basis = benchmarkPath(baselineResource?.nav ?? [], path);
+		return basis.status === "matched" || basis.status === "series_only" ? path : undefined;
+	}, [baselineHasBenchmark, baselineResource?.nav, benchmarkQuery.data, benchmarkQuery.isError]);
 	const publishedReports = useMemo(
 		() => new Map(resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const)),
 		[resources],
 	);
-	const commonWindow = commonWindowReturns(
-		resources.map((item) => {
-			const report = publishedReports.get(item.run.runId);
-			return {
-				runId: item.run.runId,
-				nav: item.fetchError?.kind === "nav" ? [] : item.nav,
-				actualStart: report?.coverage?.actualStart ?? null,
-				actualEnd: report?.coverage?.actualEnd ?? null,
-				plannedSessions: report?.coverage?.plannedSessions ?? null,
-				skippedSessions: report?.skippedSessions ?? null,
-			};
-		}),
-		commonStart,
-		commonEnd,
-	);
+	const sharedCurrency = new Set(partition.facts.map((f) => f.values.currency)).size === 1;
+	const commonWindow = !sharedCurrency
+		? null
+		: commonWindowReturns(
+				resources.map((item) => {
+					const report = publishedReports.get(item.run.runId);
+					return {
+						runId: item.run.runId,
+						nav: item.fetchError?.kind === "nav" ? [] : item.nav,
+						actualStart: report?.coverage?.actualStart ?? null,
+						actualEnd: report?.coverage?.actualEnd ?? null,
+						plannedSessions: report?.coverage?.plannedSessions ?? null,
+						skippedSessions: report?.skippedSessions ?? null,
+					};
+				}),
+				commonStart,
+				commonEnd,
+			);
 	const commonWindowUnavailable =
 		commonRequested && !exportPending && !commonWindow
 			? `${commonStart} 至 ${commonEnd} · ${
-					resources.some((item) => item.fetchError)
-						? "有运行的报告或净值读取失败，暂无法核对。"
-						: "缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。"
+					!sharedCurrency
+						? "币种未对齐，不计算跨币种收益差。"
+						: resources.some((item) => item.fetchError)
+							? "有运行的报告或净值读取失败，暂无法核对。"
+							: "缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。"
 				}`
 			: null;
 
@@ -324,14 +360,10 @@ export function BacktestMultiRunCompare({
 				.filter((item) => partition.members.includes(item.runId) && !hiddenRuns.has(item.runId)),
 			{ base100: true, rebaseDate: commonStart || null },
 		);
-		if (benchmarkQuery.data && benchmarkQuery.data.dates.length > 0 && baseSeries[0]?.bars.length) {
-			const rawAligned = alignedBenchmarkPoints(baseSeries[0].bars, benchmarkQuery.data);
+		if (verifiedCurve && verifiedCurve.dates.length > 0 && baseSeries[0]?.bars.length) {
+			const rawAligned = alignedBenchmarkPoints(baseSeries[0].bars, verifiedCurve);
 			const anchorUnix = commonStart ? dateToUnix(commonStart) : null;
-			const anchorPoint =
-				(anchorUnix !== null
-					? rawAligned.find((bar) => bar.time >= anchorUnix && bar.close !== null && bar.close > 0)
-					: rawAligned.find((bar) => bar.close !== null && bar.close > 0)) ??
-				rawAligned.find((bar) => bar.close !== null && bar.close > 0);
+			const anchorPoint = anchorUnix !== null ? rawAligned.find((bar) => bar.time === anchorUnix) : rawAligned[0];
 			const anchorClose = anchorPoint?.close ?? null;
 			const aligned =
 				anchorClose !== null && anchorClose > 0
@@ -353,7 +385,7 @@ export function BacktestMultiRunCompare({
 			}
 		}
 		return baseSeries;
-	}, [benchmarkQuery.data, commonStart, hiddenRuns, partition.members, resources]);
+	}, [verifiedCurve, commonStart, hiddenRuns, partition.members, resources]);
 
 	const spreadBars = useMemo(
 		() => variantMinusBaselinePointSeries(baselineResource?.nav ?? [], variantResource?.nav ?? [], commonStart || null),
@@ -483,7 +515,8 @@ export function BacktestMultiRunCompare({
 	const exportMarkdown = useCallback(() => {
 		const lines = [
 			"# Ditto 多运行对比报告",
-			`- 基线：${effectiveBaselineId ?? "—"}`,
+			`- 基线 ${effectiveBaselineId ?? "—"}`,
+			comparison ? `- 全期比较 ${divergenceRecord(comparison)}` : "- 首分歧日未核实",
 			`- 变体：${effectiveVariantId ?? "—"}`,
 			`- 对比区间：${effectiveFromDate || "—"} → ${effectiveToDate || "—"}`,
 			`- 区间差值（变体 − 基线）：${intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : (intervalComparison.missingReason ?? "—")}`,
@@ -500,6 +533,7 @@ export function BacktestMultiRunCompare({
 		];
 		downloadTextBlob(lines.join("\n"), "backtest-compare.md", "text/markdown;charset=utf-8;");
 	}, [
+		comparison,
 		effectiveBaselineId,
 		effectiveFromDate,
 		effectiveToDate,
@@ -553,7 +587,12 @@ export function BacktestMultiRunCompare({
 						disabled={exportPending}
 						onClick={() =>
 							downloadTextBlob(
-								toComparisonCsv(rows, partition, { reports: publishedReports, commonWindow, commonWindowUnavailable }),
+								toComparisonCsv(rows, partition, {
+									reports: publishedReports,
+									commonWindow,
+									commonWindowUnavailable,
+									comparison,
+								}),
 								"backtest-compare.csv",
 							)
 						}
@@ -737,6 +776,7 @@ export function BacktestMultiRunCompare({
 							}
 						>
 							<LazyBacktestDivergencePanel
+								key={JSON.stringify([effectiveBaselineId, effectiveVariantId])}
 								baselineRunId={effectiveBaselineId}
 								variantRunId={effectiveVariantId}
 								activeSubTab={activeSubTab}
@@ -744,13 +784,13 @@ export function BacktestMultiRunCompare({
 								zoomStart={commonStart}
 								zoomEnd={commonEnd}
 								benchmarkPoints={
-									benchmarkQuery.data
+									verifiedCurve
 										? (() => {
-												const navs = benchmarkQuery.data.navs;
+												const navs = verifiedCurve.navs;
 												const baseVal = navs.find(
 													(v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0,
 												);
-												return benchmarkQuery.data.dates.map((d, i) => {
+												return verifiedCurve.dates.map((d, i) => {
 													const raw = navs[i] ?? null;
 													const rebased =
 														raw !== null && Number.isFinite(raw) && baseVal !== undefined

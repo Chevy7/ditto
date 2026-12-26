@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -63,25 +64,32 @@ def _safe_int(value: object) -> int:
     return 0
 
 
-def _extract_nav_points(rows: list[dict[str, object]]) -> tuple[NavPointInput, ...]:
+def _extract_nav_points(
+    rows: list[dict[str, object]],
+) -> tuple[NavPointInput, ...] | None:
     out: list[NavPointInput] = []
     for row in rows:
         dt = row.get("trade_date")
         nav = row.get("nav")
         if (
-            isinstance(dt, str)
-            and isinstance(nav, (int, float))
-            and not isinstance(nav, bool)
+            not isinstance(dt, str)
+            or date.fromisoformat(dt).isoformat() != dt
+            or (out and dt <= out[-1].trade_date)
+            or isinstance(nav, bool)
+            or not isinstance(nav, (int, float))
+            or not math.isfinite(nav)
+            or nav <= 0
         ):
-            out.append(NavPointInput(trade_date=dt, nav=float(nav)))
+            return None
+        out.append(NavPointInput(trade_date=dt, nav=float(nav)))
     return tuple(out)
 
 
 def _extract_trade_costs(
     facade: BacktestQueryFacade,
     run_id: str,
+    report: Mapping[str, object] | None,
 ) -> tuple[TradeCostInput, ...]:
-    report = facade.get_report(run_id)
     if isinstance(report, Mapping):
         fee_stmt = report.get("fee_statement")
         if isinstance(fee_stmt, Mapping):
@@ -345,27 +353,54 @@ class BacktestDivergenceQueryService:
 
     @staticmethod
     def _check_caliber_compatibility(
-        baseline_cfg_raw: str, variant_cfg_raw: str
+        baseline_cfg_raw: str,
+        variant_cfg_raw: str,
+        baseline_nav: tuple[NavPointInput, ...],
+        variant_nav: tuple[NavPointInput, ...],
+        reports: tuple[Mapping[str, object] | None, Mapping[str, object] | None],
     ) -> str | None:
-        def _parse(raw: str) -> dict[str, object]:
+        def _parse(raw: str) -> dict[str, object] | None:
             if not raw:
                 return {}
             try:
                 data = json.loads(raw)
-                return cast("dict[str, object]", data) if isinstance(data, dict) else {}
+                return (
+                    cast("dict[str, object]", data) if isinstance(data, dict) else None
+                )
             except json.JSONDecodeError:
-                return {}
+                return None
 
         b_cfg = _parse(baseline_cfg_raw)
         v_cfg = _parse(variant_cfg_raw)
-        for key, label in (("currency", "币种"), ("price_mode", "成交价口径")):
-            b_val = b_cfg.get(key)
-            v_val = v_cfg.get(key)
-            if b_val and v_val and b_val != v_val:
-                return (
-                    f"两版回测{label}不一致 ({b_val} vs {v_val}), "
-                    "口径不相容暂不可比较。"
-                )
+        if b_cfg is None or v_cfg is None:
+            return "归档运行配置无效, 无法核对币种与区间。"
+        for cfg, nav in ((b_cfg, baseline_nav), (v_cfg, variant_nav)):
+            sessions = cfg.get("planned_sessions")
+            if sessions is not None and (
+                not isinstance(sessions, list)
+                or sessions != [p.trade_date for p in nav]
+            ):
+                return "归档净值未逐日覆盖计划交易日, 不能确认完整区间。"
+        currencies: set[str] = set()
+        for cfg, report in zip((b_cfg, v_cfg), reports, strict=True):
+            sources: list[Mapping[str, object]] = [cfg]
+            for key in ("fee_statement", "dividend_statement"):
+                statement = report.get(key) if report else None
+                if isinstance(statement, Mapping):
+                    sources.append(statement)
+            for source in sources:
+                currency = source.get("currency")
+                if currency is None or currency == "":
+                    continue
+                if not isinstance(currency, str) or not currency.strip():
+                    return "归档币种字段无效, 无法比较。"
+                currencies.add(currency.strip())
+        if len(currencies) > 1:
+            return "归档配置或报告币种不一致 (" + " / ".join(sorted(currencies)) + ")"
+        base_mode = b_cfg.get("price_mode")
+        variant_mode = v_cfg.get("price_mode")
+        if base_mode and variant_mode and base_mode != variant_mode:
+            return f"两版回测成交价口径不一致 ({base_mode} vs {variant_mode})。"
         return None
 
     def _load_optional_nav(
@@ -373,11 +408,15 @@ class BacktestDivergenceQueryService:
     ) -> tuple[tuple[NavPointInput, ...], str | None]:
         try:
             pts = _extract_nav_points(self._backtest_query.get_nav_series(run_id))
-            return pts, None
+        except (ValueError, OverflowError):
+            pts = None
         except AppNotFoundError:
             return (), "缺少净值序列"
         except AppQueryError:
             return (), "净值产物损坏或读取失败"
+        if pts is None:
+            return (), "交易日无效、重复或非递增或净值缺失、非正"
+        return pts, None
 
     def _resolve_expected_trading_days(
         self,
@@ -416,18 +455,6 @@ class BacktestDivergenceQueryService:
         if variant is None:
             raise AppNotFoundError(f"variant backtest run not found: {variant_run_id}")
 
-        caliber_err = self._check_caliber_compatibility(
-            baseline.config_json, variant.config_json
-        )
-        if caliber_err is not None:
-            return BacktestDivergenceComparisonView(
-                baseline_run_id=baseline_run_id,
-                variant_run_id=variant_run_id,
-                baseline_strategy_id=baseline.strategy_id,
-                variant_strategy_id=variant.strategy_id,
-                analysis=self._empty_incomparable(caliber_err),
-            )
-
         baseline_nav, baseline_err = self._load_optional_nav(baseline_run_id)
         variant_nav, variant_err = self._load_optional_nav(variant_run_id)
         missing_nav_runs = [
@@ -449,8 +476,30 @@ class BacktestDivergenceQueryService:
                 ),
             )
 
-        baseline_trades = _extract_trade_costs(self._backtest_query, baseline_run_id)
-        variant_trades = _extract_trade_costs(self._backtest_query, variant_run_id)
+        base_report = self._backtest_query.get_report(baseline_run_id)
+        var_report = self._backtest_query.get_report(variant_run_id)
+        caliber_err = self._check_caliber_compatibility(
+            baseline.config_json,
+            variant.config_json,
+            baseline_nav,
+            variant_nav,
+            (base_report, var_report),
+        )
+        if caliber_err is not None:
+            return BacktestDivergenceComparisonView(
+                baseline_run_id=baseline_run_id,
+                variant_run_id=variant_run_id,
+                baseline_strategy_id=baseline.strategy_id,
+                variant_strategy_id=variant.strategy_id,
+                analysis=self._empty_incomparable(caliber_err),
+            )
+
+        baseline_trades = _extract_trade_costs(
+            self._backtest_query, baseline_run_id, base_report
+        )
+        variant_trades = _extract_trade_costs(
+            self._backtest_query, variant_run_id, var_report
+        )
         holding_impacts = self._compute_holding_impacts(
             baseline_nav=baseline_nav,
             variant_nav=variant_nav,

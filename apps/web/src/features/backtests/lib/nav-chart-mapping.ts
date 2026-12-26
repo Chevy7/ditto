@@ -12,6 +12,7 @@ import type { BacktestBenchmark, BacktestNavPoint, BacktestReport } from "../typ
  * - 断口：基准缺失区间映射为 whitespace（不插值、不补零）。
  */
 
+import { validBenchmark, validNav } from "./report-evidence";
 export function dateToUnix(tradeDate: string): number {
 	return Date.parse(`${tradeDate}T00:00:00Z`) / 1000;
 }
@@ -27,7 +28,7 @@ function toBars(points: readonly { readonly tradeDate: string; readonly nav: num
 /** 策略净值（绝对值 → 归一 1.0 起步）。空序列返回空。 */
 export function normalizedNavPoints(nav: readonly BacktestNavPoint[]): CockpitBar[] {
 	const base = nav[0]?.nav;
-	if (base === undefined || base === 0) return [];
+	if (base === undefined || !validNav(nav)) return [];
 	return toBars(nav).map((bar) => ({
 		...bar,
 		close: bar.close === null ? null : bar.close / base,
@@ -42,7 +43,7 @@ export function alignedBenchmarkPoints(
 	navBars: readonly CockpitBar[],
 	benchmark: Pick<BacktestBenchmark, "dates" | "navs">,
 ): CockpitBar[] {
-	if (navBars.length === 0 || benchmark.dates.length === 0) return [];
+	if (navBars.length === 0 || benchmark.dates.length === 0 || !validBenchmark(benchmark)) return [];
 	const byDate = new Map<number, number>(
 		benchmark.dates.map((date, index) => [dateToUnix(date), benchmark.navs[index] ?? Number.NaN]),
 	);
@@ -69,9 +70,9 @@ export function excessPoints(navBars: readonly CockpitBar[], benchmarkBars: read
 	});
 }
 
-/** 回撤水下序列（小数，≤0）：nav/peak − 1，peak 自首点起滚动。 */
-export function drawdownPoints(navBars: readonly CockpitBar[]): CockpitBar[] {
-	let peak = Number.NaN;
+/** 回撤水下序列（小数，≤0）：nav/peak − 1，有同单位初始资金时从执行前起算，否则只覆盖可见序列。 */
+export function drawdownPoints(navBars: readonly CockpitBar[], initialPeak = Number.NaN): CockpitBar[] {
+	let peak = initialPeak;
 	return navBars.map((navBar) => {
 		if (navBar.close === null) {
 			return { time: navBar.time, close: null, volume: null };
@@ -82,10 +83,10 @@ export function drawdownPoints(navBars: readonly CockpitBar[]): CockpitBar[] {
 }
 
 /** 回撤区间（peak→恢复）：连续水下段并为一条底色带；未恢复段延至末点。 */
-export function drawdownBands(navBars: readonly CockpitBar[]): CockpitBand[] {
+export function drawdownBands(navBars: readonly CockpitBar[], initialPeak = Number.NaN): CockpitBand[] {
 	const bands: CockpitBand[] = [];
 	let underwaterFrom: number | null = null;
-	let previousPeak = Number.NaN;
+	let previousPeak = initialPeak;
 	for (const bar of navBars) {
 		if (bar.close === null) continue;
 		previousPeak = Number.isNaN(previousPeak) ? bar.close : Math.max(previousPeak, bar.close);

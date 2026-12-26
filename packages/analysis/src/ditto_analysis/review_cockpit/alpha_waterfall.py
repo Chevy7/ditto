@@ -417,7 +417,7 @@ def compute_execution_alpha_waterfall(
         ),
         WaterfallLeg(
             leg_id="veto",
-            label="否决信号 Alpha (Veto)",
+            label="主动否决",
             delta_return=delta_veto,
             linked_veto_ids=tuple(dict.fromkeys(veto_ids)),
             detail_note="被主动放弃信号按固定退出窗口与 Paper 费滑测算的反事实超额",

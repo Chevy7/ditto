@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { type KeyboardEvent, lazy, Suspense, useRef, useState } from "react";
 import {
 	BrinsonAttributionChart,
 	DittoTable,
@@ -52,6 +52,7 @@ export interface ReviewAttributionTabProps {
 	readonly onSelectStep: (step: ExecutionAlphaStepId) => void;
 	readonly activeWaterfallLeg: {
 		readonly label: string;
+		readonly delta_return: number;
 		readonly detail_note?: string | null;
 		readonly linked_veto_ids?: readonly string[];
 	} | null;
@@ -123,6 +124,20 @@ export function ReviewAttributionTab({
 	tradeColumns,
 	onOpenBlindReplay,
 }: ReviewAttributionTabProps) {
+	const [expandedVeto, setExpandedVeto] = useState<string | null>(null);
+	const trackRef = useRef<HTMLDivElement>(null);
+	const evidenceRef = useRef<HTMLElement>(null);
+	const firstCase = () => evidenceRef.current?.querySelector<HTMLElement>("[data-linked-case]");
+	const returnToTrack = (event: KeyboardEvent<HTMLElement>) => {
+		if (event.key !== "Escape" && !(event.key === "Tab" && event.shiftKey && event.currentTarget === firstCase()))
+			return;
+		if (!trackRef.current) return;
+		event.preventDefault();
+		trackRef.current.focus();
+	};
+	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
+	const linkedVetoIds = activeWaterfallLeg?.linked_veto_ids ?? [];
+	const deltaPoints = activeWaterfallLeg ? activeWaterfallLeg.delta_return * 100 : null;
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
 
@@ -163,10 +178,16 @@ export function ReviewAttributionTab({
 	const leftPane = (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base)">
 			{/* 8-Step Closed Execution Alpha Waterfall (or honest non-comparable notice without duplicate dropdowns) */}
-			<div className="space-y-2 p-4">
-				<h2 className="ditto-sec-title text-(--text-primary)">三轨执行 Alpha 瀑布与基准归因</h2>
+			<div className="px-4 py-3">
 				{isComparable && cockpit.alpha_waterfall ? (
 					<ExecutionAlphaWaterfall
+						trackRef={trackRef}
+						enterEvidence={() => {
+							const target = firstCase();
+							if (!target) return false;
+							target.focus();
+							return true;
+						}}
 						modelReturn={cockpit.alpha_waterfall.model_return}
 						paperReturn={cockpit.alpha_waterfall.paper_return}
 						manualReturn={cockpit.alpha_waterfall.manual_return}
@@ -340,6 +361,7 @@ export function ReviewAttributionTab({
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
 			{/* Waterfall Evidence Rail */}
 			<aside
+				ref={evidenceRef}
 				aria-label="瀑布归因个案证据栏"
 				data-testid="review-waterfall-evidence-rail"
 				className="space-y-2 px-4 py-3.5 text-sm"
@@ -353,26 +375,68 @@ export function ReviewAttributionTab({
 								? STEP_FALLBACK_LABELS[activeWaterfallStepId as ExecutionAlphaStepId]
 								: "选中步骤"}
 					</h2>
-					<span className="font-tabular text-(--text-tertiary)">Tab 直达个案</span>
+					{deltaPoints !== null && (
+						<span className="font-tabular text-(--text-primary)">
+							{deltaPoints > 0 ? "+" : ""}
+							{deltaPoints.toFixed(2)} 个百分点
+						</span>
+					)}
 				</div>
 				{activeWaterfallLeg?.detail_note && <p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>}
-				{activeWaterfallLeg && (activeWaterfallLeg.linked_veto_ids?.length ?? 0) > 0 && (
-					<div
-						data-testid="waterfall-evidence-vetoes"
-						className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5 text-xs text-(--text-secondary)"
-					>
-						关联主动否决 {activeWaterfallLeg.linked_veto_ids?.length ?? 0}{" "}
-						条（含实际记录理由或「未记录理由」反事实对照）
-					</div>
+				{(linkedVetoIds.length > 0 || evidenceRailTrades.length > 0) && (
+					<p className="text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</p>
+				)}
+				{linkedVetoIds.length > 0 && (
+					<ul data-testid="waterfall-evidence-vetoes" className="divide-y divide-(--border-subtle)">
+						{linkedVetoIds.map((id) => {
+							const row = vetoRecords.get(id);
+							return (
+								<li key={id}>
+									<button
+										type="button"
+										aria-expanded={expandedVeto === id}
+										onClick={() => setExpandedVeto(expandedVeto === id ? null : id)}
+										data-linked-case=""
+										onKeyDown={returnToTrack}
+										className="w-full text-left cursor-pointer py-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+									>
+										{row ? (
+											<>
+												{row.instrument_name} {row.ticker || row.instrument_id} · {row.signal_date} ·{" "}
+												{row.note.trim() || "未记录理由"}
+											</>
+										) : (
+											"缺少对应的否决记录"
+										)}
+									</button>
+									{expandedVeto === id && (
+										<p className="pb-2 text-xs text-(--text-secondary)">
+											否决 {id}
+											{row && (
+												<>
+													{" "}
+													· 信号 {row.signal_id} · 原因代码 {row.veto_reason_code || "未记录"}
+												</>
+											)}
+										</p>
+									)}
+								</li>
+							);
+						})}
+					</ul>
 				)}
 				{evidenceRailTrades.length === 0 ? (
-					<p className="text-(--text-tertiary)">该归因步骤暂无关联个案成交。</p>
+					linkedVetoIds.length > 0 ? null : (
+						<p className="text-(--text-tertiary)">该归因步骤暂无关联个案成交。</p>
+					)
 				) : (
 					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
 						{evidenceRailTrades.map((tr) => (
 							<li key={tr.trade_id}>
 								<button
 									type="button"
+									data-linked-case=""
+									onKeyDown={returnToTrack}
 									data-testid={`waterfall-evidence-case-${tr.trade_id}`}
 									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
 									className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
@@ -519,7 +583,7 @@ export function ReviewAttributionTab({
 							onClick={() => onSelectLeg(null)}
 							className="rounded-(--radius-2) border border-(--brand-accent) px-2 py-0.5 text-xs text-(--text-primary)"
 						>
-							当前按瀑布腿「{selectedLegId}」过滤 · 点击清除
+							当前按「{STEP_FALLBACK_LABELS[selectedLegId]}」筛选 · 清除
 						</button>
 					)}
 				</div>

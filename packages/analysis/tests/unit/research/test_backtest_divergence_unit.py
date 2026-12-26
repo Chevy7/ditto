@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from ditto_analysis.research.backtest_divergence import (
     DailyHoldingImpactInput,
@@ -245,3 +247,82 @@ def test_divergence_validation_threshold_zero_symmetry_and_short_window() -> Non
     assert rev.first_divergence_date == fwd.first_divergence_date
     assert rev.comparison_status == fwd.comparison_status
     assert rev.same_day_return_diff_pp == pytest.approx(-fwd.same_day_return_diff_pp)
+
+
+@pytest.mark.parametrize(
+    ("last", "hit"),
+    [
+        (math.nextafter(300.45, 0.0), False),
+        (300.45, True),
+        (math.nextafter(300.45, math.inf), True),
+    ],
+)
+def test_exact_point_fifteen_pp_in_both_directions(last: float, hit: bool) -> None:
+    prior = NavPointInput("2026-04-28", 300.0)
+    d = "2026-04-29"
+    baseline = (prior, NavPointInput(d, 300.0))
+    variant = (prior, NavPointInput(d, last))
+    for left, right, sign in ((baseline, variant, 1), (variant, baseline, -1)):
+        result = analyze_backtest_divergence(baseline_nav=left, variant_nav=right)
+        assert result.first_divergence_date == (d if hit else None)
+        assert result.comparison_status == (
+            "divergent_short_window" if hit else "coincident"
+        )
+        if hit:
+            assert result.same_day_return_diff_pp == pytest.approx(sign * 0.15)
+            assert result.post_window_observed_days == 0
+            assert result.post_5d_cumulative_diff_pp is None
+
+
+def test_a_missing_day_in_one_run_is_not_a_one_day_return_without_a_calendar() -> None:
+    daily = tuple(
+        NavPointInput(d, 300.0) for d in ("2026-04-28", "2026-04-29", "2026-04-30")
+    )
+    compared = analyze_backtest_divergence(baseline_nav=daily, variant_nav=daily[::2])
+    assert compared.comparison_status == "incomparable_no_overlap"
+    assert compared.missing_trading_days == ("2026-04-29",)
+    assert not compared.aligned_series
+
+
+def test_zero_threshold_retains_a_nonzero_gap_without_display_rounding() -> None:
+    curve = (NavPointInput("2026-04-28", 300.0), NavPointInput("2026-04-29", 300.0))
+    delta = (curve[0], NavPointInput("2026-04-29", math.nextafter(300.0, math.inf)))
+    compared = analyze_backtest_divergence(
+        baseline_nav=curve, variant_nav=delta, significance_threshold_pp=0
+    )
+    assert compared.same_day_return_diff_pp is not None
+    assert compared.same_day_return_diff_pp > 0
+
+
+@pytest.mark.parametrize("days", [0, 2, 4, 5, 6])
+def test_post_window_is_compounded_from_d0_to_d5_only(days: int) -> None:
+    dates = [f"2026-06-{i:02d}" for i in (1, 2, 3, 4, 5, 8, 9, 10)][: 2 + days]
+    base = [
+        NavPointInput(day, x)
+        for day, x in zip(dates, [300, 300, 310, 302, 323, 315, 306, 507], strict=False)
+    ]
+    change = [
+        NavPointInput(day, x)
+        for day, x in zip(
+            dates, [300, 300.45, 321, 320, 331, 345, 330, 212], strict=False
+        )
+    ]
+    for left, right, sign in [(base, change, 1), (change, base, -1)]:
+        result = analyze_backtest_divergence(baseline_nav=left, variant_nav=right)
+        assert result.first_divergence_date == dates[1]
+        assert result.post_5d_window_dates == tuple(dates[2:7])
+        assert result.post_window_observed_days == min(days, 5)
+        if days < 5:
+            assert result.post_5d_cumulative_diff_pp is None
+        else:
+            assert result.post_5d_cumulative_diff_pp == pytest.approx(
+                sign * (330 / 300.45 - 306 / 300) * 100, abs=1e-9
+            )
+
+
+@pytest.mark.parametrize("days", [1, 4, 6])
+def test_short_or_long_window_cannot_pose_as_five_days(days: int) -> None:
+    with pytest.raises(ValueError, match="post_window_days"):
+        analyze_backtest_divergence(
+            baseline_nav=(), variant_nav=(), post_window_days=days
+        )

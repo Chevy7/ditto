@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 __all__ = [
@@ -230,47 +231,41 @@ def _derive_post_5d_contributors(
     return tuple(contributors)
 
 
+def _signed_pp(value: float) -> str:
+    return f"{value:+.3g}" if 0 < abs(value) < 0.005 else f"{value:+.2f}"
+
+
 def _build_aligned_series(
     common_dates: list[str],
     base_map: dict[str, float],
     var_map: dict[str, float],
     significance_threshold_pp: float,
 ) -> tuple[list[DivergencePointSeriesItem], int | None]:
-    b0 = base_map[common_dates[0]]
-    v0 = var_map[common_dates[0]]
+    # NAV is recorded in decimal units. Compare the two exact ratios, before
+    # rendering, so an inclusive boundary stays distinct from either neighbour.
+    threshold = Fraction(str(significance_threshold_pp))
+    b0 = b_prev = Fraction(str(base_map[common_dates[0]]))
+    v0 = v_prev = Fraction(str(var_map[common_dates[0]]))
     aligned: list[DivergencePointSeriesItem] = []
     first_div_idx: int | None = None
     for idx, dt in enumerate(common_dates):
-        b_cur = base_map[dt]
-        v_cur = var_map[dt]
-        if idx == 0:
-            b_ret_rate = 0.0
-            v_ret_rate = 0.0
-        else:
-            b_prev = base_map[common_dates[idx - 1]]
-            v_prev = var_map[common_dates[idx - 1]]
-            b_ret_rate = ((b_cur - b_prev) / b_prev) if b_prev > 0.0 else 0.0
-            v_ret_rate = ((v_cur - v_prev) / v_prev) if v_prev > 0.0 else 0.0
-        diff_pp = (v_ret_rate - b_ret_rate) * 100.0
-        b_cum = ((b_cur / b0) - 1.0) * 100.0 if b0 > 0.0 else 0.0
-        v_cum = ((v_cur / v0) - 1.0) * 100.0 if v0 > 0.0 else 0.0
-        if first_div_idx is None:
-            is_divergent = (
-                abs(diff_pp) > 0.0
-                if significance_threshold_pp == 0.0
-                else abs(diff_pp) >= significance_threshold_pp
-            )
-            if is_divergent:
-                first_div_idx = idx
+        b_cur = Fraction(str(base_map[dt]))
+        v_cur = Fraction(str(var_map[dt]))
+        b_ret_rate = b_cur / b_prev - 1
+        v_ret_rate = v_cur / v_prev - 1
+        diff_pp = (v_ret_rate - b_ret_rate) * 100
+        if first_div_idx is None and diff_pp and abs(diff_pp) >= threshold:
+            first_div_idx = idx
+        b_prev, v_prev = b_cur, v_cur
         aligned.append(
             DivergencePointSeriesItem(
                 trade_date=dt,
-                baseline_nav=round(b_cur, 6),
-                variant_nav=round(v_cur, 6),
-                baseline_daily_return_rate=round(b_ret_rate, 8),
-                variant_daily_return_rate=round(v_ret_rate, 8),
-                daily_return_diff_pp=round(diff_pp, 6),
-                cumulative_gap_pp=round(v_cum - b_cum, 6),
+                baseline_nav=base_map[dt],
+                variant_nav=var_map[dt],
+                baseline_daily_return_rate=float(b_ret_rate),
+                variant_daily_return_rate=float(v_ret_rate),
+                daily_return_diff_pp=float(diff_pp),
+                cumulative_gap_pp=float((v_cur / v0 - b_cur / b0) * 100),
             )
         )
     return aligned, first_div_idx
@@ -305,21 +300,19 @@ def analyze_backtest_divergence(
     """Scan two NAV curves for first divergence day & separate D0 vs post-5d impact."""
     if not math.isfinite(significance_threshold_pp) or significance_threshold_pp < 0.0:
         raise ValueError("significance_threshold_pp must be finite and >= 0")
-    if post_window_days < 1:
-        raise ValueError("post_window_days must be >= 1")
+    if post_window_days != 5:
+        raise ValueError("post_window_days must be 5")
 
     base_map = _validate_nav_series(baseline_nav, "baseline_nav")
     var_map = _validate_nav_series(variant_nav, "variant_nav")
     common_dates = sorted(set(base_map) & set(var_map))
     missing_days: tuple[str, ...] = ()
-    if expected_trading_days is not None and len(common_dates) >= _MIN_COMMON_DATES:
+    if len(common_dates) >= _MIN_COMMON_DATES:
         lo, hi = common_dates[0], common_dates[-1]
-        common_set = set(common_dates)
-        missing_days = tuple(
-            sorted(
-                d for d in expected_trading_days if lo < d < hi and d not in common_set
-            )
-        )
+        missing = base_map.keys() ^ var_map.keys()
+        if expected_trading_days is not None:
+            missing.update(set(expected_trading_days).difference(common_dates))
+        missing_days = tuple(sorted(d for d in missing if lo < d < hi))
 
     base_costs = _summarize_costs(baseline_trades)
     var_costs = _summarize_costs(variant_trades)
@@ -386,15 +379,15 @@ def analyze_backtest_divergence(
     )
     if first_div_idx is None:
         thresh_label = (
-            "严格大于 0.00 pp"
+            "单日收益差均为零"
             if significance_threshold_pp == 0.0
-            else f"均小于 {significance_threshold_pp:.2f} pp"
+            else f"单日收益差绝对值均小于 {significance_threshold_pp} 个百分点"
         )
         return BacktestDivergenceAnalysis(
             is_coincident=True,
             summary_sentence=(
-                f"共同区间 {common_dates[0]} 至 {common_dates[-1]} 净值走势高度重合"
-                f" (单日收益差{thresh_label})。"
+                f"共同区间 {common_dates[0]} 至 {common_dates[-1]} 无显著分歧"
+                f"。{thresh_label}。"
             ),
             first_divergence_date=None,
             same_day_return_diff_pp=None,
@@ -417,11 +410,13 @@ def analyze_backtest_divergence(
     is_full_window = len(post_dates) >= post_window_days
 
     if is_full_window:
-        b_start, v_start = base_map[div_date], var_map[div_date]
-        b_end, v_end = base_map[post_dates[-1]], var_map[post_dates[-1]]
-        b_post = ((b_end / b_start) - 1.0) * 100.0
-        v_post = ((v_end / v_start) - 1.0) * 100.0
-        post_5d_cum_diff_pp: float | None = round(v_post - b_post, 6)
+        b_ratio = Fraction(str(base_map[post_dates[-1]])) / Fraction(
+            str(base_map[div_date])
+        )
+        v_ratio = Fraction(str(var_map[post_dates[-1]])) / Fraction(
+            str(var_map[div_date])
+        )
+        post_5d_cum_diff_pp: float | None = float((v_ratio - b_ratio) * 100)
     else:
         post_5d_cum_diff_pp = None
 
@@ -436,18 +431,19 @@ def analyze_backtest_divergence(
     status: ComparisonStatus = (
         "divergent" if is_full_window else "divergent_short_window"
     )
+    summary = (
+        f"首个显著分歧日为 {div_date}。"
+        f"当日收益差 {_signed_pp(same_day_diff_pp)} 个百分点。"
+    )
     if post_5d_cum_diff_pp is not None:
-        summary = (
-            f"首个显著分歧日为 {div_date}: 分歧当日收益差 {same_day_diff_pp:+.2f} pp"
-            f" (后续 {len(post_dates)} 个交易日独立累计差 "
-            f"{post_5d_cum_diff_pp:+.2f} pp, "
-            "口径严格分离、不可直接相加)。"
+        summary += (
+            f"后续 {len(post_dates)} 个交易日复合收益差 "
+            f"{_signed_pp(post_5d_cum_diff_pp)} 个百分点。不含分歧当日。"
         )
     else:
-        summary = (
-            f"首个显著分歧日为 {div_date}: 分歧当日收益差 {same_day_diff_pp:+.2f} pp"
-            f" (后续仅 {len(post_dates)}/{post_window_days} 个完整交易日, "
-            "完整窗口累计差留空)。"
+        summary += (
+            f"后续只有 {len(post_dates)}/{post_window_days} 个完整交易日。"
+            "暂不计算五日收益差。"
         )
     return BacktestDivergenceAnalysis(
         is_coincident=False,

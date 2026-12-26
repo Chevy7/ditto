@@ -49,3 +49,16 @@ describe("backtest comparison session", () => {
 		expect(JSON.parse(sessionStorage.getItem(key) ?? "null")).toEqual(["valid-run"]);
 	});
 });
+
+it("keeps the independent report comparison apart from live and other snapshot samples", async () => {
+	sessionStorage.clear();
+	const { comparisonStoreFor } = await import("./backtest-comparison-store");
+	const live = comparisonStoreFor(null);
+	live.setState({ runIds: [], error: null });
+	live.getState().setIncluded("now", true);
+	const past = comparisonStoreFor("2026-06-03:PRE_OPEN");
+	past.getState().setIncluded("report-through-05", true);
+	expect(live.getState().runIds).toEqual(["now"]);
+	expect(comparisonStoreFor("2026-06-03:POST_CLOSE").getState().runIds).toEqual([]);
+	expect(comparisonStoreFor("2026-06-03:PRE_OPEN").getState().runIds).toEqual(["report-through-05"]);
+});

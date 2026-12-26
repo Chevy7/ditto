@@ -84,8 +84,8 @@ describe("backtestQueries & run-display helpers", () => {
 		expect(backtestShortId(BASE_RUN.runId)).toBe("bt-01234…");
 
 		expect(formatRunWindow(BASE_RUN)).toBe("25-01-02 ~ 26-06-05");
-		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null })).toBe("240/240 交易日");
-		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null, totalDays: 0 })).toBe("2026-06-05");
+		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null })).toBe("区间未记录");
+		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null, totalDays: 0 })).toBe("区间未记录");
 
 		expect(formatSignedRatePct(0.184)).toBe("+18.40%");
 		expect(formatSignedRatePct(-0.05)).toBe("−5.00%");
