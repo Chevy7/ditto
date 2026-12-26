@@ -1,9 +1,9 @@
 # local-232 · Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零：闭合 `C1–C3` 七项跨接缝正确性缺陷、清剿 Barrel/MSW 最后 `~3.2K` 隐蔽遗产与同步 `workstation v9` 权威规范
 
 - 本地 ID：`local-232`
-- 状态：`in-progress`（维护者已于 2026-12-26 确认 3 处最高层公开测试接缝与 `G1` 推荐裁决，**全票 `F1 → F2 → F3` 三个批次已 100% 定稿、零未决灰区**；当前 `F1` 实施中，分支 `codex/local-232-f1-ledger-and-signals-closure`）
+- 状态：`in-progress`（`F1` 已由 PR #166 合并至 `main@8641f4811`；当前 `F2` 实施中，分支 `codex/local-232-f2-factor-study-and-etf-nav`）
 - 标签：`ready-for-agent`
-- 负责人：antigravity-local-232-f1
+- 负责人：antigravity-local-232-f2
 - 父票：无（基于 2026-12-26 `main@56e14836c` / 实盘 `releases/78caa5f52` 完成 `local-228..231` 与 [`local-227`](local-227.md) `C1–C5` 全量改造后的三轴终审与第三轮 Barrel/MSW 深水区穿透审计立项；并吸收合并 [`local-231`](local-231.md) 剩余的 `S2` 轻量封口项，避免重复拆发碎片 PR）
 - 权威规范：[领域词汇表](../../../CONTEXT.md) · [分层、模块化、命名与抽象层级规范](../../architecture/boundaries-and-abstraction-standards.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [架构快速参考](../../architecture/agent-context-pack.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - 关联：[`local-227`](local-227.md)（`C1–C5` 工程已合入并切版 `:8100`，本票在正式启动 `5 + 20` 交易日自然跟跑前扫清首日建账、次日盘前核单与因子三轴验证的最后 7 项边界缺陷） · [`local-231`](local-231.md)（`S1` 已由 PR #157 合入，剩余 `S2` 4 文件清理并入本票 `F3` 一并核销）

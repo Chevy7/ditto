@@ -2141,3 +2141,90 @@ def test_alfred_future_obs_date_and_etf_rotation_dual_phase_pit_sentinels(
         clock=QueryClock.pre_open(date(2026, 7, 2)), lookback_years=1
     )
     assert len(quad_july2.q4_futures_sentiment.alfred_vintages) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_instrument_risk_profile_zero_lag_etf_nav_matches_exact_date(
+    tmp_path: Path,
+) -> None:
+    """Zero-lag ETF premium uses latest visible unit_nav matching nav_as_of_date."""
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
+    d_cut = date(2026, 6, 5)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=200999,
+                ticker="510500.SH",
+                vendor_code="510500.SH",
+                exchange="SSE",
+                asset_class="etf",
+                name="中证500ETF",
+                list_date=date(2020, 1, 1),
+                nav_lag_days=0,
+            )
+        ]
+    )
+    writer.write_yearly_frame(
+        "etf_bar_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [200999],
+                "ticker": ["510500.SH"],
+                "trade_date": [d_cut],
+                "open": [6.0],
+                "high": [6.1],
+                "low": [5.95],
+                "close": [6.06],
+                "pre_close": [6.0],
+                "volume": [1e7],
+                "amount": [6e7],
+                "adj_factor": [1.0],
+                "adj_status": ["OK"],
+            }
+        ),
+    )
+    writer.write_yearly_frame(
+        "etf_nav_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [200999, 200999],
+                "ticker": ["510500.SH"] * 2,
+                "trade_date": [d_cut, date(2026, 6, 6)],
+                "available_date": [d_cut, date(2026, 6, 6)],
+                "unit_nav": [6.00, 9.99],
+                "accum_nav": [6.00, 9.99],
+            }
+        ),
+    )
+
+    svc = InstrumentRiskProfileQueryService(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
+    prof = svc.get_risk_profile(200999, clock=QueryClock.post_close(d_cut))
+    assert prof.nav_lag_days == 0
+    assert prof.nav_as_of_date == d_cut
+    assert prof.lagged_premium_rate is None
+    assert prof.nav_premium_rate == pytest.approx((6.06 - 6.00) / 6.00, abs=1e-6)
+
+    # Direct helper check: trailing null or future row cannot override target_date NAV
+    from ditto_features.market_context.etf_rotation import (
+        latest_visible_unit_nav_for_date,
+    )
+
+    assert (
+        latest_visible_unit_nav_for_date(
+            [
+                {"trade_date": d_cut, "available_date": d_cut, "unit_nav": 6.00},
+                {"trade_date": d_cut, "available_date": d_cut, "unit_nav": None},
+                {
+                    "trade_date": d_cut,
+                    "available_date": date(2026, 6, 6),
+                    "unit_nav": 9.99,
+                },
+            ],
+            d_cut,
+            clock=QueryClock.post_close(d_cut),
+        )
+        == 6.00
+    )

@@ -62,6 +62,9 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppValidationError,
 )
+from ditto_application.processes.research.factor_lab import (
+    compute_monthly_top_quantile_returns,
+)
 
 __all__ = [
     "BlindReplayBarLike",
@@ -452,6 +455,9 @@ def _extract_study_observations(
                 ),
                 q4_return=_parse_finite_float(rec.get("q4_return")),
                 q5_return=_parse_finite_float(rec.get("q5_return")),
+                is_unclosed=bool(rec.get("is_unclosed"))
+                if isinstance(rec.get("is_unclosed"), bool)
+                else False,
             )
         )
     return tuple(obs)
@@ -1655,49 +1661,29 @@ class ResearchWorkspaceService:
 def _derive_monthly_points_from_diagnostics(
     diagnostics: PracticalFactorDiagnostics,
 ) -> tuple[MonthlyReturnPoint, ...]:
-    """Derive monthly Q5/Q4 returns & Rank IC from ``PracticalFactorDiagnostics``."""
+    """Derive monthly top-2 quantile returns & Rank IC from diagnostics."""
     dates: Sequence[str] = diagnostics.dates
     q_nav: Mapping[int, Sequence[float | None]] = diagnostics.quantile_nav
+    if not dates or not q_nav:
+        return ()
     monthly_ic_map = {
         f"{m.year:04d}-{m.month:02d}": float(m.mean_ic) for m in diagnostics.monthly_ic
     }
-    if not dates or not q_nav:
-        return ()
-    max_q = max(q_nav.keys())
-    q5_series = q_nav.get(max_q, ())
-    q4_series = q_nav.get(max_q - 1, ()) if (max_q - 1) in q_nav else ()
-
-    month_indices: dict[str, list[int]] = {}
-    for idx, dt in enumerate(dates):
-        month_key = str(dt)[:7]
-        month_indices.setdefault(month_key, []).append(idx)
-
+    n_q = max((q.quantile for q in diagnostics.quantiles), default=None)
+    top_monthly = compute_monthly_top_quantile_returns(dates, q_nav, n_quantiles=n_q)
+    all_months = sorted(
+        set(top_monthly.top_by_month) | set(top_monthly.second_top_by_month)
+    )
     points: list[MonthlyReturnPoint] = []
-    prev_q5 = 1.0
-    prev_q4 = 1.0
-    for month in sorted(month_indices):
-        idxs = month_indices[month]
-        q5_vals = [q5_series[i] for i in idxs if i < len(q5_series)]
-        q5_non_null = [float(v) for v in q5_vals if v is not None]
-        if not q5_non_null:
+    for month in all_months:
+        q5_ret = top_monthly.top_by_month.get(month)
+        if q5_ret is None:
             continue
-        cur_q5 = q5_non_null[-1]
-        q5_ret = (cur_q5 / prev_q5) - 1.0 if prev_q5 > 0.0 else 0.0
-        prev_q5 = cur_q5
-
-        q4_ret: float | None = None
-        q4_vals = [q4_series[i] for i in idxs if i < len(q4_series)]
-        q4_non_null = [float(v) for v in q4_vals if v is not None]
-        if q4_non_null:
-            cur_q4 = q4_non_null[-1]
-            q4_ret = (cur_q4 / prev_q4) - 1.0 if prev_q4 > 0.0 else 0.0
-            prev_q4 = cur_q4
-
         points.append(
             MonthlyReturnPoint(
                 month=month,
                 q5_return=q5_ret,
-                q4_return=q4_ret,
+                q4_return=top_monthly.second_top_by_month.get(month),
                 rank_ic=monthly_ic_map.get(month),
             )
         )

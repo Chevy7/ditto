@@ -678,3 +678,122 @@ def test_walk_forward_zero_fold_honesty_and_dsr_trial_dedup(tmp_path: Path) -> N
             assert d3["trial_incremented"] is True
     finally:
         pool.close_all()
+
+
+def test_factor_evaluate_and_ablation_single_source_first_month_and_dynamic_quantiles(
+    tmp_path: Path,
+) -> None:
+    """E4: month-0 top-quantile returns start at base 1.0 and follow n_quantiles."""
+    from ditto_application.processes.research.factor_lab import (
+        compute_monthly_top_quantile_returns,
+    )
+    from ditto_application.processes.research.workspace import (
+        _derive_monthly_points_from_diagnostics,
+    )
+    from ditto_features.evaluation.practical_diagnostics import (
+        MonthlyICPoint,
+        PracticalFactorDiagnostics,
+        QuantilePerformance,
+    )
+
+    # 1. Pure single-source equivalence across n_quantiles=5 and n_quantiles=10
+    dates = ("2025-11-03", "2025-11-28", "2025-12-01", "2025-12-31")
+    q_nav_10: dict[int, tuple[float | None, ...]] = {
+        q: (1.0, 1.0 + q * 0.01, 1.0 + q * 0.01, 1.0 + q * 0.02) for q in range(1, 11)
+    }
+    diag_10 = PracticalFactorDiagnostics(
+        n_dates=4,
+        avg_cross_section=100.0,
+        mean_rank_ic=0.05,
+        ic_std=0.02,
+        ic_ir=1.0,
+        ic_t_stat=2.0,
+        ic_win_rate=0.75,
+        mean_pearson_ic=0.04,
+        long_only_top_annual_return=0.2,
+        long_only_excess_annual=0.1,
+        long_only_net_excess_annual=0.09,
+        long_only_excess_sharpe=1.2,
+        avg_top_turnover=0.1,
+        monotonicity=0.9,
+        quantiles=tuple(
+            QuantilePerformance(
+                quantile=q,
+                annual_return=0.01 * q,
+                mean_period_return=0.001,
+                avg_count=10,
+            )
+            for q in range(1, 11)
+        ),
+        dates=dates,
+        ic_series=(),
+        monthly_ic=(
+            MonthlyICPoint(year=2025, month=11, mean_ic=0.04, days=2),
+            MonthlyICPoint(year=2025, month=12, mean_ic=0.06, days=2),
+        ),
+        quantile_nav=q_nav_10,
+        long_only_excess_nav=(1.0, 1.0, 1.0, 1.0),
+        long_only_net_excess_nav=(1.0, 1.0, 1.0, 1.0),
+        horizon_decay=(),
+        rank_autocorrelation=(),
+        regime_ic=(),
+        latest_date="2025-12-31",
+        top_holdings=(),
+        bottom_holdings=(),
+        industry_deviations=(),
+        mcap_deviations=(),
+        holding_period=5,
+        decay_horizons=(1, 5),
+        fama_macbeth=None,
+        annual_ic_matrix=(),
+    )
+    eval_top = compute_monthly_top_quantile_returns(
+        diag_10.dates, diag_10.quantile_nav, n_quantiles=10
+    )
+    ws_pts = _derive_monthly_points_from_diagnostics(diag_10)
+    assert eval_top.second_top_quantile == 9
+    assert eval_top.top_quantile == 10
+    assert [p.month for p in ws_pts] == ["2025-11", "2025-12"]
+    assert ws_pts[0].q4_return == eval_top.second_top_by_month["2025-11"] == 0.09
+    assert ws_pts[0].q5_return == eval_top.top_by_month["2025-11"] == 0.10
+    assert ws_pts[1].q4_return == eval_top.second_top_by_month["2025-12"]
+    assert ws_pts[1].q5_return == eval_top.top_by_month["2025-12"]
+
+    # 2. HTTP /api/v1/research/factors/evaluate returns non-null month-0 q4/q5 returns
+    app, pool, _ = _build_test_app(tmp_path)
+    try:
+        with TestClient(app) as client:
+            r_eval = client.post(
+                "/api/v1/research/factors/evaluate",
+                json={
+                    "expression": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "n_quantiles": 5,
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_eval.status_code == 200, r_eval.text
+            monthly = r_eval.json()["data"]["monthly_ic"]
+            assert len(monthly) >= 2
+            assert monthly[0]["q4_return"] is not None
+            assert monthly[0]["q5_return"] is not None
+
+            r_eval_4 = client.post(
+                "/api/v1/research/factors/evaluate",
+                json={
+                    "expression": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "n_quantiles": 4,
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_eval_4.status_code == 200, r_eval_4.text
+            m4 = r_eval_4.json()["data"]["monthly_ic"]
+            assert len(m4) >= 1
+            # For n_quantiles=4, top-2 are Q3/Q4 (never silently None from hardcoded Q5)
+            assert m4[0]["q4_return"] is not None
+            assert m4[0]["q5_return"] is not None
+    finally:
+        pool.close_all()

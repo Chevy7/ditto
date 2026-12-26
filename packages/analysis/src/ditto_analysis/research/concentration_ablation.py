@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ditto_analysis.research.benchmark_regime import (
+    MIN_VALID_TRADING_DAYS,
     REGIME_RULE_VERSION,
     normalize_regime_label,
 )
@@ -105,6 +106,7 @@ class StudyMonthObservationInput:
     benchmark_max_drawdown: float | None = None
     q4_return: float | None = None
     q5_return: float | None = None
+    is_unclosed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +275,14 @@ def _classify_failure_status(
     return "passed"
 
 
+def _is_observation_incomplete_for_inversion(obs: StudyMonthObservationInput) -> bool:
+    return (
+        obs.is_unclosed
+        or (obs.regime_reason is not None and "当月未完结" in obs.regime_reason)
+        or (obs.trading_days is not None and obs.trading_days < MIN_VALID_TRADING_DAYS)
+    )
+
+
 def _evaluate_row_inclusion(
     *,
     obs: StudyMonthObservationInput,
@@ -284,24 +294,22 @@ def _evaluate_row_inclusion(
     ablated_set: frozenset[str],
 ) -> tuple[bool, bool, str | None]:
     """Return ``(is_eligible, included, exclusion_reason)`` for one month."""
-    if validation_scope == "full":
-        is_eligible = True
-    elif validation_scope == "inversion_pair":
-        is_eligible = is_inverted is True
-    else:
-        is_eligible = normalized_regime == target_regime
-
-    if not is_eligible:
-        if validation_scope == "inversion_pair":
+    if validation_scope == "inversion_pair":
+        if _is_observation_incomplete_for_inversion(obs):
+            return False, False, "本次未纳入 · 当月未完结或有效交易日不足 10 日"
+        if is_inverted is not True:
             reason = (
                 "本次未纳入 · Q4/Q5 数据缺失待判"
                 if is_inverted is None
                 else "本次未纳入 · 非 Q4/Q5 倒挂月"
             )
-        elif normalized_regime == "undetermined":
-            reason = obs.regime_reason or "环境未判定 · 未纳入目标环境分母"
-        else:
-            reason = "非目标环境月 · 未纳入专项分母"
+            return False, False, reason
+    elif validation_scope != "full" and normalized_regime != target_regime:
+        reason = (
+            (obs.regime_reason or "环境未判定 · 未纳入目标环境分母")
+            if normalized_regime == "undetermined"
+            else "非目标环境月 · 未纳入专项分母"
+        )
         return False, False, reason
 
     if obs.month in ablated_set:
