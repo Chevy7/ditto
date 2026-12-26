@@ -292,14 +292,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
             "CREATE TABLE IF NOT EXISTS backtest_run_checkpoint ("
             "run_id TEXT PRIMARY KEY, payload TEXT)"
         )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS backtest_audit_batch ("
-            "batch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS execution_audit ("
-            "id INTEGER PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
         pool.commit()
         writer = SQLiteStrategyRunWriter(pool=pool)
         reader = SQLiteStrategyRunReader(pool=pool)
@@ -416,10 +408,8 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
         from ditto_application.runtime.mutation_idempotency import (
             build_mutation_idempotency,
         )
-        from ditto_apps.cli.main import app as cli_app
         from ditto_kernel.strategy import RunStatus
         from ditto_platform.foundation import SQLitePool, json_dumps
-        from ditto_strategy.errors import StrategyError
         from ditto_strategy.runs.models import StrategyRunRecord
         from ditto_strategy.services.strategy_run_service import (
             StrategyRunLifecycleStore,
@@ -435,7 +425,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
             SQLiteStrategyRunReader,
             SQLiteStrategyRunWriter,
         )
-        from typer.testing import CliRunner
 
         now_ts = datetime(2026, 12, 25, tzinfo=UTC)
         spec = StrategySpec(
@@ -461,14 +450,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
             "CREATE TABLE IF NOT EXISTS backtest_run_checkpoint ("
             "run_id TEXT PRIMARY KEY, payload TEXT)"
         )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS backtest_audit_batch ("
-            "batch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS execution_audit ("
-            "id INTEGER PRIMARY KEY, run_id TEXT NOT NULL)"
-        )
         pool.commit()
         writer = SQLiteStrategyRunWriter(pool=pool)
         reader = SQLiteStrategyRunReader(pool=pool)
@@ -486,12 +467,6 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
         cancel_bare = CancelRunHandler(run_service=bare_svc)
         with pytest.raises(AppCommandError, match="does not support deletion"):
             cancel_bare.delete_terminal("r1")
-        with pytest.raises(AppCommandError, match="does not support legacy purge"):
-            cancel_bare.purge_legacy_runs(
-                archive_path=Path(str(tmp_path)) / "x.json",
-                reason="test",
-                purged_at="2026-12-25T00:00:00Z",
-            )
 
         # RetryRunHandler: unpinned error, non-dict config, code-version mismatch,
         # and idempotent retry recovery after worker submission rollback
@@ -581,28 +556,4 @@ class TestSingleTrackHandlerAndResolutionBoundaries:
         assert recovered_child is not None
         assert recovered_child.status == RunStatus.PENDING
 
-        # StrategyRunLifecycleStore writer lacking purge_legacy_runs + OSError rollback
-        no_purge_store = StrategyRunLifecycleStore(
-            reader=reader, writer=MagicMock(spec=[])
-        )
-        with pytest.raises(StrategyError, match="does not support legacy purge"):
-            no_purge_store.purge_legacy_runs(
-                archive_path=Path(str(tmp_path)) / "np.json",
-                reason="test",
-                purged_at="2026-12-25T00:00:00Z",
-            )
-
-        dir_as_file = Path(str(tmp_path)) / "occupied_dir"
-        dir_as_file.mkdir()
-        with pytest.raises(StrategyError, match="Failed to purge legacy backtest runs"):
-            writer.purge_legacy_runs(
-                archive_path=dir_as_file,
-                reason="test",
-                purged_at="2026-12-25T00:00:00Z",
-            )
         pool.close_all()
-
-        # CLI confirmation guard (--yes omitted -> exit code 2)
-        cli_res = CliRunner().invoke(cli_app, ["ops", "purge-legacy-backtest-runs"])
-        assert cli_res.exit_code == 2
-        assert "confirmation_required" in cli_res.stdout

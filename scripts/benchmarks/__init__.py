@@ -1,1 +1,0 @@
-"""Manual benchmark scripts package."""

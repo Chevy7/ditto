@@ -9,12 +9,9 @@ This package is the public facade for evaluation metric functions.
 """
 
 from ._math import EvaluationColumns
-from .factor_analysis import (
-    factor_exposure,
-    fama_macbeth,
-    orthogonalize,
-    performance_attribution,
-)
+from .attribution import performance_attribution
+from .exposure import factor_exposure
+from .fama_macbeth import fama_macbeth
 from .ic import (
     ic_autocorrelation,
     ic_decay,
@@ -25,6 +22,7 @@ from .ic import (
     regime_adjusted_ic,
     sub_period_ic,
 )
+from .orthogonalization import orthogonalize
 from .portfolio import (
     long_short_returns,
     net_returns,

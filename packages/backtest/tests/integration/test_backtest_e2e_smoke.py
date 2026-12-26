@@ -388,17 +388,17 @@ class TestE2ESmoke:
         使用自定义 Pipeline 验证 signal_value 注入后排序和权重分配正确。
         """
         # 构建自定义 Pipeline: Signal → Score → Selection → Allocation → Constraint
+        from apps.backend.tests.fixtures.synthetic_alpha_stages import (
+            ScoringStage,
+            SelectionStage,
+            SignalStage,
+        )
         from ditto_portfolio.rebalancing import (
             AllocationStage,
             ConstraintChecker,
             ConstraintStage,
             EqualWeightAllocator,
             MaxWeightConstraint,
-        )
-        from ditto_strategy.alpha.builtins import (
-            ScoringStage,
-            SelectionStage,
-            SignalStage,
         )
 
         checker = ConstraintChecker(

@@ -1,4 +1,4 @@
-"""Markets v2 HTTP routes: Macro Quadrants, Industry Heatmap, and ETF Rotation."""
+"""Markets HTTP routes: Macro Quadrants, Industry Heatmap, and ETF Rotation."""
 
 from __future__ import annotations
 

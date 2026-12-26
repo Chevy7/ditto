@@ -335,7 +335,6 @@ exclude = [
     "dist",
     "tests",
     "**/tests",
-    "scripts/benchmarks",
 ]
 
 [tool.ty.rules]

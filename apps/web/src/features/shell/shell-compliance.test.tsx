@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { aiHandlers } from "@/mocks/handlers/ai";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
 import { homeHandlers } from "@/mocks/handlers/home";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
@@ -76,7 +75,6 @@ describe("v3 Interaction Framework Compliance", () => {
 		server.use(
 			...homeHandlers,
 			...portfolioHandlers,
-			...aiHandlers,
 			...systemHandlers,
 			...instrumentsHandlers,
 			...strategyHandlers,

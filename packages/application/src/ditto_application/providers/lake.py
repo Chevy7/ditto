@@ -942,7 +942,7 @@ class AppLakeProvider(Provider):
         reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
     ) -> MarketsQueryFacade:
-        """Provide Markets v2 macro quadrants, industry heatmap, and ETF rotation."""
+        """Provide Markets macro quadrants, industry heatmap, and ETF rotation."""
         return MarketsQueryFacade(
             lake_query=lake_query,
             reference_store=reference_store,

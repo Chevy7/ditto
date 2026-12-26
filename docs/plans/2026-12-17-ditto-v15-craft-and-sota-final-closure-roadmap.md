@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-17（2026-12-19 整合全栈设计宪章与 `Phase G1–G3` / `Stage S2–S5`；2026-12-22 整合 `Phase G5` [`local-221`] 34 表分品类三层正交单数化、`Phase G6` [`local-222`] 摄取韧性/DAG/空洞自愈、`Phase G7` [`local-223`] 可观测性与依赖纯化、`Phase G8` [`local-224`] 跨市场 37 表与实时六组看板，锁定 `G5 → G6 → G7 → G8 → S4 (39表) → S5 → v0.1.0` 终局串行路线）
 - **基线提交**：`main@d50b471c6`（Stage S1 `local-201` PR #69、Phase G1–G3 `local-217..219` PR #83/#85/#86、16 年回补加固 `local-220` PR #88/#89、以及前端 Stage S2 `local-202` PR #90 与 Stage S3 `local-203` PR #91 全 17 路由 V15 重构均已合入收官；横向权威规范见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）
-- **状态**：`completed (engineering merged & :8100 v9 cutover done; pre-shadow-run closure in local-232, human acceptance in local-227)`
+- **状态**：`completed (engineering merged; human acceptance in local-227)`
 - **量化与视觉目标水位**：
   - 后端与量化平台：**79 / 100 → 97+ / 100**（**33 张**三层正交单数黄金 Parquet 表 + 4 类时间拓扑 + `AlignedLakeReader` 窄协议 + `C0–C3` 摄取 AIMD/DAG/空洞自愈 + LEAN 双价模态 `raw_close` & 五段式 `StrategyDecisionCore` + Nautilus 式 `InstrumentMicrostructure` + Beancount/PP 式 `PositionLot` 批次账与 TWR/XIRR + 7 项资金守恒 + 三库 **64 张 ISO 11179 单数 `STRICT` SQLite 表** + Google AIP-140 / RFC 9457 零版本套娃 `/api/v1` 契约）
   - UI/UX V15 六维还原度：**54.70 / 100 → 66.60 / 100（2026-12-24 正式制品独立实屏复评实测） → 目标 96+ / 100**（`local-202` / `local-203` 已建立双主题外壳与 17 路由分屏底座，但实测暴露字阶 `12px` 扁平化、首屏核心图离屏、Canvas 空价签与样板硬编码落差，统一由终局收口票 [`local-227`](../tasks/tickets/local-227.md) `C1 → C5` 闭环）
@@ -17,9 +17,9 @@
   - **Stage S4（已完结核销）**：`local-204`（`S4A` PR #115 `c06ad05ec` / `S4B` PR #116 `47ac242c8` / `S4C` 全部合入核销：LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重/债转股结转、`ditto_application.research` 门面与外部信号路径白名单，含 `local-150`/`155`）
   - **Stage S5（已完结核销）**：`local-216`（`S5A` PR #122 `0ea2cc604` / `S5B` PR #124 `603d420a2` / `S5C` 全部合入核销：AST 同源分层数据可信度胶囊、Active 策略代际重算 Diff、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`Paper` 原始价回撤重放 [`local-206` B2]、`09:20` 竞价与 Wave 4 隔夜增量复核及真实净值整手离散化诊断）
   - **Pre-`v0.1.0` 工程封板硬化（已完结核销并完成本机实盘切版）**：`local-225`（`H1` PR #126 `69de4647b` / `H2` PR #127 `94148ef7b` / `H3` PR #128 `d2df365f5` + `launchd` 切版加固 PR #129 `fbb78a4cb` 全部合入核销，并于 2026-12-24 完成本机 Mac mini `:8100` `workstation v8` 实盘切版、试验计数审计归零与 39/39 `doctor` 签收；历史规格原文留存于 `git show 94148ef7b:docs/tasks/tickets/local-225.md`）
-  - **Pre-`v0.1.0` 零兼容清理、验证提效与 CI/CD 闭环（已完结核销）**：`local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）、`local-230`（`B1 → B4`，`main@b05fcc908`）已全部合入并退出工作树；`local-231` `S1`（PR #157）与模糊辅助模块正名/分词门禁（PR #159）已合入，剩余 `S2` 4 文件已并入 [`local-232`](../tasks/tickets/local-232.md) `F3`
-  - **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺终局收口（工程已完成并切版 `:8100` `v9`，待自然日跟跑与首见终验）**：[`local-227`](../tasks/tickets/local-227.md)（`C1 → C5`，PR #158/#160/#161/#162/#163 已合入 `main@78caa5f52` 并完成本机 `:8100` `releases/78caa5f52` `v8 → v9` 切版；当前为 `ready-for-human`，待 `local-232` `F1–F3` 热切版后起算 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验，再裁决 `v0.1.0` Tag）
-  - **跟跑前终审闭环与深水区包袱清零（当前唯一工程 Frontier）**：[`local-232`](../tasks/tickets/local-232.md)（`F1 → F2 → F3`，`ready-for-agent`，闭合 `C1–C3` 七项跨接缝缺陷、清剿 Barrel/MSW 最后 `~3.2K` 遗产、吸收 `local-231` `S2` 并同步 `workstation v9` 文档）
+  - **Pre-`v0.1.0` 零兼容清理、验证提效与 CI/CD 闭环（已完结核销）**：`local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）、`local-230`（`B1 → B4`，`main@b05fcc908`）已全部合入并退出工作树；`local-231` `S1`（PR #157）与模糊辅助模块正名/分词门禁（PR #159）已合入，剩余 `S2` 4 文件已随 `local-232` `F3` 完成并核销退出工作树
+  - **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺终局收口（工程已完成，待自然日跟跑与首见终验）**：[`local-227`](../tasks/tickets/local-227.md)（`C1 → C5`，PR #158/#160/#161/#162/#163 已合入 `main@78caa5f52` 并完成本机 `:8100` `releases/78caa5f52` `v8 → v9` 切版；当前为 `ready-for-human`，待 `F3` 热切版后起算 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验，再裁决 `v0.1.0` Tag）
+  - **跟跑前终审闭环与深水区包袱清零（已完结核销）**：`local-232`（`F1` PR #166 `8641f4811` / `F2` PR #167 `b120ea5ab` / `F3` 本 PR，已闭合 `C1–C3` 七项跨接缝缺陷、清剿 Barrel/MSW 最后 `~3.2K` 遗产、吸收 `local-231` `S2` 并同步 `workstation v9` 文档）
 
 ---
 

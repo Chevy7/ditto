@@ -148,7 +148,7 @@ class TestValidateFramePerStage:
 
     def test_universe_stage_output(self) -> None:
         """UniverseStage 输出应包含 instrument_id。"""
-        from ditto_strategy.alpha.builtins import UniverseStage
+        from apps.backend.tests.fixtures.synthetic_alpha_stages import UniverseStage
 
         frame = pl.DataFrame({"instrument_id": [1, 2, 3]})
         ctx = StrategyContext()
@@ -160,7 +160,7 @@ class TestValidateFramePerStage:
 
     def test_signal_stage_output(self) -> None:
         """SignalStage 输出应包含 instrument_id + signal_value。"""
-        from ditto_strategy.alpha.builtins import SignalStage
+        from apps.backend.tests.fixtures.synthetic_alpha_stages import SignalStage
 
         frame = pl.DataFrame({"instrument_id": [1, 2]})
         ctx = StrategyContext()
@@ -170,7 +170,7 @@ class TestValidateFramePerStage:
 
     def test_scoring_stage_output(self) -> None:
         """ScoringStage 输出应包含 instrument_id + score。"""
-        from ditto_strategy.alpha.builtins import ScoringStage
+        from apps.backend.tests.fixtures.synthetic_alpha_stages import ScoringStage
 
         frame = pl.DataFrame(
             {"instrument_id": [1, 2], "signal_value": [0.5, 0.6]},
@@ -182,7 +182,7 @@ class TestValidateFramePerStage:
 
     def test_selection_stage_output(self) -> None:
         """SelectionStage 输出应包含 instrument_id + score。"""
-        from ditto_strategy.alpha.builtins import SelectionStage
+        from apps.backend.tests.fixtures.synthetic_alpha_stages import SelectionStage
 
         frame = pl.DataFrame(
             {"instrument_id": [1, 2, 3], "score": [0.9, 0.5, 0.3]},

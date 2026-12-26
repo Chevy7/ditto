@@ -1,81 +1,54 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/test/setup-msw";
-import type { mockDecisionBanner, mockHomePulse } from "../fixtures/home";
 import { homeHandlers } from "./home";
+import { handlers } from "./index";
 
 beforeEach(() => {
 	server.use(...homeHandlers);
 });
 
-describe("homeHandlers", () => {
-	it("GET /api/home/pulse 返回脉动数据", async () => {
-		const res = await fetch("/api/home/pulse");
-		const data = (await res.json()) as typeof mockHomePulse;
+function readEnvelopeData(body: unknown): Record<string, unknown> {
+	if (typeof body !== "object" || body === null || !("data" in body)) {
+		throw new Error("expected JSON envelope with data object");
+	}
+	const data = body.data;
+	if (typeof data !== "object" || data === null || Array.isArray(data)) {
+		throw new Error("expected JSON envelope data to be a plain object");
+	}
+	return Object.fromEntries(Object.entries(data));
+}
 
+describe("homeHandlers (/api/v1 live routes only)", () => {
+	it("serves /api/v1/system/close-readiness", async () => {
+		const res = await fetch("/api/v1/system/close-readiness?trade_date=2026-07-02");
+		const data = readEnvelopeData(await res.json());
 		expect(res.status).toBe(200);
-		expect(data.session).toBe("continuous");
-		expect(data.pendingActions).toBe(2);
-		expect(data.pnlToday).toBe(86472.5);
+		expect(data["trade_date"]).toBe("2026-07-02");
+		expect(data["calendar_status"]).toBe("open");
 	});
 
-	it("GET /api/home/decision-banner 返回决策横幅", async () => {
-		const res = await fetch("/api/home/decision-banner");
-		const data = (await res.json()) as typeof mockDecisionBanner;
-
+	it("serves /api/v1/today/summary", async () => {
+		const res = await fetch("/api/v1/today/summary?as_of_date=2026-12-11&phase=POST_CLOSE");
+		const data = readEnvelopeData(await res.json());
 		expect(res.status).toBe(200);
-		expect(data.marketRegime).toBe("mixed");
-		expect(data.totalEquity).toBe(25432180);
-		expect(typeof data.suggestion).toBe("string");
-		expect(data.suggestion.length).toBeGreaterThan(0);
+		const clock = data["clock"];
+		expect(typeof clock === "object" && clock !== null && "as_of_date" in clock ? clock.as_of_date : null).toBe(
+			"2026-12-11",
+		);
+		expect(data["data_available"]).toBe(true);
 	});
 
-	it("GET /api/home/pending-actions 返回待处理事项", async () => {
-		const res = await fetch("/api/home/pending-actions");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.actions).toHaveLength(5);
-		expect(data.actions[0]?.priority).toBe("critical");
-	});
-
-	it("GET /api/home/alerts 返回告警列表", async () => {
-		const res = await fetch("/api/home/alerts");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.alerts.length).toBeGreaterThan(0);
-	});
-
-	it("GET /api/home/signals/recent 返回近期信号（空）", async () => {
-		const res = await fetch("/api/home/signals/recent");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.signals).toHaveLength(0);
-	});
-
-	it("GET /api/home/agent-findings 返回 Agent 发现", async () => {
-		const res = await fetch("/api/home/agent-findings");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.findings).toHaveLength(3);
-		expect(["insight", "warning", "info"]).toContain(data.findings[0]?.icon);
-	});
-
-	it("GET /api/home/data-health 返回数据健康状态", async () => {
-		const res = await fetch("/api/home/data-health");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.providers.length).toBeGreaterThan(0);
-	});
-
-	it("GET /api/market/indices 返回市场指数（空）", async () => {
-		const res = await fetch("/api/market/indices");
-		const data = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(data.indices).toHaveLength(0);
+	it("registers only /api/v1/ handlers (plus fail-closed wildcard) (E5)", () => {
+		expect(handlers.length).toBeGreaterThan(0);
+		for (const h of handlers) {
+			if (!("info" in h) || typeof h.info !== "object" || h.info === null || !("path" in h.info)) {
+				throw new Error("every registered MSW handler must expose info.path");
+			}
+			const path = h.info.path;
+			expect(typeof path).toBe("string");
+			if (typeof path === "string") {
+				expect(path === "*" || path.startsWith("/api/v1/")).toBe(true);
+			}
+		}
 	});
 });

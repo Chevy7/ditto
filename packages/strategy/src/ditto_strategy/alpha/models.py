@@ -1,5 +1,5 @@
 """
-StrategyRun / StrategyTemplate / StrategyVersion / SignalSnapshot / TargetPortfolio.
+StrategyRun / StrategyVersion / SignalSnapshot / TargetPortfolio.
 
 策略运行期的核心对象。
 """
@@ -14,7 +14,6 @@ __all__ = [
     "RebalancePlan",
     "SignalSnapshot",
     "StrategyRun",
-    "StrategyTemplate",
     "StrategyVersion",
     "TargetPortfolio",
 ]
@@ -39,29 +38,6 @@ class StrategyVersion:
     spec_json: dict[str, object]
     created_at: str
     status: str = "draft"
-
-
-@dataclass(frozen=True)
-class StrategyTemplate:
-    """
-    策略模板 — 预配置的策略蓝图。
-
-    Attributes:
-        template_id: 模板 ID
-        name: 模板名称
-        description: 描述
-        asset_class: 资产类别
-        required_signals: 必需的信号列表
-        built_in_constraints: 内置约束类型
-
-    """
-
-    template_id: str
-    name: str
-    description: str = ""
-    asset_class: str = "etf"
-    required_signals: tuple[str, ...] = ()
-    built_in_constraints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

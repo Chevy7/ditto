@@ -5,17 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
-from ditto_backtest.data_feed import ProviderBackedDataFeed
-from ditto_backtest.market_port import BarQuery, CorporateActionQuery
-from ditto_kernel.identity import InstrumentId
-from ditto_strategy.alpha.builtins.filtering import (
+from apps.backend.tests.fixtures.synthetic_alpha_stages import (
     RiskLockFilter,
+    ScoringMethod,
+    ScoringStage,
+    SelectionStage,
+    SignalStage,
     TrailingStopStage,
     TrendFilterStage,
 )
-from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
-from ditto_strategy.alpha.builtins.selection import SelectionStage
-from ditto_strategy.alpha.builtins.signal import SignalStage
+from ditto_backtest.data_feed import ProviderBackedDataFeed
+from ditto_backtest.market_port import BarQuery, CorporateActionQuery
+from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.protocols import DecisionStage
 
 

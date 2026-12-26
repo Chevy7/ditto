@@ -136,7 +136,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 
 ### 3.3 性能与延迟预算指标（离线确定性基准）
 
-- 核心读路径与计算内核的延迟分位数（Median / P95 / Max）统一由 [`workstation_performance.py`](../../apps/backend/tests/fixtures/workstation_performance.py) 与 `scripts/benchmarks/` 基于 `time.perf_counter_ns` 在受控预热与迭代下测量并校验硬预算。
+- 核心读路径与计算内核的延迟分位数（Median / P95 / Max）统一由 [`workstation_performance.py`](../../apps/backend/tests/fixtures/workstation_performance.py) 基于 `time.perf_counter_ns` 在受控预热与迭代下测量并校验硬预算。
 - **禁止**在生产态高频函数（如 `PydanticJSONResponse.render`、`SQLitePool.execute`、缓存 `get`）中逐次调用时钟采样写内存直方图。
 
 ---

@@ -543,11 +543,11 @@ async def test_z3_boundaries_missing_strategy_404_and_retired_endpoints(
 
 
 @pytest.mark.asyncio
-async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
+async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_retired_g2_cli(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cancel skips DSR trial recording; dispatch failure recovers; G2 purges legacy."""
+    """Cancel skips DSR trial recording; dispatch failure recovers; G2 CLI retired."""
     async with _open_z3_env(tmp_path, monkeypatch) as (client, days, state, pending):
         created = await client.post(
             "/api/v1/strategies",
@@ -634,14 +634,6 @@ async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
                 ).fetchone()[0]
                 == 0
             )
-            # Seed 2 legacy pre-5-block backtest_run rows (engine_track absent) for G2
-            conn.execute(
-                "INSERT INTO backtest_run "
-                "(run_id, strategy_id, strategy_version, mode, status, config_json) "
-                "VALUES ('leg-1', 'old-v1', 1, 'backtest', 'completed', '{}'), "
-                "('leg-2', 'old-v1', 1, 'backtest', 'failed', NULL)"
-            )
-            conn.commit()
         finally:
             pool.close_all()
 
@@ -681,32 +673,16 @@ async def test_z3_cancel_zero_dsr_pollution_rollback_replay_and_g2_purge(
         # PRE_OPEN(end_s) strictly excludes end_s session!
         assert all(pt["trade_date"] < end_s for pt in rec_nav)
 
-        # 3. G2 CLI purge removes the 2 legacy rows while preserving Track 2 runs
+        # 3. Retired G2 purge CLI command is rejected (E5)
         runner = CliRunner()
+        ops_help = runner.invoke(cli_app, ["ops", "--help"])
+        assert ops_help.exit_code == 0, ops_help.output
+        assert "purge-legacy-backtest-runs" not in ops_help.output
         purge_res = runner.invoke(
             cli_app,
-            [
-                "ops",
-                "purge-legacy-backtest-runs",
-                "--state-root",
-                str(state),
-                "--yes",
-            ],
+            ["ops", "purge-legacy-backtest-runs", "--state-root", str(state), "--yes"],
         )
-        assert purge_res.exit_code == 0, purge_res.output
-        ro_pool = SQLitePool(
-            str(state / "workstation" / "workstation.sqlite"), read_only=True
-        )
-        try:
-            conn = ro_pool.get_connection()
-            rem_ids = {
-                r[0] for r in conn.execute("SELECT run_id FROM backtest_run").fetchall()
-            }
-            assert "leg-1" not in rem_ids
-            assert "leg-2" not in rem_ids
-            assert rec_id in rem_ids
-        finally:
-            ro_pool.close_all()
+        assert purge_res.exit_code != 0
 
 
 def test_z3_retired_cli_commands_and_v1_shadow_modules_absent() -> None:

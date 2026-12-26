@@ -28,6 +28,13 @@ from apps.backend.tests.fixtures.retained_payload import (
     publish_fixture_market,
     retain_fixture_payload,
 )
+from apps.backend.tests.fixtures.synthetic_alpha_stages import (
+    RiskLockFilter,
+    ScoringMethod,
+    ScoringStage,
+    SelectionStage,
+    SignalStage,
+)
 from ditto_application.processes.execution.backtest_audit import (
     ArtifactPersistConfig,
     ArtifactPersistContext,
@@ -69,10 +76,6 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
 )
-from ditto_strategy.alpha.builtins.filtering import RiskLockFilter
-from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
-from ditto_strategy.alpha.builtins.selection import SelectionStage
-from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,

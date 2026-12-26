@@ -9,7 +9,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { toCandleSeriesData } from "./chart-data";
 import { DrawingToolsOverlay, formatRulerSummary } from "./drawing-tools-overlay";
-import { computeLimitProximityLines, computePinnedAnchorDelta, readPersistedDrawings } from "./quant-canvas-utils";
+import { computeLimitProximityLines, computePinnedAnchorDelta, readPersistedDrawings } from "./quant-canvas-primitives";
 import { computeVolumeProfileBars, VolumeProfileOverlay } from "./volume-profile-overlay";
 
 function createCanvasTarget(width = 900, height = 360) {

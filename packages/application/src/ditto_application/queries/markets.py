@@ -1,5 +1,5 @@
 """
-Markets v2 read models & PIT orchestration facade (Macro, Heatmap, ETF Rotation).
+Markets read models & PIT orchestration facade (Macro, Heatmap, ETF Rotation).
 
 Pure statistical, series-alignment, and momentum/flow computations live in
 ``ditto_features.market_context.{macro_quadrants,etf_rotation}``; ETF category
@@ -479,7 +479,7 @@ def _compute_weighted_pct(
 
 
 class MarketsQueryFacade:
-    """PIT-enforced Markets v2 query service (Macro, Heatmap, ETF Rotation)."""
+    """PIT-enforced Markets query service (Macro, Heatmap, ETF Rotation)."""
 
     def __init__(
         self,

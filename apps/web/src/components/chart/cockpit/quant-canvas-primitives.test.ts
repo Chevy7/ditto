@@ -6,9 +6,9 @@ import {
 	readPersistedDrawings,
 	snapTrialPrice,
 	writePersistedDrawings,
-} from "./quant-canvas-utils";
+} from "./quant-canvas-primitives";
 
-describe("quant-canvas-utils (ChartCockpit 5.3+ quantitative canvas helpers)", () => {
+describe("quant-canvas-primitives (ChartCockpit 5.3+ quantitative canvas primitives)", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 	});

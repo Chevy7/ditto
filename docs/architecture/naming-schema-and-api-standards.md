@@ -67,9 +67,9 @@
 1. **严格按 RPO 归属分库，禁止跨界寄居**：
    - `reference/reference.sqlite`（`reference_schema.sql`，RPO=0，单步基线 `v3` 共 7 张单数 `STRICT` 表，其中 5 张 `WITHOUT ROWID`）：存放全域 10 类正交 `asset_class`（`'stock' | 'etf' | 'index' | 'futures' | 'cb' | 'repo' | 'fx' | 'commodity' | 'crypto' | 'rate'`）主数据 `instrument`（含权威面值 `par_value`）、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product` [可空 `spot_instrument_id`]、`taxonomy_sector`）、`instrument_alias`（含外键前导索引）与 `trading_calendar`；
    - `catalog/lake_catalog.sqlite`（`catalog_schema.sql`，可重建，单步基线 `v2` 共 6 张单数 `STRICT` 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
-   - `workstation/workstation.sqlite`（`workstation_schema.sql`，RPO=0，单步基线 `v8` 共 52 张单数 `STRICT` 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
+   - `workstation/workstation.sqlite`（`workstation_schema.sql`，RPO=0，基线 `v9` 共 52 张单数 `STRICT` 表；全新库 `0 → v9` 一步直建，跟跑窗口保留 `v8 → v9` 单步在线热备升级）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
 2. **表与列强约束规范（ISO/IEC 11179-5 全栈单数化 + `STRICT` + 紧凑表 `WITHOUT ROWID`）**：
-   - 三套 SQLite 共 **65 张关系表**（`52 + 7 + 6`）统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；已于 `local-228` `Z2` 压平为无版本号后缀的单步基线 Schema `0 -> 8/3/2`，对历史中间 `user_version` 一律 fail-closed 报错阻断）；
+   - 三套 SQLite 共 **65 张关系表**（`52 + 7 + 6`）统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；全新库一步建至 `0 -> 9/3/2`，跟跑窗口保留 `workstation v8 -> v9` 单步在线热备升级，其余历史中间 `user_version` `1..7` / `1..2` / `1` 一律 fail-closed 报错阻断）；
    - 所有含证券标的的 RPO=0 `workstation` 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
    - 时间戳统一使用 `TEXT` UTC ISO-8601 固定格式（`YYYY-MM-DDTHH:MM:SS.ffffffZ`），业务日期统一 `TEXT`（`YYYY-MM-DD`）；缺失值一律使用 `NULL`，**严禁使用 `TIMESTAMP`/`DATE` 非标亲和类型或 `DEFAULT ''` 空字符串哨兵**；
    - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列；

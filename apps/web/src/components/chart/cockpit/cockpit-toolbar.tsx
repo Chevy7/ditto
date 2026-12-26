@@ -13,7 +13,7 @@ import type {
 	CockpitSubPane,
 } from "./cockpit-types";
 import type { ChartDrawingItem } from "./drawing-tools-overlay";
-import type { computePinnedAnchorDelta } from "./quant-canvas-utils";
+import type { computePinnedAnchorDelta } from "./quant-canvas-primitives";
 
 type PinnedAnchorDelta = ReturnType<typeof computePinnedAnchorDelta>;
 

@@ -12,7 +12,7 @@ Read target versions from [workstation migrations](../../../../apps/backend/src/
 
 ## Single-step baseline & sequential SQLite migration discipline
 
-- All three databases ship a single unversioned `STRICT` singular baseline schema (`workstation_schema.sql` v8, `reference_schema.sql` v3, `catalog_schema.sql` v2). Fresh empty DBs (`PRAGMA user_version = 0`) apply the baseline in one `BEGIN IMMEDIATE` transaction; active live DBs at the current version no-op; retired historical versions (`1..7` / `1..2` / `1`) fail closed with `UnsupportedHistoricalSchemaVersionError`.
+- All three databases ship a single unversioned `STRICT` singular baseline schema (`workstation_schema.sql` v9, `reference_schema.sql` v3, `catalog_schema.sql` v2). Fresh empty DBs (`PRAGMA user_version = 0`) apply the baseline in one `BEGIN IMMEDIATE` transaction; active live DBs at the current version no-op; `workstation` retains the single-step `v8 -> v9` online-backup upgrade path during the 25-trading-day shadow window, and retired historical versions (`1..7` / `1..2` / `1`) fail closed with `UnsupportedHistoricalSchemaVersionError`.
 - Enroll every future schema change as the next numbered transactional `PRAGMA user_version` migration (`run_sqlite_migrations`), checked inside `BEGIN IMMEDIATE` and failing closed on error.
 - Keep package-local `:memory:` test `_schema.py` definitions 100% isomorphic with the authoritative baseline DDL (enforced by automated schema parity tests).
 - Never store rebuildable caches or retired tables inside `workstation.sqlite`.
