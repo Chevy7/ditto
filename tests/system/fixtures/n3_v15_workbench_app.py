@@ -1526,8 +1526,21 @@ app = importlib.import_module("ditto_apps.main").app
 # Offline intraday data at the lake's own price scale: the lake prices these stocks
 # synthetically, so the real upstream's scale fails the L1 calibration guard (TCA 422).
 _intraday_now = datetime(2026, 6, 5, 15, 0, 0, tzinfo=SHANGHAI_TZ)
+# Start beyond the June quotes to exercise the missing-valuation case.
+_late_now = datetime(2026, 12, 27, 8, 0, tzinfo=SHANGHAI_TZ)
+app.state.business_now = _late_now
+
+
+@app.post("/__fixture__/execution-session", include_in_schema=False)
+async def _execution_session(current: bool) -> dict[str, str]:
+    now = _intraday_now if current else _late_now
+    app.state.business_now = now
+    return {"session": now.date().isoformat()}
+
+
 install_fixture_intraday_provider(
     app,
+    business_clock=lambda: app.state.business_now,
     stub=StubIntradaySource(
         now_cst=_intraday_now,
         default_price_by_symbol={row[1]: row[8] for row in _STOCKS},

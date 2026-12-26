@@ -133,6 +133,18 @@ def test_shifted_closed_days_restore_both_sessions_before_as_of_and_resampling(
             )
             assert result.bars["is_complete"].all()
     assert path.read_bytes() == original
+    # 800 cached atoms can start partway into a historical bucket.
+    pl.concat([clean.tail(32), shifted]).write_parquet(path)
+    truncated = store.get_bars(
+        instrument_id=510300,
+        symbol="510300.SH",
+        period="15m",
+        as_of_date=d3,
+        refresh=False,
+    )
+    assert not truncated.bars["is_complete"][0]
+    assert truncated.bars["is_complete"][-1]
+    assert truncated.freshness_semantics == "intraday_cached_closed"
 
 
 def test_missing_atomic_close_cannot_finish_a_fifteen_minute_bar() -> None:
@@ -143,6 +155,27 @@ def test_missing_atomic_close_cannot_finish_a_fifteen_minute_bar() -> None:
         sparse = atoms.filter(pl.col("bar_end") != atoms["bar_end"][index])
         result = resample_5m_bars(sparse, "15m")
         assert result["is_complete"].to_list() == [True] * 15 + [False]
+
+
+def test_off_grid_atom_cannot_replace_a_missing_five_minute_close() -> None:
+    atoms = (
+        _full_day_5m_bars(date(2026, 12, 25))
+        .head(3)
+        .with_columns(pl.lit(True).alias("is_complete"))
+    )
+    for delta in [
+        timedelta(minutes=3),
+        timedelta(seconds=1),
+        timedelta(microseconds=1),
+    ]:
+        malformed = atoms.with_columns(
+            pl.when(pl.col("bar_end") == atoms["bar_end"][-1])
+            .then(pl.col("bar_end") - delta)
+            .otherwise(pl.col("bar_end"))
+            .alias("bar_end")
+        )
+        assert resample_5m_bars(malformed, "15m")["is_complete"].to_list() == [False]
+        assert resample_5m_bars(malformed, "5m").height == 2
 
 
 def test_resample_5m_bars_zero_error_across_all_a_share_sessions() -> None:

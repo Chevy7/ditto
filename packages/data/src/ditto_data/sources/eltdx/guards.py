@@ -17,6 +17,7 @@ from ditto_data.intraday_cache.protocols import (
     BARS_5M_SCHEMA,
     TICKS_SCHEMA,
     align_5m_session_ends,
+    session_atoms,
 )
 
 __all__ = [
@@ -218,6 +219,7 @@ def normalize_and_split_5m_bars(
     )
     if bar_time == "end":
         frame = align_5m_session_ends(frame, one_feed=True)
+    frame = session_atoms(frame)
     closed = frame.filter(pl.col("bar_end") <= cutoff)
     in_flight = frame.filter(pl.col("bar_end") > cutoff)
     return closed, (in_flight if in_flight.height > 0 else None)

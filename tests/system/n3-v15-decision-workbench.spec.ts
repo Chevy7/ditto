@@ -693,13 +693,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("risk-uncomputed-honesty-badges")).toContainText("VaR：未重算");
 
 		// Accounts 4 independent directional drafts + cross-page overwrite guard + 7-view position progress sync
-		// Only the business clock is frozen. The recorded calendar doesn't cover every machine date.
-		await page.route("**/api/v1/system/data-health*", async (route) => {
-			const response = await route.fetch();
-			const payload = await response.json();
-			payload.data.current_clock = { as_of_date: "2026-06-05", phase: "POST_CLOSE" };
-			await route.fulfill({ response, json: payload });
-		});
+        // Switch the fixture clock only for the executable-day case. Keep the missing-valuation case above.
+        const executionClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=true`);
+        expect(await executionClock.json()).toEqual({session:"2026-06-05"});
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
 			waitUntil: "networkidle",
 		});
@@ -761,8 +757,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await guard.getByTestId("manual-draft-keep-btn").click();
 		await expect(guard).toHaveCount(0);
 		await expect(page.getByLabel("备注")).toHaveValue("买单草稿-茅台");
+        const restoredClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=false`);
+        expect(await restoredClock.json()).toEqual({session:"2026-12-27"});
 
-		expect(browserErrors).toEqual([]);
+        expect(browserErrors).toEqual([]);
 	});
 
 	test("a stale withdrawal never clears the other tab's replacement", async ({ page, context }, testInfo) => {

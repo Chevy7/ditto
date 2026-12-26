@@ -287,90 +287,99 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 
-	it.each(["stopped", "blocked", "available", "failure", "stale", "holiday", "missing"] as const)(
-		"only transfers actionable quantity from a fresh plan for %s",
-		async (kind) => {
-			useQueryClockStore.getState().setLiveBoundary(kind === "stale" ? "2026-12-16" : "2026-12-15", "PRE_OPEN");
-			const saved = await upsertSignalPlan({
-				plan_id: "direct-chart",
-				account_id: "manual-a",
-				signal_date: "2026-12-15",
-				basis_close_date: "2026-12-14",
-				earliest_executable_date: "2026-12-15",
-				instrument_id: 1000001,
-				side: "sell",
-				planned_shares: 700,
-				plan_price: 60,
-				stop_price: 55,
-				status: kind === "blocked" ? "blocked" : "pending",
-			});
-			if (kind === "holiday" || kind === "missing") {
-				server.use(
-					http.get("/api/v1/instruments/:id/dual-context", () =>
-						HttpResponse.json({
-							data: {
-								instrument_id: 1000001,
-								name: "茅台",
-								ticker: "600519.SH",
-								asset_class: "stock",
-								is_suspended: false,
-								clock: { as_of_date: "2026-12-15", phase: "PRE_OPEN" },
-								is_trading_day: kind === "holiday" ? false : null,
-								next_trading_date: null,
-								candidate_object: null,
-								has_both_objects: false,
-								today_plan_object: saved,
-							},
-						}),
-					),
-				);
-			}
-			let down = kind === "failure";
+	it.each([
+		"stopped",
+		"blocked",
+		"available",
+		"failure",
+		"stale",
+		"holiday",
+		"missing",
+		"tomorrow",
+		"carried",
+	] as const)("only transfers actionable quantity from a fresh plan for %s", async (kind) => {
+		useQueryClockStore
+			.getState()
+			.setLiveBoundary(kind === "stale" ? "2026-12-16" : "2026-12-15", kind === "tomorrow" ? "POST_CLOSE" : "PRE_OPEN");
+		const saved = await upsertSignalPlan({
+			plan_id: "direct-chart",
+			account_id: "manual-a",
+			signal_date: kind === "carried" ? "2026-12-14" : "2026-12-15",
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: kind === "tomorrow" ? "2026-12-16" : "2026-12-15",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+			status: kind === "blocked" ? "blocked" : "pending",
+		});
+		if (kind === "holiday" || kind === "missing") {
 			server.use(
-				http.get("/api/v1/portfolio/signal-plans", () => {
-					if (down) return HttpResponse.json({ error: { message: "重读失败" } }, { status: 500 });
-					const stopped = kind === "stopped" ? 300 : 0;
-					const progress = {
-						...saved.progress,
-						booked_shares: 400,
-						remaining_shares: 300,
-						stopped_remaining_shares: stopped,
-						actionable_remaining_shares: 300 - stopped,
-					};
-					return HttpResponse.json({ data: { plans: [{ ...saved, progress }], ledger_hash: "checked" } });
-				}),
+				http.get("/api/v1/instruments/:id/dual-context", () =>
+					HttpResponse.json({
+						data: {
+							instrument_id: 1000001,
+							name: "茅台",
+							ticker: "600519.SH",
+							asset_class: "stock",
+							is_suspended: false,
+							clock: { as_of_date: "2026-12-15", phase: "PRE_OPEN" },
+							is_trading_day: kind === "holiday" ? false : null,
+							next_trading_date: null,
+							candidate_object: null,
+							has_both_objects: false,
+							today_plan_object: saved,
+						},
+					}),
+				),
 			);
-			render(<InstrumentChartView id="1000001" observeDate="2026-12-15" accountId="manual-a" />, {
-				wrapper: createWrapper(),
-			});
-			if (down) {
-				const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
-				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
-				down = false;
-				fireEvent.click(retry);
-			}
-			if (kind === "holiday" || kind === "missing" || kind === "stale") {
-				await waitFor(() =>
-					expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
-						kind === "holiday" ? "休市" : kind === "missing" ? "日历待核" : "非当前交易日",
-					),
-				);
-				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
-			} else if (kind === "available" || kind === "failure") {
-				expect(await screen.findByTestId("chart-transfer-manual-draft")).toHaveAttribute(
-					"href",
-					expect.stringContaining("draft_quantity=300"),
-				);
-			} else {
-				await waitFor(() =>
-					expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
-						kind === "blocked" ? "已拦截" : "余量已停执",
-					),
-				);
-				expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
-			}
-		},
-	);
+		}
+		let down = kind === "failure";
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () => {
+				if (down) return HttpResponse.json({ error: { message: "重读失败" } }, { status: 500 });
+				const stopped = kind === "stopped" ? 300 : 0;
+				const progress = {
+					...saved.progress,
+					booked_shares: 400,
+					remaining_shares: 300,
+					stopped_remaining_shares: stopped,
+					actionable_remaining_shares: 300 - stopped,
+				};
+				return HttpResponse.json({ data: { plans: [{ ...saved, progress }], ledger_hash: "checked" } });
+			}),
+		);
+		render(<InstrumentChartView id="1000001" observeDate="2026-12-15" accountId="manual-a" />, {
+			wrapper: createWrapper(),
+		});
+		if (down) {
+			const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+			down = false;
+			fireEvent.click(retry);
+		}
+		if (kind === "holiday" || kind === "missing" || kind === "stale" || kind === "tomorrow") {
+			await waitFor(() =>
+				expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
+					kind === "holiday" ? "休市" : kind === "missing" ? "日历待核" : "非当前交易日",
+				),
+			);
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+		} else if (kind === "available" || kind === "carried" || kind === "failure") {
+			expect(await screen.findByTestId("chart-transfer-manual-draft")).toHaveAttribute(
+				"href",
+				expect.stringContaining("draft_quantity=300"),
+			);
+		} else {
+			await waitFor(() =>
+				expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent(
+					kind === "blocked" ? "已拦截" : "余量已停执",
+				),
+			);
+			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
+		}
+	});
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
 		const user = userEvent.setup();
 		const fallbackTrailPop = vi.fn(() => true);

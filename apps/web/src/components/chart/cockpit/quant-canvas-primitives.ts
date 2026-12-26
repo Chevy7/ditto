@@ -60,6 +60,10 @@ export function writePersistedDrawings(
 	}
 }
 
+export function trialDigits(precision?: number, tick = 0.01) {
+	return precision ?? (tick < 0.01 ? 3 : 2);
+}
+
 /**
  * Snap a raw chart coordinate price to an exact A-share tick size (`0.01` stock or `0.001` ETF)
  * using fixed-point decimal rounding (`quant-decimal.ts`).

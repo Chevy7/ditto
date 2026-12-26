@@ -180,10 +180,19 @@ describe("intraday typed API adapters", () => {
 				adjustment: "none",
 				clockMode: "live",
 				asOfDate: null,
+				phase: "POST_CLOSE",
+				lookbackDays: 5,
 				overlays: ["vwap"],
 			}),
 		).toHaveLength(7);
-		expect(intradayQueryKeys.volumeProfile(1, "2026-10-16", null)).toHaveLength(4);
+		expect(
+			intradayQueryKeys.volumeProfile({
+				keyInstrumentId: 1,
+				tradeDate: "2026-10-16",
+				asOfDate: null,
+				phase: "POST_CLOSE",
+			}),
+		).toHaveLength(4);
 		expect(intradayQueryKeys.microstructure([1], "live", null)).toHaveLength(4);
 		expect(intradayQueryKeys.livePulse("live", null)).toHaveLength(3);
 	});

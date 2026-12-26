@@ -15,18 +15,25 @@ export function chartQuoteComparison(input: {
 	readonly minutePeriod: string;
 	readonly digits: number;
 	readonly plan: number | string | null | undefined;
-	readonly loading: boolean;
+	readonly dailyState: "loading" | "error" | "settled";
+	readonly staleDaily: boolean;
+	readonly minuteState: "loading" | "error" | "settled";
 }) {
 	const { daily, intraday, digits } = input;
-	const day = daily
-		? `日线 ${daily.trade_date.slice(5)} 收盘 ${daily.close.toFixed(digits)} · ${input.sources?.join("/") || "来源未知"} ${adjustment(input.dailyAdjustment)}`
-		: "日线缺失";
+	const day =
+		input.dailyState === "loading"
+			? "日线读取中"
+			: input.dailyState === "error"
+				? "日线读取失败"
+				: daily
+					? `日线 ${daily.trade_date.slice(5)} 收盘 ${daily.close.toFixed(digits)} · ${input.sources?.join("/") || "来源未知"} ${adjustment(input.dailyAdjustment)}${input.staleDaily ? " · 非最新" : ""}`
+					: "日线缺失";
 	const last = intraday?.bars?.at(-1);
 	const end = last ? formatBarTimestamp(Date.parse(last.bar_end) / 1000, true) : "";
 	const minute =
 		last && end && intraday
 			? `${intraday.period} ${end} ${last.close.toFixed(digits)} · ${last.is_complete ? "已完柱" : "未完柱"} · ${intraday.source === "cache" ? "本地缓存" : intraday.source} ${adjustment(intraday.adjustment)}`
-			: `${input.minutePeriod} ${input.loading ? "读取中" : "缺分钟数据"}`;
+			: `${input.minutePeriod} ${input.minuteState === "loading" ? "读取中" : input.minuteState === "error" ? "分钟读取失败" : "缺分钟数据"}`;
 	const plan = input.plan != null ? `计划用价 ${formatLevelPrice(Number(input.plan), digits)}` : "无计划用价";
 	return `${day}　${minute}　${plan}`;
 }

@@ -60,7 +60,7 @@ export type CockpitInteractionState = {
 	readonly visibleRangeLabel: string;
 	readonly setVisibleRangeLabel: (label: string) => void;
 	readonly draggingTrial: "entry" | "stop" | null;
-	readonly setDraggingTrial: (kind: "entry" | "stop" | null) => void;
+	readonly setDraggingTrial: (kind: "entry" | "stop" | null, clientY?: number) => void;
 	readonly entryHandle: MutableRefObject<HTMLButtonElement | null>;
 	readonly stopHandle: MutableRefObject<HTMLButtonElement | null>;
 	readonly projectTrialHandles: (centres: ReadonlyMap<string, number>) => void;
@@ -92,6 +92,8 @@ function placeTrialHandle(
 	const edge = center < 0 ? "above" : center >= paneHeight ? "below" : "inside";
 	if (button.dataset["anchorY"] !== String(center)) button.dataset["anchorY"] = String(center);
 	if (button.dataset["edge"] !== edge) button.dataset["edge"] = edge;
+	const anchor = `${edge === "inside" ? center - top : 10.5}px`;
+	if (button.style.getPropertyValue("--trial-anchor") !== anchor) button.style.setProperty("--trial-anchor", anchor);
 	const x = crowded ? "160px" : "8px";
 	if (button.style.left !== x) button.style.left = x;
 	if (button.style.top !== `${top}px`) button.style.top = `${top}px`;
@@ -274,7 +276,17 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 	}, []);
 
 	const [visibleRangeLabel, setVisibleRangeLabel] = useState("");
-	const [draggingTrial, setDraggingTrial] = useState<"entry" | "stop" | null>(null);
+	const [draggingTrial, setTrial] = useState<"entry" | "stop" | null>(null);
+	const pointerOrigin = useRef({ pointer: 0, ordinate: 0, moved: false });
+	const setDraggingTrial = (kind: "entry" | "stop" | null, clientY = 0) => {
+		if (kind) {
+			const price = propsRef.current.trialLevels?.[kind];
+			const ordinate = price != null ? primarySeriesRef.current?.priceToCoordinate(price) : null;
+			if (ordinate == null || !Number.isFinite(ordinate)) return;
+			pointerOrigin.current = { pointer: clientY, ordinate, moved: false };
+		}
+		setTrial(kind);
+	};
 	const entryHandle = useRef<HTMLButtonElement | null>(null);
 	const stopHandle = useRef<HTMLButtonElement | null>(null);
 	// Position in the chart's layout pass. React state would lag a painted frame on resize.
@@ -289,8 +301,11 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		const primary = primarySeriesRef.current;
 		const cb = propsRef.current.trialLevels?.onTrialLevelChange;
 		if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
-		const bounds = host.getBoundingClientRect();
-		const rawPrice = primary.coordinateToPrice(clientY - bounds.top);
+		const origin = pointerOrigin.current;
+		const delta = clientY - origin.pointer;
+		if (!delta && !origin.moved) return;
+		origin.moved = true;
+		const rawPrice = primary.coordinateToPrice(origin.ordinate + delta);
 		if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
 			cb(kind, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
 		}
@@ -301,7 +316,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		const onWindowMouseMove = (event: MouseEvent) => {
 			applyTrialDragAtClientY(draggingTrial, event.clientY);
 		};
-		const onWindowMouseUp = () => setDraggingTrial(null);
+		const onWindowMouseUp = () => setTrial(null);
 		window.addEventListener("mousemove", onWindowMouseMove);
 		window.addEventListener("mouseup", onWindowMouseUp);
 		return () => {

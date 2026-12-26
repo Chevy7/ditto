@@ -1652,6 +1652,40 @@ describe("ChartCockpit 导出", () => {
 		expect(onTrialLevelChange).not.toHaveBeenCalled();
 	});
 
+	it("converts pointer deltas on the candle even while a 3000 point benchmark owns a line", () => {
+		const change = vi.fn();
+		const t = Date.UTC(2026, 9, 13) / 1000;
+		const row = (p: number) => ({ time: t, open: p, high: p, low: p, close: p, volume: 1000 });
+		const start = chartStub.addSeries.mock.results.length;
+		render(
+			<ChartCockpit
+				chartId="relative-axis"
+				rangeId="relative-axis"
+				ariaLabel="基准对照"
+				comparisonActive
+				series={[{ id: "stock", kind: "candle", color: "var(--chart-series-up)", bars: [row(60)] }]}
+				comparisonSeries={[{ id: "index", kind: "line", color: "var(--brand-accent)", bars: [row(3000)] }]}
+				trialLevels={{ entry: 60, stop: 55, tickSize: 0.01, onTrialLevelChange: change }}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const candle = chartStub.addSeries.mock.results[start]?.value;
+		const comparison = chartStub.addSeries.mock.results[start + 1]?.value;
+		if (!candle || !comparison) throw new Error("expected both scales");
+		candle.priceToCoordinate.mockReturnValue(0.5);
+		candle.coordinateToPrice.mockImplementation((y: number) => 60 - (y - 0.5));
+		comparison.coordinateToPrice.mockReturnValue(3000);
+		const entry = screen.getByTestId("chart-trial-drag-entry-relative-axis");
+		fireEvent.mouseDown(entry, { clientY: 16 });
+		fireEvent.mouseMove(window, { clientX: 50, clientY: 16 });
+		expect(change).not.toHaveBeenCalled();
+		fireEvent.mouseMove(window, { clientX: 50, clientY: 17 });
+		fireEvent.mouseUp(window);
+		expect(candle.coordinateToPrice).toHaveBeenCalledWith(1.5);
+		expect(comparison.coordinateToPrice).not.toHaveBeenCalled();
+		expect(change).toHaveBeenCalledWith("entry", 59);
+	});
+
 	it("tracks the ordinate used by the final canvas pass after the first price scale layout", async () => {
 		const bars = [{ time: Date.UTC(2026, 9, 13) / 1000, open: 60, high: 65, low: 55, close: 62, volume: 1000 }];
 		render(
@@ -1685,6 +1719,18 @@ describe("ChartCockpit 导出", () => {
 			});
 			expect(Number.parseFloat(entry.style.top) + 10).toBe(y60);
 			expect(Number.parseFloat(stop.style.top) + 10).toBe(y55);
+		}
+		source.priceToCoordinate.mockImplementation((p: number) => (p === 60 ? 0 : 509));
+		primitive.updateAllViews();
+		for (const [button, y] of [
+			[entry, 0.5],
+			[stop, 509.5],
+		] as const) {
+			expect(button).toHaveAttribute("data-edge", "inside");
+			expect(button.querySelector("[data-price-anchor]")).toBeInTheDocument();
+			expect(
+				Number.parseFloat(button.style.top) + Number.parseFloat(button.style.getPropertyValue("--trial-anchor")),
+			).toBe(y);
 		}
 		source.priceToCoordinate.mockReturnValue(128);
 		primitive.updateAllViews();

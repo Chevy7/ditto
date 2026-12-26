@@ -1140,7 +1140,9 @@ test("the final composite keeps both trial handles on their price line across pa
 							const el = document.querySelector(`[data-testid="chart-trial-drag-${kind}-${id}"]`);
 							if (!el) throw Error("Missing handle");
 							const box = el.getBoundingClientRect();
-							const center = box.top + box.height / 2;
+							const marker=el.querySelector("[data-price-anchor]")?.getBoundingClientRect();
+                            if(!marker)throw Error("Missing price anchor");
+                            const center=marker.top+marker.height/2;
 							const x = Math.floor((main.left + main.width * 0.31) * ratio);
 							const width = Math.floor(main.width * 0.35 * ratio);
 							const anchor = main.top + Number(el.getAttribute("data-anchor-y"));

@@ -13,7 +13,6 @@ import type {
 	InstrumentObservationResponse,
 } from "../api/dual-context";
 import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
-import { chartObservation } from "../lib/chart-observation";
 
 export interface InstrumentChartDecisionRailProps {
 	readonly reviewHref?: string | undefined;
@@ -25,9 +24,9 @@ export interface InstrumentChartDecisionRailProps {
 	readonly ticker: string;
 	readonly name: string;
 	readonly anchoredEndDate: string | null;
-	readonly dailyCloseDate: string | null;
+	readonly observationState: string;
 	readonly observationReady: boolean;
-	readonly intradayForming: boolean;
+
 	readonly quoteDigits: number;
 	readonly hasRouter: boolean;
 	readonly clockMode: "live" | "historical";
@@ -201,7 +200,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 									data-testid="chart-observation-state"
 									className="text-sm font-medium leading-relaxed text-(--text-primary)"
 								>
-									{chartObservation(dualContext, props.dailyCloseDate, isHalted === true, props.intradayForming)}
+									{props.observationState}
 								</span>
 							</div>
 							{dualContext.candidate_object?.source === "screener" && (

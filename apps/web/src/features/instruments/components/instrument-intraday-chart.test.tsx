@@ -13,6 +13,8 @@ vi.mock("@/components/chart", async () => {
 		...actual,
 		ChartCockpit: ({
 			chartId,
+			ariaLabel,
+			exportName,
 			timeVisible,
 			series,
 			referenceLines,
@@ -20,6 +22,8 @@ vi.mock("@/components/chart", async () => {
 			identity,
 		}: {
 			readonly chartId: string;
+			readonly ariaLabel: string;
+			readonly exportName: string;
 			readonly timeVisible?: boolean;
 			readonly series: readonly { readonly bars: readonly { readonly close: number | null }[] }[];
 			readonly referenceLines?: readonly unknown[];
@@ -28,6 +32,8 @@ vi.mock("@/components/chart", async () => {
 		}) => (
 			<div
 				data-testid={`mock-cockpit-${chartId}`}
+				data-aria={ariaLabel}
+				data-export={exportName}
 				data-time-visible={String(Boolean(timeVisible))}
 				data-period={identity.period ?? ""}
 				data-bar-count={String(series[0]?.bars.length ?? 0)}
@@ -53,9 +59,10 @@ afterEach(() => {
 
 describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallback", () => {
 	it.each([
-		["2026-12-25", "PRE_OPEN", "2026-12-24"],
-		["2026-12-24", "POST_CLOSE", "2026-12-24"],
-		["2026-12-22", "PRE_OPEN", "2026-12-22"],
+		["2026-12-25", "PRE_OPEN", "PRE_OPEN"],
+		["2026-12-25", "POST_CLOSE", "POST_CLOSE"],
+		["2026-12-24", "POST_CLOSE", "POST_CLOSE"],
+		["2026-12-22", "PRE_OPEN", "POST_CLOSE"],
 	] as const)("limits minutes on %s by both historical clock and observation %s", async (day, phase, expected) => {
 		useQueryClockStore.getState().enterHistorical("2026-12-25", phase);
 		const reads: URLSearchParams[] = [];
@@ -66,7 +73,8 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 		);
 		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" observeDate={day} />);
 		await waitFor(() => expect(reads.length).toBeGreaterThan(0));
-		expect(reads[0]?.get("as_of_date")).toBe(expected);
+		expect(reads[0]?.get("as_of_date")).toBe(day);
+		expect(reads[0]?.get("phase")).toBe(expected);
 	});
 	it.each([
 		["1+2", "daily", true],
@@ -162,6 +170,82 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 			expect(screen.queryByTestId("chart-quote-basis")).not.toBeInTheDocument();
 			expect(screen.queryByTestId("mock-cockpit-instrument-multi-intraday-1000004")).not.toBeInTheDocument();
 		}
+	});
+
+	it.each(["daily", "minutes"] as const)(
+		"separates a %s source failure from empty history and retries",
+		async (source) => {
+			let failed = true;
+			const path = source === "minutes" ? "intraday/bars" : "chart";
+			server.use(
+				http.get(`/api/v1/instruments/:id/${path}`, () => {
+					if (failed) return HttpResponse.json({ detail: "暂不可用" }, { status: 500 });
+				}),
+			);
+			renderWithQuery(
+				<InstrumentChartView
+					id="1"
+					initialLayout={source === "minutes" ? "1+2" : "single"}
+					initialPeriod={source === "minutes" ? "daily" : "15m"}
+				/>,
+			);
+			const basis = await screen.findByTestId("chart-quote-basis");
+			const message = source === "minutes" ? "分钟读取失败" : "日线读取失败";
+			await waitFor(() => expect(basis).toHaveTextContent(message));
+			failed = false;
+			const retry =
+				source === "minutes"
+					? screen.getByTestId("intraday-retry-button")
+					: screen.getByRole("button", { name: "重读日线" });
+			await userEvent.setup().click(retry);
+			await waitFor(() => expect(basis).not.toHaveTextContent(message));
+		},
+	);
+
+	it.each(["weekly", "monthly"] as const)("uses the published daily watermark in %s", async (period) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/instruments/:id/dual-context", () =>
+				HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						ticker: "600519.SH",
+						asset_class: "stock",
+						clock: { as_of_date: "2026-03-10", phase: "POST_CLOSE" },
+						candidate_object: null,
+						today_plan_object: null,
+						has_both_objects: false,
+						is_trading_day: true,
+						next_trading_date: "2026-03-11",
+					},
+				}),
+			),
+		);
+		renderWithQuery(<InstrumentChartView id="1000001" initialPeriod={period} />);
+		await waitFor(() => expect(screen.getByTestId("chart-save-observation-btn")).toBeEnabled());
+		expect(screen.getByTestId("chart-observation-state")).not.toHaveTextContent("待 03-10 日线发布");
+		expect(screen.getByTestId("chart-observation-state")).toHaveTextContent("03-10 未见筛选候选");
+	});
+	it("names each exported pane after the actual frequency", async () => {
+		renderWithQuery(<InstrumentChartView id="1" initialLayout="1+2" initialPeriod="5m" />);
+		expect(await screen.findByTestId("mock-cockpit-instrument-candles-1")).toHaveAttribute(
+			"data-export",
+			"instrument-1-daily",
+		);
+		expect(await screen.findByTestId("mock-cockpit-instrument-multi-intraday-1")).toHaveAttribute(
+			"data-export",
+			"instrument-1-5m",
+		);
+	});
+	it("retains the daily adjustment but announces unadjusted minutes", async () => {
+		const user = userEvent.setup();
+		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" />);
+		await user.click(await screen.findByTestId("chart-range-adj-popover-trigger"));
+		await user.click(screen.getByText("后复权"));
+		await user.keyboard("{Escape}");
+		const main = await screen.findByTestId("mock-cockpit-instrument-candles-1");
+		await waitFor(() => expect(main.getAttribute("data-aria")).toContain("15mK 线（原始价）"));
+		expect(screen.getByTestId("chart-range-adj-popover-trigger")).toHaveTextContent("分钟原始 · 日线（后复权）");
 	});
 
 	it("switches 日 → 60m → 15m → 5m, toggles VPOC/VWAP/reference lines, and suppresses VPOC during minute replay", async () => {

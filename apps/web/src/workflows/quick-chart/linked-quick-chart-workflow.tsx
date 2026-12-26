@@ -15,6 +15,7 @@ import { LinkedQuickChartSplit, type QuickChartLayoutMode, type QuickChartSyncGr
 import { Button } from "@/components/ui/button";
 import { useSignalPlansProgress } from "@/entities/account";
 import {
+	chartMinuteClock,
 	INTRADAY_LABEL_PRIORITY,
 	INTRADAY_PERIOD_OPTIONS,
 	type IntradayOverlayLiteral,
@@ -136,13 +137,16 @@ export function LinkedQuickChartWorkflow({
 		return list;
 	}, [showRefLines, showVwap]);
 
+	const minuteClock = chartMinuteClock(
+		{ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase },
+		effectiveEndDate,
+	);
 	const intradayQuery = useQuery(
 		instrumentEntityQueries.intradayBars({
 			keyInstrumentId: target?.instrumentId ?? 0,
 			period: intradaySelected ? period : "15m",
 			adjustment: "none",
-			clockMode,
-			asOfDate: clockMode === "historical" ? clockAsOfDate : effectiveEndDate,
+			...minuteClock,
 			lookbackDays: 5,
 			overlays: activeOverlays,
 			refresh: clockMode === "live",
@@ -160,7 +164,8 @@ export function LinkedQuickChartWorkflow({
 		instrumentEntityQueries.volumeProfile({
 			keyInstrumentId: target?.instrumentId ?? 0,
 			tradeDate: vpTradeDate,
-			asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+			asOfDate: clockMode === "historical" ? minuteClock.asOfDate : null,
+			phase: minuteClock.phase,
 			numBins: 32,
 			enabled: Boolean(open && target && usingIntraday && showVpoc && vpTradeDate),
 		}),
@@ -408,8 +413,19 @@ export function LinkedQuickChartWorkflow({
 						</div>
 					)}
 
-					{(!usingIntraday && chartQuery.isLoading && activeBars.length === 0) ||
-					(intradaySelected && intradayQuery.isLoading && dailyBars.length === 0) ? (
+					{!quoteIdentity.data ? (
+						quoteIdentity.isError ? (
+							<div role="status" className="p-3 text-sm">
+								证券精度待核{" "}
+								<Button type="button" variant="outline" size="xs" onClick={() => void quoteIdentity.refetch()}>
+									重试证券信息
+								</Button>
+							</div>
+						) : (
+							<LoadingSkeleton variant="chart" />
+						)
+					) : (!usingIntraday && chartQuery.isLoading && activeBars.length === 0) ||
+						(intradaySelected && intradayQuery.isLoading && dailyBars.length === 0) ? (
 						<div data-testid="quick-chart-loading" className="space-y-2 py-2">
 							<LoadingSkeleton variant="chart" />
 							<p className="text-center text-xs text-(--color-foreground-secondary)">正在加载 K 线行情…</p>
@@ -516,7 +532,8 @@ export function LinkedQuickChartWorkflow({
 									defaultName={target.name}
 									startDate={startDate}
 									effectiveEndDate={effectiveEndDate}
-									clockMode={clockMode}
+									minuteClock={minuteClock}
+									clockPhase={clockPhase}
 									clockAsOfDate={clockAsOfDate}
 									inheritedSyncGroup={syncGroup}
 									symbolOptions={symbolSearch.options}

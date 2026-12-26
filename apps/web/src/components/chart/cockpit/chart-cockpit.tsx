@@ -13,7 +13,7 @@ import {
 	EMPTY_OVERLAYS,
 	EMPTY_SUBPANES,
 } from "./cockpit-types";
-import { snapTrialPrice } from "./quant-canvas-primitives";
+import { snapTrialPrice, trialDigits } from "./quant-canvas-primitives";
 import { useCockpitInteraction } from "./use-cockpit-interaction";
 import { useCockpitLifecycle } from "./use-cockpit-lifecycle";
 
@@ -249,7 +249,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						const price = trialLevels[kind];
 						if (price == null || !Number.isFinite(price)) return null;
 						const tick = trialLevels.tickSize ?? 0.01;
-						const value = formatLevelPrice(price, pricePrecision?.precision ?? (tick < 0.01 ? 3 : 2));
+						const value = formatLevelPrice(price, trialDigits(pricePrecision?.precision, tick));
 						const isEntry = kind === "entry";
 						const label = isEntry ? "试算入场" : "试算止损";
 						return (
@@ -261,7 +261,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 								data-testid={`chart-trial-drag-${kind}-${chartId}`}
 								onMouseDown={(e) => {
 									e.stopPropagation();
-									setDraggingTrial(kind);
+									setDraggingTrial(kind, e.clientY);
 								}}
 								onKeyDown={(e) => {
 									if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
@@ -274,6 +274,12 @@ export function ChartCockpit(props: ChartCockpitProps) {
 								}}
 								className={`invisible absolute z-20 flex h-[21px] cursor-ns-resize items-center gap-1 whitespace-nowrap rounded-(--radius-2) border bg-(--surface-canvas) px-1.5 font-data text-sm font-medium text-(--text-primary) before:content-['◇'] data-[edge=above]:before:content-['↑'] data-[edge=below]:before:content-['↓'] focus-visible:outline-2 focus-visible:outline-(--border-focus) ${isEntry ? "border-(--status-warn-fg)" : "border-(--status-danger-fg)"}`}
 							>
+								<span
+									aria-hidden="true"
+									data-price-anchor=""
+									className="pointer-events-none absolute -left-1.5 h-px w-2 bg-current"
+									style={{ top: "calc(var(--trial-anchor) - 1.5px)" }}
+								/>
 								{label} {value}
 							</button>
 						);

@@ -251,7 +251,7 @@ export function InstrumentChartStatusBanners({
 					<span>
 						日内分钟源暂不可用（
 						{intradayDegradedReason ?? describeApiError(intradayError)}
-						），已优雅回退日线视图并保留所选周期 {period}。
+						），{intradaySelected ? `保留所选周期 ${period}，可核对日线` : "请先核对主图"}。
 					</span>
 					<Button
 						type="button"
@@ -267,6 +267,14 @@ export function InstrumentChartStatusBanners({
 
 			{((intradaySelected && intradayIsLoading && !queryData) || (!intradaySelected && queryIsLoading)) && (
 				<LoadingSkeleton variant="chart" />
+			)}
+			{intradaySelected && queryIsError && (
+				<div role="status" className="mx-3 text-sm">
+					日线读取失败 · {describeApiError(queryError)}
+					<Button type="button" size="xs" variant="outline" onClick={onRetryChart}>
+						重读日线
+					</Button>
+				</div>
 			)}
 			{!intradaySelected && queryIsError && (
 				<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />

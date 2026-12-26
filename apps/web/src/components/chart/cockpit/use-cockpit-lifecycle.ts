@@ -56,7 +56,7 @@ import { DecisionBracketLiveBarOverlay, type LiveInFlightBarSpec } from "./decis
 import { type ChartDrawingItem, DrawingToolsOverlay } from "./drawing-tools-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
-import { computeIntradaySessionSeamTimes, computeLimitProximityLines } from "./quant-canvas-primitives";
+import { computeIntradaySessionSeamTimes, computeLimitProximityLines, trialDigits } from "./quant-canvas-primitives";
 import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
 import type { CockpitInteractionState } from "./use-cockpit-interaction";
@@ -423,7 +423,7 @@ export function useCockpitLifecycle(params: {
 			trialLines.push({
 				id: "trial-entry-drag",
 				price: trialLevels.entry,
-				label: `◇ 试算入场 ${formatLevelPrice(trialLevels.entry, pricePrecision?.precision ?? ((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2))}`,
+				label: `◇ 试算入场 ${formatLevelPrice(trialLevels.entry, trialDigits(pricePrecision?.precision, trialLevels.tickSize))}`,
 				color: "var(--status-warn-fg)",
 				lineStyle: "dashed",
 			});
@@ -432,7 +432,7 @@ export function useCockpitLifecycle(params: {
 			trialLines.push({
 				id: "trial-stop-drag",
 				price: trialLevels.stop,
-				label: `◇ 试算止损 ${formatLevelPrice(trialLevels.stop, pricePrecision?.precision ?? ((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2))}`,
+				label: `◇ 试算止损 ${formatLevelPrice(trialLevels.stop, trialDigits(pricePrecision?.precision, trialLevels.tickSize))}`,
 				color: "var(--status-danger-fg)",
 				lineStyle: "dashed",
 			});
@@ -594,8 +594,9 @@ export function useCockpitLifecycle(params: {
 		}
 		contentSeriesRef.current = [];
 
-		let primary: ISeriesApi<"Line", Time> | null = null;
-		let primaryCandle: ISeriesApi<"Candlestick", Time> | null = null;
+		// Relative scales use each series' own first value. The benchmark
+		// must never own the security's reference lines or pointer conversion.
+		let primary: ISeriesApi<SeriesType, Time> | null = null;
 		const seriesApiById = new Map<string, ISeriesApi<"Line", Time>>();
 		const addGapSafeLineSeries = (
 			points: readonly CockpitBar[],
@@ -660,7 +661,7 @@ export function useCockpitLifecycle(params: {
 				);
 				candle.setData(toCandleSeriesData(spec.bars));
 				contentSeriesRef.current.push(candle);
-				primaryCandle ??= candle;
+				primary ??= candle;
 				continue;
 			}
 			const baseColor = theme.resolve(spec.color);
@@ -685,7 +686,7 @@ export function useCockpitLifecycle(params: {
 				if (!primary) primary = line;
 			}
 		}
-		primarySeriesRef.current = primary ?? primaryCandle;
+		primarySeriesRef.current = primary;
 		attachDecisionPrimitivesRef.current();
 		skipNextPrimitiveAttachRef.current = true;
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);

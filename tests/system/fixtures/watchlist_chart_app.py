@@ -459,6 +459,7 @@ _etf_slots = [
 ]
 install_fixture_intraday_provider(
     app,
+    business_clock=lambda: _wl_now,
     stub=StubIntradaySource(
         now_cst=_wl_now,
         bars_by_symbol={

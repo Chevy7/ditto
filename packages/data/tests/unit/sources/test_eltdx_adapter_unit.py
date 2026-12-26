@@ -180,6 +180,21 @@ def test_shifted_session_evidence_applies_before_the_live_split() -> None:
     assert forming["volume"].sum() == 1000
 
 
+def test_bad_close_is_removed_before_cache_or_live_split() -> None:
+    start = datetime(2026, 12, 25, 9, 35, tzinfo=CST)
+    bars = [
+        _FakeBar(
+            start + timedelta(minutes=d), 4.00, 4.02, 3.99, 4.006, 1000.0, 10.0, 4006.0
+        )
+        for d in (0, 5, 7)
+    ]
+    closed, forming = normalize_and_split_5m_bars(
+        bars, now_cst=start + timedelta(minutes=5)
+    )
+    assert closed.height == 2
+    assert forming is None
+
+
 def test_normalize_and_split_5m_bars_separates_in_progress_bars() -> None:
     now_cst = datetime(2026, 12, 11, 10, 4, 0, tzinfo=CST)
     bars = [

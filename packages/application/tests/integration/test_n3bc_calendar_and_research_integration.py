@@ -1095,37 +1095,36 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             ),
         )
         # Seed prior-day POST_CLOSE(D-1) screener + D-1 EOD signal (visible PRE_OPEN)
-        ctx["screener_store"].save_run(
-            ScreenerRunSnapshot(
-                run_id="scr-run-prev",
-                screener_id="scr-pit",
-                screener_name="PIT Momentum",
-                spec_hash=spec.spec_hash,
-                trade_date=day_prev,
-                as_of_phase="POST_CLOSE",
-                entry_rank_threshold=10,
-                exit_rank_threshold=30,
-                temporal_context=ScreenerTemporalContext(
-                    observation_date=day_prev,
-                    basis_close_date=day_prev,
-                    earliest_executable_date=day_d,
+        prior_run = ScreenerRunSnapshot(
+            run_id="scr-run-prev",
+            screener_id="scr-pit",
+            screener_name="PIT Momentum",
+            spec_hash=spec.spec_hash,
+            trade_date=day_prev,
+            as_of_phase="POST_CLOSE",
+            entry_rank_threshold=10,
+            exit_rank_threshold=30,
+            temporal_context=ScreenerTemporalContext(
+                observation_date=day_prev,
+                basis_close_date=day_prev,
+                earliest_executable_date=day_d,
+            ),
+            candidates=(
+                ScreenerCandidate(
+                    instrument_id=603501,
+                    ticker="603501.SH",
+                    name="韦尔股份",
+                    rank=9,
+                    prev_rank=12,
+                    stay_days=1,
+                    entry_rank_threshold=10,
+                    exit_rank_threshold=30,
+                    score=1.10,
                 ),
-                candidates=(
-                    ScreenerCandidate(
-                        instrument_id=603501,
-                        ticker="603501.SH",
-                        name="韦尔股份",
-                        rank=9,
-                        prev_rank=12,
-                        stay_days=1,
-                        entry_rank_threshold=10,
-                        exit_rank_threshold=30,
-                        score=1.10,
-                    ),
-                ),
-                created_at=_NOW,
-            )
+            ),
+            created_at=_NOW,
         )
+        ctx["screener_store"].save_run(prior_run)
         ctx["signal_store"].save_package(
             EodSignalPackage(
                 package_id="pkg-prev",
@@ -1287,6 +1286,34 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
         assert next_pre_open_688981.candidate_object.rank == 2
         assert next_pre_open_688981.today_plan_object is not None
         assert next_pre_open_688981.today_plan_object.plan_id == "sig-d-688981"
+
+        # D PRE_OPEN is a separate saved screening of D-1 prices. The
+        # POST_CLOSE(D) run above must not shadow it in the morning.
+        from dataclasses import replace
+
+        ctx["screener_store"].save_run(
+            replace(
+                prior_run,
+                run_id="scr-run-pre-d",
+                trade_date=day_d,
+                as_of_phase="PRE_OPEN",
+                temporal_context=ScreenerTemporalContext(
+                    observation_date=day_d,
+                    basis_close_date=day_prev,
+                    earliest_executable_date=day_d,
+                ),
+                candidates=(replace(prior_run.candidates[0], rank=7),),
+            )
+        )
+        morning = ws.get_instrument_dual_context(
+            603501, clock=QueryClock.pre_open(day_d)
+        ).candidate_object
+        assert morning is not None
+        assert morning.screening_phase == "PRE_OPEN"
+        assert morning.rank == 7
+        assert morning.temporal_context.observation_date == "2026-12-15"
+        assert morning.temporal_context.basis_close_date == "2026-12-14"
+        assert morning.temporal_context.earliest_executable_date == "2026-12-15"
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

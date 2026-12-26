@@ -287,6 +287,9 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(basis).toContainText("15m 05-15 09:45 3.984");
 		await expect(basis).toContainText("未完柱");
 		await expect(basis).toContainText("无计划用价");
+        await expect(page.getByTestId("query-clock-pill")).toContainText("05-15");
+        await expect(page.getByTestId("chart-observation-state")).toContainText("05-15 盘中");
+        await expect(page.getByTestId("chart-observation-state")).not.toContainText("待 05-15 日线发布");
 		await test
 			.info()
 			.attach("etf-15m", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
@@ -308,21 +311,24 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 			.info()
 			.attach("etf-pre-open", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 		await page.getByTestId("query-clock-pill").click();
-		await page.getByTestId("query-clock-date-input").fill("2026-05-16");
+		await page.getByTestId("query-clock-date-input").fill("2026-05-09");
 		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
 		await page.keyboard.press("Escape");
 		const observation = page.getByTestId("chart-observation-state");
 		// A historical calendar selection snaps back to the preceding trading day.
-        await expect(page.getByTestId("query-clock-pill")).toContainText("05-15");
-        await expect(observation).toContainText("05-15 未见筛选候选");
+        await expect(page.getByTestId("query-clock-pill")).toContainText("05-08");
+        await expect(observation).toContainText("05-08 未见筛选候选");
         await page.getByTestId("query-clock-banner-return-live").click();
         // Opening an explicit observation date uses the actual calendar day.
-        const holiday=page.waitForResponse(r=>r.url().includes("/dual-context?") && r.url().includes("as_of_date=2026-05-16"));
-        await page.goto(`${webOrigin}/instruments/${ETF_ID}?tab=chart&observeDate=2026-05-16`);
+        const holiday=page.waitForResponse(r=>r.url().includes("/dual-context?") && r.url().includes("as_of_date=2026-05-09"));
+        await page.goto(`${webOrigin}/instruments/${ETF_ID}?tab=chart&observeDate=2026-05-09`);
         expect((await holiday).status()).toBe(200);
-        await expect(observation).toContainText("05-16 休市");
-		await expect(observation).toContainText("下一交易日 05-18");
-		await test
+        await expect(observation).toContainText("05-09 休市");
+		await expect(observation).toContainText("下一交易日 05-11");
+		await expect(page.locator(`[data-chart-interaction-contract="instrument-candles-${ETF_ID}"]`)).toBeVisible();
+        await expect(page.getByText(/日线截至 2026-05-08/).first()).toBeVisible();
+        await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
+        await test
 			.info()
 			.attach("etf-holiday", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 	});

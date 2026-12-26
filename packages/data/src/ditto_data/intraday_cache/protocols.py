@@ -88,6 +88,20 @@ AFTERNOON_CLOSE_MIN: Final = 15 * 60  # 900
 BASE_PERIOD_MINUTES: Final = 5
 
 
+def session_atoms(bars: pl.DataFrame) -> pl.DataFrame:
+    """Only exact exchange closes may fill a five-minute slot."""
+    end = pl.col("bar_end")
+    minute = end.dt.hour().cast(pl.Int32) * 60 + end.dt.minute().cast(pl.Int32)
+    return bars.filter(
+        (end == end.dt.truncate("5m"))
+        & (pl.col("trade_date") == end.dt.date())
+        & (
+            minute.is_between(MORNING_OPEN_MIN, MORNING_CLOSE_MIN, closed="right")
+            | minute.is_between(AFTERNOON_OPEN_MIN, AFTERNOON_CLOSE_MIN, closed="right")
+        )
+    )
+
+
 def align_5m_session_ends(bars: pl.DataFrame, *, one_feed: bool) -> pl.DataFrame:
     """
     Remove an extra five minutes only with evidence of a full shifted session.

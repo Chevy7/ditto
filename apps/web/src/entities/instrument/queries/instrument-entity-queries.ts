@@ -10,12 +10,27 @@ import {
 	type IntradayAdjustmentLiteral,
 	type IntradayOverlayLiteral,
 	type IntradayPeriodLiteral,
+	type IntradayPhase,
 	intradayQueryKeys,
 } from "../api/intraday";
 import { listWatchlistItems, watchlistItemsKeys } from "../api/watchlist-items";
 
 export const LIVE_QUOTES_POLL_INTERVAL_MS = 5_000;
 export const LIVE_PULSE_POLL_INTERVAL_MS = 10_000;
+
+// A historical phase belongs to the clock day only. An earlier observation
+// includes its close. Live minutes can still include a forming bar.
+export function chartMinuteClock(
+	clock: { mode: ClockModeLiteral; asOfDate: string | null; phase: IntradayPhase },
+	endDate: string,
+) {
+	const atClock = clock.mode === "historical" && clock.asOfDate !== null && endDate >= clock.asOfDate;
+	return {
+		clockMode: clock.mode,
+		asOfDate: atClock ? clock.asOfDate : endDate,
+		phase: atClock ? clock.phase : ("POST_CLOSE" as const),
+	};
+}
 
 export const instrumentEntityQueries = {
 	autocompleteSearch: (query: string, options?: { readonly enabled?: boolean | undefined }) =>
@@ -127,6 +142,7 @@ export const instrumentEntityQueries = {
 		readonly adjustment: IntradayAdjustmentLiteral;
 		readonly clockMode: ClockModeLiteral;
 		readonly asOfDate: string | null;
+		readonly phase: IntradayPhase;
 		readonly lookbackDays: number;
 		readonly overlays: readonly IntradayOverlayLiteral[];
 		readonly refresh: boolean;
@@ -140,6 +156,8 @@ export const instrumentEntityQueries = {
 				adjustment: params.adjustment,
 				clockMode: params.clockMode,
 				asOfDate: params.asOfDate,
+				phase: params.phase,
+				lookbackDays: params.lookbackDays,
 				overlays: params.overlays,
 			}),
 			queryFn: ({ signal }) =>
@@ -150,6 +168,7 @@ export const instrumentEntityQueries = {
 						adjustment: params.adjustment,
 						clock_mode: params.clockMode,
 						as_of_date: params.asOfDate,
+						phase: params.phase,
 						lookback_days: params.lookbackDays,
 						overlays: [...params.overlays],
 						refresh: params.refresh,
@@ -165,11 +184,12 @@ export const instrumentEntityQueries = {
 		readonly fetchInstrumentId?: number | undefined;
 		readonly tradeDate: string;
 		readonly asOfDate: string | null;
+		readonly phase: IntradayPhase;
 		readonly numBins?: number | undefined;
 		readonly enabled: boolean;
 	}) =>
 		queryOptions({
-			queryKey: intradayQueryKeys.volumeProfile(params.keyInstrumentId, params.tradeDate, params.asOfDate),
+			queryKey: intradayQueryKeys.volumeProfile(params),
 			queryFn: ({ signal }) =>
 				fetchIntradayVolumeProfile(
 					{
@@ -177,6 +197,7 @@ export const instrumentEntityQueries = {
 						trade_date: params.tradeDate,
 						num_bins: params.numBins ?? 32,
 						as_of_date: params.asOfDate,
+						phase: params.phase,
 					},
 					signal,
 				),

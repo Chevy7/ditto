@@ -58,6 +58,7 @@ export interface InstrumentChartCanvasProps {
 	readonly intradayFreshness?: string | undefined;
 	readonly intradayFetchedAt?: string | null | undefined;
 	readonly intradayIsLoading: boolean;
+	readonly minuteUnavailable: boolean;
 	readonly chartAsOf: string | null;
 	readonly navEnabled: boolean;
 	readonly navCoverage: EtfNavResponse["data_coverage"] | null;
@@ -106,6 +107,7 @@ export function InstrumentChartCanvas({
 	intradayFreshness,
 	intradayFetchedAt,
 	intradayIsLoading,
+	minuteUnavailable,
 	chartAsOf,
 	navEnabled,
 	navCoverage,
@@ -160,7 +162,7 @@ export function InstrumentChartCanvas({
 		<ChartCockpit
 			chartId={`instrument-candles-${id}`}
 			rangeId={`instrument-${id}`}
-			ariaLabel={`${displayName} ${usingIntraday ? period : dailyQueryPeriod === "daily" ? "日" : dailyQueryPeriod === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
+			ariaLabel={`${displayName} ${usingIntraday ? period : dailyQueryPeriod === "daily" ? "日" : dailyQueryPeriod === "weekly" ? "周" : "月"}K 线（${(usingIntraday ? intradayAdj : effectiveAdjustment) === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
 			series={primarySeries}
 			overlays={visibleOverlays}
 			comparisonSeries={comparisonSeriesList}
@@ -209,7 +211,7 @@ export function InstrumentChartCanvas({
 				adjustment: usingIntraday ? intradayAdj : effectiveAdjustment,
 				period: usingIntraday ? period : dailyQueryPeriod,
 			}}
-			exportName={`instrument-${id}-${period}`}
+			exportName={`instrument-${id}-${usingIntraday ? period : dailyQueryPeriod}`}
 		/>
 	);
 
@@ -265,7 +267,11 @@ export function InstrumentChartCanvas({
 							data-testid="instrument-multi-intraday-unavailable"
 							className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
 						>
-							{intradayIsLoading ? `正在加载 ${auxiliaryPeriod} 日内分时与 VWAP…` : `暂无 ${auxiliaryPeriod} 分钟数据`}
+							{intradayIsLoading
+								? `正在加载 ${auxiliaryPeriod} 日内分时与 VWAP…`
+								: minuteUnavailable
+									? "分钟源不可用，请重试"
+									: `暂无 ${auxiliaryPeriod} 分钟数据`}
 						</div>
 					)
 				}

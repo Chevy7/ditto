@@ -65,8 +65,7 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 		liveMicroActive: false,
 		trialEntry: 50,
 		trialStop: 45,
-		dailyCloseDate: "2026-06-05",
-		intradayForming: false,
+		observationState: "06-05 盘后候选已确认",
 		observationReady: true,
 		quoteDigits: 2,
 	};

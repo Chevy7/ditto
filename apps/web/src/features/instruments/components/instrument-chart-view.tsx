@@ -11,6 +11,7 @@ import type {
 import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { indexSignalPlans, signalPackageQuery } from "@/entities/account";
 import {
+	chartMinuteClock,
 	INTRADAY_LABEL_PRIORITY,
 	type IntradayOverlayLiteral,
 	instrumentEntityQueries,
@@ -41,7 +42,6 @@ import {
 	computeChartLimitBand,
 } from "../lib/chart-dual-object-overlays";
 import { primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
-import { chartQuoteComparison } from "../lib/chart-quote";
 import {
 	buildSmartMoneySubPane,
 	computePitIctFvgZones,
@@ -53,6 +53,8 @@ import {
 	readIndicatorToggles,
 	writeIndicatorToggles,
 } from "../lib/indicator-overlays";
+import { chartObservation, chartObservationTarget, transferCalendarIssue } from "../model/chart-observation";
+import { chartQuoteComparison } from "../model/chart-quote";
 import { instrumentQueries } from "../queries/instrument-queries";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentChartCanvas } from "./instrument-chart-canvas";
@@ -100,8 +102,8 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-function dateDaysAgo(days: number, from?: string): string {
-	const date = from ? new Date(from) : new Date(Date.now() + 8 * 60 * 60 * 1000);
+function dateDaysAgo(days: number): string {
+	const date = new Date(Date.now() + 8 * 60 * 60 * 1000);
 	date.setUTCDate(date.getUTCDate() - days);
 	return date.toISOString().slice(0, 10);
 }
@@ -276,20 +278,17 @@ export function InstrumentChartView({
 	}, [intradayToggles.referenceLines, intradayToggles.structure, intradayToggles.vwap]);
 
 	const intradayAdj = effectiveAdjustment === "qfq" ? "qfq" : "none";
-	// Minute history has a date cutoff, not a phase. PRE_OPEN excludes D itself.
-	// Previous calendar midnight is an upper bound, not a predicted session.
-	const intradayAsOfDate =
-		clockMode === "historical" && clockPhase === "PRE_OPEN" && clockAsOfDate && effectiveEndDate === clockAsOfDate
-			? dateDaysAgo(1, clockAsOfDate)
-			: effectiveEndDate;
+	const minuteClock = chartMinuteClock(
+		{ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase },
+		effectiveEndDate,
+	);
 	const intradayQuery = useQuery(
 		instrumentEntityQueries.intradayBars({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
 			fetchInstrumentId: numericInstrumentId,
 			period: intradaySelected ? period : "15m",
 			adjustment: intradayAdj,
-			clockMode,
-			asOfDate: intradayAsOfDate ?? null,
+			...minuteClock,
 			lookbackDays: 10,
 			overlays: intradayOverlaysList,
 			refresh: clockMode === "live",
@@ -368,17 +367,19 @@ export function InstrumentChartView({
 	}, [benchmark, benchmarkChartQuery.data?.bars, benchmarkInstrumentId, benchmarkLabel]);
 
 	const intradayFallbackActive =
-		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
+		(intradaySelected || layoutMode === "1+2") &&
+		(intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
 	const hasValidIntradayBars =
 		!intradayQuery.isError && !intradayQuery.data?.fallback_to_daily && (intradayQuery.data?.bars?.length ?? 0) > 0;
 	const usingIntraday = layoutMode !== "1+2" && intradaySelected && !intradayFallbackActive && hasValidIntradayBars;
-	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate;
+	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? minuteClock.asOfDate ?? effectiveEndDate;
 	const volumeProfileQuery = useQuery(
 		instrumentEntityQueries.volumeProfile({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
 			fetchInstrumentId: numericInstrumentId,
 			tradeDate: vpTradeDate,
-			asOfDate: clockMode === "historical" ? intradayAsOfDate : null,
+			asOfDate: clockMode === "historical" ? minuteClock.asOfDate : null,
+			phase: minuteClock.phase,
 			enabled: usingIntraday && intradayToggles.vpoc && validInstrumentId && Boolean(vpTradeDate),
 		}),
 	);
@@ -451,12 +452,23 @@ export function InstrumentChartView({
 	const isHalted = Boolean(dualContext?.is_suspended) || Boolean(detail.data && !detail.data.is_active);
 
 	const selectedRun = dualContext?.candidate_object?.source === "screener" ? dualContext.candidate_object : null;
-	const dailyCloseDate = dailyQueryPeriod === "daily" ? (query.data?.latest_price_date ?? null) : null;
-	const observationBasis = selectedRun?.temporal_context.basis_close_date ?? dailyCloseDate;
-	const observationTarget = selectedRun
-		? selectedRun.temporal_context.earliest_executable_date
-		: dualContext?.next_trading_date;
-	const observationReady = Boolean(observationBasis && observationTarget && observationBasis < observationTarget);
+	const dailyState = query.isError ? "error" : query.isLoading || query.isPlaceholderData ? "loading" : "settled";
+	const dailyCloseDate = dailyState === "settled" ? (query.data?.latest_price_date ?? null) : null;
+	const lastMinute = hasValidIntradayBars ? intradayQuery.data?.bars?.at(-1) : undefined;
+	const forming = Boolean(
+		lastMinute &&
+			!lastMinute.is_complete &&
+			lastMinute.trade_date === dualContext?.clock.as_of_date &&
+			intradayQuery.data?.freshness_semantics === "intraday_live_overlay",
+	);
+	const observationState = dualContext
+		? chartObservation(dualContext, dailyCloseDate, { halted: isHalted, forming, dailyState })
+		: "";
+	const {
+		basis: observationBasis,
+		target: observationTarget,
+		ready: observationReady,
+	} = chartObservationTarget(dualContext, dailyCloseDate);
 	const saveObservationMutation = useMutation({
 		mutationFn: () => {
 			if (!observationBasis || !observationTarget || !observationReady || clockMode === "historical")
@@ -757,13 +769,7 @@ export function InstrumentChartView({
 	const actionable = syncedPlan?.progress.actionable_remaining_shares;
 	const transferIssue =
 		source === undefined && syncedPlan
-			? dualContext?.is_trading_day == null
-				? "交易日历待核，仅供核对"
-				: !dualContext.is_trading_day
-					? "休市，仅供核对"
-					: dualContext.clock.as_of_date !== clockAsOfDate || syncedPlan.signal_date !== clockAsOfDate
-						? "非当前交易日计划，仅供核对"
-						: null
+			? transferCalendarIssue(dualContext, clockAsOfDate, syncedPlan.earliest_executable_date)
 			: null;
 	const planError = sourceFailed
 		? "计划或候选读取失败"
@@ -828,7 +834,9 @@ export function InstrumentChartView({
 					minutePeriod: intradaySelected ? period : "15m",
 					digits: pricePrecision.precision,
 					plan: activeTodayPlanMeta?.plan_price,
-					loading: intradayQuery.isLoading,
+					dailyState,
+					staleDaily: query.data?.stale_reason != null,
+					minuteState: intradayFallbackActive ? "error" : intradayQuery.isLoading ? "loading" : "settled",
 				})
 			: null;
 
@@ -927,6 +935,13 @@ export function InstrumentChartView({
 					showPlanLines={showPlanLines}
 					onTogglePlanLines={() => setShowPlanLines((prev) => !prev)}
 					hasDualContext={Boolean(dualContext)}
+					candidateLabel={
+						!selectedRun
+							? "标的观察"
+							: selectedRun.temporal_context.earliest_executable_date === dualContext?.next_trading_date
+								? "明日候选"
+								: "选股候选"
+					}
 					hasBothObjects={hasBothObjects}
 					activeObjectMode={activeObjectMode}
 					onSwitchObjectMode={() => {
@@ -934,6 +949,7 @@ export function InstrumentChartView({
 						setObjectModeOverride(activeObjectMode === "tomorrow_candidate" ? "today_plan" : "tomorrow_candidate");
 					}}
 					intradaySelected={intradaySelected}
+					minuteAdjustment={intradaySelected || layoutMode === "1+2" ? intradayAdj : null}
 					intradayToggles={intradayToggles}
 					onIntradayToggleChange={(key, value) => setIntradayToggles((prev) => ({ ...prev, [key]: value }))}
 					toggles={toggles}
@@ -1051,6 +1067,7 @@ export function InstrumentChartView({
 								intradayBars={mappedIntraday?.bars}
 								intradayOverlays={mappedIntraday?.overlays}
 								intradaySource={intradayQuery.data?.source}
+								minuteUnavailable={intradayFallbackActive}
 								intradayFreshness={intradayQuery.data?.freshness_semantics}
 								intradayFetchedAt={intradayQuery.data?.fetched_at}
 								intradayIsLoading={intradayQuery.isLoading}
@@ -1068,13 +1085,9 @@ export function InstrumentChartView({
 							planError={planError}
 							isHalted={isHalted}
 							actionableShares={actionable}
-							dailyCloseDate={dailyCloseDate}
+							observationState={observationState}
 							observationReady={observationReady}
 							quoteDigits={pricePrecision.precision}
-							intradayForming={
-								intradayQuery.data?.bars?.at(-1)?.is_complete === false &&
-								intradayQuery.data?.bars?.at(-1)?.trade_date === dualContext?.clock.as_of_date
-							}
 							allowManualTransfer={source === undefined && !planError && !!syncedPlan && (actionable ?? 0) > 0}
 							numericInstrumentId={numericInstrumentId}
 							ticker={detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId)}

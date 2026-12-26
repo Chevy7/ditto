@@ -19,6 +19,7 @@ from ditto_data.intraday_cache.protocols import (
     MORNING_CLOSE_MIN,
     MORNING_OPEN_MIN,
     IntradayPeriod,
+    session_atoms,
 )
 
 __all__ = [
@@ -64,7 +65,7 @@ def resample_5m_bars(
         return _empty_bars(has_complete)
 
     period_mins = PERIOD_MINUTES[period]
-    ordered = bars_5m.sort("bar_end")
+    ordered = session_atoms(bars_5m).sort("bar_end")
     if period_mins == BASE_PERIOD_MINUTES:
         if has_complete and now_cst is not None:
             cutoff = _to_cst(now_cst)
@@ -115,7 +116,8 @@ def resample_5m_bars(
     if has_complete:
         agg_exprs.append(
             (
-                pl.col("is_complete").all()
+                pl.col("is_complete").fill_null(False).all()
+                & (pl.len() == period_mins // BASE_PERIOD_MINUTES)
                 & (pl.col("bar_end").n_unique() == period_mins // BASE_PERIOD_MINUTES)
             ).alias("is_complete")
         )

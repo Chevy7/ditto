@@ -11,7 +11,7 @@ zero browser ``page.route()`` JSON mocks.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -28,9 +28,13 @@ from ditto_application.queries.intraday import (
 from ditto_application.queries.live_market_overview import (
     LiveMarketOverviewQueryService,
 )
+from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_apps.registry.container import _get_base_providers
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.config import DataSourceSettings
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
+from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.intraday_cache import (
     EphemeralLiveStore,
     IntradayBarCacheStore,
@@ -57,15 +61,21 @@ from ditto_data.intraday_cache.protocols import (
     OrderBookLevel,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.live import (
     EldtxExQuote,
     LiveMarketOverviewService,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.binance import BinanceTicker24hr
 from ditto_data.sources.cnbc import CnbcQuoteItem
 from ditto_data.sources.yahoo import YahooQuoteSnapshot
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupService,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 from fastapi import FastAPI
 from pydantic import BaseModel
 
@@ -959,6 +969,7 @@ def install_fixture_intraday_provider(
     now_cst: datetime,
     cache_dir: Path | None = None,
     allow_outage_toggle: bool = False,
+    business_clock: Callable[[], datetime] | None = None,
 ) -> None:
     """Bind deterministic offline intraday sources & frozen clock into fixture DI."""
     if os.environ.get("DITTO_ENVIRONMENT") != "testing":
@@ -971,6 +982,29 @@ def install_fixture_intraday_provider(
 
     class _FixtureIntradayOverrideProvider(Provider):
         scope = Scope.APP
+
+        @provide(override=True)
+        def system_data_health_query(
+            self,
+            reference_store: ReferenceStore,
+            catalog_store: LakeCatalogStore,
+            fallback_guard: FuyaoEmergencyFallbackGuard,
+            source_settings: DataSourceSettings,
+            lake_reader: LakePartitionReader,
+            strategy_store: SQLiteStrategySpecStore,
+            backup: WorkstationBackupService,
+        ) -> SystemDataHealthQueryService:
+            return SystemDataHealthQueryService(
+                reference_store=reference_store,
+                catalog_store=catalog_store,
+                fallback_guard=fallback_guard,
+                tushare_configured=bool(source_settings.tushare_token),
+                fred_configured=bool(source_settings.fred_api_key),
+                lake_reader=lake_reader,
+                strategy_store=strategy_store,
+                backup_service=backup,
+                cst_clock=business_clock,
+            )
 
         @provide(override=True)
         def intraday_bar_source_port(self) -> IntradayBarSourcePort:

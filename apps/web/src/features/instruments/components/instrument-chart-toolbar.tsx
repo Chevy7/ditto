@@ -68,10 +68,12 @@ export interface InstrumentChartToolbarProps {
 	readonly showPlanLines: boolean;
 	readonly onTogglePlanLines: () => void;
 	readonly hasDualContext: boolean;
+	readonly candidateLabel: string;
 	readonly hasBothObjects: boolean;
 	readonly activeObjectMode: "tomorrow_candidate" | "today_plan";
 	readonly onSwitchObjectMode: () => void;
 	readonly intradaySelected: boolean;
+	readonly minuteAdjustment: BarAdjustment | null;
 	readonly intradayToggles: {
 		readonly vwap: boolean;
 		readonly referenceLines: boolean;
@@ -146,10 +148,12 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		showPlanLines,
 		onTogglePlanLines,
 		hasDualContext,
+		candidateLabel,
 		hasBothObjects,
 		activeObjectMode,
 		onSwitchObjectMode,
 		intradaySelected,
+		minuteAdjustment,
 		intradayToggles,
 		onIntradayToggleChange,
 		toggles,
@@ -270,7 +274,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						<span className="text-(--text-secondary)">
 							视角：
 							<strong className="text-(--text-primary)">
-								{activeObjectMode === "today_plan" ? "今日已有计划" : "明日候选"}
+								{activeObjectMode === "today_plan" ? "今日已有计划" : candidateLabel}
 							</strong>
 						</span>
 					)}
@@ -282,7 +286,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							data-testid="chart-dual-object-switch-btn"
 							onClick={onSwitchObjectMode}
 						>
-							{activeObjectMode === "tomorrow_candidate" ? "查看今日已有计划" : "切回明日候选"}
+							{activeObjectMode === "tomorrow_candidate" ? "查看今日已有计划" : `切回${candidateLabel}`}
 						</Button>
 					)}
 				</div>
@@ -473,7 +477,10 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						data-testid="chart-range-adj-popover-trigger"
 						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-sm font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 					>
-						<span>区间与复权（{adjustment === "none" ? "原始" : adjustment === "qfq" ? "前复权" : "后复权"}）</span>
+						<span>
+							{minuteAdjustment && minuteAdjustment !== adjustment ? "分钟原始 · 日线" : "区间与复权"}（
+							{adjustment === "none" ? "原始" : adjustment === "qfq" ? "前复权" : "后复权"}）
+						</span>
 						<DittoIcon name="caret-down" size={11} className="text-(--text-tertiary)" />
 					</PopoverTrigger>
 					<PopoverContent align="start" className="w-80 space-y-3">
@@ -524,7 +531,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 
 				{/* Hidden accessible metadata reflecting exact PIT contract for tests & screen readers */}
 				<span className="sr-only">
-					复权：{adjustment}
+					{minuteAdjustment ? `分钟复权：${minuteAdjustment} · 日线` : ""}复权：{adjustment}
 					{knowledgeCutoff ? ` · 可得截止 ${knowledgeCutoff}` : ""}
 					{publicationCutoff ? ` · 发布截止 ${publicationCutoff}` : ""}
 					{sourceIdentities ? ` · ${sourceIdentities}` : ""}
