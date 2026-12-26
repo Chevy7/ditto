@@ -17,9 +17,9 @@
   - **Stage S4（已完结核销）**：`local-204`（`S4A` PR #115 `c06ad05ec` / `S4B` PR #116 `47ac242c8` / `S4C` 全部合入核销：LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重/债转股结转、`ditto_application.research` 门面与外部信号路径白名单，含 `local-150`/`155`）
   - **Stage S5（已完结核销）**：`local-216`（`S5A` PR #122 `0ea2cc604` / `S5B` PR #124 `603d420a2` / `S5C` 全部合入核销：AST 同源分层数据可信度胶囊、Active 策略代际重算 Diff、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`Paper` 原始价回撤重放 [`local-206` B2]、`09:20` 竞价与 Wave 4 隔夜增量复核及真实净值整手离散化诊断）
   - **Pre-`v0.1.0` 工程封板硬化（已完结核销并完成本机实盘切版）**：`local-225`（`H1` PR #126 `69de4647b` / `H2` PR #127 `94148ef7b` / `H3` PR #128 `d2df365f5` + `launchd` 切版加固 PR #129 `fbb78a4cb` 全部合入核销，并于 2026-12-24 完成本机 Mac mini `:8100` `workstation v8` 实盘切版、试验计数审计归零与 39/39 `doctor` 签收；历史规格原文留存于 `git show 94148ef7b:docs/tasks/tickets/local-225.md`）
-  - **Pre-`v0.1.0` 零兼容清理、验证提效与 CI/CD 闭环（已完结核销）**：`local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）、`local-230`（`B1 → B4`，`main@b05fcc908`）已全部合入并退出工作树；`local-231` `S1`（PR #157）与模糊辅助模块正名/分词门禁（PR #159）已合入，剩余 `S2` 4 文件已随 `local-232` `F3` 完成并核销退出工作树
-  - **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺终局收口（工程已完成，待自然日跟跑与首见终验）**：[`local-227`](../tasks/tickets/local-227.md)（`C1 → C5`，PR #158/#160/#161/#162/#163 已合入 `main@78caa5f52` 并完成本机 `:8100` `releases/78caa5f52` `v8 → v9` 切版；当前为 `ready-for-human`，待 `F3` 热切版后起算 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验，再裁决 `v0.1.0` Tag）
-  - **跟跑前终审闭环与深水区包袱清零（已完结核销）**：`local-232`（`F1` PR #166 `8641f4811` / `F2` PR #167 `b120ea5ab` / `F3` 本 PR，已闭合 `C1–C3` 七项跨接缝缺陷、清剿 Barrel/MSW 最后 `~3.2K` 遗产、吸收 `local-231` `S2` 并同步 `workstation v9` 文档）
+  - **Pre-`v0.1.0` 零兼容清理、验证提效与 CI/CD 闭环（已完结核销）**：`local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）、`local-230`（`B1 → B4`，`main@b05fcc908`）已全部合入并退出工作树；`local-231` `S1`（PR #157 `539480de1`）、模糊辅助模块正名/分词门禁（PR #159 `9508c5967`）及剩余 `S2` 4 文件（随 `local-232` `F3` PR #168 `040062d10`）均已完成并核销退出工作树
+  - **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺终局收口（工程与 `:8100` 跟跑前热切版均已完成，待自然日跟跑与首见终验）**：[`local-227`](../tasks/tickets/local-227.md)（`C1 → C5`，PR #158/#160/#161/#162/#163 已合入 `main@78caa5f52` 完成 `v8 → v9` 切版，并在 `F3` 合入后完成 `:8100` `releases/040062d10` 跟跑前热切版；当前为 `ready-for-human`，正式起算 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验，再裁决 `v0.1.0` Tag）
+  - **跟跑前终审闭环与深水区包袱清零（已完结核销）**：`local-232`（`F1` PR #166 `8641f4811` / `F2` PR #167 `b120ea5ab` / `F3` PR #168 `040062d10`，已闭合 `C1–C3` 七项跨接缝缺陷、清剿 Barrel/MSW 最后 `~3.2K` 遗产、吸收 `local-231` `S2` 并同步 `workstation v9` 文档）
 
 ---
 
