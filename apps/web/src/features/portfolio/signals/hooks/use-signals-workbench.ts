@@ -220,9 +220,20 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		clearVetoDraftRef.current();
 	}, []);
 
+	const hasLiveSameDayLedgerFills =
+		clockMode === "live" &&
+		((manualLedgerQuery.data?.events ?? []).some(
+			(e) => e.trade_date === effectiveSimAsOfDate && (e.event_type === "buy" || e.event_type === "sell"),
+		) ||
+			plansProgress.plans.some(
+				(p) => p.progress.booked_shares > 0 && p.earliest_executable_date === effectiveSimAsOfDate,
+			));
+	const effectiveSimPhase =
+		clockMode === "historical" ? clockPhase : hasLiveSameDayLedgerFills ? "POST_CLOSE" : clockPhase;
+
 	const sizer = useSignals1RSizer({
 		signalDate,
-		clockPhase,
+		clockPhase: effectiveSimPhase,
 		isHistoricalReadOnly,
 		effectiveManualId,
 		activeManualAccountName,
@@ -235,15 +246,6 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		onBeforeOpenFillDraft,
 		onFeedback: setFeedback,
 	});
-
-	const hasLiveSameDayLedgerFills =
-		clockMode === "live" &&
-		((manualLedgerQuery.data?.events ?? []).some((e) => e.trade_date === effectiveSimAsOfDate) ||
-			plansProgress.plans.some(
-				(p) => p.progress.booked_shares > 0 && p.earliest_executable_date === effectiveSimAsOfDate,
-			));
-	const effectiveSimPhase =
-		clockMode === "historical" ? clockPhase : hasLiveSameDayLedgerFills ? "POST_CLOSE" : clockPhase;
 
 	const basket = useSignalsBatchBasket({
 		signalDate,

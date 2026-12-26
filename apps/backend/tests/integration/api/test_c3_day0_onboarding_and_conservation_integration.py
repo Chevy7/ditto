@@ -900,6 +900,94 @@ def test_onboarding_price_lookup_pit_resolution_and_missing_fallback() -> None:
     assert null_lookup(1, date(2026, 12, 15)) is None
 
 
+def _assert_mixed_fifo_sell_emits_verified_tax(client: TestClient) -> None:
+    """Mixed FIFO sell: exempt tier_only(gt_1y) + verified BUY must emit 40.00."""
+    mix_lots = [
+        {
+            "row_index": 1,
+            "ticker": "600519.SH",
+            "shares": "100",
+            "unit_cost": "9.00",
+            "holding_period_tier": "gt_1y",
+            "dividend_basis_status": "tier_only",
+        }
+    ]
+    mix_prev = client.post(
+        "/api/v1/portfolio/accounts/onboarding/preview",
+        json={
+            "account_id": "manual-mix",
+            "name": "MixedLots",
+            "currency": "CNY",
+            "cutoff_date": "2026-11-10",
+            "opening_cash": "10000.00",
+            "lots": mix_lots,
+        },
+    ).json()["data"]
+    assert mix_prev["can_commit"] is True
+    assert (
+        client.post(
+            "/api/v1/portfolio/accounts/onboarding/commit",
+            json={
+                "account_id": "manual-mix",
+                "name": "MixedLots",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-10",
+                "opening_cash": "10000.00",
+                "lots": mix_lots,
+                "expected_preview_digest": mix_prev["preview_digest"],
+            },
+            headers={"Idempotency-Key": "idem-mix-onboard"},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/portfolio/accounts/manual-mix/events",
+            json={
+                "event_type": "buy",
+                "trade_date": "2026-11-20",
+                "settlement_date": "2026-11-23",
+                "actor": "tester",
+                "instrument_id": 101,
+                "quantity": "200",
+                "price": "9.50",
+                "gross_amount": "1900.00",
+            },
+            headers={"Idempotency-Key": "idem-mix-buy"},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/portfolio/accounts/manual-mix/events",
+            json={
+                "event_type": "sell",
+                "trade_date": "2026-12-10",
+                "settlement_date": "2026-12-10",
+                "actor": "tester",
+                "instrument_id": 101,
+                "quantity": "300",
+                "price": "10.00",
+                "gross_amount": "3000.00",
+            },
+            headers={"Idempotency-Key": "idem-mix-sell"},
+        ).status_code
+        == 201
+    )
+    r_mix_ca = client.get(
+        "/api/v1/portfolio/accounts/manual-mix/pending-corporate-actions",
+        params={"as_of_date": "2026-12-10"},
+    )
+    assert r_mix_ca.status_code == 200, r_mix_ca.text
+    mix_tax = [
+        it
+        for it in r_mix_ca.json()["data"]["items"]
+        if it["action_kind"] == "dividend_tax_withholding"
+    ]
+    assert len(mix_tax) == 1
+    assert Decimal(mix_tax[0]["suggested_gross_amount"]) == Decimal("40.00")
+
+
 def test_f1_e2_onboarding_tax_basis_validation_and_unverified_manual_verify_alert(
     tmp_path: Path,
 ) -> None:
@@ -1299,5 +1387,7 @@ def test_f1_e2_onboarding_tax_basis_validation_and_unverified_manual_verify_aler
         )
         assert perf_unk.status_code == 200, perf_unk.text
         assert perf_unk.json()["data"]["conservation"]["is_reconciled"] is True
+
+        _assert_mixed_fifo_sell_emits_verified_tax(client)
     finally:
         pool.close_all()

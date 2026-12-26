@@ -26,6 +26,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
+    DIVIDEND_TAX_IDEMPOTENCY_PREFIX,
     AccountDefinition,
     AccountEvent,
     AccountEventJournalPort,
@@ -368,7 +369,7 @@ def _index_booked_markers(
         elif et is AccountEventType.SPLIT:
             booked_split.add(key)
         elif et is AccountEventType.TAX:
-            if ev.idempotency_key.startswith("manual-ca:divtax:"):
+            if ev.idempotency_key.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
                 tax_idems.add(ev.idempotency_key)
             else:
                 unlinked_tax_counts[key] += 1
@@ -571,6 +572,9 @@ def _build_unverified_tax_manual_verify_item(
         "红利税基未核实 · 请按券商交割单实际代扣税额人工核对登记 "
         f"(系统不自动猜算 0 元; 卖出 {int(ev.quantity)} 股含未核实税基批次)"
     )
+    suggested_amount = tax_res.total_tax_cny if tax_res.total_tax_cny > _ZERO else _ZERO
+    if suggested_amount > _ZERO:
+        explanation += f"; 已核实批次保底应补税额 {suggested_amount} 元"
     return PendingCorporateActionItem(
         action_id=idem,
         account_id=acct.account_id,
@@ -583,7 +587,7 @@ def _build_unverified_tax_manual_verify_item(
         event_date=sell_dt,
         suggested_event_type="tax",
         suggested_quantity=_ZERO,
-        suggested_gross_amount=_ZERO,
+        suggested_gross_amount=suggested_amount,
         tax_rate=None,
         holding_period_bucket=bucket,
         taxable_base_cny=None,
@@ -601,8 +605,9 @@ def _process_day_events(
     markers: _BookedMarkers,
     inst_meta: Mapping[int, InstrumentMasterRow],
     pending: list[PendingCorporateActionItem],
-    divs_by_iid: Mapping[int, Sequence[StatutoryDividendEvent]] = {},
+    divs_by_iid: Mapping[int, Sequence[StatutoryDividendEvent]] | None = None,
 ) -> tuple[PositionLot, ...]:
+    div_lookup = divs_by_iid if divs_by_iid is not None else {}
     updated = lots
     ordered_events = sorted(day_events, key=_day_event_sort_key)
     for ev in ordered_events:
@@ -627,12 +632,30 @@ def _process_day_events(
             except ValueError:
                 continue
             updated = tax_res.remaining_lots
-            idem = f"manual-ca:divtax:{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
+            idem = (
+                f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}"
+                f"{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
+            )
             if _is_sell_tax_already_booked(
                 idem=idem, iid=iid, d_iso=d_iso, markers=markers
             ):
                 continue
-            if tax_res.total_tax_cny > _ZERO and not tax_res.has_unverified_tax_basis:
+            mv_item: PendingCorporateActionItem | None = None
+            if tax_res.has_unverified_tax_basis and asset_cls == "stock":
+                mv_item = _build_unverified_tax_manual_verify_item(
+                    acct=acct,
+                    ev=ev,
+                    iid=iid,
+                    ticker=ticker,
+                    name=name,
+                    sell_dt=sell_dt,
+                    idem=idem,
+                    tax_res=tax_res,
+                    iid_divs=div_lookup.get(iid, ()),
+                )
+            if mv_item is not None:
+                pending.append(mv_item)
+            elif tax_res.total_tax_cny > _ZERO:
                 top_slice = max(tax_res.slices, key=lambda s: s.tax_cny)
                 pending.append(
                     PendingCorporateActionItem(
@@ -659,20 +682,6 @@ def _process_day_events(
                         ),
                     )
                 )
-            elif tax_res.has_unverified_tax_basis and asset_cls == "stock":
-                mv_item = _build_unverified_tax_manual_verify_item(
-                    acct=acct,
-                    ev=ev,
-                    iid=iid,
-                    ticker=ticker,
-                    name=name,
-                    sell_dt=sell_dt,
-                    idem=idem,
-                    tax_res=tax_res,
-                    iid_divs=divs_by_iid.get(iid, ()),
-                )
-                if mv_item is not None:
-                    pending.append(mv_item)
         else:
             updated = apply_ledger_event_to_lots(
                 updated,

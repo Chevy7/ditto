@@ -120,7 +120,7 @@ function buildManualScope(accountId: string, dir: ManualDraftDirection, clockKey
 	};
 }
 
-function buildManualClockBucketKey(accountId: string, clockKey?: string): string {
+export function buildManualClockBucketKey(accountId: string, clockKey?: string): string {
 	return `${accountId}::${clockKey ?? "default"}`;
 }
 

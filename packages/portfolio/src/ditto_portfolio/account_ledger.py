@@ -29,6 +29,7 @@ from ditto_kernel.trade_tags import normalize_trade_tags
 from ditto_portfolio.errors import PortfolioError
 
 __all__ = [
+    "DIVIDEND_TAX_IDEMPOTENCY_PREFIX",
     "AccountDefinition",
     "AccountEvent",
     "AccountEventDraft",
@@ -752,6 +753,9 @@ def _validate_instrument_requirement(
         raise AccountLedgerError("ticker requires instrument_id")
 
 
+DIVIDEND_TAX_IDEMPOTENCY_PREFIX: Final[str] = "manual-ca:divtax:"
+
+
 def _validate_positive_business_amounts(
     event_type: AccountEventType,
     *,
@@ -765,9 +769,8 @@ def _validate_positive_business_amounts(
             raise AccountLedgerError(f"{event_type.value} quantity must be positive")
         if price <= _ZERO:
             raise AccountLedgerError(f"{event_type.value} price must be positive")
-    allow_zero_divtax_closeout = (
-        event_type is AccountEventType.TAX
-        and idempotency_key.startswith("manual-ca:divtax:")
+    allow_zero_divtax_closeout = event_type is AccountEventType.TAX and (
+        idempotency_key.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX)
     )
     if (
         event_type in _CASH_IN_TYPES | _CASH_OUT_TYPES

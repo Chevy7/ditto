@@ -1248,6 +1248,24 @@ class VetoPreviewAppRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class _HydratedAccountSnapshot:
+    cash: Decimal
+    equity: Decimal
+    holdings: tuple[BatchHoldingInput, ...]
+    visible_active_event_ids: frozenset[str]
+    all_account_events_by_id: dict[str, AccountEvent]
+
+
+@dataclass(frozen=True, slots=True)
+class _CutoffPlanShares:
+    booked_shares: int
+    confirmed_pending_shares: int
+    confirmed_pending_price: float | None
+    remaining_shares: int
+    actionable_remaining_shares: int
+
+
+@dataclass(frozen=True, slots=True)
 class _AccountSnapshotContext:
     """Account snapshot paired with the exact visible event ids used to build it."""
 
@@ -1283,13 +1301,7 @@ class SignalBatchSimulationService:
         as_of_date: date | None,
         phase: Literal["PRE_OPEN", "POST_CLOSE"],
         ind_map: dict[int, str],
-    ) -> tuple[
-        Decimal,
-        Decimal,
-        tuple[BatchHoldingInput, ...],
-        frozenset[str],
-        dict[str, AccountEvent],
-    ]:
+    ) -> _HydratedAccountSnapshot:
         _reject_consolidated_account(account_id)
         account = self._journal.get_account(account_id)
         if account is None:
@@ -1300,7 +1312,9 @@ class SignalBatchSimulationService:
         all_events = tuple(self._journal.list_events(account_id))
         all_by_id = {evt.event_id: evt for evt in all_events}
         if not all_events:
-            return Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
+            return _HydratedAccountSnapshot(
+                Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
+            )
         if as_of_date is not None:
             settlement_as_of = as_of_date.isoformat()
             events = tuple(
@@ -1319,7 +1333,9 @@ class SignalBatchSimulationService:
             settlement_as_of = max(evt.trade_date for evt in events)
             val_prices = {}
         if not events:
-            return Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
+            return _HydratedAccountSnapshot(
+                Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
+            )
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
@@ -1340,7 +1356,7 @@ class SignalBatchSimulationService:
             )
             for pos in snap.positions
         )
-        return (
+        return _HydratedAccountSnapshot(
             snap.cash.available.quantize(Decimal("0.01")),
             snap.total_value.quantize(Decimal("0.01")),
             snap_holdings,
@@ -1407,42 +1423,36 @@ class SignalBatchSimulationService:
         if account_id is not None and account_id.strip():
             # Account mode (R01/R10): strictly derive base from server ledger;
             # compare with exact 2dp Decimal so even a 0.01 conflict is rejected.
-            (
-                snap_cash,
-                snap_equity,
-                snap_holdings,
-                visible_active_ids,
-                all_by_id,
-            ) = self._hydrate_account_snapshot(
+            hydrated = self._hydrate_account_snapshot(
                 account_id=account_id.strip(),
                 as_of_date=as_of_date,
                 phase=phase,
                 ind_map=ind_map,
             )
             self._validate_account_base_overrides(
-                snap_cash=snap_cash,
-                snap_equity=snap_equity,
+                snap_cash=hydrated.cash,
+                snap_equity=hydrated.equity,
                 starting_cash=starting_cash,
                 total_equity=total_equity,
                 holdings=holdings,
                 starting_cash_includes_booked=starting_cash_includes_booked,
             )
             if (
-                snap_equity <= Decimal("0.00")
-                and snap_cash <= Decimal("0.00")
-                and not snap_holdings
+                hydrated.equity <= Decimal("0.00")
+                and hydrated.cash <= Decimal("0.00")
+                and not hydrated.holdings
             ):
                 raise AppQueryError(
                     "account has zero equity and cash; fund account before simulating",
                     code="ACCOUNT_UNFUNDED",
                 )
             return _AccountSnapshotContext(
-                starting_cash=float(snap_cash),
-                total_equity=float(snap_equity),
-                holdings=snap_holdings,
+                starting_cash=float(hydrated.cash),
+                total_equity=float(hydrated.equity),
+                holdings=hydrated.holdings,
                 ind_map=ind_map,
-                visible_active_event_ids=visible_active_ids,
-                all_account_events_by_id=all_by_id,
+                visible_active_event_ids=hydrated.visible_active_event_ids,
+                all_account_events_by_id=hydrated.all_account_events_by_id,
             )
 
         resolved_holdings: tuple[BatchHoldingInput, ...] = (
@@ -1562,14 +1572,14 @@ class SignalBatchSimulationService:
         phase: Literal["PRE_OPEN", "POST_CLOSE"],
         visible_active_event_ids: frozenset[str] | None,
         all_account_events_by_id: Mapping[str, AccountEvent] | None,
-    ) -> tuple[int, int, float | None, int, int]:
+    ) -> _CutoffPlanShares:
         if visible_active_event_ids is None or all_account_events_by_id is None:
             confirmed_px = (
                 float(plan.confirmed_pending.price)
                 if plan.confirmed_pending is not None
                 else None
             )
-            return (
+            return _CutoffPlanShares(
                 progress.booked_shares,
                 progress.confirmed_pending_shares,
                 confirmed_px,
@@ -1613,7 +1623,7 @@ class SignalBatchSimulationService:
         cutoff_remaining = plan.planned_shares - cutoff_booked - cutoff_confirmed
         cutoff_stopped = min(max(0, raw_stopped), cutoff_remaining)
         cutoff_actionable = cutoff_remaining - cutoff_stopped
-        return (
+        return _CutoffPlanShares(
             cutoff_booked,
             cutoff_confirmed,
             confirmed_px,
@@ -1644,13 +1654,7 @@ class SignalBatchSimulationService:
             self._validate_plan_item_identity(item, rec, account_id)
             plan = _record_to_domain(rec)
             progress = compute_plan_progress(plan)
-            (
-                cutoff_booked,
-                cutoff_confirmed,
-                confirmed_px,
-                cutoff_remaining,
-                cutoff_actionable,
-            ) = self._compute_cutoff_plan_shares(
+            cutoff = self._compute_cutoff_plan_shares(
                 plan=plan,
                 progress=progress,
                 as_of_date=as_of_date,
@@ -1658,8 +1662,10 @@ class SignalBatchSimulationService:
                 visible_active_event_ids=base.visible_active_event_ids,
                 all_account_events_by_id=base.all_account_events_by_id,
             )
-            eff_unbooked = cutoff_confirmed + (
-                0 if item.exclude_unconfirmed_remaining else cutoff_actionable
+            eff_unbooked = cutoff.confirmed_pending_shares + (
+                0
+                if item.exclude_unconfirmed_remaining
+                else cutoff.actionable_remaining_shares
             )
             self._check_sellable_availability(
                 plan=plan,
@@ -1676,10 +1682,10 @@ class SignalBatchSimulationService:
                 name=item.name or name,
                 side=plan.side,
                 planned_shares=plan.planned_shares,
-                booked_shares=cutoff_booked,
-                confirmed_pending_shares=cutoff_confirmed,
-                confirmed_pending_price=confirmed_px,
-                remaining_unconfirmed_shares=cutoff_remaining,
+                booked_shares=cutoff.booked_shares,
+                confirmed_pending_shares=cutoff.confirmed_pending_shares,
+                confirmed_pending_price=cutoff.confirmed_pending_price,
+                remaining_unconfirmed_shares=cutoff.remaining_shares,
                 plan_price=(
                     item.plan_price
                     if item.plan_price is not None
@@ -1700,7 +1706,8 @@ class SignalBatchSimulationService:
                 draft_leg_shares=item.draft_leg_shares,
                 draft_leg_price=item.draft_leg_price,
                 exclude_unconfirmed_remaining=(
-                    item.exclude_unconfirmed_remaining or cutoff_actionable == 0
+                    item.exclude_unconfirmed_remaining
+                    or cutoff.actionable_remaining_shares == 0
                 ),
             )
 

@@ -298,6 +298,11 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		expect(screen.getByTestId("pending-ca-row-dividend_tax_manual_verify")).toHaveTextContent("红利税基待人工核实");
 		const bookBtn = screen.getByTestId(`pending-ca-book-${item.actionId}`);
 		expect(bookBtn).toBeDisabled();
+		// Sub-cent input must NOT enable positive booking (would silently round to "0.00")
+		fireEvent.change(screen.getByTestId(`pending-ca-manual-tax-input-${item.actionId}`), {
+			target: { value: "0.001" },
+		});
+		expect(bookBtn).toBeDisabled();
 		fireEvent.change(screen.getByTestId(`pending-ca-manual-tax-input-${item.actionId}`), {
 			target: { value: "40" },
 		});

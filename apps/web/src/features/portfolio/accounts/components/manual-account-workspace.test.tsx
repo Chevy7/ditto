@@ -1429,12 +1429,25 @@ describe("ManualAccountWorkspace", () => {
 		useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE");
 		rerender(
 			<Wrapper>
-				<ManualAccountWorkspace accountId="manual-a" asOf="2026-06-05" />
+				<ManualAccountWorkspace
+					accountId="manual-a"
+					asOf="2026-06-05"
+					incomingPlanDraft={{
+						side: "buy",
+						instrumentId: 600519,
+						tsCode: "600519.SH",
+						name: "贵州茅台",
+						quantity: 100,
+						price: 1500,
+					}}
+				/>
 			</Wrapper>,
 		);
 		expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
-		expect(screen.getByLabelText("数量")).toHaveValue("");
 		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-06-05");
+		const persistedAfterHist = window.sessionStorage.getItem("ditto.scoped-draft.v1:manual-draft-buy") ?? "";
+		expect(persistedAfterHist).toContain("2026-12-26");
+		expect(persistedAfterHist).not.toContain("2026-06-05");
 
 		// Switch back to live 2026-12-26 -> unlocked, live draft and date restored losslessly
 		useQueryClockStore.getState().returnToLive();

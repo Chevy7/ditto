@@ -14,6 +14,7 @@ import {
 	uploadManualAttachment,
 } from "../../api/manual-accounts";
 import {
+	buildManualClockBucketKey,
 	fromManualDraftDirection,
 	type IncomingManualPlanDraft,
 	isManualDraftPopulated,
@@ -346,7 +347,9 @@ export function ManualAccountEventComposer({
 	const isCorrection = Boolean(correctionTarget);
 	const draftAccountKey = accountId ?? "__default__";
 	const storageUnprotected = useManualDraftsStore((state) => state.storageUnprotected);
-	const savedDraftsForAccount = useManualDraftsStore((state) => state.draftsByScope[`${draftAccountKey}::${asOf}`]);
+	const savedDraftsForAccount = useManualDraftsStore(
+		(state) => state.draftsByScope[buildManualClockBucketKey(draftAccountKey, asOf)],
+	);
 	const getScopedDraft = useManualDraftsStore((state) => state.getScopedDraft);
 	const setStoredDraft = useManualDraftsStore((state) => state.setDraft);
 	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
@@ -440,7 +443,9 @@ export function ManualAccountEventComposer({
 			setStoredDraft(draftAccountKey, currentDir, form, asOf);
 		}
 		const nextForm = buildIncomingDraftForm(asOf, incomingPlanDraft);
-		setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+		if (!isHistoricalReadOnly) {
+			setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+		}
 		setForm(nextForm);
 		if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
 			setAdvancedOpen(true);
@@ -626,7 +631,9 @@ export function ManualAccountEventComposer({
 										setStoredDraft(draftAccountKey, currentDir, form, asOf);
 									}
 									const nextForm = buildIncomingDraftForm(asOf, pendingOverwrite);
-									setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+									if (!isHistoricalReadOnly) {
+										setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
+									}
 									setForm(nextForm);
 									if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
 										setAdvancedOpen(true);

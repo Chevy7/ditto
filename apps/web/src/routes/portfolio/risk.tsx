@@ -80,7 +80,8 @@ export const Route = createFileRoute("/portfolio/risk")({
 		const priorAnomalies = parsePriorAnomalies(search["contextAnomalies"]).filter((a) => {
 			if (a.field === "account_id" && ctx.accountId !== undefined) return false;
 			if (a.field === "plan_id" && ctx.planId !== undefined) return false;
-			if (a.field === "as_of_date" && ctx.asOfDate !== undefined) return false;
+			if (a.field === "as_of_date" && a.kind === "invalid_date" && ctx.asOfDate !== undefined) return false;
+			if (a.field === "basis_close_date" && ctx.basisCloseDate !== undefined) return false;
 			if (a.field === "signal_date" && signalCtx?.asOfDate !== undefined) return false;
 			if (a.field === "phase" && ctx.phase !== undefined) return false;
 			if (a.field === "returnTo" && ctx.returnTo !== undefined) return false;
@@ -88,6 +89,7 @@ export const Route = createFileRoute("/portfolio/risk")({
 			return !allAnomalies.some((cur) => cur.field === a.field && cur.kind === a.kind);
 		});
 		const mergedAnomalies = [...allAnomalies, ...priorAnomalies];
+		const hasPlanVersionAnomaly = mergedAnomalies.some((a) => a.field === "plan_version");
 		return {
 			plan_id: ctx.planId,
 			account_id: ctx.accountId,
@@ -95,7 +97,8 @@ export const Route = createFileRoute("/portfolio/risk")({
 			as_of_date: ctx.asOfDate,
 			basis_close_date: ctx.basisCloseDate,
 			phase: ctx.phase,
-			plan_version: ctx.planVersion ?? parseOptionalNumber(search["plan_version"]),
+			plan_version:
+				ctx.planVersion ?? (hasPlanVersionAnomaly ? undefined : parseOptionalNumber(search["plan_version"])),
 			shares: parseOptionalNumber(search["shares"]),
 			price: parseOptionalNumber(search["price"]),
 			scenario: parseScenarioMode(search["scenario"]),

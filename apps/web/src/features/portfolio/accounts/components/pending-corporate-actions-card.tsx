@@ -143,7 +143,8 @@ export function PendingCorporateActionsCard({
 								(() => {
 									const rawVal = (manualTaxAmounts[item.actionId] ?? "").trim();
 									const parsedNum = Number(rawVal);
-									const canBookPositive = rawVal !== "" && Number.isFinite(parsedNum) && parsedNum > 0;
+									const roundedNum = Number.isFinite(parsedNum) ? Number(parsedNum.toFixed(2)) : 0;
+									const canBookPositive = rawVal !== "" && roundedNum > 0;
 									return (
 										<>
 											<input

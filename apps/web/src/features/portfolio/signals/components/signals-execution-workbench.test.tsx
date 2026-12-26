@@ -583,6 +583,69 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		);
 		livePost.unmount();
 
+		// Live PRE_OPEN(2026-12-15) with a same-day non-trade deposit MUST stay PRE_OPEN
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		});
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) => {
+				const url = new URL(request.url);
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: String(params["accountId"]),
+							account_type: "manual",
+							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							total_value: "260000.00",
+							cash: { available: "218000.00", frozen: "0.00", settled: "218000.00", unsettled: "0.00" },
+							positions: [],
+						},
+						events: [{ event_id: "evt-dep", event_type: "deposit", trade_date: "2026-12-15" }],
+					},
+				});
+			}),
+		);
+		const liveDep = render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.change(await screen.findByLabelText("信号日期"), { target: { value: "2026-12-14" } });
+		await screen.findByTestId("signal-plan-execution-panel");
+		await user.click(screen.getByTestId("signal-batch-check-sig-e1-next"));
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		await waitFor(() =>
+			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
+		);
+		liveDep.unmount();
+
+		// Live PRE_OPEN(2026-12-15) with a same-day sell fill MUST promote to POST_CLOSE
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) => {
+				const url = new URL(request.url);
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: String(params["accountId"]),
+							account_type: "manual",
+							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							total_value: "250000.00",
+							cash: { available: "238000.00", frozen: "0.00", settled: "238000.00", unsettled: "0.00" },
+							positions: [],
+						},
+						events: [{ event_id: "evt-sell", event_type: "sell", trade_date: "2026-12-15" }],
+					},
+				});
+			}),
+		);
+		const liveSell = render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.change(await screen.findByLabelText("信号日期"), { target: { value: "2026-12-14" } });
+		await screen.findByTestId("signal-plan-execution-panel");
+		await user.click(screen.getByTestId("signal-batch-check-sig-e1-next"));
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		await waitFor(() =>
+			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "POST_CLOSE" }),
+		);
+		liveSell.unmount();
+
 		// Historical POST_CLOSE(2026-12-14)
 		act(() => {
 			useQueryClockStore.getState().enterHistorical("2026-12-14", "POST_CLOSE");

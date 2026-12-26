@@ -84,5 +84,25 @@ describe("Phase 3 portfolio & screener routes and workflows", () => {
 		const banner = await screen.findByTestId("risk-context-anomaly-banner");
 		expect(banner).toHaveTextContent("account_id");
 		expect(banner).toHaveTextContent("signal_date");
+
+		// Double validateSearch must retain as_of_date != observeDate conflict & reject invalid plan_version
+		const validate = (await import("./risk")).Route.options.validateSearch;
+		if (typeof validate === "function") {
+			const pass1 = validate({
+				as_of_date: "2026-12-15",
+				observeDate: "2026-12-14",
+				phase: "POST_CLOSE",
+				plan_version: "0",
+			}) as { plan_version?: number; contextAnomalies?: readonly { kind: string; field: string }[] };
+			const pass2 = validate(pass1 as Record<string, unknown>) as {
+				plan_version?: number;
+				contextAnomalies?: readonly { kind: string; field: string }[];
+			};
+			expect(pass1.plan_version).toBeUndefined();
+			expect(pass2.plan_version).toBeUndefined();
+			expect(
+				pass2.contextAnomalies?.some((a) => a.field === "as_of_date" && a.kind === "duplicate_param_conflict"),
+			).toBe(true);
+		}
 	});
 });
