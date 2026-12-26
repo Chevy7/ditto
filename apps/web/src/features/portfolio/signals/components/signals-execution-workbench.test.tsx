@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import {
+	bookSignalPlanLeg,
+	confirmSignalPlanLeg,
+	upsertSignalPlan,
+	withdrawSignalPlanConfirm,
+} from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
@@ -726,5 +731,98 @@ it("keeps an unknown plan read out of the new-plan path and retries the same acc
 	failed = false;
 	await user.click(retry);
 	await waitFor(() => expect(screen.getByTestId("plan-confirm-checkbox")).toBeEnabled());
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
+});
+
+it("keeps the old clock input on a stale withdrawal and only adopts the replacement after explicit reread", async () => {
+	const user = userEvent.setup();
+	const signal = { ...EXIT_SIGNAL, instrument_id: 771001, signal_id: "stale-tab-sell" };
+	const account = "manual-a";
+	const initial = await upsertSignalPlan({
+		plan_id: "stale-tab-plan",
+		signal_id: signal.signal_id,
+		account_id: account,
+		signal_date: signal.signal_date,
+		basis_close_date: "2026-10-14",
+		earliest_executable_date: signal.intended_trade_date,
+		instrument_id: signal.instrument_id,
+		side: "sell",
+		planned_shares: 700,
+		plan_price: 60,
+	});
+	const confirmed = await confirmSignalPlanLeg(initial.plan_id, { shares: 300, price: 60, executed_at: "10:10:00" });
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signal_date: signal.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					signals: [signal],
+				},
+			}),
+		),
+	);
+	render(<SignalsPage receipt={{ signalId: signal.signal_id, signalDate: signal.signal_date, accountId: account }} />, {
+		wrapper: createWrapper(),
+	});
+	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	const time = screen.getByTestId("plan-executed-at-input");
+	fireEvent.change(time, { target: { value: "10:11:00" } });
+	expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("300 股");
+	await withdrawSignalPlanConfirm(initial.plan_id, {
+		account_id: account,
+		expected_plan_version: confirmed.plan_version,
+	});
+	await confirmSignalPlanLeg(initial.plan_id, { shares: 200, price: 59, executed_at: "10:20:00" });
+	await user.click(withdraw);
+	const retry = await screen.findByRole("button", { name: "重新核对计划" });
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/计划已冲突，未重发.*10:11:00/);
+	expect(withdraw).toBeDisabled();
+	await user.click(retry);
+	await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("200 股"));
+	expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:20:00");
+	expect(screen.queryByRole("button", { name: "重新核对计划" })).toBeNull();
+});
+
+it("creates a first same-day plan from the actual prior close, then rejects an unacknowledged deletion", async () => {
+	const user = userEvent.setup();
+	const signal = {
+		...BUY_SMIC_SIGNAL,
+		signal_id: "brand-new-smic",
+		instrument_id: 771002,
+		basis_close_date: "2026-10-14",
+	};
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signal_date: signal.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					signals: [signal],
+				},
+			}),
+		),
+		http.delete("/api/v1/portfolio/signal-plans/:planId", () =>
+			HttpResponse.json({ detail: "conflict" }, { status: 409 }),
+		),
+	);
+	render(
+		<SignalsPage receipt={{ signalId: signal.signal_id, signalDate: signal.signal_date, accountId: "manual-a" }} />,
+		{ wrapper: createWrapper() },
+	);
+	const confirm = await screen.findByTestId("plan-confirm-checkbox");
+	await waitFor(() => expect(confirm).toBeEnabled());
+	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "100" } });
+	fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:21:00" } });
+	await user.click(confirm);
+	const withdraw = await screen.findByTestId("plan-withdraw-confirm-btn");
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("依据 2026-10-14");
+	await user.click(withdraw);
+	const remove = await screen.findByTestId("plan-delete-pending-btn");
+	await user.click(remove);
+	await screen.findByRole("button", { name: "重新核对计划" });
+	expect(remove).toBeDisabled();
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
 });

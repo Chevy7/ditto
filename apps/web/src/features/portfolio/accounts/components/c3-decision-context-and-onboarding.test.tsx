@@ -37,6 +37,7 @@ describe("C3.1 DecisionContext URL validation", () => {
 			plan_version: "2",
 			observeDate: "2026-13-70",
 			phase: "MIDDAY",
+			lake_generation_id: "9007199254740993",
 			returnTo: "https://evil.example/steal",
 			as_of_date: ["2026-06-05", "2026-12-24"],
 		});
@@ -45,6 +46,7 @@ describe("C3.1 DecisionContext URL validation", () => {
 		expect(parsed.planVersion).toBe(2);
 		expect(parsed.observeDate).toBeUndefined();
 		expect(parsed.phase).toBeUndefined();
+		expect(parsed.anomalies.map((a) => a.field)).toContain("lake_generation_id");
 		expect(parsed.returnTo).toBeUndefined();
 		const kinds = new Set(parsed.anomalies.map((a) => a.kind));
 		expect(kinds.has("invalid_date")).toBe(true);

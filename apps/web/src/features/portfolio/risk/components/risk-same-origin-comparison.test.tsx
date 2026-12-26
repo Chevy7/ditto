@@ -1,9 +1,10 @@
+import { fetchPortfolioRiskOverview } from "../../api/risk";
 import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { server } from "@/test/setup-msw";
@@ -113,4 +114,118 @@ it("restores the original three dates, plan and comparison after a new publicati
 	expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("行情代际 9");
 	expect(screen.getByTestId("risk-scenario-this-leg").textContent).toBe(initial);
 	expect(reads).toBe(0);
+});
+
+const receipt = {
+	account_id: "manual-a",
+	signal_date: "2026-06-05",
+	basis_close_date: "2026-06-04",
+	earliest_executable_date: "2026-06-05",
+	side: "buy" as const,
+	planned_shares: 700,
+	plan_price: 60,
+};
+it("suspends the original comparison before its date, then reopens the same day at the snapshot phase", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+	const plan = await upsertSignalPlan({ ...receipt, plan_id: "time-travel", instrument_id: 610001 });
+	const view = render(
+		<RiskPage
+			initialPlanId={plan.plan_id}
+			initialAccountId="manual-a"
+			initialAsOfDate="2026-06-05"
+			initialPhase="POST_CLOSE"
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	try {
+		await screen.findByTestId("risk-scenario-this-leg");
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-04", "POST_CLOSE"));
+		expect(await screen.findByText(/估值时点超出当前历史快照/)).toBeVisible();
+		expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "PRE_OPEN"));
+		await screen.findByTestId("risk-scenario-this-leg");
+		expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("盘前");
+		expect(screen.getByTestId("risk-historical-readonly-badge")).toBeInTheDocument();
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().returnToLive();
+	}
+});
+
+it("requires explicit selection after a stale list, retries failed comparisons and switches to confirmed shares", async () => {
+	const first = await upsertSignalPlan({ ...receipt, plan_id: "explicit-first", instrument_id: 620001 });
+	const second = await upsertSignalPlan({ ...receipt, plan_id: "explicit-second", instrument_id: 620002 });
+	await confirmSignalPlanLeg(second.plan_id, { shares: 300, price: 61, executed_at: "10:10:00" });
+	server.use(
+		http.get(
+			"/api/v1/portfolio/signal-plans",
+			() => HttpResponse.json({ data: { plans: [first], ledger_hash: "outdated" } }),
+			{ once: true },
+		),
+		http.post(
+			"/api/v1/portfolio/signals/batch-simulate",
+			() => HttpResponse.json({ detail: "ledger changed" }, { status: 409 }),
+			{ once: true },
+		),
+	);
+	render(<RiskPage initialAsOfDate="2026-06-05" initialPhase="PRE_OPEN" initialAccountId="manual-a" />, {
+		wrapper: createWrapper(),
+	});
+	const retry = await screen.findByRole("button", { name: "重新读取账户与计划" });
+	expect(screen.queryByTestId("risk-same-origin-section")).toBeNull();
+	fireEvent.click(retry);
+	const choose = await screen.findByRole("button", { name: /#620001 · 买入/ });
+	expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+	fireEvent.click(choose);
+	const retryComparison = await screen.findByRole("button", { name: "重新核对" });
+	expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+	fireEvent.click(retryComparison);
+	await screen.findByTestId("risk-scenario-this-leg");
+	fireEvent.click(screen.getByRole("button", { name: /#620002 ·/ }));
+	await waitFor(() =>
+		expect(screen.getByRole("button", { name: /#620002 ·/ })).toHaveAttribute("aria-pressed", "true"),
+	);
+	expect(await screen.findByTestId("risk-same-origin-section")).toHaveTextContent("待登记 300 股");
+	expect(await screen.findByTestId("risk-scenario-this-leg")).toBeVisible();
+});
+
+it("hands off the exact selected plan and valuation instead of silently changing local focus", async () => {
+	const plan = await upsertSignalPlan({ ...receipt, plan_id: "navigation", instrument_id: 630001 });
+	const onSelectPlan = vi.fn();
+	render(
+		<RiskPage
+			initialAccountId="manual-a"
+			initialAsOfDate="2026-06-05"
+			initialPhase="PRE_OPEN"
+			initialGeneration={0}
+			onSelectPlan={onSelectPlan}
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	fireEvent.click(await screen.findByRole("button", { name: /#630001 · 买入/ }));
+	expect(onSelectPlan).toHaveBeenCalledWith(expect.objectContaining({ plan_id: plan.plan_id }), {
+		asOf: "2026-06-05",
+		phase: "PRE_OPEN",
+		generation: 0,
+	});
+	expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+});
+
+it("rejects a successful overview with a different phase before it can supply cash", async () => {
+	server.use(
+		http.get("/api/v1/portfolio/risk/overview", () =>
+			HttpResponse.json({
+				data: {
+					account_id: "manual-a",
+					as_of_date: "2026-06-05",
+					phase: "POST_CLOSE",
+					lake_generation_id: 9,
+					available_cash_cny: 123456,
+				},
+			}),
+		),
+	);
+	await expect(
+		fetchPortfolioRiskOverview({ accountId: "manual-a", asOfDate: "2026-06-05", phase: "PRE_OPEN", generation: 9 }),
+	).rejects.toThrow("时相或行情代际不符");
 });
