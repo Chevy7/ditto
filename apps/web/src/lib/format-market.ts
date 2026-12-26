@@ -31,6 +31,13 @@ export function shanghaiTodayIso(): string {
 }
 
 /** Format decimal ratio (0.148 -> "14.80%") without leading plus sign. */
+/** Pad to the venue tick without moving theoretical stops (e.g. 83.125). */
+export function formatLevelPrice(value: number, digits: number): string {
+	if (!Number.isFinite(value)) return "—";
+	const padded = value.toFixed(digits);
+	return Number(padded) === value ? padded : String(value);
+}
+
 export function formatPct(ratio: number | null | undefined, digits = 2): string {
 	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
 	return `${(ratio * 100).toFixed(digits)}%`;

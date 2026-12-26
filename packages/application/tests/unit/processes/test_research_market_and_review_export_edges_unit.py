@@ -158,9 +158,6 @@ def _exercise_market_workspace_edges(
     mw: MarketWorkspaceService,
     writer: LakePartitionWriter,
 ) -> None:
-    # Weekend fallbacks when trading calendar is empty
-    assert mw._next_trading_day(date(2026, 12, 18)) == date(2026, 12, 21)
-    assert mw._prev_trading_day(date(2026, 12, 21)) == date(2026, 12, 18)
     assert mw._resolve_clock(None).as_of_date == NOW.date()
 
     # Validation & not-found errors
@@ -199,6 +196,9 @@ def _exercise_market_workspace_edges(
     assert ctx_wl.candidate_object is not None
     assert ctx_wl.candidate_object.source == "watchlist"
     assert ctx_wl.is_suspended is False
+    # No holiday calendar is loaded. Do not suggest the next weekday.
+    assert ctx_wl.next_trading_date is None
+    assert ctx_wl.candidate_object.temporal_context.earliest_executable_date is None
 
     mw.create_observation(
         CreateObservationCommand(

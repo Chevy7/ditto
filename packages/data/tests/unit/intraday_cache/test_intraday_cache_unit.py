@@ -28,6 +28,7 @@ from ditto_data.intraday_cache.protocols import (
     TICKS_SCHEMA,
     IntradayBarFetchResult,
     IntradayFallbackPeriod,
+    IntradayPeriod,
     IntradayTickFetchResult,
     LiveAuctionData,
     LiveBatchQuote,
@@ -35,6 +36,7 @@ from ditto_data.intraday_cache.protocols import (
     LiveMarketStat,
     LiveVolumeComparison,
     OrderBookLevel,
+    align_5m_session_ends,
 )
 from ditto_platform.foundation.concurrency import FileLockManager
 
@@ -69,6 +71,78 @@ def _full_day_5m_bars(day: date, *, base_price: float = 10.0) -> pl.DataFrame:
             )
             idx += 1
     return pl.DataFrame(rows, schema=BARS_5M_SCHEMA)
+
+
+def test_incomplete_grid_cannot_borrow_evidence_from_a_later_day() -> None:
+    shift = pl.col("bar_end") + pl.duration(minutes=5)
+    prior = _full_day_5m_bars(date(2026, 12, 24)).with_columns(shift)
+    short = pl.concat([prior.head(23), prior.tail(23)])
+    empty = short.clear()
+    assert align_5m_session_ends(empty, one_feed=False).equals(empty)
+    assert align_5m_session_ends(short, one_feed=True).equals(short)
+    later = _full_day_5m_bars(date(2026, 12, 25))
+    combined = pl.concat([short, later.with_columns(shift)])
+    assert align_5m_session_ends(combined, one_feed=True).equals(
+        pl.concat([short, later])
+    )
+
+
+def test_shifted_closed_days_restore_both_sessions_before_as_of_and_resampling(
+    tmp_path: Path,
+) -> None:
+    d1, d2, d3 = date(2026, 12, 23), date(2026, 12, 24), date(2026, 12, 25)
+    clean = _full_day_5m_bars(d1)
+    regular = pl.concat(
+        [
+            _full_day_5m_bars(d2, base_price=4.006),
+            _full_day_5m_bars(d3, base_price=3.978),
+        ]
+    )
+    shifted = regular.with_columns(pl.col("bar_end") + pl.duration(minutes=5))
+    # Same file can hold an earlier, correctly labelled session.
+    settings = IntradayCacheSettings(cache_dir=tmp_path)
+    settings.bars_dir.mkdir()
+    path = settings.bars_dir / "510300.parquet"
+    pl.concat([clean, shifted]).write_parquet(path)
+    original = path.read_bytes()
+
+    class NoNetwork:
+        def fetch_5m_bars(
+            self, symbol: str, *, count: int = 800, now_cst: datetime | None = None
+        ) -> IntradayBarFetchResult:
+            raise AssertionError(symbol)
+
+    store = IntradayBarCacheStore(
+        settings=settings,
+        primary_source=NoNetwork(),
+        cst_clock=lambda: datetime(2026, 12, 26, 8, tzinfo=CST),
+    )
+    for day in [d1, d2, d3]:
+        expected = pl.concat([clean, regular]).filter(pl.col("trade_date") <= day)
+        buckets: tuple[IntradayPeriod, ...] = ("5m", "15m", "60m", "120m")
+        for bucket in buckets:
+            result = store.get_bars(
+                instrument_id=510300,
+                symbol="510300.SH",
+                period=bucket,
+                as_of_date=day,
+                refresh=False,
+            )
+            assert result.bars.drop("is_complete").equals(
+                resample_5m_bars(expected, bucket)
+            )
+            assert result.bars["is_complete"].all()
+    assert path.read_bytes() == original
+
+
+def test_missing_atomic_close_cannot_finish_a_fifteen_minute_bar() -> None:
+    atoms = _full_day_5m_bars(date(2026, 12, 25)).with_columns(
+        pl.lit(True).alias("is_complete")
+    )
+    for index in (45, 46, 47):
+        sparse = atoms.filter(pl.col("bar_end") != atoms["bar_end"][index])
+        result = resample_5m_bars(sparse, "15m")
+        assert result["is_complete"].to_list() == [True] * 15 + [False]
 
 
 def test_resample_5m_bars_zero_error_across_all_a_share_sessions() -> None:

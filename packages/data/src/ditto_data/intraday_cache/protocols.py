@@ -15,7 +15,12 @@ from typing import Final, Literal, Protocol, runtime_checkable
 import polars as pl
 
 __all__ = [
+    "AFTERNOON_CLOSE_MIN",
+    "AFTERNOON_OPEN_MIN",
     "BARS_5M_SCHEMA",
+    "BASE_PERIOD_MINUTES",
+    "MORNING_CLOSE_MIN",
+    "MORNING_OPEN_MIN",
     "TICKS_SCHEMA",
     "AdjFactorReaderPort",
     "CachePruneReport",
@@ -42,6 +47,7 @@ __all__ = [
     "LiveVolumeComparison",
     "LiveVolumeComparisonPoint",
     "OrderBookLevel",
+    "align_5m_session_ends",
 ]
 
 type IntradayPeriod = Literal["5m", "15m", "30m", "60m", "120m"]
@@ -74,6 +80,73 @@ BARS_5M_SCHEMA: Final[pl.Schema] = pl.Schema(
         "amount": pl.Float64(),
     }
 )
+
+MORNING_OPEN_MIN: Final = 9 * 60 + 30  # 570
+MORNING_CLOSE_MIN: Final = 11 * 60 + 30  # 690
+AFTERNOON_OPEN_MIN: Final = 13 * 60  # 780
+AFTERNOON_CLOSE_MIN: Final = 15 * 60  # 900
+BASE_PERIOD_MINUTES: Final = 5
+
+
+def align_5m_session_ends(bars: pl.DataFrame, *, one_feed: bool) -> pl.DataFrame:
+    """
+    Remove an extra five minutes only with evidence of a full shifted session.
+
+    Some eltdx responses labelled 'end' already contained end timestamps on
+    the wire. A 09:40–11:35 or 13:10–15:05 grid proves a duplicate offset.
+    A missing open or one stray quote alone provides no such evidence.
+    Stored days can come from separate fetches, so never carry evidence
+    between cache days. Within one response only earlier evidence may apply.
+    """
+    if bars.is_empty():
+        return bars
+    end = pl.col("bar_end")
+    step = BASE_PERIOD_MINUTES
+    minute = end.dt.hour().cast(pl.Int32) * 60 + end.dt.minute().cast(pl.Int32)
+    if not bars.select(
+        minute.is_in([MORNING_CLOSE_MIN + step, AFTERNOON_CLOSE_MIN + step]).any()
+    ).item():
+        return bars
+    candidate = minute - step
+    am = candidate.is_between(MORNING_OPEN_MIN, MORNING_CLOSE_MIN, closed="right")
+    pm = candidate.is_between(AFTERNOON_OPEN_MIN, AFTERNOON_CLOSE_MIN, closed="right")
+    aligned = (end == end.dt.truncate("5m")) & (am | pm)
+    count = (MORNING_CLOSE_MIN - MORNING_OPEN_MIN) // step
+    days = (
+        bars.group_by("trade_date")
+        .agg(
+            aligned.all().alias("eligible"),
+            (
+                (candidate.filter(am).n_unique() == count)
+                | (candidate.filter(pm).n_unique() == count)
+            ).alias("proved"),
+            minute.min()
+            .is_in([MORNING_OPEN_MIN + step * 2, AFTERNOON_OPEN_MIN + step * 2])
+            .alias("first_shifted"),
+        )
+        .sort("trade_date")
+    )
+    proved = pl.col("proved")
+    if one_feed:
+        feed = (
+            pl.when(~pl.col("eligible"))
+            .then(False)
+            .when(proved)
+            .then(True)
+            .otherwise(None)
+            .forward_fill()
+        )
+        proved = proved | (feed & pl.col("first_shifted"))
+    shifted = days.filter(pl.col("eligible") & proved).get_column("trade_date")
+    if shifted.is_empty():
+        return bars
+    return bars.with_columns(
+        pl.when(pl.col("trade_date").is_in(shifted.implode()))
+        .then(end - pl.duration(minutes=step))
+        .otherwise(end)
+        .alias("bar_end")
+    )
+
 
 TICKS_SCHEMA: Final[pl.Schema] = pl.Schema(
     {

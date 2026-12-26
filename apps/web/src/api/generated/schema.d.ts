@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: d21c931b944596c970603f3ff9aa34db0debd4d335e5f5735417e3cdb93d2442
+ * Schema SHA-256: da347075e9f99b1f61728f9622aba59571e3a611bda202afb08d7e707e3b9612
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -11118,6 +11118,8 @@ export interface components {
             screener_id?: string | null;
             /** Screener Name */
             screener_name?: string | null;
+            /** Screening Phase */
+            screening_phase: ("PRE_OPEN" | "POST_CLOSE") | null;
             /**
              * Source
              * @enum {string}
@@ -11171,7 +11173,7 @@ export interface components {
             /** Basis Close Date */
             basis_close_date: string;
             /** Earliest Executable Date */
-            earliest_executable_date: string;
+            earliest_executable_date: string | null;
             /** Observation Date */
             observation_date: string;
         };
@@ -13709,8 +13711,12 @@ export interface components {
             instrument_id: number;
             /** Is Suspended */
             is_suspended: boolean;
+            /** Is Trading Day */
+            is_trading_day: boolean | null;
             /** Name */
             name: string;
+            /** Next Trading Date */
+            next_trading_date: string | null;
             /** Ticker */
             ticker: string;
             today_plan_object: components["schemas"]["DualContextTodayPlanResponse"] | null;

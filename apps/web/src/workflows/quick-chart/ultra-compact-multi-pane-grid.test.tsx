@@ -14,8 +14,23 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("@/components/chart", () => ({
-	ChartCockpit: ({ chartId, rangeId, ariaLabel }: { chartId: string; rangeId?: string; ariaLabel?: string }) => (
-		<section data-testid={`mock-cockpit-${chartId}`} data-range-id={rangeId ?? ""} aria-label={ariaLabel}>
+	ChartCockpit: ({
+		chartId,
+		rangeId,
+		ariaLabel,
+		pricePrecision,
+	}: {
+		pricePrecision?: { precision: number };
+		chartId: string;
+		rangeId?: string;
+		ariaLabel?: string;
+	}) => (
+		<section
+			data-testid={`mock-cockpit-${chartId}`}
+			data-price-digits={pricePrecision?.precision}
+			data-range-id={rangeId ?? ""}
+			aria-label={ariaLabel}
+		>
 			MockChart:{chartId}
 		</section>
 	),
@@ -146,5 +161,6 @@ describe("Stage A3C Ultra-Compact 28px Density & 2x2 Linked Multi-Pane Chart Gri
 		await user.type(combo, "510300");
 		await user.click(await screen.findByRole("option", { name: /510300/ }));
 		await waitFor(() => expect(pane1).toHaveTextContent("510300.SH"));
+		await waitFor(() => expect(pane1.querySelector("[data-price-digits]")).toHaveAttribute("data-price-digits", "3"));
 	});
 });

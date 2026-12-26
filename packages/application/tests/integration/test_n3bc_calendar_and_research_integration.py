@@ -1159,6 +1159,28 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
         )
         assert pre_open_before.candidate_object is not None
         assert pre_open_before.candidate_object.rank == 9
+        assert pre_open_before.candidate_object.screening_phase == "POST_CLOSE"
+        assert pre_open_before.is_trading_day is True
+        assert pre_open_before.next_trading_date == day_next.isoformat()
+        ctx["reference_store"].upsert_trading_calendar(
+            "SSE",
+            [
+                (date(2026, 12, 25), True),
+                (date(2026, 12, 26), False),
+                (date(2026, 12, 28), False),
+                (date(2026, 12, 29), True),
+            ],
+        )
+        weekend = ws.get_instrument_dual_context(
+            688981, clock=QueryClock.pre_open(date(2026, 12, 26))
+        )
+        assert weekend.is_trading_day is False
+        assert weekend.next_trading_date == "2026-12-29"
+        missing = ws.get_instrument_dual_context(
+            688981, clock=QueryClock.post_close(date(2026, 12, 31))
+        )
+        assert missing.is_trading_day is None
+        assert missing.next_trading_date is None
         assert pre_open_before.today_plan_object is not None
         assert pre_open_before.today_plan_object.plan_id == "sig-prev-603501"
 

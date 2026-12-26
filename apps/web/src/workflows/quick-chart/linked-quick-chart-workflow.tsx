@@ -25,10 +25,11 @@ import {
 	resolvePricePrecision,
 	useInstrumentSearchOptions,
 } from "@/entities/instrument";
-import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
+import { toCockpitBars, tradeDateToUnix, useInstrumentChart, useInstrumentDetail } from "@/features/instruments";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
+import { formatLevelPrice } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { LinkedQuickChartPaneCard } from "./linked-quick-chart-pane-card";
 
@@ -116,7 +117,7 @@ export function LinkedQuickChartWorkflow({
 			endDate: effectiveEndDate,
 			period: intradaySelected ? "daily" : period,
 		},
-		{ keepPrevious: true },
+		{ keepPrevious: false },
 	);
 
 	const syncedPlans = useSignalPlansProgress({
@@ -146,7 +147,7 @@ export function LinkedQuickChartWorkflow({
 			overlays: activeOverlays,
 			refresh: clockMode === "live",
 			enabled: Boolean(open && target && intradaySelected),
-			keepPrevious: true,
+			keepPrevious: false,
 		}),
 	);
 
@@ -165,12 +166,14 @@ export function LinkedQuickChartWorkflow({
 		}),
 	);
 
+	const quoteIdentity = useInstrumentDetail(open && target ? String(target.instrumentId) : "");
 	const pricePrecision = useMemo(
 		() =>
 			resolvePricePrecision({
-				assetClass: /^(?:51|56|58|15|16)\d{4}/u.test(target?.ticker ?? "") ? "etf" : "stock",
+				assetClass: quoteIdentity.data?.asset_class,
+				priceIncrement: quoteIdentity.data?.price_increment,
 			}),
-		[target?.ticker],
+		[quoteIdentity.data?.asset_class, quoteIdentity.data?.price_increment],
 	);
 
 	const dailyBars = useMemo(() => (chartQuery.data ? toCockpitBars(chartQuery.data.bars) : []), [chartQuery.data]);
@@ -251,7 +254,7 @@ export function LinkedQuickChartWorkflow({
 				id: "quick-lbl-stop",
 				label: "止损",
 				price: resolvedStopPrice,
-				valueText: resolvedStopPrice.toFixed(pricePrecision.precision),
+				valueText: formatLevelPrice(resolvedStopPrice, pricePrecision.precision),
 				color: "var(--market-down-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.stop,
 			});
@@ -261,7 +264,7 @@ export function LinkedQuickChartWorkflow({
 				id: "quick-lbl-plan",
 				label: "计划",
 				price: resolvedPlanPrice,
-				valueText: resolvedPlanPrice.toFixed(pricePrecision.precision),
+				valueText: formatLevelPrice(resolvedPlanPrice, pricePrecision.precision),
 				color: "var(--brand-accent)",
 				priority: INTRADAY_LABEL_PRIORITY.plan,
 				solid: true,

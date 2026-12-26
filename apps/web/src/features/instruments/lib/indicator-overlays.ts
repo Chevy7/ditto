@@ -154,7 +154,7 @@ export function indicatorSubPanes(response: IndicatorSeriesResponse, toggles: In
  * A pivot at index `i` is only confirmed once `i + lookback` closes (`confirmedTime`),
  * so Bar Replay strictly hides unconfirmed pivots before `confirmedTime`.
  */
-export function computePitSwingMarkers(bars: readonly CockpitBar[], lookback = 2): CockpitMarker[] {
+export function computePitSwingMarkers(bars: readonly CockpitBar[], lookback = 2, digits = 2): CockpitMarker[] {
 	const valid = bars.filter(
 		(b): b is CockpitBar & { readonly high: number; readonly low: number } =>
 			typeof b.high === "number" && typeof b.low === "number" && b.close !== null,
@@ -181,7 +181,7 @@ export function computePitSwingMarkers(bars: readonly CockpitBar[], lookback = 2
 				time: center.time,
 				confirmedTime: confirmedBar.time,
 				kind: "swing_high",
-				label: `SH ${center.high.toFixed(2)}`,
+				label: `SH ${center.high.toFixed(digits)}`,
 			});
 		}
 		if (isLow) {
@@ -190,7 +190,7 @@ export function computePitSwingMarkers(bars: readonly CockpitBar[], lookback = 2
 				time: center.time,
 				confirmedTime: confirmedBar.time,
 				kind: "swing_low",
-				label: `SL ${center.low.toFixed(2)}`,
+				label: `SL ${center.low.toFixed(digits)}`,
 			});
 		}
 	}

@@ -41,6 +41,7 @@ import {
 	computeChartLimitBand,
 } from "../lib/chart-dual-object-overlays";
 import { primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
+import { chartQuoteComparison } from "../lib/chart-quote";
 import {
 	buildSmartMoneySubPane,
 	computePitIctFvgZones,
@@ -99,8 +100,8 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-function dateDaysAgo(days: number): string {
-	const date = new Date(Date.now() + 8 * 60 * 60 * 1000);
+function dateDaysAgo(days: number, from?: string): string {
+	const date = from ? new Date(from) : new Date(Date.now() + 8 * 60 * 60 * 1000);
 	date.setUTCDate(date.getUTCDate() - days);
 	return date.toISOString().slice(0, 10);
 }
@@ -275,7 +276,12 @@ export function InstrumentChartView({
 	}, [intradayToggles.referenceLines, intradayToggles.structure, intradayToggles.vwap]);
 
 	const intradayAdj = effectiveAdjustment === "qfq" ? "qfq" : "none";
-	const intradayAsOfDate = clockMode === "historical" ? clockAsOfDate : effectiveEndDate;
+	// Minute history has a date cutoff, not a phase. PRE_OPEN excludes D itself.
+	// Previous calendar midnight is an upper bound, not a predicted session.
+	const intradayAsOfDate =
+		clockMode === "historical" && clockPhase === "PRE_OPEN" && clockAsOfDate && effectiveEndDate === clockAsOfDate
+			? dateDaysAgo(1, clockAsOfDate)
+			: effectiveEndDate;
 	const intradayQuery = useQuery(
 		instrumentEntityQueries.intradayBars({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
@@ -365,14 +371,14 @@ export function InstrumentChartView({
 		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
 	const hasValidIntradayBars =
 		!intradayQuery.isError && !intradayQuery.data?.fallback_to_daily && (intradayQuery.data?.bars?.length ?? 0) > 0;
-	const usingIntraday = intradaySelected && !intradayFallbackActive && hasValidIntradayBars;
-	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate ?? effectiveEndDate;
+	const usingIntraday = layoutMode !== "1+2" && intradaySelected && !intradayFallbackActive && hasValidIntradayBars;
+	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate;
 	const volumeProfileQuery = useQuery(
 		instrumentEntityQueries.volumeProfile({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
 			fetchInstrumentId: numericInstrumentId,
 			tradeDate: vpTradeDate,
-			asOfDate: clockMode === "historical" ? clockAsOfDate : null,
+			asOfDate: clockMode === "historical" ? intradayAsOfDate : null,
 			enabled: usingIntraday && intradayToggles.vpoc && validInstrumentId && Boolean(vpTradeDate),
 		}),
 	);
@@ -444,16 +450,24 @@ export function InstrumentChartView({
 	const activeObjectMode: ChartObjectMode = objectModeOverride ?? defaultObjectMode;
 	const isHalted = Boolean(dualContext?.is_suspended) || Boolean(detail.data && !detail.data.is_active);
 
+	const selectedRun = dualContext?.candidate_object?.source === "screener" ? dualContext.candidate_object : null;
+	const dailyCloseDate = dailyQueryPeriod === "daily" ? (query.data?.latest_price_date ?? null) : null;
+	const observationBasis = selectedRun?.temporal_context.basis_close_date ?? dailyCloseDate;
+	const observationTarget = selectedRun
+		? selectedRun.temporal_context.earliest_executable_date
+		: dualContext?.next_trading_date;
+	const observationReady = Boolean(observationBasis && observationTarget && observationBasis < observationTarget);
 	const saveObservationMutation = useMutation({
 		mutationFn: () => {
-			const candidate = dualContext?.candidate_object;
+			if (!observationBasis || !observationTarget || !observationReady || clockMode === "historical")
+				throw new Error("观察日历不可用");
 			return createInstrumentObservation({
 				instrument_id: numericInstrumentId,
-				basis_close_date: candidate?.temporal_context.basis_close_date ?? effectiveEndDate,
-				earliest_executable_date: candidate?.temporal_context.earliest_executable_date ?? effectiveEndDate,
+				basis_close_date: observationBasis,
+				earliest_executable_date: observationTarget,
 				source_view: source ?? "chart",
 				thesis: observationNote.trim() || "盘中/盘后候选观察记录",
-				invalidation_condition: candidate?.invalidation_condition ?? "",
+				invalidation_condition: selectedRun?.invalidation_condition ?? "",
 			});
 		},
 		onSuccess: () => {
@@ -505,9 +519,24 @@ export function InstrumentChartView({
 		? `${query.data.data_version_id ? `版本 ${query.data.data_version_id} · ` : ""}快照 ${query.data.source_snapshot_ids.join(", ")} · 日历 ${query.data.calendar_snapshot_ids.join(", ")}`
 		: "";
 
+	const pricePrecision = useMemo(
+		() =>
+			resolvePricePrecision({
+				priceIncrement: detail.data?.price_increment,
+				assetClass: detail.data?.asset_class,
+			}),
+		[detail.data?.asset_class, detail.data?.price_increment],
+	);
+
 	const indicatorOverlaysList = useMemo(
-		() => (indicatorsEnabled && indicatorQuery.data ? indicatorOverlays(indicatorQuery.data, toggles) : []),
-		[indicatorQuery.data, indicatorsEnabled, toggles],
+		() =>
+			indicatorsEnabled && indicatorQuery.data
+				? indicatorOverlays(indicatorQuery.data, toggles).map((o) => ({
+						...o,
+						format: (v: number) => v.toFixed(pricePrecision.derivativePrecision),
+					}))
+				: [],
+		[indicatorQuery.data, indicatorsEnabled, toggles, pricePrecision.derivativePrecision],
 	);
 	const indicatorSubPaneList = useMemo(
 		() => (indicatorsEnabled && indicatorQuery.data ? indicatorSubPanes(indicatorQuery.data, toggles) : []),
@@ -544,8 +573,8 @@ export function InstrumentChartView({
 		toggles.smartMoney;
 
 	const paSwingMarkers = useMemo<readonly CockpitMarker[]>(
-		() => (period === "daily" && toggles.swing ? computePitSwingMarkers(bars) : []),
-		[bars, period, toggles.swing],
+		() => (period === "daily" && toggles.swing ? computePitSwingMarkers(bars, 2, pricePrecision.precision) : []),
+		[bars, period, toggles.swing, pricePrecision.precision],
 	);
 	const paFvgZones = useMemo<readonly CockpitPriceZone[]>(
 		() => (period === "daily" && toggles.fvg ? computePitIctFvgZones(bars) : []),
@@ -587,15 +616,6 @@ export function InstrumentChartView({
 					}
 				: null,
 		[drill],
-	);
-
-	const pricePrecision = useMemo(
-		() =>
-			resolvePricePrecision({
-				priceIncrement: detail.data?.price_increment,
-				assetClass: detail.data?.asset_class,
-			}),
-		[detail.data?.asset_class, detail.data?.price_increment],
 	);
 
 	const mappedIntraday = useMemo(
@@ -641,25 +661,26 @@ export function InstrumentChartView({
 		return list;
 	}, [intradayVolumeProfile?.vpocPrice, mappedIntraday?.priceLabels, pricePrecision.precision]);
 
-	const activeDisplayBars = mappedIntraday ? mappedIntraday.bars : displayBars;
+	const primaryMinutes = usingIntraday ? mappedIntraday : null;
+	const activeDisplayBars = primaryMinutes ? primaryMinutes.bars : displayBars;
 	const combinedOverlays = useMemo(() => {
-		if (mappedIntraday) return mappedIntraday.overlays;
+		if (primaryMinutes) return primaryMinutes.overlays;
 		return navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList;
-	}, [indicatorOverlaysList, mappedIntraday, navOverlay]);
+	}, [indicatorOverlaysList, primaryMinutes, navOverlay]);
 	const combinedSubPanes = useMemo(
 		() =>
-			mappedIntraday
+			primaryMinutes
 				? []
 				: [...indicatorSubPaneList, ...(rvolPane ? [rvolPane] : []), ...(smartMoneyPane ? [smartMoneyPane] : [])],
-		[indicatorSubPaneList, mappedIntraday, rvolPane, smartMoneyPane],
+		[indicatorSubPaneList, primaryMinutes, rvolPane, smartMoneyPane],
 	);
 	const combinedMarkers = useMemo(
-		() => (mappedIntraday ? mappedIntraday.markers : [...drillMarkers, ...paSwingMarkers]),
-		[drillMarkers, mappedIntraday, paSwingMarkers],
+		() => (primaryMinutes ? primaryMinutes.markers : [...drillMarkers, ...paSwingMarkers]),
+		[drillMarkers, primaryMinutes, paSwingMarkers],
 	);
 	const combinedPriceZones = useMemo(
-		() => (mappedIntraday ? mappedIntraday.priceZones : paFvgZones),
-		[mappedIntraday, paFvgZones],
+		() => (primaryMinutes ? primaryMinutes.priceZones : paFvgZones),
+		[primaryMinutes, paFvgZones],
 	);
 	const replaySupported = period === "daily" || intradaySelected;
 	const barReplay = useBarReplay({
@@ -668,17 +689,17 @@ export function InstrumentChartView({
 		subPanes: combinedSubPanes,
 		markers: combinedMarkers,
 		priceZones: combinedPriceZones,
-		referenceLines: mappedIntraday?.referenceLines ?? [],
+		referenceLines: primaryMinutes?.referenceLines ?? [],
 		volumeProfile: intradayVolumeProfile,
 	});
-	const { stopReplay } = barReplay;
+	const { stopReplay, replayActive } = barReplay;
 	useEffect(() => {
 		if (period || id) stopReplay();
 	}, [period, id, stopReplay]);
 
 	const effectiveAnswerBars = useMemo(
-		() => (barReplay.replayActive ? barReplay.visibleBars : mappedIntraday ? mappedIntraday.bars : bars),
-		[barReplay.replayActive, barReplay.visibleBars, bars, mappedIntraday],
+		() => (barReplay.replayActive ? barReplay.visibleBars : primaryMinutes ? primaryMinutes.bars : bars),
+		[barReplay.replayActive, barReplay.visibleBars, bars, primaryMinutes],
 	);
 	const effectiveAnswer = useMemo(() => primaryAnswerFromBars(effectiveAnswerBars), [effectiveAnswerBars]);
 	const effectiveLatestBar = useMemo(() => {
@@ -689,33 +710,8 @@ export function InstrumentChartView({
 			const bar = raw[i];
 			if (bar && tradeDateToUnix(bar.trade_date) <= barReplay.cutoffTime) return bar;
 		}
-		return raw[0];
+		return undefined;
 	}, [barReplay.cutoffTime, barReplay.replayActive, query.data?.bars]);
-
-	const dualObjectLines = useMemo(
-		() => buildDualObjectChartOverlays(activeObjectMode, syncedPlan, dualContext),
-		[activeObjectMode, dualContext, syncedPlan],
-	);
-	const dualObjectBracket = useMemo(
-		() =>
-			buildDualObjectOffsetBracket({
-				activeObjectMode,
-				syncedPlan,
-				dualContext,
-				activeMicroLastPrice: activeMicroItem?.last_price,
-				fallbackClose: effectiveAnswer?.close,
-			}),
-		[activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
-	);
-
-	const mergedReferenceLines = useMemo(
-		() => [...barReplay.visibleReferenceLines, ...(showPlanLines ? dualObjectLines.referenceLines : [])],
-		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, showPlanLines],
-	);
-	const mergedPriceLabels = useMemo(
-		() => [...(usingIntraday ? activePriceLabels : []), ...(showPlanLines ? dualObjectLines.priceLabels : [])],
-		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
-	);
 
 	const activeTodayPlanMeta =
 		activeObjectMode === "today_plan" ? (syncedPlan ?? dualContext?.today_plan_object ?? null) : null;
@@ -759,6 +755,16 @@ export function InstrumentChartView({
 				})}`
 			: undefined;
 	const actionable = syncedPlan?.progress.actionable_remaining_shares;
+	const transferIssue =
+		source === undefined && syncedPlan
+			? dualContext?.is_trading_day == null
+				? "交易日历待核，仅供核对"
+				: !dualContext.is_trading_day
+					? "休市，仅供核对"
+					: dualContext.clock.as_of_date !== clockAsOfDate || syncedPlan.signal_date !== clockAsOfDate
+						? "非当前交易日计划，仅供核对"
+						: null
+			: null;
 	const planError = sourceFailed
 		? "计划或候选读取失败"
 		: fetching
@@ -777,10 +783,54 @@ export function InstrumentChartView({
 									? "停牌中，仅供核对"
 									: clockMode === "historical"
 										? "历史只读，仅供核对"
-										: null;
+										: transferIssue;
 	const reviewHref = source === "signals" && returnTo?.startsWith("/portfolio/signals?") ? returnTo : planHref;
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
+
+	const dualObjectLines = useMemo(
+		() =>
+			buildDualObjectChartOverlays(activeObjectMode, syncedPlan, dualContext, {
+				digits: pricePrecision.precision,
+				entry: activeTrialEntry,
+				stop: activeTrialStop,
+			}),
+		[activeObjectMode, dualContext, syncedPlan, pricePrecision.precision, activeTrialEntry, activeTrialStop],
+	);
+	const dualObjectBracket = useMemo(
+		() =>
+			buildDualObjectOffsetBracket({
+				activeObjectMode,
+				syncedPlan,
+				dualContext,
+				activeMicroLastPrice: activeMicroItem?.last_price,
+				fallbackClose: effectiveAnswer?.close,
+			}),
+		[activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
+	);
+
+	const mergedReferenceLines = useMemo(
+		() => [...barReplay.visibleReferenceLines, ...(showPlanLines ? dualObjectLines.referenceLines : [])],
+		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, showPlanLines],
+	);
+	const mergedPriceLabels = useMemo(
+		() => [...(usingIntraday ? activePriceLabels : []), ...(showPlanLines ? dualObjectLines.priceLabels : [])],
+		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
+	);
+
+	const quoteComparison =
+		!barReplay.replayActive && dailyQueryPeriod === "daily" && (intradaySelected || layoutMode === "1+2")
+			? chartQuoteComparison({
+					daily: effectiveLatestBar,
+					dailyAdjustment: query.data?.adjustment,
+					sources: query.data?.sources,
+					intraday: hasValidIntradayBars ? intradayQuery.data : undefined,
+					minutePeriod: intradaySelected ? period : "15m",
+					digits: pricePrecision.precision,
+					plan: activeTodayPlanMeta?.plan_price,
+					loading: intradayQuery.isLoading,
+				})
+			: null;
 
 	const limitBand = useMemo(
 		() => computeChartLimitBand(query.data?.bars, detail.data?.ticker ?? ""),
@@ -812,7 +862,9 @@ export function InstrumentChartView({
 	);
 
 	const showRightRail =
-		!focusMode && Boolean(dualContext || watchlistItems.length > 0 || (liveMicrostructure.isActive && activeMicroItem));
+		!replayActive &&
+		!focusMode &&
+		Boolean(dualContext || watchlistItems.length > 0 || (liveMicrostructure.isActive && activeMicroItem));
 
 	return (
 		<div className="bg-(--surface-panel-base)">
@@ -831,7 +883,7 @@ export function InstrumentChartView({
 					<div
 						role="alert"
 						data-testid="chart-context-anomaly-banner"
-						className="border-b border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-3 py-2 text-xs text-(--status-danger-fg)"
+						className="border-b border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-3 py-2 text-sm text-(--status-danger-fg)"
 					>
 						<span className="font-semibold">来源上下文异常：</span>
 						{contextAnomalies.map((a) => a.message).join("；")}
@@ -895,9 +947,11 @@ export function InstrumentChartView({
 					onToggleReplay={barReplay.toggleReplay}
 					onStepReplay={barReplay.step}
 					effectiveAnswer={effectiveAnswer}
+					quoteComparison={quoteComparison}
+					mainPeriod={usingIntraday ? period : dailyQueryPeriod}
 					pricePrecision={pricePrecision}
 					stale={stale}
-					latestPriceDate={query.data?.latest_price_date ?? null}
+					latestPriceDate={replayActive ? null : (query.data?.latest_price_date ?? null)}
 					staleReason={query.data?.stale_reason ?? null}
 					sourcesSummary={
 						query.data ? `决策 ${query.data.as_of} · 来源 ${query.data.sources.join(", ")}` : "读取图表来源中"
@@ -961,12 +1015,12 @@ export function InstrumentChartView({
 								effectiveAdjustment={effectiveAdjustment}
 								intradayAdj={intradayAdj}
 								usingIntraday={usingIntraday}
-								layoutMode={layoutMode}
+								layoutMode={replayActive ? "single" : layoutMode}
 								benchmark={benchmark}
 								benchmarkLabel={benchmarkLabel}
 								benchmarkStatusNote={benchmarkStatusNote}
 								onClearBenchmark={() => handleBenchmarkChange("none")}
-								comparisonSeriesList={comparisonSeriesList}
+								comparisonSeriesList={replayActive ? [] : comparisonSeriesList}
 								multiSync={multiSync}
 								onToggleMultiSync={(dim) =>
 									setMultiSync((prev) => ({
@@ -978,9 +1032,9 @@ export function InstrumentChartView({
 								}
 								multiPinnedTime={multiPinnedTime}
 								onPinTimeChange={setMultiPinnedTime}
-								limitBand={limitBand}
-								activeTrialEntry={activeTrialEntry}
-								activeTrialStop={activeTrialStop}
+								limitBand={replayActive ? null : limitBand}
+								activeTrialEntry={replayActive ? null : activeTrialEntry}
+								activeTrialStop={replayActive ? null : activeTrialStop}
 								onTrialLevelChange={(kind, price) => setTrialOverride((prev) => ({ ...prev, [kind]: price }))}
 								visibleBars={barReplay.visibleBars}
 								visibleOverlays={barReplay.visibleOverlays}
@@ -988,9 +1042,9 @@ export function InstrumentChartView({
 								visibleMarkers={barReplay.visibleMarkers}
 								visiblePriceZones={barReplay.visiblePriceZones}
 								visibleVolumeProfile={barReplay.visibleVolumeProfile}
-								mergedReferenceLines={mergedReferenceLines}
-								mergedPriceLabels={mergedPriceLabels}
-								dualObjectBracket={dualObjectBracket}
+								mergedReferenceLines={replayActive ? [] : mergedReferenceLines}
+								mergedPriceLabels={replayActive ? [] : mergedPriceLabels}
+								dualObjectBracket={replayActive ? null : dualObjectBracket}
 								drillTime={drillTime}
 								drillAsOf={drillAsOf}
 								queryData={query.data}
@@ -1014,6 +1068,13 @@ export function InstrumentChartView({
 							planError={planError}
 							isHalted={isHalted}
 							actionableShares={actionable}
+							dailyCloseDate={dailyCloseDate}
+							observationReady={observationReady}
+							quoteDigits={pricePrecision.precision}
+							intradayForming={
+								intradayQuery.data?.bars?.at(-1)?.is_complete === false &&
+								intradayQuery.data?.bars?.at(-1)?.trade_date === dualContext?.clock.as_of_date
+							}
 							allowManualTransfer={source === undefined && !planError && !!syncedPlan && (actionable ?? 0) > 0}
 							numericInstrumentId={numericInstrumentId}
 							ticker={detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId)}

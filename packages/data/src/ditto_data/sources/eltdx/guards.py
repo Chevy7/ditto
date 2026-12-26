@@ -13,7 +13,11 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from ditto_data.errors import DataValidationError
-from ditto_data.intraday_cache.protocols import BARS_5M_SCHEMA, TICKS_SCHEMA
+from ditto_data.intraday_cache.protocols import (
+    BARS_5M_SCHEMA,
+    TICKS_SCHEMA,
+    align_5m_session_ends,
+)
 
 __all__ = [
     "SHANGHAI_TZ",
@@ -212,6 +216,8 @@ def normalize_and_split_5m_bars(
         .unique(subset=["bar_end"], keep="last")
         .sort("bar_end")
     )
+    if bar_time == "end":
+        frame = align_5m_session_ends(frame, one_feed=True)
     closed = frame.filter(pl.col("bar_end") <= cutoff)
     in_flight = frame.filter(pl.col("bar_end") > cutoff)
     return closed, (in_flight if in_flight.height > 0 else None)

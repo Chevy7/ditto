@@ -36,8 +36,12 @@ from ditto_data.intraday_cache.protocols import (
     IntradayFallbackPeriod,
     IntradayFreshnessSemantics,
     IntradayPeriod,
+    align_5m_session_ends,
 )
-from ditto_data.intraday_cache.resampler import apply_qfq_adjustment, resample_5m_bars
+from ditto_data.intraday_cache.resampler import (
+    apply_qfq_adjustment,
+    resample_5m_bars,
+)
 from ditto_data.intraday_cache.singleflight import SingleflightGroup
 
 __all__ = ["IntradayBarCacheStore"]
@@ -95,7 +99,9 @@ def _read_parquet_if_exists(path: Path) -> pl.DataFrame | None:
     if not path.is_file():
         return None
     try:
-        return pl.read_parquet(path).cast(BARS_5M_SCHEMA)
+        return align_5m_session_ends(
+            pl.read_parquet(path).cast(BARS_5M_SCHEMA), one_feed=False
+        )
     except FileNotFoundError:
         return None
 

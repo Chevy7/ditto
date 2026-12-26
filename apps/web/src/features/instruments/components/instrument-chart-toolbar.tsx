@@ -89,6 +89,8 @@ export interface InstrumentChartToolbarProps {
 	readonly replayCanStepForward: boolean;
 	readonly onToggleReplay: () => void;
 	readonly onStepReplay: (delta: -1 | 1) => void;
+	readonly quoteComparison: string | null;
+	readonly mainPeriod: BarPeriod;
 	readonly effectiveAnswer: {
 		readonly close: number;
 		readonly change: number | null;
@@ -184,7 +186,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		<div
 			data-testid="instrument-chart-two-row-toolbar"
 			data-info-unit="instrument-chart-toolbar"
-			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-xs"
+			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-sm"
 		>
 			{/* Row 1 (<= 32px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
 			<div
@@ -201,39 +203,54 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						</span>
 					)}
 
-					{effectiveAnswer && (
-						<div data-primary-answer className="inline-flex flex-wrap items-baseline gap-2">
-							<span data-answer-metric className="font-tabular text-sm font-semibold text-(--text-primary)">
-								{effectiveAnswer.close.toFixed(pricePrecision?.precision ?? 2)}
-							</span>
-							<span
-								data-answer-metric
-								className={`font-tabular font-medium ${
-									effectiveAnswer.direction === "up"
-										? "text-(--color-market-up)"
-										: effectiveAnswer.direction === "down"
-											? "text-(--color-market-down)"
-											: "text-(--text-secondary)"
-								}`}
-							>
-								{effectiveAnswer.change !== null
-									? formatSigned(effectiveAnswer.change, pricePrecision?.precision ?? 2)
-									: "—"}{" "}
-								{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
-							</span>
-							<span data-answer-scope className="font-data text-(--text-tertiary)">
-								{effectiveAnswer.tradeDate} 收盘 · 区间{" "}
-								{effectiveAnswer.windowLow.toFixed(pricePrecision?.precision ?? 2)}–
-								{effectiveAnswer.windowHigh.toFixed(pricePrecision?.precision ?? 2)}
-							</span>
-							{(stale || latestPriceDate) && (
-								<span className="inline-flex items-center gap-1 font-data text-(--text-tertiary)">
-									{stale && <StaleIndicator isStale />}
-									数据截至 {latestPriceDate ?? "—"}
-									{stale && ` · ${staleReason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
+					{props.quoteComparison ? (
+						<span data-testid="chart-quote-basis" className="font-data text-sm text-(--text-primary) tabular-nums">
+							{props.quoteComparison}
+						</span>
+					) : (
+						effectiveAnswer && (
+							<div data-primary-answer className="inline-flex flex-wrap items-baseline gap-2">
+								<span data-answer-metric className="font-tabular text-sm font-semibold text-(--text-primary)">
+									{effectiveAnswer.close.toFixed(pricePrecision?.precision ?? 2)}
 								</span>
-							)}
-						</div>
+								<span
+									data-answer-metric
+									className={`font-tabular font-medium ${
+										effectiveAnswer.direction === "up"
+											? "text-(--color-market-up)"
+											: effectiveAnswer.direction === "down"
+												? "text-(--color-market-down)"
+												: "text-(--text-secondary)"
+									}`}
+								>
+									{effectiveAnswer.change !== null
+										? formatSigned(effectiveAnswer.change, pricePrecision?.precision ?? 2)
+										: "—"}{" "}
+									{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
+								</span>
+								<span data-answer-scope className="font-data text-(--text-tertiary)">
+									{props.mainPeriod === "daily" && "日线截至 "}
+									{effectiveAnswer.tradeDate}{" "}
+									{props.mainPeriod === "daily"
+										? "收盘"
+										: props.mainPeriod === "weekly"
+											? "周线"
+											: props.mainPeriod === "monthly"
+												? "月线"
+												: `${props.mainPeriod} 回放`}{" "}
+									· 区间 {effectiveAnswer.windowLow.toFixed(pricePrecision?.precision ?? 2)}–
+									{effectiveAnswer.windowHigh.toFixed(pricePrecision?.precision ?? 2)}
+								</span>
+								{(stale || (latestPriceDate && latestPriceDate !== effectiveAnswer.tradeDate)) && (
+									<span className="inline-flex items-center gap-1 font-data text-(--text-tertiary)">
+										{stale && <StaleIndicator isStale />}
+										数据截至 {latestPriceDate ?? "—"}
+										{stale &&
+											` · ${staleReason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
+									</span>
+								)}
+							</div>
+						)
 					)}
 
 					{anchoredEndDate && (
@@ -241,7 +258,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							data-state="observe-anchor"
 							data-testid={`observe-anchor-${props.id}`}
 							title={`观察日锚定 ${anchoredEndDate} · 来自观察面（自选/筛选）的同一交易日；${endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"} · ${chartAsOf ? "使用所选信息截止" : "知识截止为服务端当前时钟"}`}
-							className="inline-flex items-center gap-1 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data text-xs text-(--text-secondary)"
+							className="inline-flex items-center gap-1 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data text-sm text-(--text-secondary)"
 						>
 							<span>锚定 {anchoredEndDate}</span>
 							<span className="text-(--text-tertiary)">
@@ -276,7 +293,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						data-testid="chart-benchmark-select"
 						value={benchmark}
 						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
-						className="h-6 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						className="h-6 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
 						<optgroup label="宽基指数">
 							{BENCHMARK_OPTIONS.map((opt) => (
@@ -379,7 +396,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 				<Popover>
 					<PopoverTrigger
 						data-testid="chart-indicators-popover-trigger"
-						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-sm font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 					>
 						<span>指标</span>
 						{activeIndicatorCount > 0 && (
@@ -454,7 +471,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 				<Popover>
 					<PopoverTrigger
 						data-testid="chart-range-adj-popover-trigger"
-						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+						className="inline-flex h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-sm font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 					>
 						<span>区间与复权（{adjustment === "none" ? "原始" : adjustment === "qfq" ? "前复权" : "后复权"}）</span>
 						<DittoIcon name="caret-down" size={11} className="text-(--text-tertiary)" />
@@ -491,7 +508,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 									type="datetime-local"
 									value={weeklyCutoff}
 									onChange={(event) => onWeeklyCutoffChange(event.currentTarget.value)}
-									className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary)"
+									className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 py-1 font-data text-sm text-(--text-primary)"
 								/>
 							</label>
 						)}

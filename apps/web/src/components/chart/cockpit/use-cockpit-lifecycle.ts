@@ -15,6 +15,7 @@ import {
 	type Time,
 } from "lightweight-charts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatLevelPrice } from "@/lib/format-market";
 import { withAlpha } from "@/lib/oklch";
 import { AsOfWatermark } from "./as-of-watermark";
 import {
@@ -115,7 +116,7 @@ export function useCockpitLifecycle(params: {
 		applyingLinkedCrosshairRef,
 		applyLinkedCrosshair,
 		setVisibleRangeLabel,
-		syncTrialCoordsRef,
+		projectTrialHandles,
 	} = interaction;
 
 	const themeRef = useRef(theme);
@@ -406,8 +407,7 @@ export function useCockpitLifecycle(params: {
 		if (typeof chart.priceScale === "function") {
 			chart.priceScale("right").applyOptions({ mode: toLwcPriceScaleMode(effectiveScaleMode) });
 		}
-		syncTrialCoordsRef.current();
-	}, [chartRef, theme, effectiveScaleMode, hasLeftPriceScale, syncTrialCoordsRef]);
+	}, [chartRef, theme, effectiveScaleMode, hasLeftPriceScale]);
 
 	const effectiveReferenceLines = useMemo(() => {
 		const primaryTail = lastNonNullClose(series[0]?.bars ?? [])?.close ?? null;
@@ -423,7 +423,7 @@ export function useCockpitLifecycle(params: {
 			trialLines.push({
 				id: "trial-entry-drag",
 				price: trialLevels.entry,
-				label: `◇ 试算入场 ${trialLevels.entry.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}`,
+				label: `◇ 试算入场 ${formatLevelPrice(trialLevels.entry, pricePrecision?.precision ?? ((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2))}`,
 				color: "var(--status-warn-fg)",
 				lineStyle: "dashed",
 			});
@@ -432,14 +432,22 @@ export function useCockpitLifecycle(params: {
 			trialLines.push({
 				id: "trial-stop-drag",
 				price: trialLevels.stop,
-				label: `◇ 试算止损 ${trialLevels.stop.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}`,
+				label: `◇ 试算止损 ${formatLevelPrice(trialLevels.stop, pricePrecision?.precision ?? ((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2))}`,
 				color: "var(--status-danger-fg)",
 				lineStyle: "dashed",
 			});
 		}
 		if (limitLines.length === 0 && trialLines.length === 0) return referenceLines;
 		return [...referenceLines, ...limitLines, ...trialLines];
-	}, [limitBand, referenceLines, series, trialLevels?.entry, trialLevels?.stop, trialLevels?.tickSize]);
+	}, [
+		limitBand,
+		referenceLines,
+		series,
+		trialLevels?.entry,
+		trialLevels?.stop,
+		trialLevels?.tickSize,
+		pricePrecision?.precision,
+	]);
 
 	const sessionSeamBands = useMemo(() => {
 		if (!timeVisible) return EMPTY_BANDS;
@@ -468,6 +476,9 @@ export function useCockpitLifecycle(params: {
 		const nextPrimitives: ISeriesPrimitive<Time>[] = [];
 		if (effectiveReferenceLines.length > 0) {
 			const refOverlay = new ReferenceLinesOverlay({
+				...(effectiveReferenceLines.some((l) => l.id === "trial-entry-drag" || l.id === "trial-stop-drag")
+					? { onProject: projectTrialHandles }
+					: {}),
 				levels: effectiveReferenceLines.map((level) => ({
 					...level,
 					color: theme.resolve(level.color),
@@ -553,6 +564,7 @@ export function useCockpitLifecycle(params: {
 		detachSeriesPrimitives,
 		drawings,
 		effectiveReferenceLines,
+		projectTrialHandles,
 		offsetBracket,
 		priceLabels,
 		primarySeriesRef,
@@ -674,7 +686,6 @@ export function useCockpitLifecycle(params: {
 			}
 		}
 		primarySeriesRef.current = primary ?? primaryCandle;
-		syncTrialCoordsRef.current();
 		attachDecisionPrimitivesRef.current();
 		skipNextPrimitiveAttachRef.current = true;
 		chart.panes()[0]?.setStretchFactor(PRICE_PANE_STRETCH);
@@ -913,7 +924,6 @@ export function useCockpitLifecycle(params: {
 		showRightEndLabels,
 		showVolumePane,
 		subPanes,
-		syncTrialCoordsRef,
 		theme,
 	]);
 

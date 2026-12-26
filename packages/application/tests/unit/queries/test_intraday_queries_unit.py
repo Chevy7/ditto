@@ -408,12 +408,23 @@ def _sample_ticks() -> pl.DataFrame:
     return pl.DataFrame(rows, schema=TICKS_SCHEMA)
 
 
+@pytest.mark.parametrize("gap_at_0940", [False, True])
 def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
     tmp_path: Path,
+    gap_at_0940: bool,
 ) -> None:
     store, lake_query = _seed_lake_and_store(tmp_path)
     settings = IntradayCacheSettings(cache_dir=tmp_path / "cache" / "intraday")
-    bar_spy = _SpyBarSource(_sample_5m_bars())
+    bars = _sample_5m_bars()
+    if not gap_at_0940:
+        middle = bars.head(1).with_columns(
+            pl.lit(datetime(2026, 12, 10, 9, 40, tzinfo=SHANGHAI)).alias("bar_end"),
+            pl.lit(10.0).alias("open"),
+            pl.lit(5_000.0).alias("volume"),
+            pl.lit(50_000.0).alias("amount"),
+        )
+        bars = pl.concat([bars, middle.cast(bars.schema)]).sort("bar_end")
+    bar_spy = _SpyBarSource(bars)
     tick_spy = _SpyTickSource(_sample_ticks())
     live_spy = _SpyLiveSource()
 
@@ -517,7 +528,14 @@ def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
     )
     assert bars_resp.freshness_semantics == "intraday_cached_non_pit"
     assert all(b.trade_date <= date(2026, 12, 10) for b in bars_resp.bars)
-    assert len(bars_resp.session_reference_levels) == 1
+    if gap_at_0940:
+        # A historical view cannot turn two partial bars into a closed 15m price.
+        assert not bars_resp.bars
+        assert not bars_resp.session_reference_levels
+    else:
+        assert len(bars_resp.bars) == 1
+        assert bars_resp.bars[0].close == pytest.approx(10.1)
+        assert len(bars_resp.session_reference_levels) == 1
     assert len(bars_resp.vwap_bands) == len(bars_resp.bars)
 
     # Volume profile during open session 10:00 -> intraday_live_ephemeral;

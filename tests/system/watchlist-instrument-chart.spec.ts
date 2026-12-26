@@ -267,6 +267,66 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		expect(browserErrors).toEqual([]);
 	});
 
+	test("510300 keeps distinct daily and provisional 15-minute quotes at full precision", async ({ page }) => {
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.goto(`${webOrigin}/instruments/${ETF_ID}?tab=chart&observeDate=2026-05-15`, {
+			waitUntil: "networkidle",
+		});
+		const response = page.waitForResponse(
+			(r) => r.url().includes(`/instruments/${ETF_ID}/intraday/bars`) && r.url().includes("period=15m"),
+		);
+		await page.getByRole("button", { name: "15m", exact: true }).click();
+		const reply = await response;
+		expect(reply.ok()).toBe(true);
+		const data = (await reply.json()).data;
+		const complete = data.bars.find((bar: { bar_end: string }) => bar.bar_end.startsWith("2026-05-14T15:00"));
+		expect(complete).toMatchObject({ close: 3.978, is_complete: true });
+		expect(data.bars.at(-1)).toMatchObject({ close: 3.984, is_complete: false });
+		const basis = page.getByTestId("chart-quote-basis");
+		await expect(basis).toContainText("日线 05-14 收盘 3.978");
+		await expect(basis).toContainText("15m 05-15 09:45 3.984");
+		await expect(basis).toContainText("未完柱");
+		await expect(basis).toContainText("无计划用价");
+		await test
+			.info()
+			.attach("etf-15m", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+		await test
+			.info()
+			.attach("etf-quotes", {
+				body: JSON.stringify({ url: reply.url(), data, text: await basis.innerText() }),
+				contentType: "application/json",
+			});
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-05-15");
+		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
+		await page.keyboard.press("Escape");
+		await expect(basis).toContainText("15m 05-14 15:00 3.978");
+		await expect(basis).toContainText("已完柱");
+		await expect(basis).not.toContainText("3.984");
+		await expect(page.getByTestId("chart-save-observation-btn")).toBeDisabled();
+		await test
+			.info()
+			.attach("etf-pre-open", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-05-16");
+		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
+		await page.keyboard.press("Escape");
+		const observation = page.getByTestId("chart-observation-state");
+		// A historical calendar selection snaps back to the preceding trading day.
+        await expect(page.getByTestId("query-clock-pill")).toContainText("05-15");
+        await expect(observation).toContainText("05-15 未见筛选候选");
+        await page.getByTestId("query-clock-banner-return-live").click();
+        // Opening an explicit observation date uses the actual calendar day.
+        const holiday=page.waitForResponse(r=>r.url().includes("/dual-context?") && r.url().includes("as_of_date=2026-05-16"));
+        await page.goto(`${webOrigin}/instruments/${ETF_ID}?tab=chart&observeDate=2026-05-16`);
+        expect((await holiday).status()).toBe(200);
+        await expect(observation).toContainText("05-16 休市");
+		await expect(observation).toContainText("下一交易日 05-18");
+		await test
+			.info()
+			.attach("etf-holiday", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+	});
+
 	test("Stage N2D: 5-tier intraday switcher (日→60m→15m→5m), overlays, [/] replay non-leakage, and source failure fallback + retry", async ({
 		page,
 		request,

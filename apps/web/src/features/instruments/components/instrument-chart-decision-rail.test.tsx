@@ -65,6 +65,10 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 		liveMicroActive: false,
 		trialEntry: 50,
 		trialStop: 45,
+		dailyCloseDate: "2026-06-05",
+		intradayForming: false,
+		observationReady: true,
+		quoteDigits: 2,
 	};
 	const rail = (changes: Partial<InstrumentChartDecisionRailProps> = {}) => (
 		<QueryClientProvider client={query}>

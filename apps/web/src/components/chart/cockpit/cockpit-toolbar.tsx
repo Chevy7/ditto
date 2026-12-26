@@ -53,8 +53,8 @@ export function CockpitCandleDataWindow(props: {
 			data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
 			className={
 				inline
-					? "inline-flex shrink-0 items-center gap-x-2 whitespace-nowrap font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
-					: "mb-1 flex items-center gap-x-2 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
+					? "inline-flex shrink-0 items-center gap-x-2 whitespace-nowrap font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
+					: "mb-1 flex items-center gap-x-2 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1 font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
 			}
 		>
 			<span className="font-medium text-[var(--color-foreground)]">
@@ -64,6 +64,7 @@ export function CockpitCandleDataWindow(props: {
 			<span>H {(activePriceBar.high ?? closePrice).toFixed(dp)}</span>
 			<span>L {(activePriceBar.low ?? closePrice).toFixed(dp)}</span>
 			<span className="font-medium text-[var(--color-foreground)]">C {closePrice.toFixed(dp)}</span>
+			{activePriceBar.isComplete === false && <span>未完柱</span>}
 			{dataWindowChangePct !== null && (
 				<span
 					className={
@@ -182,7 +183,7 @@ export function CockpitReadoutToolbar(props: {
 	const firstGap = gaps[0];
 
 	return (
-		<div className="mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+		<div className="mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
 			{candleDataWindow}
 			{!candleDataWindow && pinnedTime !== null && (
 				<span
@@ -200,19 +201,21 @@ export function CockpitReadoutToolbar(props: {
 					</button>
 				</span>
 			)}
-			{effectiveSeries.map((spec, index) => (
-				<span key={spec.id} className="inline-flex items-center gap-1.5">
-					<span
-						aria-hidden="true"
-						className="inline-block size-2 rounded-full"
-						style={{ background: theme.resolve(spec.color) }}
-					/>
-					<span className="font-medium">{spec.label ?? spec.id}</span>
-					<span className="tabular-nums" data-testid={`chart-readout-${chartId}-${spec.id}`}>
-						{activeReadout ? formatValue(activeReadout.values[index], spec.format) : "—"}
+			{effectiveSeries.map((spec, index) =>
+				candleDataWindow && index === 0 ? null : (
+					<span key={spec.id} className="inline-flex items-center gap-1.5">
+						<span
+							aria-hidden="true"
+							className="inline-block size-2 rounded-full"
+							style={{ background: theme.resolve(spec.color) }}
+						/>
+						<span className="font-medium">{spec.label ?? spec.id}</span>
+						<span className="tabular-nums" data-testid={`chart-readout-${chartId}-${spec.id}`}>
+							{activeReadout ? formatValue(activeReadout.values[index], spec.format) : "—"}
+						</span>
 					</span>
-				</span>
-			))}
+				),
+			)}
 			{overlays.map((overlay, index) => (
 				<span key={overlay.id} className="inline-flex items-center gap-1.5">
 					<span
@@ -239,18 +242,22 @@ export function CockpitReadoutToolbar(props: {
 					</span>
 				</span>
 			))}
-			{activeReadout && (
+			{activeReadout && !candleDataWindow && (
 				<span className="tabular-nums">
 					{formatReadoutTime(activeReadout.time)}
 					{activeReadout.volume !== null && ` · vol ${activeReadout.volume}`}
 				</span>
 			)}
-			{activePriceBar?.firstTradeDate && activePriceBar.lastTradeDate && (
-				<span className="tabular-nums" data-testid={`chart-period-${chartId}`}>
-					区间 {activePriceBar.firstTradeDate} → {activePriceBar.lastTradeDate}
-					{activePriceBar.partial && " · 未完成"}
-				</span>
-			)}
+			{activePriceBar?.firstTradeDate &&
+				activePriceBar.lastTradeDate &&
+				(!candleDataWindow ||
+					activePriceBar.firstTradeDate !== activePriceBar.lastTradeDate ||
+					activePriceBar.partial) && (
+					<span className="tabular-nums" data-testid={`chart-period-${chartId}`}>
+						区间 {activePriceBar.firstTradeDate} → {activePriceBar.lastTradeDate}
+						{activePriceBar.partial && " · 未完成"}
+					</span>
+				)}
 			{asOf && (
 				<span className="inline-flex items-center gap-1.5">
 					{!asOfIsDecisionClock && <StaleIndicator isStale={stale} />}
@@ -283,7 +290,7 @@ export function CockpitReadoutToolbar(props: {
 							data-testid={`chart-scale-${opt.value}-${chartId}`}
 							onClick={() => onSelectScaleMode(opt.value)}
 							className={[
-								"min-h-6 min-w-6 rounded-(--radius-2) px-2 font-data text-xs transition-colors",
+								"min-h-6 min-w-6 rounded-(--radius-2) px-2 font-data text-sm transition-colors",
 								effectiveScaleMode === opt.value
 									? "bg-(--surface-panel-elevated) font-semibold text-(--color-foreground)"
 									: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
@@ -326,7 +333,7 @@ export function CockpitReadoutToolbar(props: {
 								data-testid={`chart-draw-${tool.value}-${chartId}`}
 								onClick={() => onSelectDrawingTool(active ? "pointer" : tool.value)}
 								className={[
-									"min-h-6 min-w-6 rounded-(--radius-2) px-2 text-xs transition-colors",
+									"min-h-6 min-w-6 rounded-(--radius-2) px-2 text-sm transition-colors",
 									active
 										? "bg-(--brand-accent) font-medium text-(--brand-accent-fg)"
 										: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
@@ -341,7 +348,7 @@ export function CockpitReadoutToolbar(props: {
 							type="button"
 							data-testid={`chart-draw-clear-${chartId}`}
 							onClick={onClearDrawings}
-							className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-xs text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
+							className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-sm text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
 						>
 							清除({drawings.length})
 						</button>

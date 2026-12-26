@@ -1,15 +1,11 @@
-import type {
-	IPrimitivePaneRenderer,
-	IPrimitivePaneView,
-	ISeriesApi,
-	ISeriesPrimitive,
-	SeriesAttachedParameter,
-	SeriesType,
-	Time,
-} from "lightweight-charts";
+import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, Time } from "lightweight-charts";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
+
+export function priceStrokeCenter(y: number): number {
+	return Math.floor(y) + 0.5;
+}
 
 export type ReferenceLineStyle = "solid" | "dashed" | "dotted";
 
@@ -28,7 +24,13 @@ export interface ReferenceLineSpec {
 	readonly confirmedTime?: number | undefined;
 }
 
+interface PriceProjection {
+	priceToCoordinate(price: number): number | null;
+}
+
 export interface ReferenceLinesOverlayOptions {
+	/** Same stroke centres as the canvas. Runs on each LWC layout, including autoscale. */
+	readonly onProject?: (centres: ReadonlyMap<string, number>) => void;
 	readonly levels: readonly ReferenceLineSpec[];
 }
 
@@ -66,7 +68,7 @@ function dashPattern(style: ReferenceLineStyle): number[] {
  */
 export class ReferenceLinesOverlay implements ISeriesPrimitive<Time> {
 	private options: ReferenceLinesOverlayOptions;
-	private series: ISeriesApi<SeriesType, Time> | null = null;
+	private series: PriceProjection | null = null;
 	private requestUpdate: (() => void) | null = null;
 	private computedLines: ComputedLine[] = [];
 	private computedBands: ComputedBand[] = [];
@@ -85,7 +87,7 @@ export class ReferenceLinesOverlay implements ISeriesPrimitive<Time> {
 		};
 	}
 
-	attached(param: SeriesAttachedParameter<Time>): void {
+	attached(param: { readonly series: PriceProjection; readonly requestUpdate: () => void }): void {
 		this.series = param.series;
 		this.requestUpdate = param.requestUpdate;
 	}
@@ -114,13 +116,16 @@ export class ReferenceLinesOverlay implements ISeriesPrimitive<Time> {
 			return;
 		}
 		const lines: ComputedLine[] = [];
+		const centres = this.options.onProject ? new Map<string, number>() : null;
 		const bands: ComputedBand[] = [];
 		for (const level of this.options.levels) {
 			if (!Number.isFinite(level.price)) continue;
 			const y = series.priceToCoordinate(level.price);
 			if (y === null || !Number.isFinite(y)) continue;
+			const center = priceStrokeCenter(y);
+			centres?.set(level.id, center);
 			lines.push({
-				y,
+				y: center,
 				color: level.color,
 				lineStyle: level.lineStyle ?? "dashed",
 			});
@@ -135,6 +140,7 @@ export class ReferenceLinesOverlay implements ISeriesPrimitive<Time> {
 				}
 			}
 		}
+		if (centres) this.options.onProject?.(centres);
 		this.computedLines = lines;
 		this.computedBands = bands;
 	}
@@ -174,9 +180,8 @@ export class ReferenceLinesOverlay implements ISeriesPrimitive<Time> {
 						ctx.strokeStyle = line.color;
 						ctx.setLineDash(dashPattern(line.lineStyle));
 						ctx.beginPath();
-						const alignedY = Math.round(line.y) + 0.5;
-						ctx.moveTo(0, alignedY);
-						ctx.lineTo(width, alignedY);
+						ctx.moveTo(0, line.y);
+						ctx.lineTo(width, line.y);
 						ctx.stroke();
 					}
 					ctx.restore();

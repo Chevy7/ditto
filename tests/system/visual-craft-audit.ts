@@ -387,8 +387,19 @@ export function auditPriceTagStripPills(
 		let endRow = row;
 		let minX = startRun.x0;
 		let maxX = startRun.x1;
-		while (endRow + 1 < height && solidRunsByRow[endRow + 1] !== null) {
-			const next = solidRunsByRow[endRow + 1];
+		while (endRow + 1 < height) {
+			// Glyphs can have the same colour as the plot. Test the intact band
+			// across the preceding span before splitting it into fragments.
+			const ny = endRow + 1;
+			if (maxChannelDiff(getPx(minX, ny), stripBg) >= 24 && maxChannelDiff(getPx(maxX, ny), stripBg) >= 24) {
+				let filled = 0;
+				for (let x = minX; x <= maxX; x++) if (maxChannelDiff(getPx(x, ny), stripBg) >= 24) filled++;
+				if (filled / (maxX - minX + 1) >= 0.55) {
+					endRow = ny;
+					continue;
+				}
+			}
+			const next = solidRunsByRow[ny];
 			if (!next) break;
 			const overlap = Math.min(maxX, next.x1) - Math.max(minX, next.x0) + 1;
 			if (overlap < minSpanW * 0.6) break;

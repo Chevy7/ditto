@@ -9,8 +9,9 @@ import {
 	instrumentEntityQueries,
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
+	resolvePricePrecision,
 } from "@/entities/instrument";
-import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
+import { toCockpitBars, tradeDateToUnix, useInstrumentChart, useInstrumentDetail } from "@/features/instruments";
 
 const LazyChartCockpit = lazy(() => import("@/components/chart").then((module) => ({ default: module.ChartCockpit })));
 
@@ -60,6 +61,15 @@ export function LinkedQuickChartPaneCard({
 			: `quick-grid-group-${effectiveGroup}`;
 
 	const intradaySelected = isIntradayBarPeriod(period);
+	const detail = useInstrumentDetail(String(activeInstrumentId));
+	const pricePrecision = useMemo(
+		() =>
+			resolvePricePrecision({
+				priceIncrement: detail.data?.price_increment,
+				assetClass: detail.data?.asset_class ?? customSymbol?.assetClass,
+			}),
+		[detail.data?.price_increment, detail.data?.asset_class, customSymbol?.assetClass],
+	);
 	const chartQuery = useInstrumentChart(
 		String(activeInstrumentId),
 		{
@@ -68,7 +78,7 @@ export function LinkedQuickChartPaneCard({
 			endDate: effectiveEndDate,
 			period: intradaySelected ? "daily" : period,
 		},
-		{ keepPrevious: true },
+		{ keepPrevious: false },
 	);
 
 	const intradayQuery = useQuery(
@@ -82,7 +92,7 @@ export function LinkedQuickChartPaneCard({
 			overlays: ["vwap"],
 			refresh: clockMode === "live",
 			enabled: Boolean(activeInstrumentId > 0 && intradaySelected),
-			keepPrevious: true,
+			keepPrevious: false,
 		}),
 	);
 
@@ -95,13 +105,17 @@ export function LinkedQuickChartPaneCard({
 	const mappedIntraday = useMemo(
 		() =>
 			usingIntraday
-				? mapIntradayBarsToCockpit(intradayQuery.data, {
-						showReferenceLines: false,
-						showVwap: true,
-						showStructure: false,
-					})
+				? mapIntradayBarsToCockpit(
+						intradayQuery.data,
+						{
+							showReferenceLines: false,
+							showVwap: true,
+							showStructure: false,
+						},
+						pricePrecision,
+					)
 				: null,
-		[intradayQuery.data, usingIntraday],
+		[intradayQuery.data, usingIntraday, pricePrecision],
 	);
 	const activeBars = mappedIntraday ? mappedIntraday.bars : dailyBars;
 	const asOfTime = useMemo(
@@ -212,6 +226,7 @@ export function LinkedQuickChartPaneCard({
 						]}
 						overlays={mappedIntraday?.overlays ?? []}
 						timeVisible={usingIntraday}
+						pricePrecision={pricePrecision}
 						showVolumePane
 						height={height}
 						asOf={!usingIntraday && asOfTime !== null ? { time: asOfTime, label: `QueryClock ${clockAsOfDate}` } : null}

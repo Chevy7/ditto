@@ -693,6 +693,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("risk-uncomputed-honesty-badges")).toContainText("VaR：未重算");
 
 		// Accounts 4 independent directional drafts + cross-page overwrite guard + 7-view position progress sync
+		// Only the business clock is frozen. The recorded calendar doesn't cover every machine date.
+		await page.route("**/api/v1/system/data-health*", async (route) => {
+			const response = await route.fetch();
+			const payload = await response.json();
+			payload.data.current_clock = { as_of_date: "2026-06-05", phase: "POST_CLOSE" };
+			await route.fulfill({ response, json: payload });
+		});
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
 			waitUntil: "networkidle",
 		});
@@ -738,6 +745,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await paletteDialog.locator("input").first().fill("688981");
 		await paletteDialog.getByText("中芯国际").first().click();
 		await expect(page).toHaveURL(/\/instruments\/100002/);
+		await expect(page.getByTestId("query-clock-pill")).toContainText("2026-06-05");
 		const draftLink = page.getByTestId("chart-transfer-manual-draft");
 		await expect(draftLink).toBeVisible();
 		await draftLink.click();

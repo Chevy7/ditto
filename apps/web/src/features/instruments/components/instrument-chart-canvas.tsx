@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	ChartCockpit,
 	type CockpitMarker,
@@ -102,7 +102,7 @@ export function InstrumentChartCanvas({
 	queryData,
 	intradayBars,
 	intradayOverlays,
-	intradaySource: _intradaySource,
+	intradaySource,
 	intradayFreshness,
 	intradayFetchedAt,
 	intradayIsLoading,
@@ -141,12 +141,27 @@ export function InstrumentChartCanvas({
 
 	const resolvedHeight = layoutMode === "1+2" ? Math.min(elasticHeight, 440) : elasticHeight;
 
+	// Moving a trial handle updates the primitives only. Recreating the series in
+	// the middle of a drag would reset the price scale before the next paint.
+	const primarySeries = useMemo<readonly CockpitSeriesSpec[]>(
+		() => [{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: visibleBars }],
+		[visibleBars],
+	);
+	const cutoff = queryData?.as_of;
+	const primaryAsOf = useMemo(
+		() =>
+			usingIntraday
+				? null
+				: (drillAsOf ?? (cutoff ? { time: Date.parse(cutoff) / 1000, label: `行情决策 ${cutoff}` } : null)),
+		[usingIntraday, drillAsOf, cutoff],
+	);
+
 	const primaryChartNode = (
 		<ChartCockpit
 			chartId={`instrument-candles-${id}`}
 			rangeId={`instrument-${id}`}
-			ariaLabel={`${displayName} ${usingIntraday ? period : period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
-			series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: visibleBars }]}
+			ariaLabel={`${displayName} ${usingIntraday ? period : dailyQueryPeriod === "daily" ? "日" : dailyQueryPeriod === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
+			series={primarySeries}
 			overlays={visibleOverlays}
 			comparisonSeries={comparisonSeriesList}
 			comparisonActive={benchmark !== "none" && comparisonSeriesList.length > 0}
@@ -177,17 +192,7 @@ export function InstrumentChartCanvas({
 			timeVisible={usingIntraday}
 			pricePrecision={pricePrecision}
 			initialFocusTime={usingIntraday ? null : drillTime}
-			asOf={
-				usingIntraday
-					? null
-					: (drillAsOf ??
-						(queryData
-							? {
-									time: Date.parse(queryData.as_of) / 1000,
-									label: `行情决策 ${queryData.as_of}`,
-								}
-							: null))
-			}
+			asOf={primaryAsOf}
 			asOfIsDecisionClock
 			showVolumePane
 			height={resolvedHeight}
@@ -216,11 +221,12 @@ export function InstrumentChartCanvas({
 		);
 	}
 
+	const auxiliaryPeriod = period === "daily" || period === "weekly" || period === "monthly" ? "15m" : period;
 	return (
 		<div ref={containerRef}>
 			<InstrumentChartMultiLayout
-				primaryLabel={`${displayName} · 日线结构与计划位`}
-				intradayLabel={`${displayName} · 15m 日内 VWAP`}
+				primaryLabel={`${displayName} · ${dailyQueryPeriod === "daily" ? "日线" : dailyQueryPeriod === "weekly" ? "周线" : "月线"}结构与计划位`}
+				intradayLabel={`${displayName} · ${auxiliaryPeriod} 日内 VWAP`}
 				benchmarkLabel={
 					benchmarkLabel
 						? `相对走势对照 · ${benchmarkLabel}${multiSync.syncSymbol ? "（同步标的）" : ""}`
@@ -234,7 +240,7 @@ export function InstrumentChartCanvas({
 						<ChartCockpit
 							chartId={`instrument-multi-intraday-${id}`}
 							rangeId={multiSync.syncRange ? `instrument-${id}` : `instrument-${id}-intraday`}
-							ariaLabel={`${displayName} 15m 日内分时`}
+							ariaLabel={`${displayName} ${auxiliaryPeriod} 日内分时`}
 							series={[
 								{
 									id: "intraday",
@@ -247,17 +253,19 @@ export function InstrumentChartCanvas({
 							timeVisible
 							pricePrecision={pricePrecision}
 							height={220}
-							identity={{ dataSourceName: "日内 15m VWAP", period: "15m" }}
-							exportName={`instrument-${id}-15m`}
+							identity={{
+								dataSourceName: `${intradaySource ?? "日内"} ${auxiliaryPeriod} VWAP`,
+								period: auxiliaryPeriod,
+								adjustment: intradayAdj,
+							}}
+							exportName={`instrument-${id}-${auxiliaryPeriod}`}
 						/>
 					) : (
 						<div
 							data-testid="instrument-multi-intraday-unavailable"
 							className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
 						>
-							{intradayIsLoading
-								? "正在加载 15m 日内分时与 VWAP…"
-								: "当前标的暂无可用 15m 日内分时（已 fail-closed，未用日线冒充 15m）"}
+							{intradayIsLoading ? `正在加载 ${auxiliaryPeriod} 日内分时与 VWAP…` : `暂无 ${auxiliaryPeriod} 分钟数据`}
 						</div>
 					)
 				}

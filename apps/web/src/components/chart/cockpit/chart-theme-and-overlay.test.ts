@@ -76,6 +76,7 @@ describe("chart-theme & CollisionPriceLabelsOverlay C4.3 guards", () => {
 			useMediaCoordinateSpace: (fn: (scope: unknown) => void) =>
 				fn({ context: ctx, mediaSize: { width: 400, height: 300 } }),
 		} as never);
+		expect(ctx.moveTo).toHaveBeenCalledWith(expect.any(Number), 80.5);
 		expect(fillStyles.length).toBeGreaterThanOrEqual(2);
 		for (const style of fillStyles) {
 			expect(style).not.toContain("var(");
