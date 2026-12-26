@@ -10,7 +10,7 @@
 | --- | --- |
 | [`tasks/`](tasks/README.md) | 当前有效开发任务规格、活跃 Frontier 与终局排期队列（水位与待办见总表，`tickets/local-NNN.md`） |
 | [`architecture/`](architecture/README.md) | 跨包依赖模型、能力平面边界、命名与抽象标准、公共 API 与成熟度清单 |
-| [`adr/`](adr/README.md) | 架构决策记录唯一目录（`0000`–`0024`，含明确 `Accepted` / `Amended` / `Superseded` 状态） |
+| [`adr/`](adr/README.md) | 架构决策记录、现行效力与修订关系（`Accepted` / `Amended` / `Superseded`） |
 | [`runbooks/`](runbooks/ops-manual.md) | 运维总手册、日常调度巡检、五域分级热备恢复与历史版本发布恢复指南 |
 | [`engineering/`](engineering/repository-map.md) | 工具链、测试阶梯、跨宿主 Agent Harness、交付与审查流程、仓库文件地图、知识生命周期 |
 | [`agents/`](agents/domain.md) | Agent 领域词汇与 ADR 检索约定、仓内任务追踪规则、Triage 标签映射 |
@@ -31,7 +31,7 @@
 ### 架构与决策
 - [架构规范索引](architecture/README.md) · [Agent 快速参考](architecture/agent-context-pack.md) · [分层与抽象标准](architecture/boundaries-and-abstraction-standards.md) · [全栈命名、Schema、API 与深模块规范](architecture/naming-schema-and-api-standards.md) · [可观测性规范](architecture/observability-standards.md)
 - [能力成熟度分级](architecture/capability-maturity.md) · [根包公共 API 清单](architecture/public-api.md)
-- [架构决策记录索引 (ADR 0000–0024)](adr/README.md)
+- [架构决策记录索引 (ADR)](adr/README.md)
 
 ### 运维与操作手册
 - [个人工作站运维总手册](runbooks/ops-manual.md)

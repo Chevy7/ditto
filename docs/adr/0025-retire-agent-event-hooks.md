@@ -10,7 +10,7 @@
 
 ## 决策
 
-退役 Ditto 的 PreToolUse、PostToolUse 和 Stop 注册、处理程序及专属测试。停止以 PreToolUse 的绕过和误拦数衡量现行保护。其余度量和远端门禁保持。按[本次验收](../tasks/tickets/local-235.md#testing-decisions)核对项目文件、新会话实际发现来源、现存门禁正反例和人工操作风险。
+退役 Ditto 的 PreToolUse、PostToolUse 和 Stop 注册、处理程序及专属测试。停止以 PreToolUse 的绕过和误拦数衡量现行保护。其余度量和远端门禁保持。按 `local-235` 确立的验收方式，在独立检出和主检出核对项目文件与新会话实际发现来源，记录保留门禁的正反例和人工操作风险。禁用、未信任或一次未触发都不足以证明入口已移除。
 
 ## 后果
 
