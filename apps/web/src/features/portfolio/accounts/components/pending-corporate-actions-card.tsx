@@ -10,6 +10,7 @@ const KIND_LABEL: Readonly<Record<PendingCorporateActionViewModel["actionKind"],
 	cash_dividend: "100% 税前派息",
 	stock_distribution: "送转股登记",
 	dividend_tax_withholding: "FIFO 红利税补扣",
+	dividend_tax_manual_verify: "红利税基待人工核实",
 };
 
 const BUCKET_LABEL: Readonly<Record<NonNullable<PendingCorporateActionViewModel["holdingPeriodBucket"]>, string>> = {
@@ -37,9 +38,16 @@ export function PendingCorporateActionsCard({
 	const queryClient = useQueryClient();
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [errorText, setErrorText] = useState<string | null>(null);
+	const [manualTaxAmounts, setManualTaxAmounts] = useState<Readonly<Record<string, string>>>({});
 
 	const bookMutation = useMutation({
-		mutationFn: async (item: PendingCorporateActionViewModel) => {
+		mutationFn: async ({
+			item,
+			overrideGrossAmount,
+		}: {
+			readonly item: PendingCorporateActionViewModel;
+			readonly overrideGrossAmount?: string;
+		}) => {
 			setBusyId(item.actionId);
 			setErrorText(null);
 			await recordManualAccountEvent(item.accountId, {
@@ -52,10 +60,10 @@ export function PendingCorporateActionsCard({
 				instrument_id: item.instrumentId,
 				quantity: item.suggestedQuantity,
 				price: "0.0000",
-				gross_amount: item.suggestedGrossAmount,
+				gross_amount: overrideGrossAmount ?? item.suggestedGrossAmount,
 				fees: "0.00",
 				tax: "0.00",
-				note: item.explanation,
+				note: overrideGrossAmount === "0.00" ? `${item.explanation}（人工确认实扣 0.00 元核销）` : item.explanation,
 			});
 			return item;
 		},
@@ -130,22 +138,75 @@ export function PendingCorporateActionsCard({
 							<p className="text-(--text-secondary)">{item.explanation}</p>
 						</div>
 
-						<div className="flex shrink-0 items-center gap-2">
-							<span className="font-tabular font-semibold text-(--text-primary)">
-								{item.suggestedEventType === "split"
-									? `+${Number(item.suggestedQuantity).toLocaleString("zh-CN")} 股`
-									: `¥${Number(item.suggestedGrossAmount).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-							</span>
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								data-testid={`pending-ca-book-${item.actionId}`}
-								disabled={busyId !== null}
-								onClick={() => bookMutation.mutate(item)}
-							>
-								{busyId === item.actionId ? "入账中…" : "一键确认入账"}
-							</Button>
+						<div className="flex shrink-0 flex-wrap items-center gap-2">
+							{item.actionKind === "dividend_tax_manual_verify" ? (
+								(() => {
+									const rawVal = (manualTaxAmounts[item.actionId] ?? "").trim();
+									const parsedNum = Number(rawVal);
+									const canBookPositive = rawVal !== "" && Number.isFinite(parsedNum) && parsedNum > 0;
+									return (
+										<>
+											<input
+												aria-label="交割单实扣红利税额"
+												data-testid={`pending-ca-manual-tax-input-${item.actionId}`}
+												type="number"
+												step="0.01"
+												min="0.01"
+												placeholder="实扣税额"
+												value={manualTaxAmounts[item.actionId] ?? ""}
+												onChange={(e) => {
+													const val = e.currentTarget.value;
+													setManualTaxAmounts((prev) => ({ ...prev, [item.actionId]: val }));
+												}}
+												className="h-7 w-24 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-tabular text-xs text-(--text-primary)"
+											/>
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												data-testid={`pending-ca-book-${item.actionId}`}
+												disabled={busyId !== null || !canBookPositive}
+												onClick={() =>
+													bookMutation.mutate({
+														item,
+														overrideGrossAmount: parsedNum.toFixed(2),
+													})
+												}
+											>
+												{busyId === item.actionId ? "入账中…" : "按实扣入账"}
+											</Button>
+											<Button
+												type="button"
+												size="xs"
+												variant="ghost"
+												data-testid={`pending-ca-zero-close-${item.actionId}`}
+												disabled={busyId !== null}
+												onClick={() => bookMutation.mutate({ item, overrideGrossAmount: "0.00" })}
+											>
+												确认实扣 0 元核销
+											</Button>
+										</>
+									);
+								})()
+							) : (
+								<>
+									<span className="font-tabular font-semibold text-(--text-primary)">
+										{item.suggestedEventType === "split"
+											? `+${Number(item.suggestedQuantity).toLocaleString("zh-CN")} 股`
+											: `¥${Number(item.suggestedGrossAmount).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+									</span>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid={`pending-ca-book-${item.actionId}`}
+										disabled={busyId !== null}
+										onClick={() => bookMutation.mutate({ item })}
+									>
+										{busyId === item.actionId ? "入账中…" : "一键确认入账"}
+									</Button>
+								</>
+							)}
 						</div>
 					</div>
 				))}

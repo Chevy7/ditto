@@ -20,6 +20,7 @@ from ditto_application.commands.account_ledger import (
     RecordManualEventCommand,
 )
 from ditto_application.exceptions import AppCommandError, AppConflictError
+from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.dividend_actions import (
     AccountTrustQueryService,
 )
@@ -897,3 +898,406 @@ def test_onboarding_price_lookup_pit_resolution_and_missing_fallback() -> None:
         )
     )
     assert null_lookup(1, date(2026, 12, 15)) is None
+
+
+def test_f1_e2_onboarding_tax_basis_validation_and_unverified_manual_verify_alert(
+    tmp_path: Path,
+) -> None:
+    """E2: verified basis completeness & unverified sell manual-verify audit alert."""
+    import polars as pl
+    from ditto_data.reference.store import ReferenceStore
+    from ditto_kernel.reference import InstrumentMasterRow
+    from ditto_portfolio.account_projection import AccountLedgerRebuilder
+
+    state_root = tmp_path / "state-e2"
+    ref_store = ReferenceStore(state_root)
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                vendor_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+                par_value=1.0,
+            ),
+            InstrumentMasterRow(
+                instrument_id=202,
+                vendor_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                board="etf",
+                list_date=date(2012, 5, 28),
+                par_value=1.0,
+            ),
+        ]
+    )
+
+    div_df = pl.DataFrame(
+        {
+            "instrument_id": [101],
+            "ex_date": [date(2026, 12, 5)],
+            "ann_date": [date(2026, 12, 1)],
+            "available_date": [date(2026, 12, 2)],
+            "stage": ["实施"],
+            "cash_div_per_share_pretax": [1.0],
+            "bonus_share_ratio": [0.0],
+            "transfer_share_ratio": [0.0],
+            "is_cancelled": [False],
+        }
+    )
+    etf_div_df = pl.DataFrame(
+        {
+            "instrument_id": [202],
+            "ex_date": [date(2026, 12, 5)],
+            "ann_date": [date(2026, 12, 1)],
+            "available_date": [date(2026, 12, 2)],
+            "stage": ["实施"],
+            "cash_div_per_unit": [0.05],
+            "is_cancelled": [False],
+        }
+    )
+    empty_df = pl.DataFrame(
+        schema={"instrument_id": pl.Int64, "trade_date": pl.Date, "close": pl.Float64}
+    )
+
+    class _FakeE2Lake:
+        def query(self, ds: str, **_kw: object) -> pl.DataFrame:
+            if ds == "corp_dividend_events":
+                return div_df
+            if ds == "etf_dividend_events":
+                return etf_div_df
+            return empty_df
+
+        def query_active_events(self, ds: str, **_kw: object) -> pl.DataFrame:
+            return self.query(ds, **_kw)
+
+    db_path = tmp_path / "workstation-e2.sqlite"
+    pool, journal = _open_journal(db_path)
+    symbol_map = {"600519.SH": 101, "510300.SH": 202}
+    handler = ManualAccountCommandHandler(
+        journal=journal,
+        clock=lambda: datetime(2026, 12, 10, 10, 0, tzinfo=UTC),
+        symbol_resolver=lambda sym, _dt: symbol_map.get(sym),
+    )
+    trust_query = AccountTrustQueryService(
+        journal=journal,
+        lake_query=cast(Any, _FakeE2Lake()),
+        reference_store=ref_store,
+        rebuilder=AccountLedgerRebuilder(),
+    )
+    ledger_query = AccountLedgerQuery(journal=journal)
+
+    class _E2Provider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def manual_handler(self) -> ManualAccountCommandHandler:
+            return handler
+
+        @provide
+        def ledger_query_dep(self) -> AccountLedgerQuery:
+            return ledger_query
+
+        @provide
+        def trust_query_dep(self) -> AccountTrustQueryService:
+            return trust_query
+
+    app = create_openapi_app(include_debug=False)
+    container = make_async_container(_E2Provider())
+    setup_dishka(container, app)
+    client = TestClient(app)
+
+    try:
+        # 1. verified without acquired_date or cum_taxable_div_per_share must fail
+        # preview & commit (0 writes)
+        r_bad_verified = client.post(
+            "/api/v1/portfolio/accounts/onboarding/preview",
+            json={
+                "account_id": "manual-bad-ver",
+                "name": "BadVerified",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "0",
+                "lots": [
+                    {
+                        "row_index": 1,
+                        "ticker": "600519.SH",
+                        "shares": "200",
+                        "unit_cost": "9.50",
+                        "dividend_basis_status": "verified",
+                    }
+                ],
+            },
+        )
+        assert r_bad_verified.status_code == 200, r_bad_verified.text
+        bv = r_bad_verified.json()["data"]
+        assert bv["can_commit"] is False
+        fields = {e["field"] for e in bv["errors"]}
+        assert "acquired_date" in fields
+        assert "cum_taxable_div_per_share" in fields
+
+        r_bad_commit = client.post(
+            "/api/v1/portfolio/accounts/onboarding/commit",
+            json={
+                "account_id": "manual-bad-ver",
+                "name": "BadVerified",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "0",
+                "lots": [
+                    {
+                        "row_index": 1,
+                        "ticker": "600519.SH",
+                        "shares": "200",
+                        "unit_cost": "9.50",
+                        "dividend_basis_status": "verified",
+                    }
+                ],
+                "expected_preview_digest": bv["preview_digest"],
+            },
+            headers={"Idempotency-Key": "idem-bad-ver"},
+        )
+        assert r_bad_commit.status_code == 422, r_bad_commit.text
+        assert journal.get_account("manual-bad-ver") is None
+
+        # 2. tier_only requires holding_period_tier and defaults tier date to cutoff
+        r_bad_tier = client.post(
+            "/api/v1/portfolio/accounts/onboarding/preview",
+            json={
+                "account_id": "manual-bad-tier",
+                "name": "BadTier",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "0",
+                "lots": [
+                    {
+                        "row_index": 1,
+                        "ticker": "600519.SH",
+                        "shares": "200",
+                        "unit_cost": "9.50",
+                        "dividend_basis_status": "tier_only",
+                    }
+                ],
+            },
+        ).json()["data"]
+        assert r_bad_tier["can_commit"] is False
+        assert any(e["field"] == "holding_period_tier" for e in r_bad_tier["errors"])
+
+        r_ok_tier = client.post(
+            "/api/v1/portfolio/accounts/onboarding/preview",
+            json={
+                "account_id": "manual-ok-tier",
+                "name": "OkTier",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "0",
+                "lots": [
+                    {
+                        "row_index": 1,
+                        "ticker": "600519.SH",
+                        "shares": "200",
+                        "unit_cost": "9.50",
+                        "holding_period_tier": "gt_1m_lte_1y",
+                        "dividend_basis_status": "tier_only",
+                    }
+                ],
+            },
+        ).json()["data"]
+        assert r_ok_tier["can_commit"] is True
+        assert r_ok_tier["lots"][0]["holding_tier_as_of_date"] == "2026-11-30"
+        assert r_ok_tier["lots"][0]["acquired_date"] is None
+
+        # 3. Main example: verified with cum_taxable_div_per_share=0 -> 40.00 tax card
+        ver_lot = {
+            "row_index": 1,
+            "ticker": "600519.SH",
+            "shares": "200",
+            "unit_cost": "9.50",
+            "acquired_date": "2026-11-20",
+            "cum_taxable_div_per_share": "0",
+            "dividend_basis_status": "verified",
+        }
+        ver_prev = client.post(
+            "/api/v1/portfolio/accounts/onboarding/preview",
+            json={
+                "account_id": "manual-ver-ok",
+                "name": "VerifiedOk",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "1000.00",
+                "lots": [ver_lot],
+            },
+        ).json()["data"]
+        assert ver_prev["can_commit"] is True
+        assert (
+            client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={
+                    "account_id": "manual-ver-ok",
+                    "name": "VerifiedOk",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-11-30",
+                    "opening_cash": "1000.00",
+                    "lots": [ver_lot],
+                    "expected_preview_digest": ver_prev["preview_digest"],
+                },
+                headers={"Idempotency-Key": "idem-ver-ok"},
+            ).status_code
+            == 201
+        )
+        assert (
+            client.post(
+                "/api/v1/portfolio/accounts/manual-ver-ok/events",
+                json={
+                    "event_type": "sell",
+                    "trade_date": "2026-12-10",
+                    "settlement_date": "2026-12-10",
+                    "actor": "tester",
+                    "instrument_id": 101,
+                    "quantity": "200",
+                    "price": "10.00",
+                    "gross_amount": "2000.00",
+                },
+                headers={"Idempotency-Key": "idem-ver-sell"},
+            ).status_code
+            == 201
+        )
+        r_ver_ca = client.get(
+            "/api/v1/portfolio/accounts/manual-ver-ok/pending-corporate-actions",
+            params={"as_of_date": "2026-12-10"},
+        )
+        assert r_ver_ca.status_code == 200, r_ver_ca.text
+        ver_tax = [
+            it
+            for it in r_ver_ca.json()["data"]["items"]
+            if it["action_kind"] == "dividend_tax_withholding"
+        ]
+        assert len(ver_tax) == 1
+        assert Decimal(ver_tax[0]["suggested_gross_amount"]) == Decimal("40.00")
+
+        # 4. Adjacent boundary: unknown basis stock + ETF (exempt) onboarded together
+        unk_lots = [
+            {
+                "row_index": 1,
+                "ticker": "600519.SH",
+                "shares": "200",
+                "unit_cost": "9.50",
+                "acquired_date": "2026-11-20",
+                "dividend_basis_status": "unknown",
+            },
+            {
+                "row_index": 2,
+                "ticker": "510300.SH",
+                "shares": "500",
+                "unit_cost": "4.00",
+                "acquired_date": "2026-11-20",
+                "dividend_basis_status": "unknown",
+            },
+        ]
+        unk_prev = client.post(
+            "/api/v1/portfolio/accounts/onboarding/preview",
+            json={
+                "account_id": "manual-unk",
+                "name": "UnknownBasis",
+                "currency": "CNY",
+                "cutoff_date": "2026-11-30",
+                "opening_cash": "1000.00",
+                "lots": unk_lots,
+            },
+        ).json()["data"]
+        assert unk_prev["can_commit"] is True
+        assert (
+            client.post(
+                "/api/v1/portfolio/accounts/onboarding/commit",
+                json={
+                    "account_id": "manual-unk",
+                    "name": "UnknownBasis",
+                    "currency": "CNY",
+                    "cutoff_date": "2026-11-30",
+                    "opening_cash": "1000.00",
+                    "lots": unk_lots,
+                    "expected_preview_digest": unk_prev["preview_digest"],
+                },
+                headers={"Idempotency-Key": "idem-unk"},
+            ).status_code
+            == 201
+        )
+        for idem_s, iid, qty, px in (
+            ("idem-unk-sell-stk", 101, "200", "10.00"),
+            ("idem-unk-sell-etf", 202, "500", "4.10"),
+        ):
+            assert (
+                client.post(
+                    "/api/v1/portfolio/accounts/manual-unk/events",
+                    json={
+                        "event_type": "sell",
+                        "trade_date": "2026-12-10",
+                        "settlement_date": "2026-12-10",
+                        "actor": "tester",
+                        "instrument_id": iid,
+                        "quantity": qty,
+                        "price": px,
+                    },
+                    headers={"Idempotency-Key": idem_s},
+                ).status_code
+                == 201
+            )
+        r_unk_ca = client.get(
+            "/api/v1/portfolio/accounts/manual-unk/pending-corporate-actions",
+            params={"as_of_date": "2026-12-10"},
+        )
+        assert r_unk_ca.status_code == 200, r_unk_ca.text
+        unk_items = r_unk_ca.json()["data"]["items"]
+        # ETF must NEVER trigger dividend tax manual verify
+        assert not any(
+            it["instrument_id"] == 202 and "dividend_tax" in it["action_kind"]
+            for it in unk_items
+        )
+        manual_verify_items = [
+            it for it in unk_items if it["action_kind"] == "dividend_tax_manual_verify"
+        ]
+        assert len(manual_verify_items) == 1
+        mv_item = manual_verify_items[0]
+        assert "红利税基未核实" in mv_item["explanation"]
+        assert "系统不自动猜算 0 元" in mv_item["explanation"]
+        assert mv_item["suggested_gross_amount"] == "0" or Decimal(
+            mv_item["suggested_gross_amount"]
+        ) == Decimal("0")
+
+        # Close out manual-verify item with 0.00 confirmed actual withheld tax
+        r_close_zero = client.post(
+            "/api/v1/portfolio/accounts/manual-unk/events",
+            json={
+                "event_type": "tax",
+                "trade_date": "2026-12-10",
+                "settlement_date": "2026-12-10",
+                "actor": "tester",
+                "instrument_id": 101,
+                "gross_amount": "0.00",
+                "note": "核对交割单确认实扣 0 元",
+            },
+            headers={"Idempotency-Key": mv_item["idempotency_key"]},
+        )
+        assert r_close_zero.status_code == 201, r_close_zero.text
+        r_unk_ca_after = client.get(
+            "/api/v1/portfolio/accounts/manual-unk/pending-corporate-actions",
+            params={"as_of_date": "2026-12-10"},
+        )
+        assert not any(
+            it["action_kind"] == "dividend_tax_manual_verify"
+            for it in r_unk_ca_after.json()["data"]["items"]
+        )
+        perf_unk = client.get(
+            "/api/v1/portfolio/accounts/manual-unk/performance-summary",
+            params={"start_date": "2026-11-30", "end_date": "2026-12-10"},
+        )
+        assert perf_unk.status_code == 200, perf_unk.text
+        assert perf_unk.json()["data"]["conservation"]["is_reconciled"] is True
+    finally:
+        pool.close_all()

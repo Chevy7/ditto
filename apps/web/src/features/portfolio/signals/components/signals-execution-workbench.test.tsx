@@ -462,4 +462,138 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		act(() => result.current.toggleExcludeRemaining(1000001));
 		expect(result.current.excludeRemainingInstrumentIds).toEqual([]);
 	});
+
+	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {
+		const user = userEvent.setup();
+		const capturedSimRequests: Array<{ as_of_date?: string; phase?: string }> = [];
+		const capturedVetoRequests: Array<{ as_of_date?: string; phase?: string }> = [];
+		const nextDaySignal = {
+			...EXIT_SIGNAL,
+			signal_id: "sig-e1-next",
+			signal_date: "2026-12-14",
+			intended_trade_date: "2026-12-15",
+		};
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-12-14",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [nextDaySignal],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) => {
+				const url = new URL(request.url);
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: String(params["accountId"]),
+							account_type: "manual",
+							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							total_value: "250000.00",
+							cash: { available: "208000.00", frozen: "0.00", settled: "208000.00", unsettled: "0.00" },
+							positions: [],
+						},
+						events: [],
+					},
+				});
+			}),
+			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
+				capturedSimRequests.push((await request.json()) as { as_of_date?: string; phase?: string });
+				return HttpResponse.json({
+					data: {
+						starting_cash: 208000,
+						cash_basis: "pre_booking",
+						baseline_confirmed_cash: 208000,
+						full_batch_cash: 250000,
+						full_batch_is_shortfall: false,
+						full_batch_shortfall_amount: 0,
+						leave_one_out_cash_options: [],
+						single_position_risks: [],
+						industry_exposures: [],
+						conflict_count: 0,
+						same_origin_comparison: null,
+						var_status: "uncomputed",
+						stress_status: "uncomputed",
+						var_value: null,
+						stress_value: null,
+					},
+				});
+			}),
+			http.post("/api/v1/portfolio/signals/veto/preview", async ({ request }) => {
+				capturedVetoRequests.push((await request.json()) as { as_of_date?: string; phase?: string });
+				return HttpResponse.json({
+					data: {
+						mode: "single_view",
+						plan_id: null,
+						instrument_id: 1000001,
+						can_veto: true,
+						block_reason: null,
+						batch_cash_before: null,
+						batch_cash_after: null,
+						batch_cash_delta: 0,
+						standalone_cash_before: 208000,
+						standalone_cash_after: 250000,
+						standalone_cash_delta: 42000,
+						industry: "食品饮料",
+						industry_weight_before: 0.15,
+						industry_weight_after: 0,
+						industry_weight_delta: -0.15,
+						standalone_industry_weight_delta: -0.15,
+						conflict_count_before: 0,
+						conflict_count_after: 0,
+						conflict_count_delta: 0,
+						var_status: "uncomputed",
+						stress_status: "uncomputed",
+					},
+				});
+			}),
+		);
+
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		const { unmount } = render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.change(await screen.findByLabelText("信号日期"), { target: { value: "2026-12-14" } });
+		await screen.findByTestId("signal-plan-execution-panel");
+		await user.click(screen.getByTestId("signal-batch-check-sig-e1-next"));
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		await waitFor(() =>
+			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
+		);
+		await user.click(screen.getByTestId("signal-veto-btn-sig-e1-next"));
+		await waitFor(() =>
+			expect(capturedVetoRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
+		);
+		unmount();
+
+		// Live POST_CLOSE(2026-12-15)
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
+		});
+		const livePost = render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.change(await screen.findByLabelText("信号日期"), { target: { value: "2026-12-14" } });
+		await screen.findByTestId("signal-plan-execution-panel");
+		await user.click(screen.getByTestId("signal-batch-check-sig-e1-next"));
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		await waitFor(() =>
+			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "POST_CLOSE" }),
+		);
+		livePost.unmount();
+
+		// Historical POST_CLOSE(2026-12-14)
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-12-14", "POST_CLOSE");
+		});
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("signal-plan-execution-panel");
+		await user.click(screen.getByTestId("signal-batch-check-sig-e1-next"));
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		await user.click(screen.getByTestId("signals-batch-compare-btn"));
+		await waitFor(() =>
+			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-14", phase: "POST_CLOSE" }),
+		);
+	});
 });

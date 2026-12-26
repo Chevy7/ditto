@@ -718,7 +718,11 @@ def _validate_business_fields(
         )
     _validate_instrument_requirement(event_type, values, has_ticker=has_ticker)
     _validate_positive_business_amounts(
-        event_type, quantity=quantity, price=price, gross=gross
+        event_type,
+        quantity=quantity,
+        price=price,
+        gross=gross,
+        idempotency_key=str(values.get("idempotency_key", "")),
     )
     for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
         raw = values.get(field_name)
@@ -754,13 +758,22 @@ def _validate_positive_business_amounts(
     quantity: Decimal,
     price: Decimal,
     gross: Decimal,
+    idempotency_key: str = "",
 ) -> None:
     if event_type in _TRADE_TYPES | _POSITION_IN_TYPES | _POSITION_OUT_TYPES:
         if quantity <= _ZERO:
             raise AccountLedgerError(f"{event_type.value} quantity must be positive")
         if price <= _ZERO:
             raise AccountLedgerError(f"{event_type.value} price must be positive")
-    if event_type in _CASH_IN_TYPES | _CASH_OUT_TYPES and gross <= _ZERO:
+    allow_zero_divtax_closeout = (
+        event_type is AccountEventType.TAX
+        and idempotency_key.startswith("manual-ca:divtax:")
+    )
+    if (
+        event_type in _CASH_IN_TYPES | _CASH_OUT_TYPES
+        and gross <= _ZERO
+        and not allow_zero_divtax_closeout
+    ):
         raise AccountLedgerError(f"{event_type.value} gross_amount must be positive")
     if event_type in _CORPORATE_ACTION_TYPES and quantity <= _ZERO:
         raise AccountLedgerError(f"{event_type.value} quantity must be positive")

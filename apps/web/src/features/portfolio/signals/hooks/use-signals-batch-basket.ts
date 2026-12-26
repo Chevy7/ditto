@@ -7,6 +7,7 @@ import {
 	batchSimulateSignals,
 	type SignalPlanDetailResponse,
 } from "@/entities/account";
+import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { downloadTextBlob } from "../../accounts/lib/download";
 import type { TodaySignalRowResponse } from "../../api/signals";
@@ -26,6 +27,8 @@ import {
 
 export interface UseSignalsBatchBasketOptions {
 	readonly signalDate: string;
+	readonly effectiveClockAsOfDate?: string | undefined;
+	readonly effectiveClockPhase?: QueryClockPhase | undefined;
 	readonly effectiveManualId: string;
 	readonly effectiveStartingCash: number;
 	readonly effectiveCapitalNum: number;
@@ -43,6 +46,8 @@ export interface UseSignalsBatchBasketOptions {
  */
 export function useSignalsBatchBasket({
 	signalDate,
+	effectiveClockAsOfDate,
+	effectiveClockPhase = "POST_CLOSE",
 	effectiveManualId,
 	effectiveStartingCash,
 	effectiveCapitalNum,
@@ -54,11 +59,15 @@ export function useSignalsBatchBasket({
 	getPlanForRow,
 	onFeedback,
 }: UseSignalsBatchBasketOptions) {
+	const simAsOfDate = effectiveClockAsOfDate ?? signalDate;
+	const simPhase: QueryClockPhase = effectiveClockPhase;
 	const batchSimSeqRef = useRef(0);
 	const effectiveManualIdRef = useRef(effectiveManualId);
 	effectiveManualIdRef.current = effectiveManualId;
 	const signalDateRef = useRef(signalDate);
 	signalDateRef.current = signalDate;
+	const simClockRef = useRef(`${simAsOfDate}:${simPhase}`);
+	simClockRef.current = `${simAsOfDate}:${simPhase}`;
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>([]);
 	const [excludeRemainingInstrumentIds, setExcludeRemainingInstrumentIds] = useState<readonly number[]>([]);
@@ -67,13 +76,15 @@ export function useSignalsBatchBasket({
 	batchRevisionRef.current = batchRevision;
 	const [batchSimResult, setBatchSimResult] = useState<BatchSimulateResponse | null>(null);
 
-	// Invalidate stale batch simulation whenever active Manual account hydrates/switches or date changes
+	// Invalidate stale batch simulation whenever active Manual account hydrates/switches or date/clock changes
 	useEffect(() => {
 		void effectiveManualId;
 		void signalDate;
+		void simAsOfDate;
+		void simPhase;
 		batchSimSeqRef.current += 1;
 		setBatchSimResult(null);
-	}, [effectiveManualId, signalDate]);
+	}, [effectiveManualId, signalDate, simAsOfDate, simPhase]);
 
 	const buildBatchItemForRow = useCallback(
 		(row: TodaySignalRowResponse): BatchSignalItemRequest => {
@@ -160,12 +171,14 @@ export function useSignalsBatchBasket({
 			reqSeq: ++batchSimSeqRef.current,
 			reqAccountId: effectiveManualId,
 			reqSignalDate: signalDate,
+			reqClock: `${simAsOfDate}:${simPhase}`,
 			reqRevision: batchRevision,
 		}),
 		mutationFn: async (items: readonly BatchSignalItemRequest[]) =>
 			batchSimulateSignals({
 				account_id: effectiveManualId || null,
-				as_of_date: signalDate,
+				as_of_date: simAsOfDate,
+				phase: simPhase,
 				...(effectiveManualId ? {} : { starting_cash: effectiveStartingCash, total_equity: effectiveCapitalNum }),
 				items: [...items],
 				focus_plan_id: selectedPlan?.plan_id ?? null,
@@ -177,6 +190,7 @@ export function useSignalsBatchBasket({
 				context.reqSeq !== batchSimSeqRef.current ||
 				context.reqAccountId !== effectiveManualIdRef.current ||
 				context.reqSignalDate !== signalDateRef.current ||
+				context.reqClock !== simClockRef.current ||
 				context.reqRevision !== batchRevisionRef.current
 			) {
 				return;
@@ -188,7 +202,8 @@ export function useSignalsBatchBasket({
 				!context ||
 				context.reqSeq !== batchSimSeqRef.current ||
 				context.reqAccountId !== effectiveManualIdRef.current ||
-				context.reqSignalDate !== signalDateRef.current
+				context.reqSignalDate !== signalDateRef.current ||
+				context.reqClock !== simClockRef.current
 			) {
 				return;
 			}

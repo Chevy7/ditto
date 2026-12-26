@@ -15,14 +15,32 @@ function parseScenarioMode(raw: unknown): RiskScenarioMode | undefined {
 	return raw === "current" || raw === "single" || raw === "all_pending" ? raw : undefined;
 }
 
-function buildMultiValueSearchRecord(queryString: string): Record<string, unknown> {
-	const params = new URLSearchParams(queryString);
-	const out: Record<string, unknown> = {};
-	for (const key of new Set(params.keys())) {
-		const values = params.getAll(key);
-		out[key] = values.length > 1 ? values : values[0];
-	}
-	return out;
+function isAnomalyKind(value: unknown): value is DecisionContextAnomaly["kind"] {
+	return (
+		value === "invalid_date" ||
+		value === "missing_phase" ||
+		value === "duplicate_param_conflict" ||
+		value === "invalid_return_to"
+	);
+}
+
+function isDecisionContextAnomaly(raw: unknown): raw is DecisionContextAnomaly {
+	if (typeof raw !== "object" || raw === null) return false;
+	return (
+		"kind" in raw &&
+		isAnomalyKind(raw.kind) &&
+		"field" in raw &&
+		typeof raw.field === "string" &&
+		"rawValue" in raw &&
+		typeof raw.rawValue === "string" &&
+		"message" in raw &&
+		typeof raw.message === "string"
+	);
+}
+
+function parsePriorAnomalies(raw: unknown): DecisionContextAnomaly[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.filter(isDecisionContextAnomaly);
 }
 
 export interface RiskRouteSearch {
@@ -42,19 +60,34 @@ export interface RiskRouteSearch {
 
 export const Route = createFileRoute("/portfolio/risk")({
 	validateSearch: (search: Record<string, unknown>): RiskRouteSearch => {
-		const rawInput =
-			typeof window !== "undefined" && window.location.search
-				? { ...search, ...buildMultiValueSearchRecord(window.location.search) }
-				: search;
-		const ctx = parseDecisionContextSearch(rawInput);
+		const ctx = parseDecisionContextSearch(search);
 		const signalCtx =
-			rawInput["signal_date"] !== undefined
-				? parseDecisionContextSearch({ as_of_date: rawInput["signal_date"], phase: "POST_CLOSE" })
+			search["signal_date"] !== undefined
+				? parseDecisionContextSearch({ as_of_date: search["signal_date"], phase: "POST_CLOSE" })
 				: null;
 		const signalAnomalies = signalCtx
-			? signalCtx.anomalies.filter((a) => a.field === "as_of_date").map((a) => ({ ...a, field: "signal_date" }))
+			? signalCtx.anomalies
+					.filter((a) => a.field === "as_of_date")
+					.map((a) => ({
+						...a,
+						field: "signal_date",
+						message: a.message.replace("as_of_date", "signal_date"),
+					}))
 			: [];
 		const allAnomalies = [...ctx.anomalies, ...signalAnomalies];
+		// TanStack Router may invoke validateSearch again on its already-sanitized output;
+		// retain unresolved prior anomalies so stripped invalid/duplicate params stay visible.
+		const priorAnomalies = parsePriorAnomalies(search["contextAnomalies"]).filter((a) => {
+			if (a.field === "account_id" && ctx.accountId !== undefined) return false;
+			if (a.field === "plan_id" && ctx.planId !== undefined) return false;
+			if (a.field === "as_of_date" && ctx.asOfDate !== undefined) return false;
+			if (a.field === "signal_date" && signalCtx?.asOfDate !== undefined) return false;
+			if (a.field === "phase" && ctx.phase !== undefined) return false;
+			if (a.field === "returnTo" && ctx.returnTo !== undefined) return false;
+			if (a.field === "plan_version" && ctx.planVersion !== undefined) return false;
+			return !allAnomalies.some((cur) => cur.field === a.field && cur.kind === a.kind);
+		});
+		const mergedAnomalies = [...allAnomalies, ...priorAnomalies];
 		return {
 			plan_id: ctx.planId,
 			account_id: ctx.accountId,
@@ -62,12 +95,12 @@ export const Route = createFileRoute("/portfolio/risk")({
 			as_of_date: ctx.asOfDate,
 			basis_close_date: ctx.basisCloseDate,
 			phase: ctx.phase,
-			plan_version: ctx.planVersion ?? parseOptionalNumber(rawInput["plan_version"]),
-			shares: parseOptionalNumber(rawInput["shares"]),
-			price: parseOptionalNumber(rawInput["price"]),
-			scenario: parseScenarioMode(rawInput["scenario"]),
+			plan_version: ctx.planVersion ?? parseOptionalNumber(search["plan_version"]),
+			shares: parseOptionalNumber(search["shares"]),
+			price: parseOptionalNumber(search["price"]),
+			scenario: parseScenarioMode(search["scenario"]),
 			returnTo: ctx.returnTo,
-			contextAnomalies: allAnomalies.length > 0 ? allAnomalies : undefined,
+			contextAnomalies: mergedAnomalies.length > 0 ? mergedAnomalies : undefined,
 		};
 	},
 	component: PortfolioRiskRoute,

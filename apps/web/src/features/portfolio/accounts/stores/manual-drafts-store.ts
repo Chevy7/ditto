@@ -90,6 +90,7 @@ export function isManualDraftPopulated(draft: ManualEventDraftSnapshot | undefin
 
 interface ManualDraftsStoreState {
 	readonly draftsByAccount: Readonly<Record<string, Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>>>;
+	readonly draftsByScope: Readonly<Record<string, Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>>>;
 	readonly storageUnprotected: boolean;
 	setDraft: (accountId: string, dir: ManualDraftDirection, draft: ManualEventDraftSnapshot, clockKey?: string) => void;
 	getScopedDraft: (
@@ -101,6 +102,10 @@ interface ManualDraftsStoreState {
 		readonly staleOriginNotice: string | null;
 		readonly storageUnprotected: boolean;
 	};
+	getScopedAccountDrafts: (
+		accountId: string,
+		clockKey?: string,
+	) => Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>;
 	clearDraft: (accountId: string, dir: ManualDraftDirection, clockKey?: string) => void;
 	resetAll: () => void;
 }
@@ -115,12 +120,19 @@ function buildManualScope(accountId: string, dir: ManualDraftDirection, clockKey
 	};
 }
 
+function buildManualClockBucketKey(accountId: string, clockKey?: string): string {
+	return `${accountId}::${clockKey ?? "default"}`;
+}
+
 export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) => ({
 	draftsByAccount: {},
+	draftsByScope: {},
 	storageUnprotected: false,
 	setDraft: (accountId, dir, draft, clockKey) => {
+		const effectiveClockKey = clockKey ?? draft.tradeDate;
+		const bucketKey = buildManualClockBucketKey(accountId, effectiveClockKey);
 		const res = writeScopedSessionDraft(
-			buildManualScope(accountId, dir, clockKey ?? draft.tradeDate),
+			buildManualScope(accountId, dir, effectiveClockKey),
 			draft,
 			`${accountId} · ${dir} (${draft.tradeDate})`,
 		);
@@ -133,10 +145,25 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) =>
 					[dir]: draft,
 				},
 			},
+			draftsByScope: {
+				...state.draftsByScope,
+				[bucketKey]: {
+					...state.draftsByScope[bucketKey],
+					[dir]: draft,
+				},
+			},
 		}));
 	},
+	getScopedAccountDrafts: (accountId, clockKey) => {
+		const bucketKey = buildManualClockBucketKey(accountId, clockKey);
+		return get().draftsByScope[bucketKey] ?? {};
+	},
 	getScopedDraft: (accountId, dir, clockKey) => {
-		const mem = get().draftsByAccount[accountId]?.[dir];
+		const bucketKey = buildManualClockBucketKey(accountId, clockKey);
+		const mem = get().draftsByScope[bucketKey]?.[dir];
+		if (mem) {
+			return { draft: mem, staleOriginNotice: null, storageUnprotected: false };
+		}
 		const read = readScopedSessionDraft<ManualEventDraftSnapshot>(buildManualScope(accountId, dir, clockKey));
 		if (read.draft) {
 			return { draft: read.draft.payload, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
@@ -144,26 +171,42 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) =>
 		if (read.staleOriginNotice) {
 			return { draft: null, staleOriginNotice: read.staleOriginNotice, storageUnprotected: read.storageUnprotected };
 		}
-		if (mem && (!clockKey || mem.tradeDate === clockKey)) {
-			return { draft: mem, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
-		}
 		return { draft: null, staleOriginNotice: null, storageUnprotected: read.storageUnprotected };
 	},
 	clearDraft: (accountId, dir, clockKey) => {
-		const existingDraft = get().draftsByAccount[accountId]?.[dir];
-		clearScopedSessionDraftIfMatching(buildManualScope(accountId, dir, clockKey ?? existingDraft?.tradeDate));
+		const effectiveClockKey = clockKey ?? get().draftsByAccount[accountId]?.[dir]?.tradeDate ?? undefined;
+		clearScopedSessionDraftIfMatching(buildManualScope(accountId, dir, effectiveClockKey));
 		set((state) => {
-			const existing = state.draftsByAccount[accountId];
-			if (!existing || !(dir in existing)) return state;
-			const nextAccountDrafts: Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>> = { ...existing };
-			delete nextAccountDrafts[dir];
+			const bucketKey = buildManualClockBucketKey(accountId, effectiveClockKey);
+			const existingScope = state.draftsByScope[bucketKey];
+			const existingAccount = state.draftsByAccount[accountId];
+			const nextByScope =
+				existingScope && dir in existingScope
+					? (() => {
+							const copy: Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>> = { ...existingScope };
+							delete copy[dir];
+							return { ...state.draftsByScope, [bucketKey]: copy };
+						})()
+					: state.draftsByScope;
+			const shouldClearAccount =
+				existingAccount &&
+				dir in existingAccount &&
+				(!effectiveClockKey || existingAccount[dir]?.tradeDate === effectiveClockKey);
+			const nextByAccount = shouldClearAccount
+				? (() => {
+						const copy: Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>> = { ...existingAccount };
+						delete copy[dir];
+						return { ...state.draftsByAccount, [accountId]: copy };
+					})()
+				: state.draftsByAccount;
+			if (nextByScope === state.draftsByScope && nextByAccount === state.draftsByAccount) {
+				return state;
+			}
 			return {
-				draftsByAccount: {
-					...state.draftsByAccount,
-					[accountId]: nextAccountDrafts,
-				},
+				draftsByAccount: nextByAccount,
+				draftsByScope: nextByScope,
 			};
 		});
 	},
-	resetAll: () => set({ draftsByAccount: {}, storageUnprotected: false }),
+	resetAll: () => set({ draftsByAccount: {}, draftsByScope: {}, storageUnprotected: false }),
 }));

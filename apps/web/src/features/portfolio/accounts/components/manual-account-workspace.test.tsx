@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import type {
 	CorrectManualEventRequest,
@@ -11,6 +12,7 @@ import type {
 	ManualEventRequest,
 	ReverseManualEventRequest,
 } from "../../api/manual-accounts";
+import { useManualDraftsStore } from "../stores/manual-drafts-store";
 import { ManualAccountWorkspace } from "./manual-account-workspace";
 
 const ledger: Ledger = {
@@ -1393,5 +1395,57 @@ describe("ManualAccountWorkspace", () => {
 		await user.click(screen.getByRole("button", { name: "+ 标签" }));
 		await user.click(screen.getByRole("button", { name: "突破回踩 ×" }));
 		expect(screen.queryByRole("button", { name: "突破回踩 ×" })).not.toBeInTheDocument();
+	});
+
+	it("isolates composer drafts and resets default trade/settlement dates across historical <-> live QueryClock switches", async () => {
+		const user = userEvent.setup();
+		window.sessionStorage.clear();
+		useManualDraftsStore.getState().resetAll();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ request }) => {
+				const url = new URL(request.url);
+				const asOf = url.searchParams.get("as_of_date") ?? "2026-12-26";
+				return HttpResponse.json({
+					data: { ...ledger, snapshot: { ...ledger.snapshot, as_of: asOf } },
+				});
+			}),
+		);
+
+		const Wrapper = createWrapper();
+		const { rerender } = render(
+			<Wrapper>
+				<ManualAccountWorkspace accountId="manual-a" asOf="2026-12-26" />
+			</Wrapper>,
+		);
+
+		const qtyInput = await screen.findByLabelText("数量");
+		const noteInput = screen.getByLabelText("备注");
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-12-26");
+		await user.type(qtyInput, "500");
+		await user.type(noteInput, "live-buy-draft");
+
+		// Switch to historical 2026-06-05 -> locked, clean form, date = 2026-06-05
+		useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE");
+		rerender(
+			<Wrapper>
+				<ManualAccountWorkspace accountId="manual-a" asOf="2026-06-05" />
+			</Wrapper>,
+		);
+		expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
+		expect(screen.getByLabelText("数量")).toHaveValue("");
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-06-05");
+
+		// Switch back to live 2026-12-26 -> unlocked, live draft and date restored losslessly
+		useQueryClockStore.getState().returnToLive();
+		rerender(
+			<Wrapper>
+				<ManualAccountWorkspace accountId="manual-a" asOf="2026-12-26" />
+			</Wrapper>,
+		);
+		expect(await screen.findByLabelText("数量")).toHaveValue("500");
+		expect(screen.getByLabelText("备注")).toHaveValue("live-buy-draft");
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-12-26");
+		expect(screen.queryByTestId("manual-composer-historical-lock")).not.toBeInTheDocument();
 	});
 });

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 from uuid import uuid4
@@ -30,6 +30,7 @@ from ditto_portfolio.account_ledger import AccountEvent, AccountEventJournalPort
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     is_consolidated_manual_account_id,
+    resolve_control_state,
 )
 from ditto_portfolio.signal_execution_plan import (
     ConfirmedPendingLeg,
@@ -1246,6 +1247,18 @@ class VetoPreviewAppRequest:
     max_industry_weight: float = 0.30
 
 
+@dataclass(frozen=True, slots=True)
+class _AccountSnapshotContext:
+    """Account snapshot paired with the exact visible event ids used to build it."""
+
+    starting_cash: float
+    total_equity: float
+    holdings: tuple[BatchHoldingInput, ...]
+    ind_map: dict[int, str]
+    visible_active_event_ids: frozenset[str] | None
+    all_account_events_by_id: dict[str, AccountEvent] | None
+
+
 class SignalBatchSimulationService:
     """Hydrate holdings/plans and run deterministic batch & veto simulation."""
 
@@ -1270,7 +1283,13 @@ class SignalBatchSimulationService:
         as_of_date: date | None,
         phase: Literal["PRE_OPEN", "POST_CLOSE"],
         ind_map: dict[int, str],
-    ) -> tuple[Decimal, Decimal, tuple[BatchHoldingInput, ...]]:
+    ) -> tuple[
+        Decimal,
+        Decimal,
+        tuple[BatchHoldingInput, ...],
+        frozenset[str],
+        dict[str, AccountEvent],
+    ]:
         _reject_consolidated_account(account_id)
         account = self._journal.get_account(account_id)
         if account is None:
@@ -1278,28 +1297,38 @@ class SignalBatchSimulationService:
                 f"account not found: {account_id}",
                 code="ACCOUNT_NOT_FOUND",
             )
-        all_events = self._journal.list_events(account_id)
+        all_events = tuple(self._journal.list_events(account_id))
+        all_by_id = {evt.event_id: evt for evt in all_events}
         if not all_events:
-            return Decimal("0.00"), Decimal("0.00"), ()
+            return Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
         if as_of_date is not None:
-            cutoff_date = (
-                as_of_date - timedelta(days=1) if phase == PRE_OPEN else as_of_date
+            settlement_as_of = as_of_date.isoformat()
+            events = tuple(
+                e
+                for e in all_events
+                if (
+                    e.trade_date < settlement_as_of
+                    if phase == PRE_OPEN
+                    else e.trade_date <= settlement_as_of
+                )
             )
-            effective_as_of = cutoff_date.isoformat()
-            events = tuple(e for e in all_events if e.trade_date <= effective_as_of)
             clock = QueryClock(as_of_date=as_of_date, phase=phase)
             val_prices = load_close_prices_on(self._lake_query, clock)
         else:
             events = all_events
-            effective_as_of = max(evt.trade_date for evt in all_events)
+            settlement_as_of = max(evt.trade_date for evt in events)
             val_prices = {}
         if not events:
-            return Decimal("0.00"), Decimal("0.00"), ()
+            return Decimal("0.00"), Decimal("0.00"), (), frozenset(), all_by_id
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
-            as_of=effective_as_of,
+            as_of=settlement_as_of,
             valuation_prices=val_prices,
+        )
+        suppressed, _ = resolve_control_state(events)
+        visible_active_ids = frozenset(
+            e.event_id for e in events if e.event_id not in suppressed
         )
         snap_holdings = tuple(
             BatchHoldingInput(
@@ -1315,6 +1344,8 @@ class SignalBatchSimulationService:
             snap.cash.available.quantize(Decimal("0.01")),
             snap.total_value.quantize(Decimal("0.01")),
             snap_holdings,
+            visible_active_ids,
+            all_by_id,
         )
 
     @staticmethod
@@ -1364,7 +1395,7 @@ class SignalBatchSimulationService:
         total_equity: float | None,
         holdings: tuple[BatchHoldingRequest, ...] | None,
         starting_cash_includes_booked: bool | None = None,
-    ) -> tuple[float, float, tuple[BatchHoldingInput, ...], dict[int, str]]:
+    ) -> _AccountSnapshotContext:
         ind_map = (
             load_industry_map(
                 self._lake_query,
@@ -1376,7 +1407,13 @@ class SignalBatchSimulationService:
         if account_id is not None and account_id.strip():
             # Account mode (R01/R10): strictly derive base from server ledger;
             # compare with exact 2dp Decimal so even a 0.01 conflict is rejected.
-            snap_cash, snap_equity, snap_holdings = self._hydrate_account_snapshot(
+            (
+                snap_cash,
+                snap_equity,
+                snap_holdings,
+                visible_active_ids,
+                all_by_id,
+            ) = self._hydrate_account_snapshot(
                 account_id=account_id.strip(),
                 as_of_date=as_of_date,
                 phase=phase,
@@ -1399,7 +1436,14 @@ class SignalBatchSimulationService:
                     "account has zero equity and cash; fund account before simulating",
                     code="ACCOUNT_UNFUNDED",
                 )
-            return float(snap_cash), float(snap_equity), snap_holdings, ind_map
+            return _AccountSnapshotContext(
+                starting_cash=float(snap_cash),
+                total_equity=float(snap_equity),
+                holdings=snap_holdings,
+                ind_map=ind_map,
+                visible_active_event_ids=visible_active_ids,
+                all_account_events_by_id=all_by_id,
+            )
 
         resolved_holdings: tuple[BatchHoldingInput, ...] = (
             tuple(
@@ -1430,7 +1474,14 @@ class SignalBatchSimulationService:
                 "total_equity must be positive",
                 code="BATCH_SIMULATE_INVALID",
             )
-        return starting_cash, final_equity, resolved_holdings, ind_map
+        return _AccountSnapshotContext(
+            starting_cash=starting_cash,
+            total_equity=final_equity,
+            holdings=resolved_holdings,
+            ind_map=ind_map,
+            visible_active_event_ids=None,
+            all_account_events_by_id=None,
+        )
 
     @staticmethod
     def _validate_plan_item_identity(
@@ -1502,16 +1553,86 @@ class SignalBatchSimulationService:
                 code="INSUFFICIENT_SELLABLE_POSITION",
             )
 
+    @staticmethod
+    def _compute_cutoff_plan_shares(
+        *,
+        plan: SignalExecutionPlan,
+        progress: SignalPlanProgress,
+        as_of_date: date | None,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"],
+        visible_active_event_ids: frozenset[str] | None,
+        all_account_events_by_id: Mapping[str, AccountEvent] | None,
+    ) -> tuple[int, int, float | None, int, int]:
+        if visible_active_event_ids is None or all_account_events_by_id is None:
+            confirmed_px = (
+                float(plan.confirmed_pending.price)
+                if plan.confirmed_pending is not None
+                else None
+            )
+            return (
+                progress.booked_shares,
+                progress.confirmed_pending_shares,
+                confirmed_px,
+                progress.remaining_shares,
+                progress.actionable_remaining_shares,
+            )
+        cutoff_iso = as_of_date.isoformat() if as_of_date is not None else None
+        cutoff_booked = 0
+        has_future_leg = False
+        for leg in plan.legs:
+            ev = all_account_events_by_id.get(leg.manual_entry_id)
+            if ev is not None:
+                is_booked = leg.manual_entry_id in visible_active_event_ids
+                is_future = cutoff_iso is not None and (
+                    ev.trade_date >= cutoff_iso
+                    if phase == PRE_OPEN
+                    else ev.trade_date > cutoff_iso
+                )
+            else:
+                is_future = (
+                    cutoff_iso is not None
+                    and cutoff_iso < plan.earliest_executable_date
+                )
+                is_booked = leg.status == "active" and not is_future
+            if is_booked:
+                cutoff_booked += leg.shares
+            if is_future:
+                has_future_leg = True
+        if has_future_leg:
+            cutoff_confirmed = 0
+            confirmed_px = None
+            raw_stopped = 0
+        else:
+            cutoff_confirmed = progress.confirmed_pending_shares
+            confirmed_px = (
+                float(plan.confirmed_pending.price)
+                if plan.confirmed_pending is not None
+                else None
+            )
+            raw_stopped = plan.stopped_remaining_shares
+        cutoff_remaining = plan.planned_shares - cutoff_booked - cutoff_confirmed
+        cutoff_stopped = min(max(0, raw_stopped), cutoff_remaining)
+        cutoff_actionable = cutoff_remaining - cutoff_stopped
+        return (
+            cutoff_booked,
+            cutoff_confirmed,
+            confirmed_px,
+            cutoff_remaining,
+            cutoff_actionable,
+        )
+
     def _hydrate_item(
         self,
         item: BatchSimulateItemRequest,
         *,
         account_id: str | None,
         as_of_date: date | None,
-        holdings: tuple[BatchHoldingInput, ...],
-        ind_map: dict[int, str],
+        phase: Literal["PRE_OPEN", "POST_CLOSE"],
+        base: _AccountSnapshotContext,
         inst_meta: dict[int, tuple[str, str]],
     ) -> BatchSignalItemInput:
+        holdings = base.holdings
+        ind_map = base.ind_map
         if item.plan_id is not None:
             rec = self._plan_store.get_plan(item.plan_id)
             if rec is None:
@@ -1523,10 +1644,22 @@ class SignalBatchSimulationService:
             self._validate_plan_item_identity(item, rec, account_id)
             plan = _record_to_domain(rec)
             progress = compute_plan_progress(plan)
-            eff_unbooked = progress.confirmed_pending_shares + (
-                0
-                if item.exclude_unconfirmed_remaining
-                else progress.actionable_remaining_shares
+            (
+                cutoff_booked,
+                cutoff_confirmed,
+                confirmed_px,
+                cutoff_remaining,
+                cutoff_actionable,
+            ) = self._compute_cutoff_plan_shares(
+                plan=plan,
+                progress=progress,
+                as_of_date=as_of_date,
+                phase=phase,
+                visible_active_event_ids=base.visible_active_event_ids,
+                all_account_events_by_id=base.all_account_events_by_id,
+            )
+            eff_unbooked = cutoff_confirmed + (
+                0 if item.exclude_unconfirmed_remaining else cutoff_actionable
             )
             self._check_sellable_availability(
                 plan=plan,
@@ -1536,11 +1669,6 @@ class SignalBatchSimulationService:
                 holdings=holdings,
             )
             ticker, name = inst_meta.get(plan.instrument_id, ("", ""))
-            confirmed_px = (
-                float(plan.confirmed_pending.price)
-                if plan.confirmed_pending is not None
-                else None
-            )
             return BatchSignalItemInput(
                 plan_id=plan.plan_id,
                 instrument_id=plan.instrument_id,
@@ -1548,10 +1676,10 @@ class SignalBatchSimulationService:
                 name=item.name or name,
                 side=plan.side,
                 planned_shares=plan.planned_shares,
-                booked_shares=progress.booked_shares,
-                confirmed_pending_shares=progress.confirmed_pending_shares,
+                booked_shares=cutoff_booked,
+                confirmed_pending_shares=cutoff_confirmed,
                 confirmed_pending_price=confirmed_px,
-                remaining_unconfirmed_shares=progress.remaining_shares,
+                remaining_unconfirmed_shares=cutoff_remaining,
                 plan_price=(
                     item.plan_price
                     if item.plan_price is not None
@@ -1572,8 +1700,7 @@ class SignalBatchSimulationService:
                 draft_leg_shares=item.draft_leg_shares,
                 draft_leg_price=item.draft_leg_price,
                 exclude_unconfirmed_remaining=(
-                    item.exclude_unconfirmed_remaining
-                    or progress.actionable_remaining_shares == 0
+                    item.exclude_unconfirmed_remaining or cutoff_actionable == 0
                 ),
             )
 
@@ -1627,7 +1754,7 @@ class SignalBatchSimulationService:
 
     def simulate(self, request: BatchSimulateAppRequest) -> BatchSimulateResult:
         """Run deterministic batch cash, leave-one-out, 1R, and SW L1 simulation."""
-        cash, equity, holdings, ind_map = self._resolve_portfolio_base(
+        base = self._resolve_portfolio_base(
             account_id=request.account_id,
             as_of_date=request.as_of_date,
             phase=request.phase,
@@ -1642,8 +1769,8 @@ class SignalBatchSimulationService:
                 item,
                 account_id=request.account_id,
                 as_of_date=request.as_of_date,
-                holdings=holdings,
-                ind_map=ind_map,
+                phase=request.phase,
+                base=base,
                 inst_meta=inst_meta,
             )
             for item in request.items
@@ -1651,9 +1778,9 @@ class SignalBatchSimulationService:
         try:
             return simulate_signal_batch(
                 BatchSimulateInput(
-                    starting_cash=cash,
-                    total_equity=equity,
-                    holdings=holdings,
+                    starting_cash=base.starting_cash,
+                    total_equity=base.total_equity,
+                    holdings=base.holdings,
                     items=hydrated_items,
                     focus_plan_id=request.focus_plan_id,
                     focus_instrument_id=request.focus_instrument_id,
@@ -1671,7 +1798,7 @@ class SignalBatchSimulationService:
 
     def preview_veto(self, request: VetoPreviewAppRequest) -> VetoPreviewResult:
         """Preview veto impact in single_view, in_batch, or not_in_batch mode."""
-        cash, equity, holdings, ind_map = self._resolve_portfolio_base(
+        base = self._resolve_portfolio_base(
             account_id=request.account_id,
             as_of_date=request.as_of_date,
             phase=request.phase,
@@ -1684,8 +1811,8 @@ class SignalBatchSimulationService:
             request.target,
             account_id=request.account_id,
             as_of_date=request.as_of_date,
-            holdings=holdings,
-            ind_map=ind_map,
+            phase=request.phase,
+            base=base,
             inst_meta=inst_meta,
         )
         hydrated_batch = tuple(
@@ -1693,8 +1820,8 @@ class SignalBatchSimulationService:
                 item,
                 account_id=request.account_id,
                 as_of_date=request.as_of_date,
-                holdings=holdings,
-                ind_map=ind_map,
+                phase=request.phase,
+                base=base,
                 inst_meta=inst_meta,
             )
             for item in request.batch_items
@@ -1704,9 +1831,9 @@ class SignalBatchSimulationService:
                 VetoPreviewInput(
                     mode=request.mode,
                     target=hydrated_target,
-                    starting_cash=cash,
-                    total_equity=equity,
-                    holdings=holdings,
+                    starting_cash=base.starting_cash,
+                    total_equity=base.total_equity,
+                    holdings=base.holdings,
                     batch_items=hydrated_batch,
                     single_risk_1r_budget_pct=request.single_risk_1r_budget_pct,
                     max_industry_weight=request.max_industry_weight,

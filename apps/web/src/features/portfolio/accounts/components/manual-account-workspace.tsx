@@ -511,7 +511,7 @@ export function ManualAccountWorkspace({
 					!isConsolidated ? (
 						<div className="flex flex-col gap-3 bg-(--surface-canvas) p-4">
 							<ManualAccountEventComposer
-								key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
+								key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}:${effectiveAsOf}`}
 								accountId={account.account_id}
 								asOf={effectiveAsOf}
 								busy={busy}

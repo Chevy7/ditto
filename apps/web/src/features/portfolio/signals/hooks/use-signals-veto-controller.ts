@@ -10,12 +10,15 @@ import {
 	type VetoPreviewResponse,
 	vetoSignalPlan,
 } from "@/entities/account";
+import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { deleteSignalVeto, recordSignalVeto, signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
 import { type SignalFeedback, VETO_REASONS, type VetoDraft } from "../model/signals-view-model";
 
 export interface UseSignalsVetoControllerOptions {
 	readonly signalDate: string;
+	readonly effectiveClockAsOfDate?: string | undefined;
+	readonly effectiveClockPhase?: QueryClockPhase | undefined;
 	readonly isHistoricalReadOnly: boolean;
 	readonly effectiveManualId: string;
 	readonly effectiveStartingCash: number;
@@ -37,6 +40,8 @@ export interface UseSignalsVetoControllerOptions {
  */
 export function useSignalsVetoController({
 	signalDate,
+	effectiveClockAsOfDate,
+	effectiveClockPhase = "POST_CLOSE",
 	isHistoricalReadOnly,
 	effectiveManualId,
 	effectiveStartingCash,
@@ -51,6 +56,8 @@ export function useSignalsVetoController({
 	onRestoreToBatch,
 	onFeedback,
 }: UseSignalsVetoControllerOptions) {
+	const simAsOfDate = effectiveClockAsOfDate ?? signalDate;
+	const simPhase: QueryClockPhase = effectiveClockPhase;
 	const queryClient = useQueryClient();
 	const vetoPreviewSeqRef = useRef(0);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
@@ -69,6 +76,13 @@ export function useSignalsVetoController({
 		}
 	}, [effectiveManualId, signalDate, vetoDraft]);
 
+	useEffect(() => {
+		void simAsOfDate;
+		void simPhase;
+		vetoPreviewSeqRef.current += 1;
+		setVetoPreviewResult(null);
+	}, [simAsOfDate, simPhase]);
+
 	const vetoPreviewMutation = useMutation({
 		onMutate: () => ({ reqSeq: ++vetoPreviewSeqRef.current }),
 		mutationFn: async ({
@@ -81,7 +95,8 @@ export function useSignalsVetoController({
 			previewSignalVeto({
 				mode,
 				account_id: effectiveManualId || null,
-				as_of_date: signalDate,
+				as_of_date: simAsOfDate,
+				phase: simPhase,
 				...(effectiveManualId ? {} : { starting_cash: effectiveStartingCash, total_equity: effectiveCapitalNum }),
 				target: buildBatchItemForRow(row),
 				batch_items: selectedBatchItems.map((it) => ({ ...it })),

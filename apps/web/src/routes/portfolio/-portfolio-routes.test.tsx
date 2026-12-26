@@ -50,4 +50,39 @@ describe("Phase 3 portfolio & screener routes and workflows", () => {
 		expect(await screen.findByTestId("screener-v2-page")).toBeInTheDocument();
 		r4.unmount();
 	});
+
+	it("syncs /portfolio/risk scenario switches to the URL and flags duplicate/invalid search params without window.location.search", async () => {
+		const history = createMemoryHistory({
+			initialEntries: ["/portfolio/risk?account_id=manual-1&plan_id=plan-1&scenario=single"],
+		});
+		const router = createRouter({ routeTree, history });
+		const r = render(
+			<QueryProvider>
+				<RouterProvider router={router} />
+			</QueryProvider>,
+		);
+		expect(await screen.findByTestId("portfolio-risk-v2-page")).toBeInTheDocument();
+		const allPendingBtn = await screen.findByTestId("risk-scenario-all-pending");
+		fireEvent.click(allPendingBtn);
+		await waitFor(() => {
+			expect(router.state.location.searchStr).toContain("scenario=all_pending");
+			expect((router.state.location.search as { scenario?: string }).scenario).toBe("all_pending");
+		});
+		r.unmount();
+
+		const badHistory = createMemoryHistory({
+			initialEntries: [
+				"/portfolio/risk?account_id=manual-1&account_id=manual-2&signal_date=2026-13-70&phase=POST_CLOSE",
+			],
+		});
+		const badRouter = createRouter({ routeTree, history: badHistory });
+		render(
+			<QueryProvider>
+				<RouterProvider router={badRouter} />
+			</QueryProvider>,
+		);
+		const banner = await screen.findByTestId("risk-context-anomaly-banner");
+		expect(banner).toHaveTextContent("account_id");
+		expect(banner).toHaveTextContent("signal_date");
+	});
 });

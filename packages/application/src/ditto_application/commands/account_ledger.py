@@ -690,23 +690,61 @@ class ManualAccountCommandHandler:
             lot, cutoff_dt=cutoff_dt
         )
         row_errors.extend(date_errs)
-        if (
-            lot.cum_taxable_div_per_share is not None
-            and lot.cum_taxable_div_per_share < Decimal("0")
+        if lot.cum_taxable_div_per_share is not None and (
+            not lot.cum_taxable_div_per_share.is_finite()
+            or lot.cum_taxable_div_per_share < Decimal("0")
         ):
             row_errors.append(
                 OnboardingLotErrorRow(
                     row_index=lot.row_index,
                     field="cum_taxable_div_per_share",
-                    reason="累计应税分红不能为负数",
+                    reason="累计应税分红不能为负数且须为有限数字",
                 )
             )
-        if row_errors or instrument_id is None:
-            return None, tuple(row_errors)
+        if lot.dividend_basis_status == "verified":
+            if acq_iso is None and not any(
+                e.field == "acquired_date" for e in date_errs
+            ):
+                row_errors.append(
+                    OnboardingLotErrorRow(
+                        row_index=lot.row_index,
+                        field="acquired_date",
+                        reason="已核实税基必须填写合法的真实取得日",
+                    )
+                )
+            if lot.cum_taxable_div_per_share is None:
+                row_errors.append(
+                    OnboardingLotErrorRow(
+                        row_index=lot.row_index,
+                        field="cum_taxable_div_per_share",
+                        reason=(
+                            "已核实税基必须显式填写每股累计应税红利 (无未结分红请填 0)"
+                        ),
+                    )
+                )
         basis_status = lot.dividend_basis_status or (
             "verified"
             if acq_iso is not None and lot.cum_taxable_div_per_share is not None
             else ("tier_only" if lot.holding_period_tier is not None else "unknown")
+        )
+        if basis_status == "tier_only" and lot.holding_period_tier is None:
+            row_errors.append(
+                OnboardingLotErrorRow(
+                    row_index=lot.row_index,
+                    field="holding_period_tier",
+                    reason="仅期限档位状态必须选择持有期限档位",
+                )
+            )
+        if row_errors or instrument_id is None:
+            return None, tuple(row_errors)
+        resolved_tier_as_of_date = (
+            lot.holding_tier_as_of_date.strip()
+            if lot.holding_tier_as_of_date and lot.holding_tier_as_of_date.strip()
+            else (
+                cutoff_dt.isoformat()
+                if basis_status == "tier_only" and cutoff_dt is not None
+                else None
+            )
         )
         effective_price = lot.market_price
         if (
@@ -731,11 +769,7 @@ class ManualAccountCommandHandler:
                 total_cost_cny=total_cost,
                 acquired_date=acq_iso,
                 holding_period_tier=lot.holding_period_tier,
-                holding_tier_as_of_date=(
-                    lot.holding_tier_as_of_date.strip()
-                    if lot.holding_tier_as_of_date
-                    else None
-                ),
+                holding_tier_as_of_date=resolved_tier_as_of_date,
                 cum_taxable_div_per_share=lot.cum_taxable_div_per_share,
                 dividend_basis_status=basis_status,
                 market_price=effective_price,

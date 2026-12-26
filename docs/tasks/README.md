@@ -2,20 +2,21 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：主工作区保留 **1 张 `ready-for-human` 待自然日跟跑与真人首见终验票据**与 **1 张 `ready-for-agent` 轻量收口票据**（`0` 张 `backlog`、`0` 张 `needs-triage`）：终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）已于 2026-12-26 完成全部 5 批工程交付与常开 Mac mini `:8100` `releases/78caa5f52` 实盘切版（`workstation v9 / reference v3 / lake_catalog v2`、契约摘要 `d06c5249...`、`ditto data doctor` `ok: true` / 349 Parquet、17/17 权威路由 200 OK、68 屏双尺寸 Axe AA 与 1:1 Canvas 实字 7.76:1 / 7.32:1），现待维护者组织 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验后再决定是否签发 `v0.1.0` Tag；Post-`Z6` 终审余项收口票 **[local-231](tickets/local-231.md)**（`S1` 已由 PR #157 合入 `main@539480de1`，7 个模糊辅助模块正名与 `package_hygiene.py` 分词门禁已由 PR #159 合入 `main@9508c5967`）仅余 `S2` 轻量封口（删除已完成 `G2` 使命的 `purge-legacy-backtest-runs` / `purge_legacy_runs` 并擦净 `queries/markets.py` 旧 `"Markets v2"` 文档字符串）。已完结的 `local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）与 `local-230`（`B1 → B4`，`main@b05fcc908`）已按台账约定核销退出工作树（原文可通过 `git show` 精确回溯）。
-- **编号水位**：历史与现行编号已使用至 `local-231`；新建票面从 **`local-232`** 起递增，禁止复用已退役编号。
+- **当前队列收敛状态**：主工作区登记 **1 张待实施 `ready-for-agent` 跟跑前终审闭环 Frontier 票据**（另有 1 张已并入其 `F3` 收口的关联尾票）与 **1 张 `ready-for-human` 待自然日跟跑与真人首见终验票据**（`0` 张 `backlog`、`0` 张 `needs-triage`）：基于 `main@56e14836c`（实盘 `releases/78caa5f52`）三轴终审与第三轮 Barrel/MSW 深水区穿透扫描新立项 **[local-232](tickets/local-232.md)**（`F1 → F2 → F3`，`ready-for-agent` Frontier：在正式启动 25 个交易日自然跟跑前，分 3 个串行原子 PR 一次性闭合 `C1–C3` 新业务流检出的 7 项跨接缝正确性缺陷、清剿被 `__init__.py` 重导出遮蔽的 `1,961 LOC` 旧算子与前端 `src/mocks/` `1,065 LOC` 前 `/api/v1/` 灭绝 MSW Mock、吸收合并 **[local-231](tickets/local-231.md)** `S2` 剩余 `purge_legacy_runs` 4 文件尾项并同步全仓 `workstation v9` 架构文档）；终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）已于 2026-12-26 完成全部 5 批工程交付与常开 Mac mini `:8100` `releases/78caa5f52` 实盘切版（`workstation v9 / reference v3 / lake_catalog v2`、契约摘要 `d06c5249...`、`ditto data doctor` `ok: true` / 349 Parquet、17/17 权威路由 200 OK、68 屏双尺寸 Axe AA 与 1:1 Canvas 实字 7.76:1 / 7.32:1），待 [local-232](tickets/local-232.md) `F1–F3` 封板热切版后组织 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验，再决定是否签发 `v0.1.0` Tag。已完结的 `local-228`（`Z1 → Z6`，`main@0c0ab13f9`）、`local-229`（`V0 → V5`，`main@5d7eb1120`）与 `local-230`（`B1 → B4`，`main@b05fcc908`）已按台账约定核销退出工作树（原文可通过 `git show` 精确回溯）。
+- **编号水位**：历史与现行编号已使用至 `local-232`；新建票面从 **`local-233`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（`local-227` 工程已合入切版 · 待自然日跟跑与首见终验）
+## 一、当前活跃主线（当前唯一工程 Frontier `local-232` `F1 → F3` · 完成后进入 `local-227` 自然日跟跑与首见终验）
 
-终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）已于 2026-12-26 完成全部 5 批工程交付与常开 Mac mini `:8100` `releases/78caa5f52` 实盘切版；已完结的 `local-228`（`git show 0c0ab13f9:docs/tasks/tickets/local-228.md`）、`local-229`（`git show 5d7eb1120:docs/tasks/tickets/local-229.md`）与 `local-230`（`git show b05fcc908:docs/tasks/tickets/local-230.md`）已退出工作树并归档于第二节。`v0.1.0` Tag 按维护者指令暂缓签发，待 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验完成。
+终局产品可信度与 V15 视觉工艺收口票 **[local-227](tickets/local-227.md)**（`C1 → C5`，PR #158/#160/#161/#162/#163，`main@78caa5f52`）已于 2026-12-26 完成全部 5 批工程交付与常开 Mac mini `:8100` `releases/78caa5f52` 实盘切版；当前唯一工程实施 Frontier 为跟跑前终审闭环与深水区包袱清零票 **[local-232](tickets/local-232.md)（`F1 → F2 → F3`，下一批 `F1` 未认领、零未决灰区，可立即拉取独立工作树启动）**。已完结的 `local-228`（`git show 0c0ab13f9:docs/tasks/tickets/local-228.md`）、`local-229`（`git show 5d7eb1120:docs/tasks/tickets/local-229.md`）与 `local-230`（`git show b05fcc908:docs/tasks/tickets/local-230.md`）已退出工作树并归档于第二节。`v0.1.0` Tag 按维护者指令暂缓签发，待 `local-232` 收官切版并通过 `5 + 20` 交易日自然跟跑、跟跑期恢复与 5 人冷读首见终验后裁决。
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。42 条故事、27 步、5 个串行 PR。按同票的 R01–R10、T01–T12、F01–F16 和三处测试入口验收。 | `ready-for-human` · `C1–C5` 全部合入 `main@78caa5f52` 并完成 `:8100` `v8 → v9` 切版 | 待维护者执行 `5 + 20` 交易日自然跟跑、跟跑期恢复演练与 5 人冷读首见测评；`v0.1.0` Tag 暂缓。 |
-| [local-231](tickets/local-231.md) | **Post-`Z6` 终审余项全量清零与 PIT 隔离闭合**（`S1` PR #157 已合入，模糊辅助模块正名与分词门禁已随 PR #159 合入）。 | `ready-for-agent` · `in-progress`（仅余 `S2` 轻量封口） | 无前置阻塞；待清理 `purge-legacy-backtest-runs` / `purge_legacy_runs` 与 `queries/markets.py` 旧 `"Markets v2"` 文档字符串后核销。 |
+| [local-232](tickets/local-232.md) | **Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零**。闭合 `C1–C3` 七项跨接缝正确性缺陷（`PRE_OPEN` T+1 可卖股数、`D+1` 分笔与批量试算现金同步、Day-0 建账红利税基与人工核实提醒、风险 URL 与记账草稿时钟隔离、因子三轴 `regime_rule_v1` 对齐与首月动态分组收益单源化），清剿 Barrel 遮蔽的 `1,961` 行旧算子与 `1,065` 行前 `/api/v1/` MSW 死 Mock，吸收 `local-231` `S2` 并同步 `workstation v9` 架构文档。 | `in-progress` · **当前唯一工程 Frontier（`F1` 实施中）** | 3 个串行原子 PR（`F1 → F2 → F3`）；`G1` 与 3 处公开测试接缝均已于 2026-12-26 确认锁定；`F3` 合入后热切 `:8100` 并同时核销 `local-231` 与 `local-232`。 |
+| [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。42 条故事、27 步、5 个串行 PR。按同票的 R01–R10、T01–T12、F01–F16 和三处测试入口验收。 | `ready-for-human` · `C1–C5` 全部合入 `main@78caa5f52` 并完成 `:8100` `v8 → v9` 切版 | 建议在 [`local-232`](tickets/local-232.md) `F1–F3` 封板热切版后正式起算 `5 + 20` 交易日自然跟跑、跟跑期恢复演练与 5 人冷读首见测评；`v0.1.0` Tag 暂缓。 |
+| [local-231](tickets/local-231.md) | **Post-`Z6` 终审余项全量清零与 PIT 隔离闭合**（`S1` PR #157 已合入，模糊辅助模块正名与分词门禁已随 PR #159 合入）。 | `in-progress` · 剩余 `S2` 4 文件已并入 [`local-232`](tickets/local-232.md) `F3` | 不再单独拆发碎片 PR，随 `local-232` `F3` 一并清理并核销退出工作树。 |
 | `local-228` | **Pre-`v0.1.0` 零兼容历史包袱全量清剿与全栈深模块接缝纯化**。 | `done` · 已退出工作树（`git show 0c0ab13f9:docs/tasks/tickets/local-228.md`） | `Z1 → Z6`（PR #139/#140/#150/#153/#155/#156）已于 2026-12-25 合入并切版。 |
 | `local-229` | **全栈本地验证与远端双层 CI/CD 提效及主干可发布性加固**。 | `done` · 已退出工作树（`git show 5d7eb1120:docs/tasks/tickets/local-229.md`） | `V0 → V5`（PR #141–#146）已于 2026-12-25 合入，`EXECUTION_SKIP_ENABLED = False`。 |
 | `local-230` | **验证完整性闭环、远端防重跑与跨 Attempt 制品隔离、统一 Mac 专项与发行平台硬证明、主干日常 Mac 降频及影子收据净收益校准**。 | `done` · 已退出工作树（`git show b05fcc908:docs/tasks/tickets/local-230.md`） | `B1 → B4` 及文档同步（PR #148/#149/#151/#152/#154）已于 2026-12-25 合入。 |
@@ -61,12 +62,14 @@
 | 3 | `local-230` | **`B3`** | 单源四项 Mac 平台套件与 `task verify-macos`；独立可复用 `platform-macos.yml`；`release.yml` 同精确 `GITHUB_SHA` 平台硬证明；单源饥饿诊断 `platform_smoke_diagnosis.py`；普通 `main` push Mac 降频与 `D3` CodeQL 说明 | **已完成（PR #151，`1e9760bf0`）** |
 | 4 | `local-230` | **`B4`** | 影子收据全轮次（含 `>1 MB` 轮转归档）哈希成本扣除、负净收益不截断与连续成功代码候选链校准（`EXECUTION_SKIP_ENABLED = False`）；macOS APFS `tach` 大小写别名规范化；同机 `ABBA` 配对基准如实更新 | **已完成（PR #152，`d1806d2b7`）** |
 
-### 1.5 `local-231` 二批次封口队列（`S1` 已合入 · `S2` 仅余轻量封口）
+### 1.5 `local-231` 与 `local-232` 跟跑前终审封板串行队列（`S1` 已合入 · 当前 Frontier `F1 → F2 → F3`）
 
-| 顺序 | 所属票号 | 批次代号 | 核心交付物与边界 | 状态 / PR |
+| 顺序 | 所属票号 | 批次代号 | 核心交付物与边界 | 状态 / 前置条件 |
 | --- | --- | --- | --- | --- |
-| 1 | `local-231` | **`S1`** | 修复 `run_strategy_track2_isolated` `PRE_OPEN`/成本漏口与 `compute_etf_rotation_item_metrics` 全字段 `QueryClock` 门控；彻底删除 `workstation`/`execution` `ledger_event.ticker` 重建钩子与 `reference` `par_value` 补列钩子；秒删全部 16 个二阶孤立 Python 模块 + `scripts/benchmarks/portfolio_risk.py`（`~4,100` 行）并修剪 `tach.toml` | **已完成（PR #157，`539480de1`）** |
-| 2 | `local-231` | **`S2`** | 删除已完成 `G2` 使命的 `ditto ops purge-legacy-backtest-runs` CLI 与 `purge_legacy_runs` 存储方法并擦净 `queries/markets.py` 旧 `"Markets v2"` 文档字符串（原计划的 7 个模糊辅助模块正名与 `package_hygiene.py` `[_-]+` 分词门禁已由 PR #159 `9508c5967` 先行合入） | **无前置阻塞，待收口** |
+| 1 | `local-231` | **`S1`** | 修复 `run_strategy_track2_isolated` `PRE_OPEN`/成本漏口与 `compute_etf_rotation_item_metrics` 全字段 `QueryClock` 门控；彻底删除 `workstation`/`execution` `ledger_event.ticker` 重建钩子与 `reference` `par_value` 补列钩子；秒删全部 16 个二阶孤立 Python 模块 + `scripts/benchmarks/portfolio_risk.py`（`~4,100` 行）并修剪 `tach.toml`（7 个模糊辅助模块正名与分词门禁已随 PR #159 合入） | **已完成（PR #157 `539480de1` + PR #159 `9508c5967`）** |
+| 2 | `local-232` | **`F1`** | **次日信号核单与三账户建账核心正确性闭环**：修复 `PRE_OPEN(D)` T+1 可卖股数交收日错位（Finding 1）、`D+1` 分笔登记与 `signal_date=D` 批量试算现金起点失步（Finding 2）、Day-0 建账 `cum_taxable_div_per_share` 录入校验与未核实税基卖出提醒（Finding 5）、`/portfolio/risk` 页内情景 URL 覆盖（Finding 6）及手工记账跨 `QueryClock` 草稿隔离（Finding 7） | **实施中（`codex/local-232-f1-ledger-and-signals-closure`）** |
+| 3 | `local-232` | **`F2`** | **因子三轴验证口径与首月动态顶部分组收益单源化**：修复 `FactorResearchQuestionsPanel` 轴一 `regime_rule_v1` 词表、`"环境未判定"` 计数与 `all_target_regime` `K/E` 比例（Finding 3），合并 `/factors/evaluate` 与 `/concentration-ablation` 首月 `1.0` 起算与 `(n_quantiles-1, n_quantiles)` 顶部分组收益（Finding 4），按已确认 `G1` 排除 `< 10` 日/未完残月出 `inversion_pair` 分母，对齐 `instrument_risk_profile` 同日净值查找，扩面 `validateStudyScopeHonesty` E2E | `F1` 合入（`G1` 已确认锁定） |
+| 4 | `local-232` | **`F3`** | **深水区最后 `~3.2K` 遗产清零、`v9` 文档同步与 `:8100` 跟跑前热切版**：吸收 `local-231` `S2` 删除 `purge-legacy-backtest-runs` / `purge_legacy_runs`；替换 5 个回测烟雾测试夹具后整块删除 Barrel 遮蔽的 `ditto_strategy/alpha/builtins`（13 文件）及 3 个死适配/薄转发模块与空壳 `scripts/benchmarks/`；删除前端 `mocks/` 前 `/api/v1/` AI/订单/旧风控/旧首页死 Mock；同步 3 份架构文档至 `workstation v9`，核销 `local-231`/`232` 并热切 `:8100` | `F2` 合入 |
 
 ### 1.6 已完结的 27 批次基线记录表（`local-221..226` 全部核销）
 

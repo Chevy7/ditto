@@ -1248,3 +1248,295 @@ def test_batch_simulate_account_guards_identity_and_sellable_checks(
         veto_store.delete_signal_vetoes.assert_called_once()
     finally:
         pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.integration
+def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
+    tmp_path: Path,
+) -> None:
+    """E1: PRE_OPEN(D) T+1 sellable shares and cross-day fill cutoff conservation."""
+    pool = SQLitePool(str(tmp_path / "e1.sqlite"))
+    initialize_workstation_storage(pool)
+    client_db = SQLiteClient(pool)
+    journal = SqliteAccountEventJournal(client_db, ensure_schema=False)
+    plan_store = SqliteSignalExecutionPlanStore(client_db, ensure_schema=False)
+
+    CreateAccountHandler(journal=journal).handle(
+        CreateAccountCommand.manual(
+            account_id="manual-e1",
+            name="E1 Manual",
+            opened_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+        )
+    )
+    manual_handler = ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW)
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-e1",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-12-10",
+                settlement_date="2026-12-10",
+                idempotency_key="e1-open-cash",
+                actor="tester",
+                gross_amount=Decimal("250000.00"),
+            ),
+        )
+    )
+    # T+1 BUY on 2026-12-14 settles on 2026-12-15 (cost = 42,000 -> cash = 208,000)
+    manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-e1",
+            event=ManualEventInput(
+                event_type=AccountEventType.BUY,
+                trade_date="2026-12-14",
+                settlement_date="2026-12-15",
+                idempotency_key="e1-buy-t1",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("700"),
+                price=Decimal("60.00"),
+                executed_at="14:30:00",
+            ),
+        )
+    )
+
+    state_root = tmp_path / "state-e1"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    reader = LakePartitionReader(tmp_path / "lake-e1")
+    lake_query = LakeQueryService(
+        reference_store=ref_store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+    )
+    adapter = ManualAccountCommandLedgerAdapter(manual_handler, journal=journal)
+    plan_service = SignalExecutionPlanService(
+        store=plan_store, manual_ledger=adapter, clock=lambda: _NOW
+    )
+    sim_service = SignalBatchSimulationService(
+        plan_store=plan_store,
+        account_journal=journal,
+        lake_query=lake_query,
+        reference_store=ref_store,
+    )
+    ledger_query = AccountLedgerQuery(journal=journal)
+    app = create_openapi_app(include_debug=False)
+    container = make_async_container(
+        _TestSignalPlansProvider(
+            plan_service=plan_service,
+            sim_service=sim_service,
+            ledger_query=ledger_query,
+        )
+    )
+    setup_dishka(container, app)
+    client = TestClient(app)
+
+    try:
+        # Next-day sell plan (signal_date=2026-12-14, executable=2026-12-15)
+        r_plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "plan-e1-sell-700",
+                "account_id": "manual-e1",
+                "signal_date": "2026-12-14",
+                "basis_close_date": "2026-12-14",
+                "earliest_executable_date": "2026-12-15",
+                "instrument_id": 603501,
+                "side": "sell",
+                "planned_shares": 700,
+                "plan_price": "60.00",
+            },
+        )
+        assert r_plan.status_code == 200, r_plan.text
+
+        plan_item = {
+            "plan_id": "plan-e1-sell-700",
+            "instrument_id": 603501,
+            "ticker": "603501.SH",
+            "name": "韦尔股份",
+            "side": "sell",
+            "planned_shares": 700,
+            "plan_price": 60.0,
+        }
+
+        # 1. PRE_OPEN(2026-12-15): T+1 buy from 2026-12-14 IS sellable!
+        r_pre = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-15",
+                "phase": "PRE_OPEN",
+                "items": [plan_item],
+                "focus_plan_id": "plan-e1-sell-700",
+            },
+        )
+        assert r_pre.status_code == 200, r_pre.text
+        d_pre = r_pre.json()["data"]
+        assert d_pre["starting_cash"] == pytest.approx(208000.0, abs=0.01)
+        assert d_pre["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
+        assert d_pre["cash_basis"] == "pre_booking"
+
+        # Veto preview at PRE_OPEN(2026-12-15) also succeeds
+        r_vp_pre = client.post(
+            "/api/v1/portfolio/signals/veto/preview",
+            json={
+                "mode": "single_view",
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-15",
+                "phase": "PRE_OPEN",
+                "target": plan_item,
+            },
+        )
+        assert r_vp_pre.status_code == 200, r_vp_pre.text
+
+        # Adjacent boundary: next-day plan simulated at POST_CLOSE(2026-12-14) succeeds
+        r_eod_next = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-14",
+                "phase": "POST_CLOSE",
+                "items": [plan_item],
+            },
+        )
+        assert r_eod_next.status_code == 200, r_eod_next.text
+
+        # Adjacent boundary: illegal same-day sell at POST_CLOSE(2026-12-14) fails 409
+        r_same_day_plan = client.post(
+            "/api/v1/portfolio/signal-plans",
+            json={
+                "plan_id": "plan-e1-illegal-same-day",
+                "account_id": "manual-e1",
+                "signal_date": "2026-12-14",
+                "basis_close_date": "2026-12-14",
+                "earliest_executable_date": "2026-12-14",
+                "instrument_id": 603501,
+                "side": "sell",
+                "planned_shares": 700,
+                "plan_price": "60.00",
+            },
+        )
+        assert r_same_day_plan.status_code == 200, r_same_day_plan.text
+        r_illegal = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-14",
+                "phase": "POST_CLOSE",
+                "items": [{**plan_item, "plan_id": "plan-e1-illegal-same-day"}],
+            },
+        )
+        assert r_illegal.status_code == 409, r_illegal.text
+        assert r_illegal.json()["error_code"] == "INSUFFICIENT_SELLABLE_POSITION"
+
+        # 2. Book Leg 1 (300 @ 60) & Leg 2 (200 @ 60) on 2026-12-15
+        for shares, executed_at in ((300, "09:40:00"), (200, "10:20:00")):
+            assert (
+                client.post(
+                    "/api/v1/portfolio/signal-plans/plan-e1-sell-700/confirm",
+                    json={
+                        "shares": shares,
+                        "price": "60.00",
+                        "executed_at": executed_at,
+                    },
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    "/api/v1/portfolio/signal-plans/plan-e1-sell-700/book",
+                    json={
+                        "actor": "tester",
+                        "trade_date": "2026-12-15",
+                        "settlement_date": "2026-12-15",
+                        "fees": "0.00",
+                        "tax": "0.00",
+                    },
+                ).status_code
+                == 200
+            )
+
+        # Simulate at POST_CLOSE(2026-12-15): cash=238k, full=250k, removable=200
+        r_d15 = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "items": [plan_item],
+                "focus_plan_id": "plan-e1-sell-700",
+            },
+        )
+        assert r_d15.status_code == 200, r_d15.text
+        d15 = r_d15.json()["data"]
+        assert d15["starting_cash"] == pytest.approx(238000.0, abs=0.01)
+        assert d15["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
+        assert d15["cash_basis"] == "includes_booked"
+        assert d15["leave_one_out_cash_options"][0]["removable_shares"] == 200
+
+        # Rewind to historical POST_CLOSE(2026-12-14) and PRE_OPEN(2026-12-15):
+        # MUST NOT leak 2026-12-15 fills into plan progress (250k, not 220k)
+        for rewind_date, rewind_phase in (
+            ("2026-12-14", "POST_CLOSE"),
+            ("2026-12-15", "PRE_OPEN"),
+        ):
+            r_rw = client.post(
+                "/api/v1/portfolio/signals/batch-simulate",
+                json={
+                    "account_id": "manual-e1",
+                    "as_of_date": rewind_date,
+                    "phase": rewind_phase,
+                    "items": [plan_item],
+                    "focus_plan_id": "plan-e1-sell-700",
+                },
+            )
+            assert r_rw.status_code == 200, f"{rewind_date} {rewind_phase}: {r_rw.text}"
+            drw = r_rw.json()["data"]
+            assert drw["starting_cash"] == pytest.approx(208000.0, abs=0.01)
+            assert drw["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
+            assert drw["cash_basis"] == "pre_booking"
+            assert drw["leave_one_out_cash_options"][0]["removable_shares"] == 700
+
+        # Future-dated reversal on 2026-12-16 must NOT alter POST_CLOSE(2026-12-15)
+        r_undo = client.post(
+            "/api/v1/portfolio/signal-plans/plan-e1-sell-700/undo-last-leg",
+            json={
+                "actor": "tester",
+                "trade_date": "2026-12-16",
+                "settlement_date": "2026-12-16",
+                "note": "next day reversal",
+            },
+        )
+        assert r_undo.status_code == 200, r_undo.text
+        r_d15_after_rev = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-15",
+                "phase": "POST_CLOSE",
+                "items": [plan_item],
+            },
+        )
+        assert r_d15_after_rev.status_code == 200, r_d15_after_rev.text
+        d15_rev = r_d15_after_rev.json()["data"]
+        assert d15_rev["starting_cash"] == pytest.approx(238000.0, abs=0.01)
+        assert d15_rev["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
+        assert d15_rev["leave_one_out_cash_options"][0]["removable_shares"] == 200
+
+        # At POST_CLOSE(2026-12-16), reversal IS visible: cash=226k, rem=400, tot=250k
+        r_d16 = client.post(
+            "/api/v1/portfolio/signals/batch-simulate",
+            json={
+                "account_id": "manual-e1",
+                "as_of_date": "2026-12-16",
+                "phase": "POST_CLOSE",
+                "items": [plan_item],
+            },
+        )
+        assert r_d16.status_code == 200, r_d16.text
+        d16 = r_d16.json()["data"]
+        assert d16["starting_cash"] == pytest.approx(226000.0, abs=0.01)
+        assert d16["full_batch_cash"] == pytest.approx(250000.0, abs=0.01)
+        assert d16["leave_one_out_cash_options"][0]["removable_shares"] == 400
+    finally:
+        pool.close_all()
