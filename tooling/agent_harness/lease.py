@@ -18,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
+from tooling.agent_harness.policy import GIT_TIMEOUT_SECONDS, clean_git_env
+
 LEASE_SCHEMA_VERSION = 1
 DEFAULT_TTL, MAX_TTL = timedelta(minutes=30), timedelta(hours=4)
 _GUARD_TIMEOUT, _LEASE_SCOPE = 5.0, "protected-write"
@@ -93,7 +95,18 @@ def _utc_now(now: datetime | None = None) -> datetime:
 
 def _git_path(root: Path, flag: str) -> Path:
     cmd = ["git", "rev-parse", flag]
-    res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=root,
+            env=clean_git_env(),
+            timeout=GIT_TIMEOUT_SECONDS,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LeaseError(f"git rev-parse {flag} failed in {root}: {exc}") from exc
     if res.returncode != 0 or not res.stdout.strip():
         raise LeaseError(f"git rev-parse {flag} failed in {root}")
     raw = Path(res.stdout.strip())
@@ -138,25 +151,26 @@ def _parse_record(path: Path) -> LeaseRecord | None:
         return None
     try:
         raw = json.loads(path.read_text("utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise LeaseError(f"corrupt lease metadata ({path.name}): {exc}") from exc
     if not isinstance(raw, dict) or set(raw) != _RECORD_KEYS:
         raise LeaseError(f"invalid lease keys in {path.name}")
     ok_hdr = (
-        raw["schema_version"] == LEASE_SCHEMA_VERSION
+        type(raw["schema_version"]) is int
+        and raw["schema_version"] == LEASE_SCHEMA_VERSION
         and raw["scope"] == _LEASE_SCOPE
         and isinstance(lid := raw["lease_id"], str)
         and bool(_LEASE_ID.fullmatch(lid))
         and all(
             isinstance(raw[k], str) and raw[k].strip()
-            for k in ("owner", "task", "worktree")
+            for k in ("owner", "task", "worktree", "acquired_at", "expires_at")
         )
     )
     if not ok_hdr:
         raise LeaseError(f"invalid lease fields in {path.name}")
     try:
-        acq = datetime.fromisoformat(str(raw["acquired_at"]))
-        exp = datetime.fromisoformat(str(raw["expires_at"]))
+        acq = datetime.fromisoformat(raw["acquired_at"])
+        exp = datetime.fromisoformat(raw["expires_at"])
     except ValueError as exc:
         raise LeaseError(f"invalid lease timestamp in {path.name}") from exc
     if acq.tzinfo is None or exp.tzinfo is None or exp <= acq or exp - acq > MAX_TTL:
@@ -217,15 +231,7 @@ def _owns(
     same_actor = (owner is None or shared.owner == owner) and (
         task is None or shared.task == task
     )
-    return (
-        local is not None
-        and local.lease_id == shared.lease_id
-        and local.scope == shared.scope
-        and local.owner == shared.owner
-        and local.task == shared.task
-        and local.worktree == shared.worktree == str(worktree)
-        and same_actor
-    )
+    return local == shared and shared.worktree == str(worktree) and same_actor
 
 
 def _pair(paths: GitLeasePaths) -> tuple[LeaseRecord | None, LeaseRecord | None]:
@@ -245,9 +251,10 @@ def acquire_lease(
     max_s = int(MAX_TTL.total_seconds())
     if not 0 < ttl_seconds <= max_s:
         raise LeaseError(f"ttl_seconds must be in 1..{max_s}")
-    paths, ts = lease_paths(root), _utc_now(now)
+    paths = lease_paths(root)
     with _lease_guard(paths):
         shared, local = _pair(paths)
+        ts = _utc_now(now)
         own_s, task_s = owner.strip(), task.strip()
         if shared is not None and not shared.is_expired(ts):
             if not _owns(shared, local, paths.worktree, owner=own_s, task=task_s):
@@ -273,9 +280,10 @@ def acquire_lease(
 
 
 def release_lease(root: Path, *, now: datetime | None = None) -> LeaseRecord | None:
-    paths, ts = lease_paths(root), _utc_now(now)
+    paths = lease_paths(root)
     with _lease_guard(paths):
         shared, local = _pair(paths)
+        ts = _utc_now(now)
         if shared is None:
             paths.identity_path.unlink(missing_ok=True)
             return None
@@ -287,8 +295,9 @@ def release_lease(root: Path, *, now: datetime | None = None) -> LeaseRecord | N
 
 
 def read_status(root: Path, *, now: datetime | None = None) -> dict[str, Any]:
-    paths, ts = lease_paths(root), _utc_now(now)
+    paths = lease_paths(root)
     shared, local = _pair(paths)
+    ts = _utc_now(now)
     active = shared is not None and not shared.is_expired(ts)
     owned = active and shared is not None and _owns(shared, local, paths.worktree)
     return {
@@ -306,9 +315,10 @@ def authorize_paths(
     if not (classes := protected_resources(paths_to_check)):
         return LeaseDecision(True, "no protected paths touched")
     try:
-        paths, ts = lease_paths(root), _utc_now(now)
+        paths = lease_paths(root)
         with _lease_guard(paths):
             shared, local = _pair(paths)
+            ts = _utc_now(now)
     except LeaseError as exc:
         return LeaseDecision(False, f"integrator lease error: {exc}", classes)
     if shared is None:

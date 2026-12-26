@@ -8,7 +8,7 @@
 - Blocked by　无整票阻塞。先留基线。全局与仓内可以分别落地，仓内退役依赖保留门禁先验证。维持 `local-233` 的主线顺序
 - 创建与更新　2026-12-26，登记于[任务台账](../README.md)，未同步 GitHub Issues
 - 基线　`main@8da5c355c135b1e6a280c9810fc49a65b5f59ca1`。用户级配置独立于 Git，认领时重新取证
-- 依据　[技能归属 ADR 0012](../../adr/0012-development-skills-ownership.md) · [验证范围 ADR 0011](../../adr/0011-ci-verification-scope.md) · [可靠性交付 ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [命名与契约规范](../../architecture/naming-schema-and-api-standards.md) · [安全说明](../../../SECURITY.md) · [Harness](../../engineering/agent-harness.md) · [测试](../../engineering/testing.md) · [交付](../../engineering/development-workflow.md)
+- 依据　[技能归属 ADR 0012](../../adr/0012-development-skills-ownership.md) · [验证范围 ADR 0011](../../adr/0011-ci-verification-scope.md) · [可靠性交付 ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [宿主事件退役 ADR 0025](../../adr/0025-retire-agent-event-hooks.md) · [命名与契约规范](../../architecture/naming-schema-and-api-standards.md) · [安全说明](../../../SECURITY.md) · [Harness](../../engineering/agent-harness.md) · [测试](../../engineering/testing.md) · [交付](../../engineering/development-workflow.md)
 - 入口　[执行顺序](#执行顺序) · [技能选择](#技能选择) · [代码性能](#代码性能) · [保障变化](#保障变化) · [验收](#testing-decisions) · [交接](#further-notes) · [本批实测](#本批实测)
 
 ## Problem Statement
@@ -190,7 +190,7 @@
 
 ### 个人配置与宿主
 
-个人文件清单摘要从 `e971eae33765` 经 `fe973a2ead28` 变为 `168adce02543`。更名并改写类型技能与发现元数据，更新设计技能、审查参考和元数据，统一三端路由及 Antigravity 个人插件说明。按追加要求收窄四项工程技能的简介、默认提示与自动应用范围。四项 `quick_validate` 通过，ambition、已有链接和权限核对无变化。原件、完整摘要、逐题输入与输出留在发现目录外的本机私有备份，回退按上文分侧处理。
+个人文件清单摘要从 `e971eae33765` 经 `fe973a2ead28` 和 `168adce02543` 变为 `527936b2a623`。三端规则字符数按 Codex、ZCode、Antigravity 顺序从 1304、1310、1330 收至 1242、1249、1249。更名并改写类型技能与发现元数据，更新设计技能、审查参考和元数据，统一三端路由及 Antigravity 个人插件说明。按追加要求收窄四项工程技能的简介、默认提示与自动应用范围。四项 `quick_validate` 通过，ambition、已有链接和权限核对无变化。原件、完整摘要、逐题输入与输出留在发现目录外的本机私有备份，回退按上文分侧处理。
 
 | 宿主 | 发现 | 注入 | 新会话执行 |
 | --- | --- | --- | --- |
@@ -210,6 +210,8 @@
 | A7 | 已定小修沿用惯例，两次实测不达标需改方向时选择 ambition |
 | P1、P2 | 固定四项直扫，增长后按键保留有序的全部匹配，额外空间 O(N)。独立算例复核 1 万与 100 万次比较、满批 0/1/2/10 次。答复区分零、缺失、失败和时钟、代际 |
 | P3 | 检查全量、焦点、键盘、选中身份和旧响应，分测网络与主线程。首轮会话超时，限制答复字数重试完成。未改产品，未测产品提速 |
+
+P3 的真实负载参考本机 `local-234` 的 Testing Decisions。约 8.51 MB 日历的等量回放最长任务为 2,677 ms，仅短 ID 为 2,668 ms，仅短摘要为 199–200 ms。缩短文本只用于定位成本。交付仍需验证长文完整、跳日、布局、同代际明细与部分失败。以上沿用既有记录，本票未重测。
 
 ### 按交付物选择
 
@@ -263,8 +265,8 @@
 | --- | --- |
 | H1 | 前后两次 Codex 会话均完成两步精确编辑，0 干预、0 重做，显式整理各 1 轮，仅改选中文件。旧注册当时为 `modified`。单独手动重放旧程序时两处原文都会失配且 Stop 报 3 路径。候选独立检出无项目注册、程序或提示 |
 | H2 | Python lint、Python 格式及 Web 格式各跑四组。坏样本和暂存坏、工作区好均失败，暂存好、工作区坏及定向修复后重新暂存均通过。12 次索引内容与工作区字节保持。末尾空白和 EOF 两个例外仍改写 |
-| H3 | 夹具拒绝主干提交、无效消息、类型错和合成敏感串，合法提交通过。脏树和错误 HEAD 被拒，合法 pre-push 仅显示计划，缺历史保守升级 |
-| H4、H5 | 两工作树实跑，B 申请冲突且 `task check-changed` 阻断模拟锁文件变更并保留现场。A 越过身份检查后按预期被坏锁文件挡住。普通文档免租约。测试覆盖无持有人、过期、损坏、元数据不匹配、暂存与否、未跟踪、删除、改名旧路径及纯提交历史。原实现错放本地 owner 或 task 不匹配的样本，已修复 |
+| H3 | 夹具拒绝主干提交、无效消息、类型错和合成敏感串，合法提交通过。已安装 pre-push 拒绝暂存改动、未跟踪文件和错误 HEAD，合法输入仅显示计划，缺历史保守升级。已跟踪文件只有未暂存改动时，pre-commit 临时收起后放行并恢复原样。故推送前另查工作区，不能将通过当作全量干净证明 |
+| H4、H5 | 两工作树实跑，B 申请冲突且 `task check-changed` 阻断模拟锁文件变更并保留现场。A 越过身份检查后按预期被坏锁文件挡住。普通文档免租约。测试覆盖无持有人、过期、损坏、元数据不匹配、暂存与否、未跟踪、删除、改名旧路径及纯提交历史。补验继承其他工作树 Git 环境、版本类型错误、中断续期及等待期间过期。修正了工作树定位、完整身份与期限核验，持锁读取后取时 |
 | H6 | `task harness-check` 通过，89 项 Harness、155 项工具测试、2 项前端规则及类型检查。保留坏技能、坏链接与包管理器反例，影子收据仍因有效输入改变而失效，跳步保持关闭 |
 | H7 | 独立检出根、Web、数据包的 Codex `hooks/list` 均为空。关联工作树仍继承切换前主检出的 3 项注册，合并后按主检出重新取证。Bureau 的受信任资产保护单列，未改动 |
 
@@ -274,11 +276,14 @@
 
 版本为 Python 3.13.14、uv 0.12.13、Node 24.20.0、pnpm 10.34.10。核对工作树 lease 身份后生成本地忽略的路由树。送审按 `task verify-push -- --dry-run` 的计划执行 `task verify-push -- --full`，最终验证结果随同一候选记录于 PR。
 
+首轮三轴审查发现工作树身份和时钟反例、旧断言漏迁及 ADR 索引缺口。主动中止 `9b3ee53ec` 的全量执行，修正后重新验证。ADR 0025 仅修订 0023 第 2 节的宿主事件度量。
+
 旧回归按基线文件中测试函数的出现序号逐项对应。
 
 | 来源 | 去向或退出的保证 |
 | --- | --- |
-| `test_hook.py` 1、3、7、8 | 工具载荷、命令拦截、Stop 与非法输入处理、自动格式化及超时均随入口退出 |
+| `test_hook.py` 1、3、8 | 工具载荷、命令拦截、自动格式化及超时随入口退出 |
+| 同文件 7 | Stop 与非法事件载荷处理退出。直接调用 `verification_decision` 拒绝 `AGENTS.md` 加 `bun.lock` 的断言迁入 `test_policy.py` |
 | 同文件 2、5、6 | Git 差异与删改名、模式与路径分类、验证命令迁入 `test_policy.py` |
 | 同文件 4、9 | 跨工作树实际差异进入 `test_lease.py`，验证遥测的脱敏、并发与截断进入 `test_policy.py`。不再预测命令写入或记录宿主事件 |
 | `test_hook_regressions.py` 1–7、10–13 | 依赖工具绕行、heredoc、Git 环境、误拦、锁写入预测、重定向和跨工作树命令解析均退役 |

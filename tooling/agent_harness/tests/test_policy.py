@@ -79,10 +79,9 @@ def test_diff_classification_handles_scopes_and_executable_prose(
 
 
 def test_verification_commands_match_changed_scope(tmp_path: Path) -> None:
-
-    vc = rm.verification_commands
-    ct = [["task", "check"], ["task", "test-system"]]
-    for lvl, paths, exp_cmds in (
+    commands_for = rm.verification_commands
+    contract_commands = [["task", "check"], ["task", "test-system"]]
+    for level, paths, expected in (
         ("docs", ["README.md"], []),
         ("skills", [".agents/skills/registry.toml"], [["task", "harness-validate"]]),
         (
@@ -90,31 +89,57 @@ def test_verification_commands_match_changed_scope(tmp_path: Path) -> None:
             ["apps/web/src/a.ts"],
             [["task", "web-static-check"], ["task", "web-test"]],
         ),
-        ("contract", ["contracts/openapi/v1.json"], ct),
+        ("contract", ["contracts/openapi/v1.json"], contract_commands),
     ):
-        assert vc(lvl, paths, root=ROOT) == exp_cmds
-    hr_p = [
+        assert commands_for(level, paths, root=ROOT) == expected
+    high_risk_paths = [
         "packages/strategy/src/ditto_strategy/alpha/pipeline.py",
         "packages/data/README.md",
     ]
-    hr = vc("high-risk", hr_p, root=ROOT)
-    assert ["task", "pit"] in hr
-    assert ["task", "backend-static"] in hr
-    fast_c = next(c for c in hr if c[:3] == ["task", "test", "--"])
-    assert "packages/strategy/tests" in fast_c
-    assert "packages/data/tests" not in fast_c
-    del_c = vc("backend-tests", ["packages/data/tests/test_gone.py"], root=tmp_path)
+    high_risk_commands = commands_for("high-risk", high_risk_paths, root=ROOT)
+    assert ["task", "pit"] in high_risk_commands
+    assert ["task", "backend-static"] in high_risk_commands
+    fast_command = next(
+        c for c in high_risk_commands if c[:3] == ["task", "test", "--"]
+    )
+    assert "packages/strategy/tests" in fast_command
+    assert "packages/data/tests" not in fast_command
+    deletion_commands = commands_for(
+        "backend-tests", ["packages/data/tests/test_gone.py"], root=tmp_path
+    )
     assert any(
         "packages/data/tests" in " ".join(c) and "test_gone.py" not in " ".join(c)
-        for c in del_c
+        for c in deletion_commands
     )
-    fix_c = vc("backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT)
-    assert any("apps/backend/tests" in " ".join(c) for c in fix_c)
+    fixture_commands = commands_for(
+        "backend-tests", ["apps/backend/tests/fixtures/x.json"], root=ROOT
+    )
+    assert any("apps/backend/tests" in " ".join(c) for c in fixture_commands)
     mix = ["packages/risk/src/ditto_risk/checks.py", "unexpected/x.conf"]
-    assert ["task", "check", "--", "--include-pit"] in vc(
+    assert ["task", "check", "--", "--include-pit"] in commands_for(
         pm.classify_diff(mix), mix, root=ROOT
     )
-    assert ["task", "pit"] not in vc(pm.classify_diff(mix), mix, root=ROOT)
+    assert ["task", "pit"] not in commands_for(pm.classify_diff(mix), mix, root=ROOT)
+
+
+def test_verification_rejects_forbidden_lock_even_for_a_guide(tmp_path: Path) -> None:
+    _init(tmp_path, empty_commit=True)
+    paths = ("AGENTS.md",)
+
+    def ok(*_: object) -> rm.VerificationResult:
+        return rm.VerificationResult(True, "ok")
+
+    assert rm.verification_decision(tmp_path, (), ok) == {}
+    assert rm.verification_decision(tmp_path, paths, ok) == {}
+    failed = rm.verification_decision(
+        tmp_path, paths, lambda *_: rm.VerificationResult(False, "quality failure")
+    )
+    assert failed["decision"] == "block"
+    assert "quality failure" in failed["reason"]
+    (tmp_path / "bun.lock").write_text("invalid\n", "utf-8")
+    blocked = rm.verification_decision(tmp_path, paths, ok)
+    assert blocked["decision"] == "block"
+    assert "bun.lock" in blocked["reason"]
 
 
 def test_managed_docs_require_skill_validation() -> None:

@@ -29,7 +29,7 @@ task verify-macos              # 本机切版候选 SHA 隔离执行四项 macOS
 
 - `ruff-lint` 运行 `ruff check --no-fix`，`ruff-format-check` 运行 `ruff format --check`，`biome-check` 保持只读。检查失败时定向修复并复查索引和工作区。基础文件、主干、ty、gitleaks 与 commit-msg 检查保留。
 - 末尾空白和文件末换行仍可改写文件。末换行整理继续排除 `docs/evidence/` 内 JSON。复核并重新暂存所需片段。
-- pre-push 的 `push-identity-scope` 核对 HEAD、干净工作树和范围，展示待执行计划。未知范围按原规则扩大。送审前显式运行 `task verify-push`，高风险范围按[交付约定](development-workflow.md)跑完整阶梯。
+- 推送前先确认 `git status --short` 为空。pre-push 的 `push-identity-scope` 核对 HEAD、检查时可见的工作树和范围，展示待执行计划。留意 [pre-commit 暂存未提交差异的限制](agent-harness.md#推送范围验证)。未知范围按原规则扩大。送审前显式运行 `task verify-push`，高风险范围按[交付约定](development-workflow.md)跑完整阶梯。
 
 ## Python 运行时与双架构容器构建
 

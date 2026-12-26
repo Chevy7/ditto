@@ -26,25 +26,10 @@ from tooling.agent_harness.lease import (
 )
 from tooling.agent_harness.policy import changed_paths
 from tooling.agent_harness.runner import VerificationResult, verification_decision
+from tooling.agent_harness.tests._git_helpers import git as _git
+from tooling.agent_harness.tests._git_helpers import init_repo
 
 _NOW = datetime(2030, 1, 1, tzinfo=UTC)
-
-
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(("git", *args), cwd=root, check=True, capture_output=True, text=True)
-
-
-def _init_repo(root: Path) -> None:
-    root.mkdir()
-    for a in (
-        ("init", "-q"),
-        ("config", "user.email", "l@e"),
-        ("config", "user.name", "L"),
-    ):
-        _git(root, *a)
-    (root / "tracked.txt").write_text("fixture\n", "utf-8")
-    _git(root, "add", "tracked.txt")
-    _git(root, "commit", "-qm", "fixture")
 
 
 def test_protected_resources() -> None:
@@ -74,7 +59,7 @@ def test_shared_lease_lifecycle_conflicts_expiry_concurrency_and_corrupt_fail_cl
     tmp_path: Path,
 ) -> None:
     main, sec = tmp_path / "main", tmp_path / "sec"
-    _init_repo(main)
+    init_repo(main, empty_commit=True)
     _git(main, "worktree", "add", "--detach", str(sec), "HEAD")
     mp, sp = lease_paths(main), lease_paths(sec)
     assert mp.git_dir != sp.git_dir
@@ -128,7 +113,7 @@ def test_lease_crash_safe_write_order_and_guarded_authorize(
     import tooling.agent_harness.lease as lm
 
     main = tmp_path / "main"
-    _init_repo(main)
+    init_repo(main, empty_commit=True)
     mp = lease_paths(main)
     leg = mp.lease_path.with_suffix(".guard")
     leg.mkdir(parents=True)
@@ -146,14 +131,52 @@ def test_lease_crash_safe_write_order_and_guarded_authorize(
         acquire_lease(main, owner="crash", task="t", now=_NOW)
     monkeypatch.undo()
     assert not mp.lease_path.exists()
-    assert acquire_lease(main, owner="retry", task="t", now=_NOW).owner == "retry"
+    first = acquire_lease(main, owner="retry", task="t", now=_NOW)
+    assert first.owner == "retry"
+    # Renewal wrote a new identity, but the shared record still has the old term.
+    with monkeypatch.context() as m:
+        m.setattr(lm, "_atomic_write", _fail_lease)
+        with pytest.raises(OSError, match="disk full"):
+            acquire_lease(
+                main, owner="retry", task="t", now=_NOW + timedelta(seconds=1)
+            )
+    assert not read_status(main, now=_NOW)["owned_by_this_worktree"]
+    assert not authorize_paths(main, ("uv.lock",), now=_NOW).allowed
+    with pytest.raises(LeaseConflict):
+        release_lease(main, now=_NOW)
+    recovered = acquire_lease(main, owner="next", task="t", now=first.expires_at)
+    assert recovered.lease_id != first.lease_id
+    assert authorize_paths(main, ("uv.lock",), now=first.expires_at).allowed
+
+
+def test_authorization_checks_expiry_after_reading_locked_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tooling.agent_harness.lease as lm
+
+    init_repo(tmp_path, empty_commit=True)
+    rec = acquire_lease(tmp_path, owner="a", task="t", ttl_seconds=1, now=_NOW)
+    clock = _NOW
+    read_pair = lm._pair
+
+    def delayed_pair(
+        paths: lm.GitLeasePaths,
+    ) -> tuple[lm.LeaseRecord | None, lm.LeaseRecord | None]:
+        nonlocal clock
+        result = read_pair(paths)
+        clock = rec.expires_at
+        return result
+
+    monkeypatch.setattr(lm, "_utc_now", lambda now: clock)
+    monkeypatch.setattr(lm, "_pair", delayed_pair)
+    assert not authorize_paths(tmp_path, ("uv.lock",)).allowed
 
 
 def test_concurrent_renewal_and_authorize_has_zero_false_conflicts(
     tmp_path: Path,
 ) -> None:
     main = tmp_path / "main"
-    _init_repo(main)
+    init_repo(main, empty_commit=True)
     acquire_lease(main, owner="int", task="r", ttl_seconds=300, now=_NOW)
     stop, errs = threading.Event(), []
 
@@ -181,7 +204,7 @@ def test_lease_guard_survives_old_mtime_and_releases_after_crash(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "repo"
-    _init_repo(root)
+    init_repo(root, empty_commit=True)
     guard = lease_paths(root).guard_path
     guard.parent.mkdir(parents=True)
     code = (
@@ -220,7 +243,7 @@ def test_pending_protected_changes_require_current_worktree_lease(
     change: str,
 ) -> None:
     owner, peer = tmp_path / "owner", tmp_path / "peer"
-    _init_repo(owner)
+    init_repo(owner, empty_commit=True)
     if change != "untracked":
         target = owner / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -273,13 +296,20 @@ def test_pending_protected_changes_require_current_worktree_lease(
 
 
 @pytest.mark.parametrize(
-    ("field", "other"), [("owner", "b"), ("task", "t2"), ("lease_id", "0" * 32)]
+    ("field", "other"),
+    [
+        ("owner", "b"),
+        ("task", "t2"),
+        ("lease_id", "0" * 32),
+        ("acquired_at", (_NOW - timedelta(seconds=1)).isoformat()),
+        ("expires_at", (_NOW + timedelta(seconds=1)).isoformat()),
+    ],
 )
 def test_expired_or_mismatched_lease_fails_closed(
     tmp_path: Path, field: str, other: str
 ) -> None:
     root = tmp_path / "owner"
-    _init_repo(root)
+    init_repo(root, empty_commit=True)
     rec = acquire_lease(root, owner="a", task="t", ttl_seconds=60, now=_NOW)
     assert not authorize_paths(root, ["uv.lock"], now=rec.expires_at).allowed
     local = lease_paths(root).identity_path
@@ -291,3 +321,39 @@ def test_expired_or_mismatched_lease_fails_closed(
         release_lease(root, now=_NOW)
     assert not authorize_paths(root, ["uv.lock"], now=_NOW).allowed
     assert authorize_paths(root, ["README.md"], now=_NOW).allowed
+
+
+def test_foreign_git_environment_cannot_lend_or_release_another_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, peer = tmp_path / "owner", tmp_path / "peer"
+    init_repo(owner, empty_commit=True)
+    _git(owner, "worktree", "add", "--detach", str(peer), "HEAD")
+    lease = acquire_lease(owner, owner="first", task="task", now=_NOW)
+    (peer / "uv.lock").write_text("pending\n", "utf-8")
+    monkeypatch.setenv("GIT_DIR", str(owner / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(owner))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(owner / ".git/index"))
+    paths = changed_paths(peer)
+    assert paths == ["uv.lock"]
+    decision = verification_decision(
+        peer, paths, verifier=lambda *_: VerificationResult(True, "ok"), now=_NOW
+    )
+    assert decision.get("decision") == "block"
+    status = read_status(peer, now=_NOW)
+    assert status["worktree"] == str(peer.resolve())
+    assert not status["owned_by_this_worktree"]
+    with pytest.raises(LeaseConflict):
+        release_lease(peer, now=_NOW)
+    assert release_lease(owner, now=_NOW) == lease
+
+
+@pytest.mark.parametrize("version", [True, 1.0])
+def test_lease_rejects_non_integer_version(tmp_path: Path, version: object) -> None:
+    init_repo(tmp_path, empty_commit=True)
+    rec = acquire_lease(tmp_path, owner="a", task="t", now=_NOW)
+    path = lease_paths(tmp_path).lease_path
+    path.write_text(json.dumps({**rec.to_json(), "schema_version": version}), "utf-8")
+    assert not authorize_paths(tmp_path, ["uv.lock"], now=_NOW).allowed
+    with pytest.raises(LeaseError):
+        release_lease(tmp_path, now=_NOW)
