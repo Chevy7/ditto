@@ -1391,3 +1391,182 @@ def test_f1_e2_onboarding_tax_basis_validation_and_unverified_manual_verify_aler
         _assert_mixed_fifo_sell_emits_verified_tax(client)
     finally:
         pool.close_all()
+
+
+def test_f1_e2_unverified_exposure_matrix_and_mixed_floor_tax(
+    tmp_path: Path,
+) -> None:
+    """Cover exact >1y exemption, statutory-div fallback loop, and mixed floor tax."""
+    from ditto_application.queries.dividend_actions import (
+        _build_unverified_tax_manual_verify_item,
+        _unverified_lot_has_dividend_exposure,
+    )
+    from ditto_portfolio.account_ledger import AccountDefinition, AccountKind
+    from ditto_portfolio.accounting.dividend_tax import (
+        PositionLot,
+        StatutoryDividendEvent,
+        compute_fifo_sell_dividend_tax,
+    )
+
+    sell_dt = date(2026, 12, 10)
+    # 1. Exact acquired_date > 1y -> exempt (False)
+    old_lot = PositionLot(
+        lot_id="l-old",
+        instrument_id=101,
+        ticker="600519.SH",
+        acquired_date=date(2024, 1, 1),
+        shares=Decimal("100"),
+        total_cost_cny=Decimal("900.00"),
+        acquired_date_exact=True,
+        dividend_basis_status="unknown",
+        cum_taxable_div_per_share=Decimal("1.00"),
+    )
+    assert not _unverified_lot_has_dividend_exposure(
+        lot=old_lot, sell_dt=sell_dt, iid_divs=()
+    )
+
+    # 2. Statutory dividend fallback loop when cum_taxable_div_per_share == 0
+    zero_exact_lot = PositionLot(
+        lot_id="l-exact",
+        instrument_id=101,
+        ticker="600519.SH",
+        acquired_date=date(2026, 11, 1),
+        shares=Decimal("100"),
+        total_cost_cny=Decimal("900.00"),
+        acquired_date_exact=True,
+        dividend_basis_status="unknown",
+        cum_taxable_div_per_share=Decimal("0"),
+    )
+    zero_tier_lot = PositionLot(
+        lot_id="l-tier",
+        instrument_id=101,
+        ticker="600519.SH",
+        acquired_date=date(2026, 11, 1),
+        shares=Decimal("100"),
+        total_cost_cny=Decimal("900.00"),
+        acquired_date_exact=False,
+        holding_period_tier="gt_1m_lte_1y",
+        dividend_basis_status="tier_only",
+        cum_taxable_div_per_share=Decimal("0"),
+    )
+    ignored_divs = (
+        StatutoryDividendEvent(
+            instrument_id=101,
+            asset_class="stock",
+            ex_date=date(2026, 12, 20),  # future > sell_dt
+            cash_div_per_share_pretax=Decimal("1.00"),
+        ),
+        StatutoryDividendEvent(
+            instrument_id=101,
+            asset_class="stock",
+            ex_date=date(2026, 11, 15),  # zero taxable amount
+            cash_div_per_share_pretax=Decimal("0"),
+        ),
+        StatutoryDividendEvent(
+            instrument_id=101,
+            asset_class="stock",
+            ex_date=date(2024, 6, 1),  # before exact acquired_date & > 1y
+            cash_div_per_share_pretax=Decimal("0.80"),
+        ),
+    )
+    assert not _unverified_lot_has_dividend_exposure(
+        lot=zero_exact_lot, sell_dt=sell_dt, iid_divs=ignored_divs
+    )
+    in_window_div = (
+        StatutoryDividendEvent(
+            instrument_id=101,
+            asset_class="stock",
+            ex_date=date(2026, 11, 15),
+            cash_div_per_share_pretax=Decimal("0.50"),
+        ),
+    )
+    assert _unverified_lot_has_dividend_exposure(
+        lot=zero_exact_lot, sell_dt=sell_dt, iid_divs=in_window_div
+    )
+    assert _unverified_lot_has_dividend_exposure(
+        lot=zero_tier_lot, sell_dt=sell_dt, iid_divs=in_window_div
+    )
+    assert not _unverified_lot_has_dividend_exposure(
+        lot=zero_tier_lot, sell_dt=sell_dt, iid_divs=ignored_divs
+    )
+
+    # 3. Mixed exposed unverified lot + verified taxable lot emits floor tax note
+    verified_lot = PositionLot(
+        lot_id="l-ver",
+        instrument_id=101,
+        ticker="600519.SH",
+        acquired_date=date(2026, 11, 20),
+        shares=Decimal("200"),
+        total_cost_cny=Decimal("1900.00"),
+        acquired_date_exact=True,
+        dividend_basis_status="verified",
+        cum_taxable_div_per_share=Decimal("1.00"),
+    )
+    exposed_tier_lot = PositionLot(
+        lot_id="l-exp",
+        instrument_id=101,
+        ticker="600519.SH",
+        acquired_date=date(2026, 11, 20),
+        shares=Decimal("100"),
+        total_cost_cny=Decimal("900.00"),
+        acquired_date_exact=False,
+        holding_period_tier="le_1m",
+        dividend_basis_status="tier_only",
+        cum_taxable_div_per_share=Decimal("1.00"),
+    )
+    tax_res = compute_fifo_sell_dividend_tax(
+        (exposed_tier_lot, verified_lot),
+        instrument_id=101,
+        asset_class="stock",
+        shares_to_sell=Decimal("300"),
+        sell_date=sell_dt,
+    )
+    acct = AccountDefinition(
+        account_id="m-floor",
+        kind=AccountKind.MANUAL,
+        name="Floor",
+        currency="CNY",
+        opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    sell_ev = AccountEvent(
+        event_id="ev-s1",
+        account_id="m-floor",
+        account_kind=AccountKind.MANUAL,
+        event_type=AccountEventType.SELL,
+        trade_date=sell_dt.isoformat(),
+        settlement_date=sell_dt.isoformat(),
+        recorded_at=datetime(2026, 12, 10, tzinfo=UTC),
+        idempotency_key="idem-s1",
+        actor="tester",
+        source=AccountEventSource.MANUAL_ENTRY,
+        instrument_id=InstrumentId(101),
+        ticker="600519.SH",
+        currency="CNY",
+        quantity=Decimal("300"),
+        price=Decimal("10.00"),
+        gross_amount=Decimal("3000.00"),
+        fees=Decimal("0.00"),
+        tax=Decimal("0.00"),
+        net_cash=Decimal("3000.00"),
+        note="",
+        attachment_refs=(),
+        external_reference=None,
+        reverses_event_id=None,
+        corrects_event_id=None,
+        replacement_event_type=None,
+        event_hash="0" * 64,
+    )
+    mv = _build_unverified_tax_manual_verify_item(
+        acct=acct,
+        ev=sell_ev,
+        iid=101,
+        ticker="600519.SH",
+        name="贵州茅台",
+        sell_dt=sell_dt,
+        idem="manual-ca:divtax:m-floor:101:2026-12-10:ev-s1",
+        tax_res=tax_res,
+        iid_divs=in_window_div,
+    )
+    assert mv is not None
+    assert mv.suggested_gross_amount == Decimal("40.00")
+    assert "已核实批次保底应补税额 40.00 元" in mv.explanation
