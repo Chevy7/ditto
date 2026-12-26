@@ -124,3 +124,75 @@ def test_study_validation_scope_2of3_keeps_positive_month_inplace() -> None:
     assert "未纳入" in eval_2of3.rows[2].exclusion_reason
     assert eval_2of3.rows[2].post_filter_ic is None
     assert eval_2of3.mean_included_ic == pytest.approx((-0.08 - 0.05) / 2.0, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_g1_inversion_pair_excludes_unclosed_or_short_months() -> None:
+    """G1: closed >=10d missing-benchmark inversion joins E; <10d/unclosed excluded."""
+    observations = (
+        StudyMonthObservationInput(
+            month="2026-04",
+            raw_ic=-0.03,
+            regime="undetermined",
+            regime_reason="缺少独立宽基基准序列, 环境未判定",
+            trading_days=15,
+            q4_return=0.04,
+            q5_return=0.01,
+        ),
+        StudyMonthObservationInput(
+            month="2026-05",
+            raw_ic=-0.05,
+            regime="crash",
+            trading_days=3,
+            q4_return=0.05,
+            q5_return=-0.02,
+        ),
+        StudyMonthObservationInput(
+            month="2026-06",
+            raw_ic=-0.02,
+            regime="undetermined",
+            regime_reason="当月未完结",
+            trading_days=12,
+            q4_return=0.03,
+            q5_return=0.00,
+        ),
+        StudyMonthObservationInput(
+            month="2026-07",
+            raw_ic=-0.01,
+            regime="undetermined",
+            trading_days=14,
+            q4_return=0.02,
+            q5_return=-0.01,
+            is_unclosed=True,
+        ),
+        StudyMonthObservationInput(
+            month="2026-08",
+            raw_ic=-0.02,
+            regime="undetermined",
+            trading_days=9,
+            q4_return=0.03,
+            q5_return=0.01,
+        ),
+        StudyMonthObservationInput(
+            month="2026-09",
+            raw_ic=-0.02,
+            regime="undetermined",
+            trading_days=10,
+            q4_return=0.03,
+            q5_return=0.01,
+        ),
+    )
+
+    res = evaluate_study_validation_scope(
+        observations, validation_scope="inversion_pair"
+    )
+    assert res.eligible_regime_month_count == 2
+    assert res.included_month_count == 2
+    assert res.scope_ratio_label == "2 / 2"
+    by_month = {r.month: r for r in res.rows}
+    assert by_month["2026-04"].included is True
+    assert by_month["2026-09"].included is True
+    for excluded_ym in ("2026-05", "2026-06", "2026-07", "2026-08"):
+        row = by_month[excluded_ym]
+        assert row.included is False
+        assert row.exclusion_reason == "本次未纳入 · 当月未完结或有效交易日不足 10 日"

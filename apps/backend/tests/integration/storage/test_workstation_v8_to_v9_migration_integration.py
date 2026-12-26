@@ -268,12 +268,17 @@ def test_workstation_backup_rejects_in_place_downgrade_from_v9_to_v8(
 
 def test_factor_lab_monthly_returns_skip_gap_months() -> None:
     """Gap month with all-None NAV must not emit a multi-month cumulative return."""
-    from ditto_apps.api.routes.factor_lab_routes import _compute_monthly_returns
-
-    res = _compute_monthly_returns(
-        ["2026-01-30", "2026-02-20", "2026-03-31", "2026-04-30"],
-        [1.0, None, 1.1, 1.21],
+    from ditto_application.processes.research.factor_lab import (
+        compute_monthly_top_quantile_returns,
     )
+
+    out = compute_monthly_top_quantile_returns(
+        ["2026-01-30", "2026-02-20", "2026-03-31", "2026-04-30"],
+        {5: [1.0, None, 1.1, 1.21]},
+        n_quantiles=5,
+    )
+    res = out.top_by_month
+    assert res["2026-01"] == pytest.approx(0.0)
     assert "2026-03" not in res
     assert res["2026-04"] == pytest.approx(0.1)
 

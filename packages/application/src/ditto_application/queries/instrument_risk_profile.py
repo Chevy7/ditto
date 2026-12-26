@@ -19,7 +19,10 @@ from ditto_data.lake.holder_trade import (
     filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_features.market_context.etf_rotation import resolve_lagged_etf_premium
+from ditto_features.market_context.etf_rotation import (
+    latest_visible_unit_nav_for_date,
+    resolve_lagged_etf_premium,
+)
 from ditto_kernel.etf_taxonomy import classify_etf_record
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
@@ -618,7 +621,9 @@ class InstrumentRiskProfileQueryService:
                     and nav_as_of == latest_td
                     and latest_close is not None
                 ):
-                    latest_nav = safe_float(nav_rows[-1].get("unit_nav"))
+                    latest_nav = latest_visible_unit_nav_for_date(
+                        nav_rows, nav_as_of, clock=clock
+                    )
                     if latest_nav is not None and latest_nav > 0.0:
                         nav_prem = (latest_close - latest_nav) / latest_nav
 

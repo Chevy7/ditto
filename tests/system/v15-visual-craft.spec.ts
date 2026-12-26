@@ -567,15 +567,98 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 			`/portfolio/risk inner scroll ratio (${JSON.stringify(riskAudit.scrollPanels)})`,
 		).toBeLessThanOrEqual(1.25);
 
-		// E. /research/factors post-eval collapsed 56px summary bar + primary scroll ratio <= 1.25 + bottom chart <= 736px
+		// E. /research/factors post-eval collapsed 56px summary bar + primary scroll ratio <= 1.25 + bottom chart <= 736px + DOM/API study scope honesty
+		const normalizeRegime = (raw: unknown): string => {
+			if (typeof raw !== "string") return "undetermined";
+			const k = raw.trim().toLowerCase();
+			if (k === "crash" || k === "急跌") return "crash";
+			if (k === "recovery" || k === "修复") return "recovery";
+			if (k === "uptrend" || k === "上行") return "uptrend";
+			if (k === "oscillation" || k === "震荡") return "oscillation";
+			return "undetermined";
+		};
+		const parseRatioSuffix = (text: string): [number, number] => {
+			const m = /\((\d+)\s*\/\s*(\d+)\)/.exec(text);
+			if (!m?.[1] || !m?.[2]) {
+				throw new Error(`Expected (K/E) ratio suffix in button text: ${text}`);
+			}
+			return [Number(m[1]), Number(m[2])];
+		};
+
 		await page.goto(`${webOrigin}/research/factors`, { waitUntil: "networkidle" });
 		await page.getByLabel("评估起始日").fill("2025-11-03");
 		await page.getByLabel("评估截止日").fill("2026-06-05");
-		await page.getByTestId("factor-eval-run").click();
+		const [evalRes] = await Promise.all([
+			page.waitForResponse(
+				(res) => res.url().includes("/api/v1/research/factors/evaluate") && res.request().method() === "POST",
+			),
+			page.getByTestId("factor-eval-run").click(),
+		]);
+		expect(evalRes.ok(), "factor evaluate API returns 2xx").toBe(true);
+		const evalEnv: unknown = await evalRes.json();
+		if (!isRecord(evalEnv)) throw new Error("Expected factor evaluate JSON object");
+		const evalData = readRecord(evalEnv, "data");
+		const evalMonthly = evalData["monthly_ic"];
+		if (!Array.isArray(evalMonthly)) throw new Error("Expected monthly_ic array from /factors/evaluate");
+		const factorTargetIcs: Array<number | null> = [];
+		let factorUndetermined = 0;
+		for (const row of evalMonthly) {
+			if (!isRecord(row)) throw new Error("Invalid monthly_ic entry");
+			const reg = normalizeRegime(row["regime"]);
+			if (reg === "undetermined") factorUndetermined += 1;
+			if (reg === "crash") {
+				const ic = row["mean_ic"];
+				if (ic === null) {
+					factorTargetIcs.push(null);
+				} else if (typeof ic === "number") {
+					factorTargetIcs.push(ic);
+				} else {
+					throw new Error(`Expected numeric or null mean_ic, got ${String(ic)}`);
+				}
+			}
+		}
+
 		const summaryBar = page.getByTestId("factor-collapsed-summary-bar");
 		await expect(summaryBar).toBeVisible({ timeout: 25_000 });
 		const summaryBox = await summaryBar.boundingBox();
 		expect(summaryBox!.height, "factor collapsed summary bar <= 60px").toBeLessThanOrEqual(60);
+
+		// Verify canonical 4-state regime_rule_v1 buttons, undetermined badge, and DOM/API scope honesty on /research/factors
+		for (const label of ["急跌", "修复", "上行", "震荡"]) {
+			await expect(page.getByTestId(`factor-axis-regime-${label}`)).toBeVisible();
+		}
+		if (factorUndetermined > 0) {
+			await expect(page.getByTestId("factor-undetermined-months-badge")).toHaveText(
+				`待判 ${factorUndetermined} 月`,
+			);
+		} else {
+			await expect(page.getByTestId("factor-undetermined-months-badge")).toHaveCount(0);
+		}
+		const allTargetBtn = page.getByTestId("factor-axis-scope-all_target_regime");
+		const [allNum, allDen] = parseRatioSuffix((await allTargetBtn.innerText()).trim());
+		const factorAllHonesty = validateStudyScopeHonesty({
+			totalMonths: evalMonthly.length,
+			eligibleMonths: factorTargetIcs.length,
+			monthlyCalibratedIcs: factorTargetIcs,
+			scope: "all_target_regime",
+			displayedNumerator: allNum,
+			displayedDenominator: allDen,
+		});
+		expect(factorAllHonesty.passed, `/research/factors all_target_regime: ${factorAllHonesty.reason}`).toBe(true);
+
+		const failedBtn = page.getByTestId("factor-axis-scope-failed_only");
+		await failedBtn.click();
+		const [failNum, failDen] = parseRatioSuffix((await failedBtn.innerText()).trim());
+		const factorFailHonesty = validateStudyScopeHonesty({
+			totalMonths: evalMonthly.length,
+			eligibleMonths: factorTargetIcs.length,
+			monthlyCalibratedIcs: factorTargetIcs,
+			scope: "failed_only",
+			displayedNumerator: failNum,
+			displayedDenominator: failDen,
+		});
+		expect(factorFailHonesty.passed, `/research/factors failed_only: ${factorFailHonesty.reason}`).toBe(true);
+
 		const factorAudit = await page.evaluate(runDomVisualCraftAudit, 736);
 		expect(
 			factorAudit.maxPrimaryPanelRatio,
@@ -592,47 +675,105 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		});
 		expect(decayClipRes.ok, `factor decay chart clip-chain: ${decayClipRes.reason}`).toBe(true);
 
-		// Strategy study scope 3/3 -> 2/3 honesty check using real API data + real DOM badge text
-		const studyRes = await page.request.get(`${apiOrigin}/api/v1/research/study-drafts/study-n3-crash-3of3`, {
-			headers: API_HEADERS,
-		});
-		expect(studyRes.ok(), "study draft API returns 2xx").toBe(true);
-		const studyEnv: unknown = await studyRes.json();
-		if (!isRecord(studyEnv)) throw new Error("Expected study draft JSON object");
-		const studyData = readRecord(studyEnv, "data");
-		const scopeEval = readRecord(studyData, "scope_evaluation");
-		const snapshot = readRecord(studyData, "origin_snapshot");
-		const totalMonths = readFiniteNumber(scopeEval, "total_month_count");
-		const eligibleMonths = readFiniteNumber(scopeEval, "eligible_regime_month_count");
-		const rawObs = snapshot["monthly_observations"];
-		if (!Array.isArray(rawObs)) throw new Error("Expected monthly_observations array");
-		const calibratedIcs: Array<number | null> = rawObs.map((row) => {
-			if (!isRecord(row)) throw new Error("Invalid monthly observation row");
-			const ic = row["raw_ic"];
-			if (ic === null) return null;
-			if (typeof ic !== "number") {
-				throw new Error(`Expected numeric or null raw_ic, got ${String(ic)}`);
+		// Strategy study scope 3/3 -> 2/3 honesty check using real API data + real DOM badge text (filtering to target_regime)
+		const verifyStudyDraftHonesty = async (studyId: string) => {
+			const studyRes = await page.request.get(`${apiOrigin}/api/v1/research/study-drafts/${studyId}`, {
+				headers: API_HEADERS,
+			});
+			expect(studyRes.ok(), `study draft ${studyId} API returns 2xx`).toBe(true);
+			const studyEnv: unknown = await studyRes.json();
+			if (!isRecord(studyEnv)) throw new Error("Expected study draft JSON object");
+			const studyData = readRecord(studyEnv, "data");
+			const scopeEval = readRecord(studyData, "scope_evaluation");
+			const snapshot = readRecord(studyData, "origin_snapshot");
+			const totalMonths = readFiniteNumber(scopeEval, "total_month_count");
+			const eligibleMonths = readFiniteNumber(scopeEval, "eligible_regime_month_count");
+			const targetRegime = normalizeRegime(scopeEval["target_regime"]);
+			const rawObs = snapshot["monthly_observations"];
+			if (!Array.isArray(rawObs)) throw new Error("Expected monthly_observations array");
+			const calibratedIcs: Array<number | null> = [];
+			for (const row of rawObs) {
+				if (!isRecord(row)) throw new Error("Invalid monthly observation row");
+				if (normalizeRegime(row["regime"]) !== targetRegime) continue;
+				const ic = row["raw_ic"];
+				if (ic === null) {
+					calibratedIcs.push(null);
+				} else if (typeof ic === "number") {
+					calibratedIcs.push(ic);
+				} else {
+					throw new Error(`Expected numeric or null raw_ic, got ${String(ic)}`);
+				}
 			}
-			return ic;
-		});
 
-		await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=study-n3-crash-3of3`, {
-			waitUntil: "networkidle",
+			await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=${studyId}`, {
+				waitUntil: "networkidle",
+			});
+			await page.getByTestId("study-scope-toggle-all_target_regime").click();
+			const badgeNode = page.getByTestId("study-scope-ratio-badge");
+			await expect(badgeNode).toHaveText(new RegExp(`^\\s*${eligibleMonths}\\s*/\\s*${eligibleMonths}\\s*$`));
+			const allMatch = /^(\d+)\s*\/\s*(\d+)$/.exec((await badgeNode.innerText()).trim());
+			expect(allMatch, "anchored N / M badge format").not.toBeNull();
+			const allHonesty = validateStudyScopeHonesty({
+				totalMonths,
+				eligibleMonths,
+				monthlyCalibratedIcs: calibratedIcs,
+				scope: "all_target_regime",
+				displayedNumerator: Number(allMatch![1]),
+				displayedDenominator: Number(allMatch![2]),
+			});
+			expect(allHonesty.passed, allHonesty.reason).toBe(true);
+
+			await page.getByTestId("study-scope-toggle-failed_only").click();
+			const expectedFailedCount = calibratedIcs.filter((ic) => ic !== null && ic < 0).length;
+			await expect(badgeNode).toHaveText(new RegExp(`^\\s*${expectedFailedCount}\\s*/\\s*${eligibleMonths}\\s*$`));
+			const badgeMatch = /^(\d+)\s*\/\s*(\d+)$/.exec((await badgeNode.innerText()).trim());
+			expect(badgeMatch, "anchored N / M badge format").not.toBeNull();
+			const studyHonesty = validateStudyScopeHonesty({
+				totalMonths,
+				eligibleMonths,
+				monthlyCalibratedIcs: calibratedIcs,
+				scope: "failed_only",
+				displayedNumerator: Number(badgeMatch![1]),
+				displayedDenominator: Number(badgeMatch![2]),
+			});
+			expect(studyHonesty.passed, studyHonesty.reason).toBe(true);
+		};
+
+		await verifyStudyDraftHonesty("study-n3-crash-3of3");
+
+		// Mixed-regime study draft (N=5 > E=3: 3 crash, 1 uptrend, 1 undetermined)
+		const mixedCreateRes = await page.request.post(`${apiOrigin}/api/v1/research/study-drafts`, {
+			headers: API_HEADERS,
+			data: {
+				preset_key: "mixed-regime-e4",
+				formula: "ts_pct_change(eq.close, 5)",
+				universe_scope: "csi800",
+				start_date: "2025-11-03",
+				end_date: "2026-06-05",
+				cost_bps: 15,
+				question_type: "crash_breadth",
+				regime_highlight: "急跌",
+				validation_scope: "all_target_regime",
+				ablated_months: [],
+				observation_months: ["2026-03", "2026-05", "2026-06"],
+				active_month: "2026-06",
+				origin_snapshot: {
+					rule_version: "regime_rule_v1",
+					monthly_observations: [
+						{ month: "2026-02", raw_ic: 0.075, post_filter_ic: null, regime: "上行" },
+						{ month: "2026-03", raw_ic: -0.062, post_filter_ic: 0.018, regime: "急跌" },
+						{ month: "2026-04", raw_ic: 0.02, post_filter_ic: null, regime: "环境未判定" },
+						{ month: "2026-05", raw_ic: -0.048, post_filter_ic: null, regime: "急跌" },
+						{ month: "2026-06", raw_ic: 0.1, post_filter_ic: null, regime: "急跌" },
+					],
+				},
+			},
 		});
-		await page.getByTestId("study-scope-toggle-failed_only").click();
-		const badgeNode = page.getByTestId("study-scope-ratio-badge");
-		await expect(badgeNode).toHaveText(/^\s*2\s*\/\s*3\s*$/);
-		const badgeMatch = /^(\d+)\s*\/\s*(\d+)$/.exec((await badgeNode.innerText()).trim());
-		expect(badgeMatch, "anchored N / M badge format").not.toBeNull();
-		const studyHonesty = validateStudyScopeHonesty({
-			totalMonths,
-			eligibleMonths,
-			monthlyCalibratedIcs: calibratedIcs,
-			scope: "failed_only",
-			displayedNumerator: Number(badgeMatch![1]),
-			displayedDenominator: Number(badgeMatch![2]),
-		});
-		expect(studyHonesty.passed, studyHonesty.reason).toBe(true);
+		expect(mixedCreateRes.ok(), "mixed study draft created").toBe(true);
+		const mixedEnv: unknown = await mixedCreateRes.json();
+		if (!isRecord(mixedEnv)) throw new Error("Expected mixed study draft JSON object");
+		const mixedId = String(readRecord(mixedEnv, "data")["study_id"]);
+		await verifyStudyDraftHonesty(mixedId);
 
 		// F. /portfolio/review (!isComparable shows Brinson directly AND inner scroll ratio <= 1.30)
 		await page.goto(

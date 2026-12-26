@@ -147,9 +147,9 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 	],
 	rankAutocorrelation: [{ lag: 1, autocorr: 0.84 }],
 	regimeIc: [
-		{ regime: "急跌", meanIc: -0.035, icIr: -0.42, longOnlyExcessAnnual: -0.06, days: 60 },
-		{ regime: "上行", meanIc: 0.072, icIr: 0.91, longOnlyExcessAnnual: 0.18, days: 80 },
-		{ regime: "震荡", meanIc: 0.031, icIr: 0.45, longOnlyExcessAnnual: 0.07, days: 40 },
+		{ regime: "erp_high", meanIc: -0.035, icIr: -0.42, longOnlyExcessAnnual: -0.06, days: 60 },
+		{ regime: "erp_low", meanIc: 0.072, icIr: 0.91, longOnlyExcessAnnual: 0.18, days: 80 },
+		{ regime: "erp_neutral", meanIc: 0.031, icIr: 0.45, longOnlyExcessAnnual: 0.07, days: 40 },
 	],
 	regimeDimension: "erp",
 	regimeSource: "macro_quadrant",
@@ -421,5 +421,77 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(evalSpy.mock.calls[0]?.[0].startDate).toBe("2025-01-01");
 		expect(evalSpy.mock.calls[0]?.[0].endDate).toBe("2026-06-05");
 		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBeNull();
+	});
+
+	it("renders canonical regime_rule_v1 4-state buttons, undetermined badge, and dynamic K/E ablation ratios (E4)", async () => {
+		const user = userEvent.setup();
+		const e4Result: factorLabApi.FactorEvaluateResult = {
+			...N3C_EVAL_RESULT,
+			monthlyIc: [
+				{ year: 2026, month: 1, days: 20, meanIc: 0.04, regime: "oscillation", ruleVersion: "regime_rule_v1" },
+				{ year: 2026, month: 2, days: 18, meanIc: 0.08, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+				{
+					year: 2026,
+					month: 3,
+					days: 22,
+					meanIc: -0.06,
+					regime: "急跌",
+					q4Return: 0.02,
+					q5Return: -0.01,
+					ruleVersion: "regime_rule_v1",
+				},
+				{
+					year: 2026,
+					month: 4,
+					days: 20,
+					meanIc: 0.05,
+					regime: "crash",
+					q4Return: 0.01,
+					q5Return: 0.09,
+					ruleVersion: "regime_rule_v1",
+				},
+				{ year: 2026, month: 5, days: 21, meanIc: 0.03, regime: "recovery", ruleVersion: "regime_rule_v1" },
+				{ year: 2026, month: 6, days: 20, meanIc: 0.07, regime: "uptrend", ruleVersion: "regime_rule_v1" },
+				{ year: 2026, month: 7, days: 5, meanIc: 0.02, regime: "undetermined", ruleVersion: "regime_rule_v1" },
+			],
+			// Realistic daily macro quadrant labels must NEVER leak into Axis 1 buttons
+			regimeIc: [
+				{ regime: "erp_high", meanIc: 0.02, icIr: 0.3, longOnlyExcessAnnual: 0.04, days: 60 },
+				{ regime: "erp_low", meanIc: 0.05, icIr: 0.6, longOnlyExcessAnnual: 0.09, days: 80 },
+			],
+		};
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(e4Result);
+		vi.spyOn(researchWorkspaceApi, "computeFactorConcentrationAblation").mockResolvedValue({
+			ablation: {
+				top_k: 1,
+				ablated_months: ["2026-04"],
+				full_total_return_rate: 0.12,
+				ablated_total_return_rate: 0.03,
+				return_reduction_pp: 9.0,
+				concentration_share_ratio: 0.75,
+				curve_points: [],
+			},
+			q4_q5_inversions: [],
+		});
+
+		renderWithQuery(<FactorLabPage initialMonth="2026-03" />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-research-questions");
+
+		for (const label of ["急跌", "修复", "上行", "震荡"]) {
+			expect(screen.getByTestId(`factor-axis-regime-${label}`)).toBeInTheDocument();
+		}
+		expect(screen.queryByTestId("factor-axis-regime-erp_high")).not.toBeInTheDocument();
+		expect(screen.getByTestId("factor-undetermined-months-badge")).toHaveTextContent("待判 1 月");
+		expect(screen.getByTestId("factor-axis-scope-full")).toHaveTextContent("(6/7)");
+		expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(2/2)");
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(1/2)");
+
+		// Ablating 1 of the 2 crash months dynamically shifts K/E from (2/2) to (1/2)
+		await user.click(screen.getByTestId("factor-top2-ablation-toggle"));
+		await waitFor(() => {
+			expect(screen.getByTestId("factor-axis-scope-all_target_regime")).toHaveTextContent("(1/2)");
+		});
+		expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(1/2)");
 	});
 });

@@ -16,6 +16,7 @@ from ditto_application.processes.research.factor_lab import (
     FactorLabApplicationService,
     build_preprocess_config,
     build_tradable_mask_config,
+    compute_monthly_top_quantile_returns,
 )
 from fastapi import APIRouter, HTTPException, Query
 
@@ -53,41 +54,6 @@ from ditto_apps.models.factor_lab import (
     StrategyBlock2FactorResponse,
     TradableMaskSummaryResponse,
 )
-
-
-def _is_next_month(prev_ym: str, curr_ym: str) -> bool:
-    py, pm = int(prev_ym[:4]), int(prev_ym[5:7])
-    cy, cm = int(curr_ym[:4]), int(curr_ym[5:7])
-    expected_y, expected_m = (py + 1, 1) if pm == 12 else (py, pm + 1)
-    return cy == expected_y and cm == expected_m
-
-
-def _compute_monthly_returns(
-    dates: list[str] | tuple[str, ...],
-    nav_series: list[float | None] | tuple[float | None, ...] | None,
-) -> dict[str, float]:
-    if not dates or not nav_series or len(nav_series) != len(dates):
-        return {}
-    last_by_ym: dict[str, float] = {}
-    for d_iso, nav_v in zip(dates, nav_series, strict=True):
-        if nav_v is not None:
-            last_by_ym[d_iso[:7]] = nav_v
-    monthly: dict[str, float] = {}
-    prev_ym: str | None = None
-    prev_nav: float | None = None
-    for ym in sorted(last_by_ym):
-        cur = last_by_ym[ym]
-        if (
-            prev_ym is not None
-            and prev_nav is not None
-            and prev_nav > 0.0
-            and _is_next_month(prev_ym, ym)
-        ):
-            monthly[ym] = round(cur / prev_nav - 1.0, 8)
-        prev_ym = ym
-        prev_nav = cur
-    return monthly
-
 
 router = APIRouter(prefix="/research/factors", tags=["research"])
 library_router = APIRouter(prefix="/research", tags=["research"])
@@ -172,8 +138,9 @@ async def evaluate_factor_expression(
     )
 
     d = out.diagnostics
-    month_q4 = _compute_monthly_returns(d.dates, d.quantile_nav.get(4))
-    month_q5 = _compute_monthly_returns(d.dates, d.quantile_nav.get(5))
+    top_monthly = compute_monthly_top_quantile_returns(
+        d.dates, d.quantile_nav, n_quantiles=body.n_quantiles
+    )
 
     enriched_monthly = []
     for m in d.monthly_ic:
@@ -197,8 +164,8 @@ async def evaluate_factor_expression(
                 benchmark_max_drawdown=(
                     reg.benchmark_max_drawdown if reg is not None else None
                 ),
-                q4_return=month_q4.get(ym),
-                q5_return=month_q5.get(ym),
+                q4_return=top_monthly.second_top_by_month.get(ym),
+                q5_return=top_monthly.top_by_month.get(ym),
             )
         )
 

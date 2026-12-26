@@ -30,6 +30,7 @@ __all__ = [
     "compute_trailing_return",
     "compute_ytd_return",
     "latest_visible_etf_nav",
+    "latest_visible_unit_nav_for_date",
     "resolve_lagged_etf_premium",
 ]
 
@@ -191,6 +192,18 @@ def _coalesce_nav_share_rows(
         next_nav = nav_v if (nav_v is not None and nav_v > 0.0) else prev_nav
         by_date[nav_d] = (next_sh, next_nav)
     return [by_date[d] for d in sorted(by_date)]
+
+
+def latest_visible_unit_nav_for_date(
+    history: Sequence[Mapping[str, object]],
+    target_date: date,
+    *,
+    clock: QueryClock | None = None,
+) -> float | None:
+    """Return latest PIT-visible positive ``unit_nav`` matching ``target_date``."""
+    return _latest_unit_nav_for_date(
+        _sorted_visible_nav_rows(history, clock), target_date
+    )
 
 
 def latest_visible_etf_nav(

@@ -11,7 +11,11 @@ import {
 	type StudyValidationScopeLiteral,
 } from "@/entities/query-clock";
 import type { FactorEvaluateResult } from "../api/factor-lab";
-import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
+import {
+	buildMonthlyIcObservations,
+	REGIME_RULE_V1_DISPLAY_OPTIONS,
+	UNDETERMINED_REGIME_LABEL,
+} from "./factor-monthly-ic-slider";
 
 export interface FactorResearchQuestionsPanelProps {
 	readonly result: FactorEvaluateResult;
@@ -80,35 +84,35 @@ export function FactorResearchQuestionsPanel({
 	const queryClient = useQueryClient();
 	const [savedDraftReceipt, setSavedDraftReceipt] = useState<ResearchStudyDraftResponse | null>(null);
 
-	const regimeOptions = useMemo(() => {
-		const unique = new Set<string>(result.regimeIc.map((r) => r.regime));
-		if (unique.size === 0) unique.add("急跌");
-		return [...unique];
-	}, [result.regimeIc]);
+	const regimeOptions = REGIME_RULE_V1_DISPLAY_OPTIONS;
 
-	const observations = useMemo(
-		() => buildMonthlyIcObservations(result.monthlyIc, regimeOptions),
-		[regimeOptions, result.monthlyIc],
+	const observations = useMemo(() => buildMonthlyIcObservations(result.monthlyIc, regimeOptions), [result.monthlyIc]);
+
+	const ablatedSet = useMemo(
+		() => new Set<string>(ablationActive && ablationResult ? ablationResult.ablation.ablated_months : []),
+		[ablationActive, ablationResult],
 	);
 
 	const crashMonths = useMemo(() => {
-		return observations.filter((o) => o.regime.includes("急跌") || o.regime.toLowerCase() === "crash");
+		return observations.filter((o) => o.regime === "急跌");
 	}, [observations]);
 
 	const scopeDenominators = useMemo(() => {
 		const totalMonths = observations.length;
-		const undeterminedMonths = observations.filter((o) => o.regime === "未判定").length;
+		const undeterminedMonths = observations.filter((o) => o.regime === UNDETERMINED_REGIME_LABEL).length;
 		const targetLabel = regimeHighlight ?? "急跌";
 		const targetMonths = observations.filter((o) => o.regime === targetLabel);
-		const failedTargetCount = targetMonths.filter((o) => o.meanIc < 0).length;
+		const includedTargetMonths = targetMonths.filter((o) => !ablatedSet.has(o.ym));
+		const failedTargetCount = includedTargetMonths.filter((o) => o.meanIc < 0).length;
 		return {
 			totalMonths,
 			undeterminedMonths,
 			targetCount: targetMonths.length,
+			includedTargetCount: includedTargetMonths.length,
 			failedTargetCount,
 			determinedCount: totalMonths - undeterminedMonths,
 		};
-	}, [observations, regimeHighlight]);
+	}, [ablatedSet, observations, regimeHighlight]);
 
 	const ablationMutation = useMutation({
 		mutationFn: () =>
@@ -251,7 +255,7 @@ export function FactorResearchQuestionsPanel({
 						{VALIDATION_SCOPES.map((scope) => {
 							const ratioSuffix =
 								scope.id === "all_target_regime"
-									? ` (${scopeDenominators.targetCount}/${scopeDenominators.totalMonths})`
+									? ` (${scopeDenominators.includedTargetCount}/${scopeDenominators.targetCount})`
 									: scope.id === "failed_only"
 										? ` (${scopeDenominators.failedTargetCount}/${scopeDenominators.targetCount})`
 										: ` (${scopeDenominators.determinedCount}/${scopeDenominators.totalMonths})`;

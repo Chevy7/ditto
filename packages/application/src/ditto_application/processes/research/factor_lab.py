@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal, Protocol
@@ -54,9 +55,77 @@ __all__ = [
     "FactorLabApplicationService",
     "FactorMaskInputLike",
     "FactorPreprocessInputLike",
+    "MonthlyTopQuantileReturns",
     "build_preprocess_config",
     "build_tradable_mask_config",
+    "compute_monthly_top_quantile_returns",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class MonthlyTopQuantileReturns:
+    """Single-source monthly returns for top two quantiles from initial base 1.0."""
+
+    second_top_quantile: int
+    top_quantile: int
+    second_top_by_month: dict[str, float]
+    top_by_month: dict[str, float]
+
+
+def _is_next_month(prev_ym: str, curr_ym: str) -> bool:
+    py, pm = int(prev_ym[:4]), int(prev_ym[5:7])
+    cy, cm = int(curr_ym[:4]), int(curr_ym[5:7])
+    expected_y, expected_m = (py + 1, 1) if pm == 12 else (py, pm + 1)
+    return cy == expected_y and cm == expected_m
+
+
+def _series_to_monthly_returns(
+    dates: Sequence[str],
+    nav_series: Sequence[float | None] | None,
+) -> dict[str, float]:
+    if not dates or not nav_series or len(nav_series) != len(dates):
+        return {}
+    last_by_ym: dict[str, float] = {}
+    for d_iso, nav_v in zip(dates, nav_series, strict=True):
+        if nav_v is None:
+            continue
+        parsed = float(nav_v)
+        if math.isfinite(parsed):
+            last_by_ym[d_iso[:7]] = parsed
+    monthly: dict[str, float] = {}
+    prev_ym: str | None = None
+    prev_nav: float | None = None
+    for ym in sorted(last_by_ym):
+        cur_nav = last_by_ym[ym]
+        if prev_ym is None:
+            monthly[ym] = round(cur_nav - 1.0, 8)
+        elif prev_nav is not None and prev_nav > 0.0 and _is_next_month(prev_ym, ym):
+            monthly[ym] = round((cur_nav / prev_nav) - 1.0, 8)
+        prev_ym = ym
+        prev_nav = cur_nav
+    return monthly
+
+
+def compute_monthly_top_quantile_returns(
+    dates: Sequence[str],
+    quantile_nav: Mapping[int, Sequence[float | None]],
+    *,
+    n_quantiles: int | None = None,
+) -> MonthlyTopQuantileReturns:
+    """Derive monthly returns for quantiles ``(N-1, N)`` from base NAV ``1.0``."""
+    resolved_n = (
+        n_quantiles if n_quantiles is not None else max(quantile_nav.keys(), default=5)
+    )
+    second_q = resolved_n - 1
+    top_q = resolved_n
+    return MonthlyTopQuantileReturns(
+        second_top_quantile=second_q,
+        top_quantile=top_q,
+        second_top_by_month=_series_to_monthly_returns(
+            dates, quantile_nav.get(second_q)
+        ),
+        top_by_month=_series_to_monthly_returns(dates, quantile_nav.get(top_q)),
+    )
 
 
 class FactorMaskInputLike(Protocol):
