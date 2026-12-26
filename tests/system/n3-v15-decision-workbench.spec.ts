@@ -98,7 +98,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.setViewportSize({width:1366,height:768});
 		await page.goto(`${webOrigin}/portfolio/signals`,{waitUntil:"networkidle"});
 		await page.getByLabel("信号日期").fill("2026-06-03");
-		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-z-orders");
 		await page.getByRole("button", { name: "批量", exact: true }).click();
 		const etf=page.getByTestId("signal-batch-check-sig-n3-etf");
 		const mixed=page.getByTestId("signal-batch-check-sig-n3-over");

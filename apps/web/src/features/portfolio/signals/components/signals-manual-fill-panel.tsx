@@ -47,6 +47,8 @@ export function SignalsManualFillPanel({
 	onClose,
 	onSubmit,
 }: SignalsManualFillPanelProps) {
+	const tick = fillDraft.row.price_increment;
+	const decimals = tick === 0.001 ? 3 : tick === 0.01 ? 2 : undefined;
 	return (
 		<section
 			aria-label="记入实盘成交"
@@ -84,7 +86,12 @@ export function SignalsManualFillPanel({
 					<div className="font-medium text-(--text-primary)">原计划 1R 方案（来自试算器）</div>
 					<div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
 						<span>计划股数：{fillDraft.plannedQuantity.toLocaleString("zh-CN")} 股</span>
-						<span>计划入场：¥{fillDraft.plannedEntrySnapshot.toFixed(2)}</span>
+						<span>
+							计划入场：¥
+							{decimals === undefined
+								? fillDraft.plannedEntrySnapshot
+								: fillDraft.plannedEntrySnapshot.toFixed(decimals)}
+						</span>
 						<span>计划止损：¥{fillDraft.plannedStop || "—"}</span>
 						<span>计划目标：¥{fillDraft.plannedTarget || "—"}</span>
 						<span>计划 1R：¥{fillDraft.plannedRisk1rSnapshot.toFixed(2)}</span>
@@ -105,7 +112,7 @@ export function SignalsManualFillPanel({
 							{fillDeviation?.priceDelta !== null &&
 							fillDeviation?.priceDelta !== undefined &&
 							fillDeviation.priceDeltaPct !== null
-								? `${fillDeviation.priceDelta >= 0 ? "+" : ""}${fillDeviation.priceDelta.toFixed(2)} (${fillDeviation.priceDeltaPct >= 0 ? "+" : ""}${fillDeviation.priceDeltaPct.toFixed(2)}%)`
+								? `${fillDeviation.priceDelta >= 0 ? "+" : ""}${fillDeviation.priceDelta.toFixed(decimals ?? 3)} (${fillDeviation.priceDeltaPct >= 0 ? "+" : ""}${fillDeviation.priceDeltaPct.toFixed(2)}%)`
 								: "—"}
 						</span>
 						<span>实盘成交日：{fillDraft.tradeDate || "—"}</span>
@@ -130,7 +137,7 @@ export function SignalsManualFillPanel({
 					<input
 						aria-label="实盘成交价"
 						type="number"
-						step="0.01"
+						step={tick ?? "any"}
 						value={fillDraft.price}
 						onChange={(e) => onUpdateDraft({ price: e.currentTarget.value })}
 						className={INPUT_CLASS}
@@ -176,7 +183,7 @@ export function SignalsManualFillPanel({
 					<input
 						aria-label="计划入场价"
 						type="number"
-						step="0.01"
+						step={tick ?? "any"}
 						value={fillDraft.plannedEntry}
 						onChange={(e) => onUpdateDraft({ plannedEntry: e.currentTarget.value })}
 						className={INPUT_CLASS}
@@ -187,7 +194,7 @@ export function SignalsManualFillPanel({
 					<input
 						aria-label="结构止损价"
 						type="number"
-						step="0.01"
+						step="any"
 						value={fillDraft.plannedStop}
 						onChange={(e) => onUpdateDraft({ plannedStop: e.currentTarget.value })}
 						className={INPUT_CLASS}
@@ -198,7 +205,7 @@ export function SignalsManualFillPanel({
 					<input
 						aria-label="计划目标价"
 						type="number"
-						step="0.01"
+						step={tick ?? "any"}
 						value={fillDraft.plannedTarget}
 						onChange={(e) => onUpdateDraft({ plannedTarget: e.currentTarget.value })}
 						className={INPUT_CLASS}

@@ -5,13 +5,11 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import date
-from decimal import Decimal
 from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppValidationError
-from ditto_application.processes.portfolio.order_basket import OrderCheckRequest
 from ditto_application.processes.portfolio.signal_plans import (
     BatchHoldingRequest as AppBatchHoldingRequest,
 )
@@ -20,6 +18,7 @@ from ditto_application.processes.portfolio.signal_plans import (
     BatchSimulateItemRequest,
     BookConfirmedLegCommand,
     ConfirmLegCommand,
+    OrderCheckRequest,
     SaveOrderDraftBatchCommand,
     SignalBatchSimulationService,
     SignalExecutionPlanService,
@@ -103,6 +102,10 @@ def _serialize_plan_view(view: SignalPlanView) -> SignalPlanDetailResponse:
 
 def _to_item_request(item: BatchSignalItemRequest) -> BatchSimulateItemRequest:
     return BatchSimulateItemRequest(
+        signal_id=item.signal_id,
+        strategy_id=item.strategy_id,
+        proposed_shares=item.proposed_shares,
+        proposed_stop=item.proposed_stop,
         plan_id=item.plan_id,
         instrument_id=item.instrument_id,
         ticker=item.ticker,
@@ -551,7 +554,7 @@ async def batch_simulate_signals(
         service.simulate_at_generation,
         BatchSimulateAppRequest(
             order_check=OrderCheckRequest(
-                body.order_check.signal_date, Decimal(str(body.order_check.fee_rate))
+                body.order_check.signal_date, body.order_check.fee_rate
             )
             if body.order_check is not None
             else None,

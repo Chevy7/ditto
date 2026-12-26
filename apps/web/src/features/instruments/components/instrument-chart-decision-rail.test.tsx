@@ -12,13 +12,33 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 			HttpResponse.json({ data: { accounts: [{ account_id: "m", account_name: "手工甲" }] } }),
 		),
 		http.get("/api/v1/portfolio/accounts/m/ledger", () =>
-			HttpResponse.json({ data: { snapshot: { total_value: "250000" } } }),
+			HttpResponse.json({
+				data: {
+					snapshot: {
+						account_id: "m",
+						account_kind: "manual",
+						as_of: "2026-06-05",
+						valuation_complete: true,
+						total_value: "250000",
+					},
+				},
+			}),
 		),
 		http.get("/api/v1/portfolio/paper/accounts", () =>
 			HttpResponse.json({ data: { accounts: [{ account_id: "p", account_name: "纸面乙" }] } }),
 		),
 		http.get("/api/v1/portfolio/paper/accounts/p/ledger", () =>
-			HttpResponse.json({ data: { snapshot: { total_value: "500000" } } }),
+			HttpResponse.json({
+				data: {
+					snapshot: {
+						account_id: "p",
+						account_kind: "paper",
+						as_of: "2026-06-05",
+						valuation_complete: true,
+						total_value: "500000",
+					},
+				},
+			}),
 		),
 	);
 	const base: InstrumentChartDecisionRailProps = {

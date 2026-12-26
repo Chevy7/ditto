@@ -10492,6 +10492,34 @@
             ],
             "title": "Planned Shares"
           },
+          "proposed_shares": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Shares"
+          },
+          "proposed_stop": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,17}0*$)\\d{0,13}\\.\\d{0,3}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Stop"
+          },
           "remaining_unconfirmed_shares": {
             "anyOf": [
               {
@@ -10514,6 +10542,19 @@
               }
             ]
           },
+          "signal_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
           "stop_price": {
             "anyOf": [
               {
@@ -10525,6 +10566,19 @@
               }
             ],
             "title": "Stop Price"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
           },
           "ticker": {
             "default": "",
@@ -13046,8 +13100,9 @@
         "description": "One candidate order. The entire basket must pass before any row is usable.",
         "properties": {
           "estimated_fee": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Estimated Fee",
-            "type": "number"
+            "type": "string"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -13069,12 +13124,14 @@
             "title": "Plan Id"
           },
           "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Price",
-            "type": "number"
+            "type": "string"
           },
           "price_increment": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Price Increment",
-            "type": "number"
+            "type": "string"
           },
           "quantity": {
             "title": "Quantity",
@@ -32742,10 +32799,18 @@
         "description": "Explicit request to qualify an offline basket at the stated fee assumption.",
         "properties": {
           "fee_rate": {
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Fee Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,2}|(?=[\\d.]{1,13}0*$)\\d{0,2}\\.\\d{0,10}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Fee Rate"
           },
           "signal_date": {
             "format": "date",
@@ -32764,12 +32829,14 @@
         "description": "Cash and declaration diagnostics, separate from hypothetical sale proceeds.",
         "properties": {
           "fee_rate": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Fee Rate",
-            "type": "number"
+            "type": "string"
           },
           "pending_buy_reserve": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Pending Buy Reserve",
-            "type": "number"
+            "type": "string"
           },
           "reasons": {
             "items": {
@@ -32779,8 +32846,9 @@
             "type": "array"
           },
           "required_cash": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Required Cash",
-            "type": "number"
+            "type": "string"
           },
           "rows": {
             "items": {
@@ -32790,8 +32858,9 @@
             "type": "array"
           },
           "shortfall": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Shortfall",
-            "type": "number"
+            "type": "string"
           },
           "signal_date": {
             "format": "date",
@@ -47682,6 +47751,17 @@
       "TodaySignalRowResponse": {
         "description": "One active strategy target signal with Paper/Manual weight diff & minefields.",
         "properties": {
+          "asset_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Class"
+          },
           "basis_close_date": {
             "anyOf": [
               {
@@ -47693,6 +47773,17 @@
               }
             ],
             "title": "Basis Close Date"
+          },
+          "buy_step_qty": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Step Qty"
           },
           "direction": {
             "enum": [
@@ -47735,6 +47826,28 @@
           "manual_current_weight": {
             "title": "Manual Current Weight",
             "type": "number"
+          },
+          "manual_industry_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Industry Weight"
+          },
+          "min_buy_qty": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Buy Qty"
           },
           "name": {
             "title": "Name",

@@ -847,15 +847,20 @@ function SignalsPageSession({
 						plan={selectedPlan}
 						accountId={effectiveManualId}
 						totalEquity={effectiveCapitalNum}
-						defaultPlannedShares={wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0}
+						proposal={wb.activeProposal}
+						staleProposal={wb.staleProposal}
+						onProposalChange={wb.changeProposal}
+						defaultPlannedShares={
+							selectedSignal.direction === "buy"
+								? wb.activeSuggestedShares
+								: (wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0)
+						}
 						defaultStopPrice={Number(activePlan.stop) || null}
 						defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
 						existingIndustryWeightPct={
-							wb.serverSizeResult && wb.serverSizeResult.instrumentIndustry === selectedSignal.industry
-								? wb.serverSizeResult.preBuyIndustryWeightPct
-								: signals
-										.filter((s) => s.industry && s.industry === selectedSignal.industry)
-										.reduce((acc, s) => acc + s.manual_current_weight * 100, 0)
+							!wb.hypothetical && selectedSignal.manual_industry_weight != null
+								? selectedSignal.manual_industry_weight * 100
+								: undefined
 						}
 						isHistoricalReadOnly={writesUnavailable}
 						onOpenVeto={() => openVetoForRow(selectedSignal)}

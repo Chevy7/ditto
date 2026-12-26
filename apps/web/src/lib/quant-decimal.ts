@@ -184,6 +184,7 @@ export interface PreTradeRiskSimulation {
 	readonly riskRatio: QuantDecimal;
 	readonly riskPct: QuantDecimal;
 	readonly maxAllowedShares: number;
+	readonly budgetCny: QuantDecimal;
 	readonly excessRiskCny: QuantDecimal;
 	readonly isOverBudget: boolean;
 }
@@ -235,6 +236,7 @@ export function simulatePreTrade1R(params: {
 		riskRatio,
 		riskPct,
 		maxAllowedShares,
+		budgetCny,
 		excessRiskCny,
 		isOverBudget,
 	};

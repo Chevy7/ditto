@@ -38,6 +38,9 @@ export interface IndustryConcentrationItem {
 }
 
 export interface PreTrade1RServerResult {
+	readonly minBuyQty?: number | undefined;
+	readonly buyStepQty?: number | undefined;
+	readonly priceIncrement?: number | undefined;
 	readonly lotStep: number;
 	readonly isStarBoard: boolean;
 	readonly suggestedShares: number;
@@ -296,7 +299,12 @@ export function PreTrade1RCalculator({
 	const displayedNotional = activeServerResult?.notionalAmount ?? local.notionalAmount;
 	const displayedWeightPct = activeServerResult?.positionWeightPct ?? local.positionWeightPct;
 	const displayedRr = activeServerResult?.rewardRiskRatio ?? local.rewardRiskRatio;
-	const lot = resolveBoardLotRules(instrumentCode, board);
+	const rules = resolveBoardLotRules(instrumentCode, board);
+	const lot = {
+		minBuyQty: activeServerResult?.minBuyQty ?? rules.minBuyQty,
+		buyStepQty: activeServerResult?.buyStepQty ?? rules.buyStepQty,
+	};
+	const quoteStep = activeServerResult?.priceIncrement || rules.priceIncrement;
 	const budgetPctThreshold = Number.isFinite(Number(riskPctStr)) && Number(riskPctStr) > 0 ? Number(riskPctStr) : 1.0;
 	const exceedsBudgetLine = local.valid && displayedActualRiskPct > budgetPctThreshold;
 	const budgetExcessCny = Math.max(0, displayedRisk1r - local.riskBudget);
@@ -362,7 +370,7 @@ export function PreTrade1RCalculator({
 					<input
 						aria-label="计划入场价"
 						type="number"
-						step="0.01"
+						step={quoteStep}
 						value={entryStr}
 						onChange={(e) => handleEntryChange(e.currentTarget.value)}
 						className={INPUT_CLASS}

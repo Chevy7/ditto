@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from ditto_application.processes.portfolio.signal_plans import (
     SignalExecutionPlanService,
 )
 from ditto_application.queries.account_ledger import AccountLedgerQuery
+from ditto_application.queries.signals import SignalsQueryFacade
 from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
 from ditto_apps.registry.container import make_async_app_container
 from ditto_apps.registry.infra.workstation_storage import (
@@ -32,12 +33,21 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
+from ditto_strategy.specs.store import (
+    EodDataLineageSummary,
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
+)
 from fastapi.testclient import TestClient
 
 _NOW = datetime(2026, 12, 15, 7, 0, tzinfo=UTC)  # 15:00:00 CST
@@ -141,6 +151,8 @@ def _make_client(
         clock=lambda: _NOW,
     )
     sim_service = SignalBatchSimulationService(
+        signal_store=SQLiteEodSignalStore(pool),
+        veto_store=SQLiteSignalVetoStore(pool),
         plan_store=plan_store,
         account_journal=journal,
         lake_query=lake_query,
@@ -1851,9 +1863,10 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
     [("0", 0, 19128), ("19127.99", 0, 0.01), ("19128", 0, 0), ("19128", 0.0003, 5.74)],
 )
 def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
-    tmp_path: Path, cash: str, fee: float, shortfall: float
+    tmp_path: Path, offline_quotes: None, cash: str, fee: float, shortfall: float
 ) -> None:
     client, pool, journal = _make_client(tmp_path, opening=str(Decimal(cash) + 70000))
+    _offline_sources(pool)
     endpoint = "/api/v1/portfolio/signals/batch-simulate"
     ref = ReferenceStore(tmp_path / "state")
     ref.upsert_instruments(
@@ -1867,6 +1880,8 @@ def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
         ]
     )
     buy = {
+        "signal_id": "buy",
+        "strategy_id": "st",
         "instrument_id": 688981,
         "side": "buy",
         "plan_price": 95.64,
@@ -1874,6 +1889,8 @@ def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
         "stop_price": 95.4,
     }
     sell = {
+        "signal_id": "sell",
+        "strategy_id": "st",
         "instrument_id": 603501,
         "side": "sell",
         "plan_price": 100,
@@ -1896,8 +1913,8 @@ def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
         checked = client.post(endpoint, json=request)
         assert checked.status_code == 200, checked.text
         data = checked.json()["data"]["order_check"]
-        assert data["shortfall"] == shortfall
-        assert data["rows"][1]["price_increment"] == 0.01
+        assert Decimal(data["shortfall"]) == Decimal(str(shortfall))
+        assert data["rows"][1]["price_increment"] == "0.01"
         assert data["rows"][1]["quantity"] == 200
         assert bool(data["reasons"]) == bool(shortfall)
         assert (
@@ -1946,8 +1963,8 @@ def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
                 )
                 assert confirmed.status_code == 200, confirmed.text
             again = client.post(endpoint, json=request).json()["data"]["order_check"]
-            assert again["pending_buy_reserve"] == 9564
-            assert again["shortfall"] == 9564
+            assert Decimal(again["pending_buy_reserve"]) == 9564
+            assert Decimal(again["shortfall"]) == 9564
             assert any("可卖 600" in reason for reason in again["reasons"])
             assert (
                 client.post(
@@ -1981,8 +1998,11 @@ def test_offline_basket_reserves_unbooked_buys_before_sell_proceeds(
 
 
 @pytest.mark.integration
-def test_offline_basket_exact_tick_and_plan_guard(tmp_path: Path) -> None:
+def test_offline_basket_exact_tick_and_plan_guard(
+    tmp_path: Path, offline_quotes: None
+) -> None:
     client, pool, _ = _make_client(tmp_path)
+    _offline_sources(pool)
     endpoint = "/api/v1/portfolio/signals/batch-simulate"
     ref = ReferenceStore(tmp_path / "state")
     ref.upsert_instruments(
@@ -1993,6 +2013,8 @@ def test_offline_basket_exact_tick_and_plan_guard(tmp_path: Path) -> None:
         ]
     )
     etf = {
+        "signal_id": "etf",
+        "strategy_id": "st",
         "instrument_id": 510300,
         "planned_shares": 9000,
         "plan_price": 6.212,
@@ -2015,10 +2037,25 @@ def test_offline_basket_exact_tick_and_plan_guard(tmp_path: Path) -> None:
         ok = client.post(endpoint, json=request).json()["data"]
         assert ok["single_position_risks"][0]["price"] == "6.212"
         assert ok["order_check"]["reasons"] == []
-        assert ok["order_check"]["rows"][0]["price_increment"] == 0.001
-        assert ok["order_check"]["required_cash"] == 55908
-        for invalid in (
+        assert ok["order_check"]["rows"][0]["price_increment"] == "0.001"
+        assert Decimal(ok["order_check"]["required_cash"]) == 55908
+        for changed in (
             {"instrument_id": 999999},
+            {"signal_id": None},
+            {"strategy_id": "different"},
+            {"side": "sell"},
+        ):
+            assert (
+                client.post(
+                    endpoint, json={**request, "items": [{**etf, **changed}]}
+                ).status_code
+                == 409
+            )
+        duplicate = client.post(endpoint, json={**request, "items": [etf, etf]}).json()[
+            "data"
+        ]["order_check"]
+        assert any("重复证券" in msg for msg in duplicate["reasons"])
+        for invalid in (
             {"plan_price": 6.2121},
             {"planned_shares": 8999},
             {"stop_price": 5},
@@ -2059,6 +2096,402 @@ def test_offline_basket_exact_tick_and_plan_guard(tmp_path: Path) -> None:
             ]["reasons"]
             == []
         )
+    finally:
+        client.close()
+        pool.close_all()
+
+
+def _offline_sources(
+    pool: SQLitePool, *, intended: date = date(2026, 12, 15), suspended: bool = False
+) -> None:
+    SQLiteEodSignalStore(pool).save_package(
+        EodSignalPackage(
+            package_id="orders",
+            strategy_id="st",
+            strategy_name="basket",
+            strategy_version=1,
+            spec_hash="basis",
+            signal_date=date(2026, 12, 15),
+            intended_trade_date=intended,
+            created_at=_NOW,
+            data_lineage_summary=EodDataLineageSummary(date(2026, 12, 14), 0, 0),
+            items=(
+                EodSignalItem(
+                    "buy",
+                    688981,
+                    "688981.SH",
+                    "中芯国际",
+                    "buy",
+                    0.2,
+                    1.0,
+                    1,
+                    95.64,
+                    industry="电子",
+                ),
+                EodSignalItem(
+                    "sell",
+                    603501,
+                    "603501.SH",
+                    "韦尔股份",
+                    "sell",
+                    0.0,
+                    1.0,
+                    2,
+                    100.0,
+                    industry="硬件",
+                ),
+                EodSignalItem(
+                    "etf",
+                    510300,
+                    "510300.SH",
+                    "沪深300ETF",
+                    "buy",
+                    0.1,
+                    1.0,
+                    3,
+                    6.212,
+                    is_suspended=suspended,
+                ),
+            ),
+        )
+    )
+
+
+@pytest.mark.integration
+def test_offline_order_must_not_reuse_a_pre_open_ledger_after_cash_moves(
+    tmp_path: Path, offline_quotes: None
+) -> None:
+    client, pool, journal = _make_client(tmp_path)
+    try:
+        _offline_sources(pool)
+        ReferenceStore(tmp_path / "state").upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    510300, "510300.SH", "510300", "沪深300ETF", "etf", "SSE", "etf"
+                )
+            ]
+        )
+        endpoint = "/api/v1/portfolio/signals/batch-simulate"
+        row = {
+            "signal_id": "etf",
+            "strategy_id": "st",
+            "instrument_id": 510300,
+            "planned_shares": 9000,
+            "plan_price": 6.212,
+            "stop_price": 6.1,
+            "side": "buy",
+        }
+        body = {
+            "account_id": "manual-1",
+            "as_of_date": "2026-12-15",
+            "phase": "PRE_OPEN",
+            "items": [row],
+        }
+        before = client.post(endpoint, json=body).json()["data"]
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": 0},
+            "lake_generation_id": before["lake_generation_id"],
+            "expected_ledger_hash": before["ledger_hash"],
+        }
+        assert client.post(endpoint, json=request).status_code == 200
+        ManualAccountCommandHandler(journal=journal, clock=lambda: _NOW).record(
+            RecordManualEventCommand(
+                account_id="manual-1",
+                event=ManualEventInput(
+                    event_type=AccountEventType.WITHDRAWAL,
+                    trade_date="2026-12-15",
+                    settlement_date="2026-12-15",
+                    actor="tester",
+                    idempotency_key="second-tab",
+                    gross_amount=Decimal("245000"),
+                ),
+            )
+        )
+        assert (
+            client.post(endpoint, json=body).json()["data"]["starting_cash"]
+            == before["starting_cash"]
+        )
+        assert client.post(endpoint, json=request).status_code == 409
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_offline_order_rechecks_veto_and_trading_day_even_without_plan(
+    tmp_path: Path, offline_quotes: None
+) -> None:
+    client, pool, _ = _make_client(tmp_path)
+    try:
+        _offline_sources(pool)
+        ReferenceStore(tmp_path / "state").upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    510300, "510300.SH", "510300", "沪深300ETF", "etf", "SSE", "etf"
+                )
+            ]
+        )
+        endpoint = "/api/v1/portfolio/signals/batch-simulate"
+        row = {
+            "signal_id": "etf",
+            "strategy_id": "st",
+            "instrument_id": 510300,
+            "planned_shares": 9000,
+            "plan_price": 6.212,
+            "stop_price": 6.1,
+            "side": "buy",
+        }
+        body = {"account_id": "manual-1", "as_of_date": "2026-12-15", "items": [row]}
+        before = client.post(endpoint, json=body).json()["data"]
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": 0},
+            "lake_generation_id": before["lake_generation_id"],
+            "expected_ledger_hash": before["ledger_hash"],
+        }
+        assert not client.post(endpoint, json=request).json()["data"]["order_check"][
+            "reasons"
+        ]
+        _offline_sources(pool, intended=date(2026, 12, 16))
+        assert client.post(endpoint, json=request).status_code == 409
+        _offline_sources(pool, suspended=True)
+        assert client.post(endpoint, json=request).status_code == 409
+        _offline_sources(pool)
+        SQLiteSignalVetoStore(pool).record_signal_veto(
+            SignalVetoInput(
+                signal_id="etf",
+                strategy_id="st",
+                signal_date=date(2026, 12, 15),
+                instrument_id=510300,
+                direction="buy",
+                signal_weight=0.1,
+                reference_price=6.212,
+                veto_reason_code="other",
+                account_id="manual-1",
+            )
+        )
+        assert client.post(endpoint, json=request).status_code == 409
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.fixture
+def offline_quotes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fixture has a funded ledger and one marked stock. Only the portfolio
+    # marks and sector labels are stubbed, not the source or account stores.
+    from ditto_application.processes.portfolio import signal_plans
+
+    monkeypatch.setattr(
+        signal_plans,
+        "load_close_prices_on",
+        lambda *_: {InstrumentId(603501): Decimal("100")},
+    )
+    monkeypatch.setattr(
+        signal_plans, "load_industry_map", lambda *_: {603501: "硬件", 688981: "电子"}
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("equity", "price", "stop", "proposed", "accepted"),
+    [
+        ("100000", "50", "47.14", 349, True),
+        ("100000", "50", "47.14", 350, False),
+        ("250000", "95.64", "83.125", 200, False),
+        ("250300", "95.64", "83.125", 200, True),
+        ("250299.99", "95.64", "83.125", 200, True),
+    ],
+)
+def test_offline_reduction_preserves_original_and_reprices_stop(
+    tmp_path: Path,
+    offline_quotes: None,
+    equity: str,
+    price: str,
+    stop: str,
+    proposed: int,
+    accepted: bool,
+) -> None:
+    client, pool, _ = _make_client(tmp_path, opening=equity)
+    try:
+        _offline_sources(pool)
+        ReferenceStore(tmp_path / "state").upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    688981, "688981.SH", "688981", "中芯国际", "stock", "SSE", "star"
+                ),
+                InstrumentMasterRow(
+                    603501, "603501.SH", "603501", "韦尔股份", "stock", "SSE", "main"
+                ),
+            ]
+        )
+        plans = "/api/v1/portfolio/signal-plans"
+        ident = {
+            "signal_id": "buy",
+            "strategy_id": "st",
+            "signal_date": "2026-12-15",
+            "earliest_executable_date": "2026-12-15",
+            "basis_close_date": "2026-12-14",
+            "account_id": "manual-1",
+            "instrument_id": 688981,
+            "side": "buy",
+            "plan_id": "big",
+        }
+        plan = client.post(
+            plans,
+            json={
+                **ident,
+                "planned_shares": 500,
+                "plan_price": float(price),
+                "stop_price": float(stop),
+            },
+        )
+        assert plan.status_code == 200, plan.text
+        endpoint = "/api/v1/portfolio/signals/batch-simulate"
+        raw = {
+            "plan_id": "big",
+            "expected_plan_version": plan.json()["data"]["plan_version"],
+        }
+        body = {"account_id": "manual-1", "as_of_date": "2026-12-15", "items": [raw]}
+        before = client.post(endpoint, json=body).json()["data"]
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": 0},
+            "lake_generation_id": before["lake_generation_id"],
+            "expected_ledger_hash": before["ledger_hash"],
+        }
+
+        def send(**extra: object):
+            return client.post(
+                endpoint,
+                json={
+                    **request,
+                    "items": [{**raw, "proposed_shares": proposed, **extra}],
+                },
+            )
+
+        response = send()
+        assert response.status_code == 200, response.text
+        checked = response.json()["data"]["order_check"]
+        assert checked["rows"][0]["quantity"] == proposed
+        assert (not checked["reasons"]) == accepted
+        assert send(proposed_shares=501).status_code == 409
+        assert send(proposed_stop="47.145").status_code == 409
+        if equity == "250000":
+            near = send(proposed_stop="83.13").json()["data"]
+            assert Decimal(near["single_position_risks"][0]["risk_1r_cny"]) == 2502
+            assert near["order_check"]["reasons"]
+            fits = send(proposed_stop="83.14").json()["data"]
+            assert Decimal(fits["single_position_risks"][0]["risk_1r_cny"]) == 2500
+            assert not fits["order_check"]["reasons"]
+        original = client.post(endpoint, json=body).json()["data"][
+            "single_position_risks"
+        ][0]
+        assert original["shares"] == 500
+        assert Decimal(original["stop_price"]) == Decimal(stop)
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("opening", "short"), [("71012.03", "0.01"), ("71012.04", "0")]
+)
+def test_offline_half_cent_fee(
+    tmp_path: Path, offline_quotes: None, opening: str, short: str
+) -> None:
+    client, pool, _ = _make_client(tmp_path, opening=opening)
+    try:
+        _offline_sources(pool)
+        ReferenceStore(tmp_path / "state").upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    510300, "510300.SH", "510300", "沪深300ETF", "etf", "SSE", "etf"
+                )
+            ]
+        )
+        endpoint = "/api/v1/portfolio/signals/batch-simulate"
+        row = {
+            "signal_id": "etf",
+            "strategy_id": "st",
+            "instrument_id": 510300,
+            "planned_shares": 100,
+            "plan_price": 10.05,
+            "stop_price": 10,
+            "side": "buy",
+        }
+        body = {"account_id": "manual-1", "as_of_date": "2026-12-15", "items": [row]}
+        before = client.post(endpoint, json=body).json()["data"]
+        request = {
+            **body,
+            "order_check": {"signal_date": "2026-12-15", "fee_rate": "0.007"},
+            "lake_generation_id": before["lake_generation_id"],
+            "expected_ledger_hash": before["ledger_hash"],
+        }
+        order = client.post(endpoint, json=request).json()["data"]["order_check"]
+        assert order["rows"][0]["estimated_fee"] == "7.04"
+        assert Decimal(order["shortfall"]) == Decimal(short)
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_offline_sector_reads_deduplicated_holdings_and_withholds_unpriced_weight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ditto_application.queries import signals
+
+    client, pool, journal = _make_client(tmp_path, opening="241276")
+    try:
+        _offline_sources(pool)
+        state = tmp_path / "state"
+        ref = ReferenceStore(state)
+        ref.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    688981, "688981.SH", "688981", "中芯国际", "stock", "SSE", "star"
+                ),
+                InstrumentMasterRow(
+                    603501, "603501.SH", "603501", "韦尔股份", "stock", "SSE", "main"
+                ),
+                InstrumentMasterRow(
+                    510300, "510300.SH", "510300", "沪深300ETF", "etf", "SSE", "etf"
+                ),
+            ]
+        )
+        query = SignalsQueryFacade(
+            strategy_store=SQLiteStrategySpecStore(pool),
+            signal_store=SQLiteEodSignalStore(pool),
+            reference_store=ref,
+            account_journal=journal,
+            lake_query=LakeQueryService(
+                reference_store=ref,
+                cache=LakeHotCache(
+                    reader=LakePartitionReader(tmp_path / "lake"),
+                    catalog_store=LakeCatalogStore(state),
+                ),
+            ),
+        )
+
+        def read():
+            return query.get_today_signals(
+                signal_date=date(2026, 12, 15), manual_account_id="manual-1"
+            ).signals
+
+        assert all(row.manual_industry_weight is None for row in read())
+        marks = {InstrumentId(603501): Decimal(78724) / 700}
+        industries = {688981: "电子", 603501: "电子"}
+        monkeypatch.setattr(signals, "load_close_prices_on", lambda *_: marks)
+        monkeypatch.setattr(signals, "load_industry_map", lambda *_: industries)
+        by_id = {row.signal_id: row for row in read()}
+        assert by_id["buy"].manual_current_weight == 0
+        assert by_id["buy"].manual_industry_weight == pytest.approx(78724 / 250000)
+        assert by_id["etf"].manual_industry_weight is None
+        del industries[603501]
+        assert all(row.manual_industry_weight is None for row in read())
     finally:
         client.close()
         pool.close_all()

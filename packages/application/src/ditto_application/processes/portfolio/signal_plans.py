@@ -23,6 +23,7 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.errors import SignalPlanConflictError
 from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoStorePort
+from ditto_kernel.microstructure import resolve_instrument_microstructure
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
@@ -58,6 +59,12 @@ from ditto_portfolio.signal_execution_plan import (
     veto_signal_execution_plan,
     withdraw_pending_confirmation,
 )
+from ditto_risk.order_basket import (
+    OrderAccount,
+    OrderCheck,
+    PendingOrderLeg,
+    check_order_basket,
+)
 from ditto_risk.signal_batch_simulation import (
     BatchHoldingInput,
     BatchSignalItemInput,
@@ -69,6 +76,7 @@ from ditto_risk.signal_batch_simulation import (
     preview_signal_veto,
     simulate_signal_batch,
 )
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
@@ -76,11 +84,6 @@ from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
     AppQueryError,
-)
-from ditto_application.processes.portfolio.order_basket import (
-    OrderCheck,
-    OrderCheckRequest,
-    check_order_basket,
 )
 
 __all__ = [
@@ -1197,6 +1200,10 @@ class BatchHoldingRequest:
 class BatchSimulateItemRequest:
     """One simulation item referencing a persisted ``plan_id`` or custom draft."""
 
+    signal_id: str | None = None
+    strategy_id: str | None = None
+    proposed_shares: int | None = None
+    proposed_stop: Decimal | None = None
     plan_id: str | None = None
     instrument_id: int | None = None
     ticker: str = ""
@@ -1214,6 +1221,14 @@ class BatchSimulateItemRequest:
     draft_leg_price: float | None = None
     exclude_unconfirmed_remaining: bool = False
     expected_plan_version: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OrderCheckRequest:
+    """Fee assumption for the selected signal date, separate from ledger facts."""
+
+    signal_date: date
+    fee_rate: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -1259,6 +1274,7 @@ class _HydratedAccountSnapshot:
     equity: Decimal
     holdings: tuple[BatchHoldingInput, ...]
     ledger: _PlanLedger
+    valuation_complete: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -1335,6 +1351,7 @@ class _AccountSnapshotContext:
     holdings: tuple[BatchHoldingInput, ...]
     ind_map: dict[int, str]
     ledger: _PlanLedger | None
+    valuation_complete: bool = False
 
 
 class SignalBatchSimulationService:
@@ -1347,7 +1364,11 @@ class SignalBatchSimulationService:
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
+        signal_store: EodSignalStorePort | None = None,
+        veto_store: SignalVetoStorePort | None = None,
     ) -> None:
+        self._signals = signal_store
+        self._vetoes = veto_store
         self._plan_store = plan_store
         self._journal = account_journal
         self._lake_query = lake_query
@@ -1375,7 +1396,7 @@ class SignalBatchSimulationService:
         events = ledger.events
         if not events:
             return _HydratedAccountSnapshot(
-                Decimal("0.00"), Decimal("0.00"), (), ledger
+                Decimal("0.00"), Decimal("0.00"), (), ledger, True
             )
         settlement_as_of = (
             as_of_date.isoformat() if as_of_date else max(e.trade_date for e in events)
@@ -1402,6 +1423,7 @@ class SignalBatchSimulationService:
             snap.total_value.quantize(Decimal("0.01")),
             snap_holdings,
             ledger,
+            snap.valuation_complete,
         )
 
     @staticmethod
@@ -1492,6 +1514,7 @@ class SignalBatchSimulationService:
                 holdings=hydrated.holdings,
                 ind_map=ind_map,
                 ledger=hydrated.ledger,
+                valuation_complete=hydrated.valuation_complete,
             )
 
         resolved_holdings: tuple[BatchHoldingInput, ...] = (
@@ -1754,6 +1777,119 @@ class SignalBatchSimulationService:
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
 
+    def _require_live_signals(
+        self,
+        *,
+        account_id: str,
+        day: date,
+        clock: QueryClock,
+        rows: tuple[BatchSimulateItemRequest, ...],
+        items: tuple[BatchSignalItemInput, ...],
+        plans: dict[str, SignalExecutionPlanRecord],
+    ) -> None:
+        """Re-read the source package and account vetoes on each attempt."""
+        if self._signals is None or self._vetoes is None:
+            raise AppConflictError(
+                "无法核实信号及否决记录", code="ORDER_SOURCE_MISSING"
+            )
+        blocked = {
+            (r.signal_id, r.instrument_id)
+            for r in self._vetoes.list_signal_vetoes(
+                start_date=day,
+                end_date=day,
+                account_id=account_id,
+                include_unscoped=False,
+            )
+        }
+        active = set()
+        for pkg in self._signals.list_by_date(day):
+            if not pkg.regime_active or pkg.intended_trade_date > clock.as_of_date:
+                continue
+            basis = pkg.data_lineage_summary
+            if (
+                day == clock.as_of_date
+                and clock.phase == PRE_OPEN
+                and (
+                    not basis
+                    or not basis.aligned_business_date
+                    or basis.aligned_business_date >= day
+                )
+            ):
+                continue
+            for signal in pkg.items:
+                if (
+                    not signal.is_one_word_limit
+                    and not signal.is_suspended
+                    and (signal.signal_id, signal.instrument_id) not in blocked
+                ):
+                    active.add(
+                        (
+                            pkg.strategy_id,
+                            signal.signal_id,
+                            signal.instrument_id,
+                            signal.direction,
+                        )
+                    )
+        for index, (raw, item) in enumerate(zip(rows, items, strict=True), start=1):
+            plan = plans.get(item.plan_id) if item.plan_id else None
+            source = raw.signal_id or (plan.signal_id if plan else None)
+            strategy = raw.strategy_id or (plan.strategy_id if plan else None)
+            if (
+                (plan and plan.signal_id and plan.signal_id != source)
+                or (plan and plan.strategy_id and plan.strategy_id != strategy)
+                or (strategy, source, item.instrument_id, item.side) not in active
+            ):
+                raise AppConflictError(
+                    f"第 {index} 行信号不可执行。请重核信号日期、方向、停牌或否决状态",
+                    code="ORDER_SIGNAL_CHANGED",
+                )
+
+    @staticmethod
+    def _proposed_item(
+        item: BatchSignalItemInput,
+        raw: BatchSimulateItemRequest,
+        master: InstrumentMasterRow | None,
+    ) -> BatchSignalItemInput:
+        """An explicit reduction never edits the original receipt or fills."""
+        if raw.proposed_shares is None and raw.proposed_stop is None:
+            return item
+        shares = (
+            raw.proposed_shares
+            if raw.proposed_shares is not None
+            else item.remaining_unconfirmed_shares
+        )
+        if (
+            not item.plan_id
+            or not master
+            or item.side != "buy"
+            or item.confirmed_pending_shares
+            or shares <= 0
+            or shares > item.remaining_unconfirmed_shares
+        ):
+            raise AppConflictError(
+                "本笔可新报余量已变。请重读原计划", code="ORDER_PROPOSAL_CHANGED"
+            )
+        alt = raw.proposed_stop
+        if alt is not None:
+            micro = resolve_instrument_microstructure(
+                asset_class=master.asset_class,
+                board=master.board,
+                ticker=master.ticker,
+                exchange=master.exchange,
+                etf_category=master.etf_category,
+                settlement_days=master.settlement_cycle,
+            )
+            if alt % micro.price_increment or alt >= Decimal(str(item.plan_price)):
+                raise AppConflictError(
+                    "替代止损不符合报价单位或方向", code="ORDER_STOP_INVALID"
+                )
+        return replace(
+            item,
+            planned_shares=item.booked_shares + shares,
+            remaining_unconfirmed_shares=shares,
+            stop_price=float(alt) if alt is not None else item.stop_price,
+        )
+
     def _check_orders(
         self,
         request: BatchSimulateAppRequest,
@@ -1761,6 +1897,7 @@ class SignalBatchSimulationService:
         *,
         base: _AccountSnapshotContext,
         items: tuple[BatchSignalItemInput, ...],
+        originals: tuple[BatchSignalItemInput, ...],
         result: BatchSimulateResult,
         masters: dict[int, InstrumentMasterRow],
     ) -> OrderCheck:
@@ -1795,7 +1932,7 @@ class SignalBatchSimulationService:
             if rec.signal_date == order.signal_date.isoformat()
         }
         planned = {rec.instrument_id for rec in by_id.values()}
-        for raw, item in zip(request.items, items, strict=True):
+        for raw, item in zip(request.items, originals, strict=True):
             if item.plan_id is None:
                 if (
                     item.instrument_id in planned
@@ -1833,8 +1970,16 @@ class SignalBatchSimulationService:
                     "计划版本、价格或可执行范围已变化。请重新核对",
                     code="ORDER_PLAN_CHANGED",
                 )
+        self._require_live_signals(
+            account_id=request.account_id,
+            day=order.signal_date,
+            clock=QueryClock(as_of_date=request.as_of_date, phase=request.phase),
+            rows=request.items,
+            items=items,
+            plans=by_id,
+        )
         pending_legs = tuple(
-            (
+            PendingOrderLeg(
                 rec.instrument_id,
                 rec.side,
                 rec.confirmed_pending.shares,
@@ -1847,17 +1992,24 @@ class SignalBatchSimulationService:
             tuple(self._journal.list_events(request.account_id)),
             QueryClock(as_of_date=request.as_of_date, phase=request.phase),
         )
-        if current.revision != base.ledger.revision:
+        if current.future or current.revision != base.ledger.revision:
             raise AppConflictError(
                 "账户流水已更新。请重新核对", code="SIGNAL_PLAN_LEDGER_CHANGED"
             )
         return check_order_basket(
-            order,
+            signal_date=order.signal_date,
+            fee_rate=order.fee_rate,
             result=result,
             items=items,
-            holdings=base.holdings,
+            account=OrderAccount(
+                holdings=base.holdings,
+                pending_legs=pending_legs,
+                valuation_complete=base.valuation_complete,
+                industries=base.ind_map,
+                equity=Decimal(str(base.total_equity)),
+                available_cash=Decimal(str(base.starting_cash)),
+            ),
             masters=masters,
-            pending_legs=pending_legs,
             execution_date=request.as_of_date,
         )
 
@@ -1908,7 +2060,7 @@ class SignalBatchSimulationService:
                 code="SIGNAL_PLAN_LEDGER_CHANGED",
             )
         inst_meta = self._instrument_meta_map()
-        hydrated_items = tuple(
+        originals = tuple(
             self._hydrate_item(
                 item,
                 account_id=request.account_id,
@@ -1918,6 +2070,10 @@ class SignalBatchSimulationService:
                 inst_meta=inst_meta,
             )
             for item in request.items
+        )
+        hydrated_items = tuple(
+            self._proposed_item(item, raw, inst_meta.get(item.instrument_id))
+            for raw, item in zip(request.items, originals, strict=True)
         )
         if request.order_check is not None:
             hydrated_items = tuple(
@@ -1951,6 +2107,7 @@ class SignalBatchSimulationService:
                 request.order_check,
                 base=base,
                 items=hydrated_items,
+                originals=originals,
                 result=result,
                 masters=inst_meta,
             )

@@ -157,6 +157,13 @@ export function isAuctionAnomaly(row: TodaySignalRowResponse, precheck?: PreOpen
 	);
 }
 
+export interface OrderProposal {
+	readonly planId: string;
+	readonly version: number;
+	readonly shares: number;
+	readonly stop: string | null;
+}
+
 export interface PlanComparisonRow {
 	readonly label: string;
 	readonly original: string;
@@ -170,7 +177,13 @@ export interface PlanComparisonRow {
  * Exact BigInt fixed-point 5-column comparison matrix for the verification sheet:
  * 原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整
  */
+interface ShrinkSuggestion {
+	readonly shares: number;
+	readonly ceiling: number;
+}
+
 export function buildPlanComparisonMatrix(params: {
+	readonly lot?: { readonly minBuyQty: number; readonly buyStepQty: number };
 	readonly plannedShares: number;
 	readonly draftShares: number;
 	readonly planPrice: number;
@@ -181,8 +194,7 @@ export function buildPlanComparisonMatrix(params: {
 	readonly side: "buy" | "sell";
 }): {
 	readonly rows: readonly PlanComparisonRow[];
-	readonly suggestedShrinkShares: number | null;
-	readonly riskShareCeiling: number | null;
+	readonly shrink: ShrinkSuggestion | null;
 } {
 	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, instrumentCode, side } = params;
 	const origPriceD = QuantDecimal.from(Math.max(0, planPrice));
@@ -204,8 +216,7 @@ export function buildPlanComparisonMatrix(params: {
 	const fmtPct4 = (risk: number) => (totalEquity > 0 ? `${((risk / totalEquity) * 100).toFixed(4)}%` : "—");
 
 	const sharesDelta = draftShares - plannedShares;
-	let suggestedShrinkShares: number | null = null;
-	let riskShareCeiling: number | null = null;
+	let shrink: ShrinkSuggestion | null = null;
 	if (
 		side === "buy" &&
 		instrumentCode &&
@@ -220,11 +231,11 @@ export function buildPlanComparisonMatrix(params: {
 			shares: draftShares,
 			navCny: totalEquity,
 			maxRiskRatio: 0.01,
+			...(params.lot && { lotSize: params.lot.minBuyQty, buyStepQty: params.lot.buyStepQty }),
 			instrumentCode,
 		});
 		if (sim.isOverBudget && sim.maxAllowedShares < draftShares) {
-			suggestedShrinkShares = sim.maxAllowedShares;
-			riskShareCeiling = QuantDecimal.from(totalEquity).mul(0.01).div(sim.riskPerShare).toNumber();
+			shrink = { shares: sim.maxAllowedShares, ceiling: sim.budgetCny.div(sim.riskPerShare).toNumber() };
 		}
 	}
 
@@ -255,5 +266,5 @@ export function buildPlanComparisonMatrix(params: {
 		},
 	];
 
-	return { rows, suggestedShrinkShares, riskShareCeiling };
+	return { rows, shrink };
 }

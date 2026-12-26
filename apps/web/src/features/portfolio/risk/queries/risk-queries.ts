@@ -69,7 +69,7 @@ export const riskQueries = {
 				const focusedPlan = params.focusedPlan;
 				if (!focusedPlan) return null;
 				const planPrice = Number(focusedPlan.plan_price);
-				const draft = params.trade && !params.trade.confirmed && params.trade.shares > 0 ? params.trade : null;
+				const draft = params.trade && !params.trade.confirmed ? params.trade : null;
 				return batchSimulateSignals({
 					account_id: params.effectiveAccountId ?? null,
 					as_of_date: params.asOfDate,

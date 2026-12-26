@@ -1316,6 +1316,8 @@ class AppLakeProvider(Provider):
     @provide
     def signal_batch_simulation_service(
         self,
+        signal_store: SQLiteEodSignalStore,
+        veto_store: SignalVetoStorePort,
         store: SignalExecutionPlanStorePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
@@ -1323,6 +1325,8 @@ class AppLakeProvider(Provider):
     ) -> SignalBatchSimulationService:
         """Provide deterministic batch what-if & veto preview service."""
         return SignalBatchSimulationService(
+            signal_store=signal_store,
+            veto_store=veto_store,
             plan_store=store,
             account_journal=account_journal,
             lake_query=lake_query,

@@ -326,7 +326,7 @@ export function SignalsHeader({
 								className={`${SELECT_CLASS} w-20`}
 								min="0"
 								max="100"
-								step="0.01"
+								step="0.0001"
 								value={feePercent}
 								onChange={(e) => onFeeChange(e.currentTarget.value)}
 							/>

@@ -96,19 +96,23 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	const isPostCloseOrHistorical = isConfirmedPostClose;
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
+	const valuationDay = useQueryClockStore((s) =>
+		s.mode === "historical" ? s.asOfDate : (s.liveDate ?? anchoredEndDate),
+	);
+	const valuationPhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
 	const capitalBasisQuery = useQuery(
 		signalPlanQueries.sizingCapitalBasis(
 			{
 				preferredAccountId: activeTodayPlanAccountId,
-				asOfDate: anchoredEndDate,
-				phase: isConfirmedPostClose ? "POST_CLOSE" : "PRE_OPEN",
+				asOfDate: valuationDay,
+				phase: valuationPhase ?? "POST_CLOSE",
 				selectedMode: sizingMode,
 				selectedPaperAccountId: selectedPaperAccountId || undefined,
 			},
 			{ enabled: trialEntry !== null && trialStop !== null && trialEntry > trialStop },
 		),
 	);
-	const capitalBasis = capitalBasisQuery.data;
+	const capitalBasis = capitalBasisQuery.isError || capitalBasisQuery.isFetching ? undefined : capitalBasisQuery.data;
 	const parsedHypothetical = Number(hypotheticalCapitalStr);
 	const hypotheticalCapital = Number.isFinite(parsedHypothetical) && parsedHypothetical > 0 ? parsedHypothetical : 0;
 	const isStaleAccount = capitalBasis?.status === "stale_account";

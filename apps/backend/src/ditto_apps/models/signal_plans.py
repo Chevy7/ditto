@@ -432,6 +432,12 @@ class BatchSignalItemRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
+    signal_id: str | None = Field(default=None, min_length=1, max_length=256)
+    strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    proposed_shares: int | None = Field(default=None, ge=0)
+    proposed_stop: Decimal | None = Field(
+        default=None, gt=0, strict=False, decimal_places=3, max_digits=16
+    )
     plan_id: str | None = Field(default=None, min_length=1, max_length=128)
     instrument_id: int | None = Field(default=None, gt=0)
     ticker: str = Field(default="", max_length=32)
@@ -456,7 +462,9 @@ class OrderCheckRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
     signal_date: date = Field(strict=False)
-    fee_rate: float = Field(ge=0, le=1)
+    fee_rate: Decimal = Field(
+        ge=0, le=1, strict=False, max_digits=12, decimal_places=10
+    )
 
 
 class CheckedOrderResponse(BaseModel):
@@ -469,9 +477,9 @@ class CheckedOrderResponse(BaseModel):
     name: str
     side: SignalPlanSideLiteral
     quantity: int
-    price: float
-    price_increment: float
-    estimated_fee: float
+    price: Decimal
+    price_increment: Decimal
+    estimated_fee: Decimal
 
 
 class OrderCheckResponse(BaseModel):
@@ -479,12 +487,12 @@ class OrderCheckResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
     signal_date: date
-    fee_rate: float
+    fee_rate: Decimal
     rows: tuple[CheckedOrderResponse, ...]
     reasons: tuple[str, ...]
-    pending_buy_reserve: float
-    required_cash: float
-    shortfall: float
+    pending_buy_reserve: Decimal
+    required_cash: Decimal
+    shortfall: Decimal
 
 
 class BatchSimulateRequest(BaseModel):

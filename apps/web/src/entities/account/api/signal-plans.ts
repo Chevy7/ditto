@@ -284,6 +284,10 @@ export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
 	});
 }
 
+function isNonNegativeDecimal(x: unknown): x is string {
+	return typeof x === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(x) && Number.isFinite(Number(x));
+}
+
 export async function batchSimulateSignals(
 	body: BatchSimulateInput,
 	signal?: AbortSignal,
@@ -315,10 +319,11 @@ export async function batchSimulateSignals(
 		if (
 			!check ||
 			check.signal_date !== body.order_check.signal_date ||
-			check.fee_rate !== body.order_check.fee_rate ||
+			!isNonNegativeDecimal(check.fee_rate) ||
+			!QuantDecimal.from(check.fee_rate).eq(body.order_check.fee_rate) ||
 			!Array.isArray(check.reasons) ||
 			!Array.isArray(check.rows) ||
-			![check.required_cash, check.pending_buy_reserve, check.shortfall].every((x) => Number.isFinite(x) && x >= 0)
+			![check.required_cash, check.pending_buy_reserve, check.shortfall].every(isNonNegativeDecimal)
 		) {
 			throw new Error("缺少完整的指令资格回执");
 		}
@@ -326,8 +331,8 @@ export async function batchSimulateSignals(
 			if (
 				!check.rows.length ||
 				check.rows.length !== body.items.length ||
-				check.shortfall > 0 ||
-				check.required_cash > receipt.starting_cash
+				Number(check.shortfall) > 0 ||
+				QuantDecimal.from(check.required_cash).gt(receipt.starting_cash)
 			) {
 				throw new Error("资金或指令数量不符");
 			}
@@ -343,14 +348,17 @@ export async function batchSimulateSignals(
 					(item.ticker && row.ticker !== item.ticker && row.ticker.split(".")[0] !== item.ticker) ||
 					!Number.isSafeInteger(row.quantity) ||
 					row.quantity <= 0 ||
-					row.quantity !== item.remaining_unconfirmed_shares ||
-					row.price !== item.plan_price ||
-					!(row.price > 0) ||
-					!Number.isFinite(row.estimated_fee) ||
-					row.estimated_fee < 0 ||
-					!Number.isFinite(row.price) ||
-					Number(row.price.toFixed(row.price_increment === 0.001 ? 3 : 2)) !== row.price ||
-					![0.001, 0.01].includes(row.price_increment)
+					row.quantity !== (item.proposed_shares ?? item.remaining_unconfirmed_shares) ||
+					!isNonNegativeDecimal(row.price) ||
+					!isNonNegativeDecimal(row.estimated_fee) ||
+					!isNonNegativeDecimal(row.price_increment) ||
+					!QuantDecimal.from(row.price).eq(item.plan_price ?? 0) ||
+					!(Number(row.price) > 0) ||
+					!QuantDecimal.from(row.price)
+						.round(row.price_increment === "0.001" ? 3 : 2)
+						.eq(row.price) ||
+					!["0.001", "0.01"].includes(row.price_increment) ||
+					!QuantDecimal.from(row.price).mul(row.quantity).round(2).mul(check.fee_rate).round(2).eq(row.estimated_fee)
 				) {
 					throw new Error(`第 ${index + 1} 行与勾选指令不符`);
 				}
@@ -404,6 +412,34 @@ export interface SizingCapitalBasisResult {
 	readonly paperOptions: readonly SizingPaperOption[];
 }
 
+function checkedEquity(
+	snapshot: {
+		account_id: string;
+		account_kind: string;
+		as_of: string;
+		valuation_complete: boolean;
+		total_value: string;
+	},
+	kind: "manual" | "paper",
+	accountId: string,
+	clock: { day: string; preOpen: boolean },
+) {
+	const bound = new Date(`${clock.day}T00:00:00Z`);
+	if (clock.preOpen) bound.setUTCDate(bound.getUTCDate() - 1);
+	const equity = Number(snapshot.total_value);
+	if (
+		snapshot.account_id !== accountId ||
+		snapshot.account_kind !== kind ||
+		snapshot.as_of !== bound.toISOString().slice(0, 10) ||
+		!snapshot.valuation_complete ||
+		!isNonNegativeDecimal(snapshot.total_value) ||
+		!(equity > 0)
+	) {
+		throw new Error("账户、估值日或完整权益无法核对");
+	}
+	return equity;
+}
+
 export async function resolveSizingCapitalBasis(params: {
 	readonly preferredAccountId?: string | undefined;
 	readonly asOfDate?: string | null | undefined;
@@ -416,21 +452,24 @@ export async function resolveSizingCapitalBasis(params: {
 		return { status: "hypothetical", accountId: null, accountName: null, equityCny: null, paperOptions: [] };
 	}
 
-	const asOf = asOfDate || new Date().toISOString().slice(0, 10);
+	if (!asOfDate) throw new Error("缺少账户估值日");
+	const asOf = asOfDate;
 	const manualAccounts =
 		selectedMode === "paper" ? [] : ((await apiClient.get("/api/v1/portfolio/accounts")).accounts ?? []);
 
-	if (selectedMode !== "paper" && preferredAccountId) {
-		const matched = manualAccounts.find((a) => a.account_id === preferredAccountId);
-		if (!matched) {
-			return {
-				status: "stale_account",
-				accountId: preferredAccountId,
-				accountName: null,
-				equityCny: null,
-				paperOptions: [],
-			};
-		}
+	const matched = preferredAccountId
+		? manualAccounts.find((a) => a.account_id === preferredAccountId)
+		: manualAccounts[0];
+	if (selectedMode !== "paper" && preferredAccountId && !matched) {
+		return {
+			status: "stale_account",
+			accountId: preferredAccountId,
+			accountName: null,
+			equityCny: null,
+			paperOptions: [],
+		};
+	}
+	if (matched) {
 		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
 			params: {
 				path: { account_id: matched.account_id },
@@ -441,24 +480,10 @@ export async function resolveSizingCapitalBasis(params: {
 			status: "manual",
 			accountId: matched.account_id,
 			accountName: matched.account_name,
-			equityCny: Number(ledger.snapshot.total_value),
-			paperOptions: [],
-		};
-	}
-
-	const firstManual = manualAccounts[0];
-	if (selectedMode !== "paper" && firstManual) {
-		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
-			params: {
-				path: { account_id: firstManual.account_id },
-				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
-			},
-		});
-		return {
-			status: "manual",
-			accountId: firstManual.account_id,
-			accountName: firstManual.account_name,
-			equityCny: Number(ledger.snapshot.total_value),
+			equityCny: checkedEquity(ledger.snapshot, "manual", matched.account_id, {
+				day: asOf,
+				preOpen: params.phase === "PRE_OPEN",
+			}),
 			paperOptions: [],
 		};
 	}
@@ -490,7 +515,10 @@ export async function resolveSizingCapitalBasis(params: {
 			status: "paper",
 			accountId: matchedPaper.account_id,
 			accountName: matchedPaper.account_name,
-			equityCny: Number(paperLedger.snapshot.total_value),
+			equityCny: checkedEquity(paperLedger.snapshot, "paper", matchedPaper.account_id, {
+				day: asOf,
+				preOpen: params.phase === "PRE_OPEN",
+			}),
 			paperOptions,
 		};
 	}

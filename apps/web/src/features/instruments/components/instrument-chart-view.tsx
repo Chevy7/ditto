@@ -727,7 +727,7 @@ export function InstrumentChartView({
 
 	const activeTodayPlanProgress = syncedPlan?.progress ?? dualContext?.today_plan_object?.progress ?? null;
 	const activeTodayPlanMeta = syncedPlan ?? dualContext?.today_plan_object ?? null;
-	const activeTodayPlanAccountId = syncedPlan?.account_id ?? undefined;
+	const activeTodayPlanAccountId = accountId ?? syncedPlan?.account_id ?? undefined;
 	const defaultTrialEntry =
 		activeTodayPlanMeta?.plan_price != null
 			? Number(activeTodayPlanMeta.plan_price)

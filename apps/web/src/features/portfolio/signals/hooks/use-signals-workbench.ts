@@ -263,6 +263,11 @@ export function useSignalsWorkbench(
 		for (const source of sources) void source.refetch();
 	};
 	const basket = useSignalsBatchBasket({
+		blockedInstruments: new Set(
+			[...preOpenByInstrumentId]
+				.filter(([, item]) => item.is_suspended || item.verdict === "halted_or_limit_blocked")
+				.map(([id]) => id),
+		),
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
@@ -482,6 +487,7 @@ export function useSignalsWorkbench(
 		activeMicroItem,
 		activePlan: sizer.activePlan,
 		active1RNotional: sizer.active1RNotional,
+		activeSuggestedShares: sizer.activeSuggestedShares,
 		effectiveCapitalStr: sizer.effectiveCapitalStr,
 		effectiveCapitalNum: sizer.effectiveCapitalNum,
 		setCapitalOverride: sizer.setCapitalOverride,
@@ -500,6 +506,9 @@ export function useSignalsWorkbench(
 		preOpenMutation,
 		lotDiagnostics: sizer.lotDiagnostics,
 		checkedMicrostructure,
+		activeProposal: basket.activeProposal,
+		changeProposal: basket.changeProposal,
+		staleProposal: basket.staleProposal,
 		basketFormat: basket.basketFormat,
 		setBasketFormat: basket.setBasketFormat,
 		hypothetical: sizer.hypothetical,

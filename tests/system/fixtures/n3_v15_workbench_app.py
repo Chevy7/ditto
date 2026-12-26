@@ -1173,6 +1173,28 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
         ):
             journal.append(ev)
 
+        # The live clock may lie beyond this fixture's finite June quote history.
+        # Hold only cash here. A cost-marked stock cannot certify a risk budget.
+        orders = AccountDefinition(
+            account_id="manual-n3-z-orders",
+            kind=AccountKind.MANUAL,
+            name="V15 离线核对账户",
+            currency="CNY",
+            opened_at=datetime(2026, 5, 30, tzinfo=UTC),
+        )
+        journal.create_account(orders)
+        journal.append(
+            _make_event(
+                orders,
+                "orders-open",
+                AccountEventType.OPENING_CASH,
+                D_PRIOR,
+                gross_amount=Decimal("250000.00"),
+                net_cash=Decimal("250000.00"),
+                note="离线核对期初资金",
+            )
+        )
+
         paper = AccountDefinition(
             account_id="paper-n3-review",
             kind=AccountKind.PAPER,
@@ -1250,7 +1272,8 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
             plan_store.save_plan(
                 SignalExecutionPlanRecord(
                     plan_id=f"plan-{sid}",
-                    account_id="manual-n3-primary",
+                    account_id="manual-n3-z-orders",
+                    strategy_id="strat-n3-alpha",
                     signal_id=sid,
                     signal_date=D_DAY3.isoformat(),
                     basis_close_date=D_DAY2.isoformat(),

@@ -477,7 +477,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 
 		const amounts = items.map((item) => {
 			const gross = QuantDecimal.from(item.plan_price)
-				.mul(item.remaining_unconfirmed_shares ?? 0)
+				.mul(item.proposed_shares ?? item.remaining_unconfirmed_shares ?? 0)
 				.round(2);
 			return { gross, fee: gross.mul(body.order_check?.fee_rate ?? 0).round(2) };
 		});
@@ -491,9 +491,10 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			order_check: body.order_check
 				? {
 						...body.order_check,
-						required_cash: need,
-						pending_buy_reserve: 0,
-						shortfall: Math.max(0, need - startingCash),
+						fee_rate: String(body.order_check.fee_rate),
+						required_cash: String(need),
+						pending_buy_reserve: "0",
+						shortfall: String(Math.max(0, need - startingCash)),
 						reasons: need > startingCash ? ["可用现金不足"] : [],
 						rows: items.map((item, index) => ({
 							instrument_id: item.instrument_id ?? 0,
@@ -501,10 +502,10 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 							ticker: item.ticker ?? "",
 							name: item.name ?? "",
 							side: item.side ?? "buy",
-							quantity: item.remaining_unconfirmed_shares ?? 0,
-							price: item.plan_price ?? 0,
-							price_increment: resolveBoardLotRules(item.ticker).priceIncrement,
-							estimated_fee: amounts[index]!.fee.toNumber(),
+							quantity: item.proposed_shares ?? item.remaining_unconfirmed_shares ?? 0,
+							price: String(item.plan_price ?? 0),
+							price_increment: String(resolveBoardLotRules(item.ticker).priceIncrement),
+							estimated_fee: amounts[index]!.fee.toFixed(2),
 						})),
 					}
 				: null,

@@ -30,7 +30,7 @@ import {
 import { tradingKeys } from "../../api/query-keys";
 import { riskKeys } from "../../api/risk";
 import { signalsKeys, type TodaySignalRowResponse } from "../../api/signals";
-import { buildPlanComparisonMatrix, wholeVetoBlock } from "../model/signals-view-model";
+import { buildPlanComparisonMatrix, type OrderProposal, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
 
 export interface SignalPlanExecutionPanelProps {
@@ -42,6 +42,9 @@ export interface SignalPlanExecutionPanelProps {
 	readonly valuationPhase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly generation?: number | null | undefined;
 	readonly defaultPlannedShares: number;
+	readonly proposal?: OrderProposal | undefined;
+	readonly staleProposal?: boolean;
+	readonly onProposalChange?: (proposal: OrderProposal | null) => void;
 	readonly defaultStopPrice: number | null;
 	readonly defaultTargetPrice: number | null;
 	readonly existingIndustryWeightPct?: number | undefined;
@@ -75,10 +78,13 @@ export function SignalPlanExecutionPanel({
 	valuationDate,
 	valuationPhase,
 	generation,
+	proposal,
+	staleProposal,
+	onProposalChange,
 	defaultPlannedShares,
 	defaultStopPrice,
 	defaultTargetPrice,
-	existingIndustryWeightPct = 0,
+	existingIndustryWeightPct,
 	isHistoricalReadOnly,
 	awaitingFacts = false,
 	onOpenVeto,
@@ -120,7 +126,9 @@ export function SignalPlanExecutionPanel({
 					: "buy");
 	const sideLabel = side === "sell" ? "卖出" : "买入";
 
-	const { minBuyQty, buyStepQty } = resolveBoardLotRules(signal.ticker);
+	const fallbackLot = resolveBoardLotRules(signal.ticker);
+	const minBuyQty = signal.min_buy_qty ?? fallbackLot.minBuyQty;
+	const buyStepQty = signal.buy_step_qty ?? fallbackLot.buyStepQty;
 	const priceIncrement = signal.price_increment ?? "any";
 	const plannedShares = plan?.progress.planned_shares ?? defaultPlannedShares;
 	const recordingWithoutAllocation = !plan && plannedShares === 0;
@@ -134,7 +142,15 @@ export function SignalPlanExecutionPanel({
 	const hasConfirmedPending = confirmedPending !== null;
 
 	const planPriceNum = plan ? Number(plan.plan_price) : signal.reference_price;
-	const stopPriceNum = plan?.stop_price != null ? Number(plan.stop_price) : defaultStopPrice;
+	const theoreticalStop = plan?.stop_price != null ? Number(plan.stop_price) : defaultStopPrice;
+	const [alternateStop, setAlternateStop] = useState("");
+	const stopPriceNum = proposal?.stop ? Number(proposal.stop) : theoreticalStop;
+	const precision = priceIncrement === 0.001 ? 3 : 2;
+	const validStop =
+		priceIncrement !== "any" &&
+		Number(alternateStop) > 0 &&
+		Number(alternateStop) < planPriceNum &&
+		Number(Number(alternateStop).toFixed(precision)) === Number(alternateStop);
 	const targetPriceNum = plan?.target_price != null ? Number(plan.target_price) : defaultTargetPrice;
 
 	const initialDraftReadRef = useRef<ReturnType<
@@ -257,7 +273,9 @@ export function SignalPlanExecutionPanel({
 		const projectedIndustryWeightPct = Number(
 			Math.max(
 				0,
-				side === "sell" ? existingIndustryWeightPct - orderWeightPct : existingIndustryWeightPct + orderWeightPct,
+				side === "sell"
+					? (existingIndustryWeightPct ?? 0) - orderWeightPct
+					: (existingIndustryWeightPct ?? 0) + orderWeightPct,
 			).toFixed(2),
 		);
 		if (
@@ -584,6 +602,7 @@ export function SignalPlanExecutionPanel({
 	const comparisonMatrix = useMemo(
 		() =>
 			buildPlanComparisonMatrix({
+				lot: { minBuyQty, buyStepQty },
 				instrumentCode: signal.ticker,
 				side,
 				plannedShares,
@@ -594,6 +613,8 @@ export function SignalPlanExecutionPanel({
 				totalEquity,
 			}),
 		[
+			minBuyQty,
+			buyStepQty,
 			confirmedPendingShares,
 			draftPriceNum,
 			draftSharesNum,
@@ -608,6 +629,13 @@ export function SignalPlanExecutionPanel({
 		],
 	);
 
+	const applyProposal = (shares: number, stop: string | null) => {
+		if (!plan || !onProposalChange) return;
+		onProposalChange({ planId: plan.plan_id, version: plan.plan_version, shares, stop });
+		const next = String(shares);
+		setDraftSharesStr(next);
+		persistDraft(next, draftPriceStr, executedAtStr);
+	};
 	const valuationClock = {
 		as_of_date: valuationDate ?? signal.signal_date,
 		phase: valuationPhase ?? clockPhase,
@@ -781,7 +809,7 @@ export function SignalPlanExecutionPanel({
 						className={INPUT_CLASS}
 					/>
 					<span className="min-h-4 font-data text-xs text-(--text-tertiary)">
-						理论止损 {stopPriceNum !== null ? `¥${stopPriceNum}` : "未设"} · 目标{" "}
+						理论止损 {theoreticalStop !== null ? `¥${theoreticalStop}` : "未设"} · 目标{" "}
 						{targetPriceNum !== null ? `¥${targetPriceNum}` : "未设"}
 					</span>
 				</label>
@@ -810,23 +838,88 @@ export function SignalPlanExecutionPanel({
 					</div>
 				</div>
 				<div className="min-w-0 text-right">
-					<div className="truncate">
-						<span className="text-(--text-secondary)">
-							{signal.industry || "未分类"} {riskEval.industryWeightPct.toFixed(1)}% / 30%
-						</span>{" "}
-						<span
-							className={
-								riskEval.industryWeightPct > 30 ? "font-semibold text-(--status-danger-fg)" : "text-(--status-ok-fg)"
-							}
-						>
-							{riskEval.industryWeightPct > 30 ? `超 ${(riskEval.industryWeightPct - 30).toFixed(1)} pp` : "限内"}
-						</span>
-					</div>
-					<div className="h-4 truncate text-xs text-(--text-tertiary)">申万一级行业限额</div>
+					{signal.asset_class && signal.asset_class !== "stock" ? (
+						<span>申万行业限额不适用</span>
+					) : existingIndustryWeightPct == null ? (
+						<span>行业权重待核 · 缺完整持仓或行业资料</span>
+					) : (
+						<>
+							<div className="truncate">
+								<span className="text-(--text-secondary)">
+									{signal.industry || "未分类"} {riskEval.industryWeightPct.toFixed(1)}% / 30%
+								</span>{" "}
+								<span
+									className={
+										riskEval.industryWeightPct > 30
+											? "font-semibold text-(--status-danger-fg)"
+											: "text-(--status-ok-fg)"
+									}
+								>
+									{riskEval.industryWeightPct > 30 ? `超 ${(riskEval.industryWeightPct - 30).toFixed(1)} pp` : "限内"}
+								</span>
+							</div>
+							<div className="h-4 truncate text-xs text-(--text-tertiary)">申万一级行业限额</div>
+						</>
+					)}
 				</div>
 			</div>
 
 			{/* V15 Fixed-Point 5-Column Comparison Table (原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整) */}
+			{plan && !hasConfirmedPending && side === "buy" && theoreticalStop != null && (
+				<div className="flex flex-wrap items-center gap-2 text-xs">
+					<label>
+						替代止损申报价{" "}
+						<input
+							aria-label="替代止损申报价"
+							type="number"
+							min="0"
+							step={priceIncrement}
+							className="h-7 w-24 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-2 font-data"
+							value={alternateStop}
+							onChange={(e) => setAlternateStop(e.currentTarget.value)}
+						/>
+					</label>
+					<Button
+						size="xs"
+						variant="outline"
+						type="button"
+						disabled={
+							!validStop ||
+							isHistoricalReadOnly ||
+							busy ||
+							draftPriceNum !== planPriceNum ||
+							draftSharesNum < 1 ||
+							!Number.isSafeInteger(draftSharesNum) ||
+							draftSharesNum > remainingAfterConfirm
+						}
+						onClick={() => applyProposal(draftSharesNum, Number(alternateStop).toFixed(precision))}
+					>
+						按替代止损复算
+					</Button>
+					{alternateStop && !validStop && <span>需低于入场并符合最小价位 {signal.price_increment ?? "待核"}</span>}
+				</div>
+			)}
+			{(proposal || staleProposal) && (
+				<div className="flex flex-wrap items-center gap-2 text-sm" role="status">
+					{proposal
+						? `本次申报试算 ${proposal.shares} 股 × ${planPriceNum}${proposal.stop ? ` · 替代止损 ¥${proposal.stop}` : ""} · 原计划不变`
+						: "计划已更新，请清除旧试算"}
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						onClick={() => {
+							onProposalChange?.(null);
+							setAlternateStop("");
+							const next = String(remainingAfterConfirm);
+							setDraftSharesStr(next);
+							persistDraft(next, draftPriceStr, executedAtStr);
+						}}
+					>
+						恢复原计划试算
+					</Button>
+				</div>
+			)}
 			<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
 				<div className="overflow-x-auto">
 					<table className="w-full border-collapse font-tabular text-xs">
@@ -854,27 +947,35 @@ export function SignalPlanExecutionPanel({
 						</tbody>
 					</table>
 				</div>
-				{!hasConfirmedPending && comparisonMatrix.suggestedShrinkShares !== null && (
+				{!hasConfirmedPending && comparisonMatrix.shrink !== null && (
 					<div className="flex flex-wrap items-center justify-between gap-1 pt-1">
 						<span data-testid="plan-shrink-limit">
-							预算上限 {comparisonMatrix.riskShareCeiling?.toFixed(2)} 股 · 起报 {minBuyQty} 股，递增 {buyStepQty} 股 ·
-							可新报 {comparisonMatrix.suggestedShrinkShares} 股
+							预算上限 {comparisonMatrix.shrink.ceiling.toFixed(2)} 股 · 起报 {minBuyQty} 股，递增 {buyStepQty} 股 ·
+							可新报 {comparisonMatrix.shrink.shares} 股
 						</span>
 						<Button
 							type="button"
 							size="xs"
 							variant="default"
 							data-testid="plan-shrink-1r-btn"
-							disabled={isHistoricalReadOnly || busy || comparisonMatrix.suggestedShrinkShares === 0}
+							disabled={
+								isHistoricalReadOnly ||
+								busy ||
+								comparisonMatrix.shrink.shares === 0 ||
+								draftPriceNum !== planPriceNum ||
+								comparisonMatrix.shrink.shares > remainingAfterConfirm
+							}
 							onClick={() => {
-								const next = String(comparisonMatrix.suggestedShrinkShares);
-								setDraftSharesStr(next);
-								persistDraft(next, draftPriceStr, executedAtStr);
+								const amount = comparisonMatrix.shrink?.shares;
+								if (amount === undefined || amount <= 0) return;
+								if (plan) applyProposal(amount, proposal?.stop ?? null);
+								else {
+									setDraftSharesStr(String(amount));
+									persistDraft(String(amount), draftPriceStr, executedAtStr);
+								}
 							}}
 						>
-							{comparisonMatrix.suggestedShrinkShares === 0
-								? "不足起报量"
-								: `试算缩至 ${comparisonMatrix.suggestedShrinkShares} 股`}
+							{comparisonMatrix.shrink.shares === 0 ? "不足起报量" : `试算缩至 ${comparisonMatrix.shrink.shares} 股`}
 						</Button>
 					</div>
 				)}

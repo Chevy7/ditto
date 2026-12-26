@@ -139,9 +139,9 @@ export function useSignals1RSizer({
 			setServerSizeResult(null);
 		}
 	}, [valuationKey]);
-	const active1RNotional = useMemo(() => {
+	const activeSizing = useMemo(() => {
 		if (serverSizeResult) {
-			return serverSizeResult.notionalAmount;
+			return serverSizeResult;
 		}
 		if (!selectedSignal) return null;
 		const riskPctNum = Number(riskPctStr) / 100;
@@ -158,7 +158,7 @@ export function useSignals1RSizer({
 			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
 			instrumentCode: selectedSignal.ticker,
 		});
-		return local.valid && local.notionalAmount > 0 ? local.notionalAmount : null;
+		return local.valid ? local : null;
 	}, [activePlan, effectiveStartingCash, effectiveCapitalNum, riskPctStr, selectedSignal, serverSizeResult]);
 
 	const updateActivePlanField = useCallback(
@@ -224,6 +224,9 @@ export function useSignals1RSizer({
 			const res = await sizePreTrade1R(payload);
 			const mapped: PreTrade1RServerResult = {
 				lotStep: res.lot_step,
+				minBuyQty: res.min_buy_qty,
+				buyStepQty: res.buy_step_qty,
+				priceIncrement: Number(res.price_increment),
 				isStarBoard: res.is_star_board,
 				suggestedShares: res.suggested_shares,
 				notionalAmount: Number(res.notional_amount),
@@ -483,7 +486,8 @@ export function useSignals1RSizer({
 		setRiskPctStr,
 		getPlanForRow,
 		activePlan,
-		active1RNotional,
+		active1RNotional: activeSizing?.notionalAmount ?? null,
+		activeSuggestedShares: activeSizing?.suggestedShares ?? 0,
 		standalonePlan,
 		standaloneCalcOpen,
 		setStandaloneCalcOpen,

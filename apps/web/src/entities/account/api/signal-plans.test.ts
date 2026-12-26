@@ -275,7 +275,13 @@ describe("signal-plans API adapter", () => {
 			http.get("/api/v1/portfolio/accounts/manual-live/ledger", () =>
 				HttpResponse.json({
 					data: {
-						snapshot: { total_value: "250000.00" },
+						snapshot: {
+							account_id: "manual-live",
+							account_kind: "manual",
+							as_of: "2026-10-15",
+							valuation_complete: true,
+							total_value: "250000.00",
+						},
 					},
 				}),
 			),
@@ -289,7 +295,13 @@ describe("signal-plans API adapter", () => {
 			http.get("/api/v1/portfolio/paper/accounts/paper-1/ledger", () =>
 				HttpResponse.json({
 					data: {
-						snapshot: { total_value: "500000.00" },
+						snapshot: {
+							account_id: "paper-1",
+							account_kind: "paper",
+							as_of: "2026-10-15",
+							valuation_complete: true,
+							total_value: "500000.00",
+						},
 					},
 				}),
 			),
@@ -299,15 +311,61 @@ describe("signal-plans API adapter", () => {
 		expect(manualAuto.status).toBe("manual");
 		expect(manualAuto.equityCny).toBe(250_000);
 
+		for (const mismatch of [
+			{ account_id: "manual-other" },
+			{ account_kind: "paper" },
+			{ as_of: "2026-10-14" },
+			{ valuation_complete: false },
+		]) {
+			server.use(
+				http.get("/api/v1/portfolio/accounts/manual-live/ledger", () =>
+					HttpResponse.json({
+						data: {
+							snapshot: {
+								account_id: "manual-live",
+								account_kind: "manual",
+								as_of: "2026-10-15",
+								valuation_complete: true,
+								total_value: "250000.00",
+								...mismatch,
+							},
+						},
+					}),
+				),
+			);
+			await expect(resolveSizingCapitalBasis({ asOfDate: "2026-10-15" })).rejects.toThrow(
+				"账户、估值日或完整权益无法核对",
+			);
+		}
 		const phases: string[] = [];
 		server.use(
 			http.get("/api/v1/portfolio/accounts/manual-live/ledger", ({ request }) => {
 				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
-				return HttpResponse.json({ data: { snapshot: { total_value: "250000" } } });
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-live",
+							account_kind: "manual",
+							as_of: "2026-10-14",
+							valuation_complete: true,
+							total_value: "250000",
+						},
+					},
+				});
 			}),
 			http.get("/api/v1/portfolio/paper/accounts/paper-1/ledger", ({ request }) => {
 				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
-				return HttpResponse.json({ data: { snapshot: { total_value: "500000" } } });
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "paper-1",
+							account_kind: "paper",
+							as_of: "2026-10-14",
+							valuation_complete: true,
+							total_value: "500000",
+						},
+					},
+				});
 			}),
 		);
 		const manualPref = await resolveSizingCapitalBasis({
@@ -421,7 +479,8 @@ describe("signal-plans API adapter", () => {
 
 		// Empty manual accounts falls through to paper options -> hypothetical (also tests omitted asOfDate)
 		server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
-		const noManual = await resolveSizingCapitalBasis({});
+		await expect(resolveSizingCapitalBasis({})).rejects.toThrow("估值日");
+		const noManual = await resolveSizingCapitalBasis({ asOfDate: "2026-10-15" });
 		expect(noManual.status).toBe("hypothetical");
 		expect(noManual.paperOptions).toHaveLength(1);
 		server.resetHandlers();
@@ -479,17 +538,17 @@ it("rejects stale context, changed rows, incomplete checks and missing cash befo
 		remaining_unconfirmed_shares: 9000,
 		plan_price: 6.212,
 	};
-	const ask = { signal_date: identity.as_of_date, fee_rate: 0 };
+	const ask = { signal_date: identity.as_of_date, fee_rate: "0" };
 	const row = {
 		...item,
-		price: item.plan_price,
+		price: String(item.plan_price),
 		plan_id: null,
-		price_increment: 0.001,
+		price_increment: "0.001",
 		quantity: 9000,
 		name: "ETF",
-		estimated_fee: 0,
+		estimated_fee: "0",
 	};
-	const check = { ...ask, reasons: [], rows: [row], required_cash: 55908, pending_buy_reserve: 0, shortfall: 0 };
+	const check = { ...ask, reasons: [], rows: [row], required_cash: "55908", pending_buy_reserve: "0", shortfall: "0" };
 	const send = () => batchSimulateSignals({ ...identity, items: [item], expected_ledger_hash: "L", order_check: ask });
 	for (const changed of [
 		null,
