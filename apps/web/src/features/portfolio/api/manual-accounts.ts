@@ -80,7 +80,7 @@ export async function fetchManualAccountLedger(
 	accountId: string,
 	asOf: string,
 	recordedThrough?: string,
-	options?: { readonly consolidatedManual?: boolean | undefined },
+	options?: { readonly consolidatedManual?: boolean | undefined; readonly phase?: "PRE_OPEN" | "POST_CLOSE" },
 ): Promise<ManualAccountLedger> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
@@ -89,6 +89,7 @@ export async function fetchManualAccountLedger(
 			path: { account_id: resolvedAccountId },
 			query: {
 				as_of_date: asOf,
+				...(options?.phase ? { phase: options.phase } : {}),
 				...(recordedThrough ? { recorded_through: recordedThrough } : {}),
 				...(consolidated ? { consolidated_manual: true } : {}),
 			},

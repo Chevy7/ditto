@@ -98,6 +98,7 @@ class TodaySignalsResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     signal_date: date
+    lake_generation_id: int | None = Field(default=None, ge=0)
     active_strategy_count: int
     signals: tuple[TodaySignalRowResponse, ...]
     veto_count: int

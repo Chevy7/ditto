@@ -84,30 +84,44 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	}, [effectiveManualId, manualAccountsQuery.data]);
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
+	const plansProgress = useSignalPlansProgress({
+		accountId: effectiveManualId || undefined,
+		enabled: Boolean(signalDate),
+	});
+
+	const effectiveSimAsOfDate = isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? signalDate);
+	// A live booking can arrive before the daily phase rolls over. Never probe the later ledger from history.
+	const liveLedger = useQuery(
+		signalsQueries.manualLedger(
+			!isHistoricalReadOnly && clockPhase === "PRE_OPEN" ? effectiveManualId : "",
+			effectiveSimAsOfDate,
+			"POST_CLOSE",
+		),
+	);
+	const hasLiveSameDayLedgerFills =
+		clockMode === "live" &&
+		((liveLedger.data?.events ?? []).some(
+			(e) => e.trade_date === effectiveSimAsOfDate && (e.event_type === "buy" || e.event_type === "sell"),
+		) ||
+			plansProgress.plans.some(
+				(p) => p.progress.booked_shares > 0 && p.earliest_executable_date === effectiveSimAsOfDate,
+			));
+	const effectiveSimPhase =
+		clockMode === "historical" ? clockPhase : hasLiveSameDayLedgerFills ? "POST_CLOSE" : clockPhase;
+
+	const manualLedgerQuery = useQuery(
+		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase),
+	);
 	const signalsQuery = useQuery(
 		signalsQueries.today({
 			signalDate,
 			manualAccountId: effectiveManualId || undefined,
 			paperAccountId: effectivePaperId || undefined,
 			clockMode,
-			clockAsOfDate,
+			clockAsOfDate: effectiveSimAsOfDate,
+			phase: effectiveSimPhase,
 		}),
 	);
-
-	const maxIntendedTradeDate = useMemo(() => {
-		let maxDate = signalDate;
-		for (const row of signalsQuery.data?.signals ?? []) {
-			if (row.intended_trade_date && row.intended_trade_date > maxDate) {
-				maxDate = row.intended_trade_date;
-			}
-		}
-		return maxDate;
-	}, [signalDate, signalsQuery.data?.signals]);
-
-	const effectiveSimAsOfDate =
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? maxIntendedTradeDate);
-
-	const manualLedgerQuery = useQuery(signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate));
 
 	const vetoesQuery = useQuery(
 		signalsQueries.vetoes({
@@ -168,11 +182,6 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		return baseSignals.filter((s) => isAuctionAnomaly(s, preOpenByInstrumentId.get(s.instrument_id)));
 	}, [auctionAnomalyOnly, baseSignals, preOpenByInstrumentId]);
 
-	const plansProgress = useSignalPlansProgress({
-		accountId: effectiveManualId || undefined,
-		enabled: Boolean(signalDate),
-	});
-
 	const getPlanForSignal = useCallback(
 		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => {
 			// C1.1/R02: Strictly match by signal_id first, or (instrument_id, signal_date, strategy_id);
@@ -220,18 +229,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		clearVetoDraftRef.current();
 	}, []);
 
-	const hasLiveSameDayLedgerFills =
-		clockMode === "live" &&
-		((manualLedgerQuery.data?.events ?? []).some(
-			(e) => e.trade_date === effectiveSimAsOfDate && (e.event_type === "buy" || e.event_type === "sell"),
-		) ||
-			plansProgress.plans.some(
-				(p) => p.progress.booked_shares > 0 && p.earliest_executable_date === effectiveSimAsOfDate,
-			));
-	const effectiveSimPhase =
-		clockMode === "historical" ? clockPhase : hasLiveSameDayLedgerFills ? "POST_CLOSE" : clockPhase;
-
 	const sizer = useSignals1RSizer({
+		valuationDate: effectiveSimAsOfDate,
 		signalDate,
 		clockPhase: effectiveSimPhase,
 		isHistoricalReadOnly,
@@ -248,6 +247,15 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	});
 
 	const basket = useSignalsBatchBasket({
+		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
+		generation: signalsQuery.data?.lake_generation_id,
+		factsPending: plansProgress.query.isFetching || signalsQuery.isFetching || manualLedgerQuery.isFetching,
+		factsFailed: plansProgress.query.isError || signalsQuery.isError || manualLedgerQuery.isError,
+		retryFacts: () => {
+			void plansProgress.query.refetch();
+			void manualLedgerQuery.refetch();
+			void signalsQuery.refetch();
+		},
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
 		effectiveClockPhase: effectiveSimPhase,
@@ -400,6 +408,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 
 	return {
 		clockAsOfDate,
+		effectiveSimAsOfDate,
+		effectiveSimPhase,
 		isHistoricalReadOnly,
 		viewMode,
 		setViewMode,
@@ -484,7 +494,9 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		toggleBatchSelection: basket.toggleBatchSelection,
 		buildBatchItemForRow: basket.buildBatchItemForRow,
 		batchSimResult: basket.batchSimResult,
-		batchSimulateMutation: basket.batchSimulateMutation,
+		comparisonPending: basket.comparisonPending,
+		comparisonError: basket.comparisonError,
+		runComparison: basket.runComparison,
 		fillDraft: sizer.fillDraft,
 		setFillDraft: sizer.setFillDraft,
 		updateFillDraft: sizer.updateFillDraft,

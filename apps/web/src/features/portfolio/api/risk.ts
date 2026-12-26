@@ -31,6 +31,8 @@ export const riskKeys = {
 
 export async function fetchPortfolioRiskOverview(params: {
 	readonly asOfDate: string;
+	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
+	readonly generation?: number | undefined;
 	readonly accountId?: string | undefined;
 	readonly consolidatedManual?: boolean | undefined;
 }): Promise<PortfolioRiskOverviewResponse> {
@@ -39,6 +41,8 @@ export async function fetchPortfolioRiskOverview(params: {
 		params: {
 			query: {
 				as_of_date: params.asOfDate,
+				...(params.phase ? { phase: params.phase } : {}),
+				...(params.generation != null ? { lake_generation_id: params.generation } : {}),
 				...(consolidated
 					? { account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID, consolidated_manual: true }
 					: params.accountId

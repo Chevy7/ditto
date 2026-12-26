@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { batchSimulateSignals, type SignalPlanDetailResponse, signalPlanKeys } from "@/entities/account";
+import type { QueryClockPhase } from "@/entities/query-clock";
 import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { fetchPortfolioRiskOverview, riskKeys } from "../../api/risk";
 
@@ -7,28 +8,38 @@ export const riskQueries = {
 	manualAccounts: () => manualAccountsQueryOptions(),
 	overview: (params: {
 		readonly asOfDate: string;
+		readonly phase: QueryClockPhase;
+		readonly generation: number | undefined;
 		readonly accountId?: string | undefined;
 		readonly consolidatedManual?: boolean | undefined;
+		readonly enabled: boolean;
 		readonly clockMode: string;
 		readonly clockAsOfDate?: string | null | undefined;
 	}) =>
 		queryOptions({
 			queryKey: [
 				...riskKeys.overview(params.asOfDate, params.accountId, params.consolidatedManual),
+				params.phase,
+				params.generation,
 				params.clockMode,
 				params.clockAsOfDate ?? "",
 			] as const,
 			queryFn: () =>
 				fetchPortfolioRiskOverview({
 					asOfDate: params.asOfDate,
+					phase: params.phase,
+					generation: params.generation,
 					accountId: params.accountId,
 					consolidatedManual: params.consolidatedManual,
 				}),
-			enabled: Boolean(params.asOfDate),
+			enabled: Boolean(params.asOfDate) && params.enabled,
 		}),
 	sameOriginComparison: (params: {
 		readonly effectiveAccountId: string | undefined;
 		readonly asOfDate: string;
+		readonly phase: QueryClockPhase;
+		readonly generation: number | undefined;
+		readonly ledgerHash: string | undefined;
 		readonly focusedPlan: SignalPlanDetailResponse | null | undefined;
 		readonly initialPlanId: string | undefined;
 		readonly initialDraftShares: number | undefined;
@@ -44,6 +55,11 @@ export const riskQueries = {
 				"risk-same-origin",
 				params.effectiveAccountId ?? "",
 				params.asOfDate,
+				params.phase,
+				params.generation,
+				params.ledgerHash,
+				params.focusedPlan?.plan_version,
+				params.enabled,
 				params.focusedPlan?.plan_id ?? "",
 				params.focusedPlan?.progress.booked_shares ?? 0,
 				params.focusedPlan?.progress.confirmed_pending_shares ?? 0,
@@ -55,7 +71,7 @@ export const riskQueries = {
 			queryFn: () => {
 				const focusedPlan = params.focusedPlan;
 				if (!focusedPlan) return null;
-				const planPrice = Number(focusedPlan.plan_price) || 10;
+				const planPrice = Number(focusedPlan.plan_price);
 				const remainingShares = focusedPlan.progress.remaining_shares;
 				const draftShares =
 					focusedPlan.progress.confirmed_pending_shares > 0 || remainingShares <= 0
@@ -76,6 +92,8 @@ export const riskQueries = {
 				return batchSimulateSignals({
 					account_id: params.effectiveAccountId ?? null,
 					as_of_date: params.asOfDate,
+					phase: params.phase,
+					lake_generation_id: params.generation ?? null,
 					...(params.effectiveAccountId
 						? {}
 						: {

@@ -1445,6 +1445,8 @@ export const portfolioHandlers: RequestHandler[] = [
 				available_cash_cny: 44640,
 				ledger_event_count: 3,
 				ledger_hash: "mock-hash",
+				phase: sp.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE",
+				lake_generation_id: 10,
 				realized_drawdown_min_days: 20,
 			} satisfies PortfolioRiskOverviewResponse,
 		});
@@ -1533,6 +1535,8 @@ export const portfolioHandlers: RequestHandler[] = [
 				},
 				scenario_liquidity: null,
 				note: null,
+				phase: body.phase,
+				lake_generation_id: body.lake_generation_id ?? 10,
 			} satisfies PortfolioRiskScenarioRecomputeResponse,
 		});
 	}),

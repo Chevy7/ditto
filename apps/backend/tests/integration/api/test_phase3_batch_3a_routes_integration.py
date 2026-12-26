@@ -534,6 +534,21 @@ def _exercise_signals_and_next_day_plan(
         params={"signal_date": d_curr, "manual_account_id": "manual-p3"},
     )
     assert r_sig_today.status_code == 200, r_sig_today.text
+    pre_open = client.get(
+        "/api/v1/portfolio/signals/today",
+        params={
+            "signal_date": d_curr,
+            "as_of_date": d_curr,
+            "phase": "PRE_OPEN",
+            "manual_account_id": "manual-p3",
+        },
+    )
+    assert pre_open.status_code == 200, pre_open.text
+    assert pre_open.json()["data"]["signal_date"] == d_curr
+    assert all(
+        row["intended_trade_date"] <= d_curr
+        for row in pre_open.json()["data"]["signals"]
+    )
 
     r_size_star = client.post(
         "/api/v1/portfolio/signals/size-1r",

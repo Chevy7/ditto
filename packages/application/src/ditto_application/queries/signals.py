@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -45,6 +45,7 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppQueryError
 
 __all__ = [
@@ -101,6 +102,7 @@ class TodaySignalsView:
     active_strategy_count: int
     signals: tuple[TodaySignalRow, ...]
     veto_count: int
+    lake_generation_id: int | None = None
     data_lineage_summary: DataLineageSummary | None = None
     strategy_lineage_summaries: tuple[StrategyDataLineageView, ...] = ()
 
@@ -151,16 +153,26 @@ class SignalsQueryFacade:
         self,
         *,
         signal_date: date,
+        valuation_clock: QueryClock | None = None,
         manual_account_id: str | None = None,
         paper_account_id: str | None = None,
         strategy_id: str | None = None,
     ) -> TodaySignalsView:
         """Return active targets vs Paper/Manual holdings with minefield flags."""
+        generation = self._lake_query.latest_generation_id()
+        clock = valuation_clock or QueryClock.post_close(signal_date)
         active_specs = self._strategy_store.list_active()
         packages = self._signal_store.list_by_date(
             signal_date,
             strategy_id=strategy_id,
         )
+        if signal_date > clock.as_of_date:
+            packages = ()
+        elif clock.phase == "PRE_OPEN" and signal_date == clock.as_of_date:
+            # Same-day close signals are unavailable this morning.
+            packages = tuple(
+                p for p in packages if p.intended_trade_date <= signal_date
+            )
         vetoes = (
             self._veto_store.list_signal_vetoes(
                 start_date=signal_date,
@@ -174,8 +186,8 @@ class SignalsQueryFacade:
         )
         veto_by_key = {(v.signal_id, v.instrument_id): v for v in vetoes}
 
-        manual_weights = self._account_weights(manual_account_id, signal_date)
-        paper_weights = self._account_weights(paper_account_id, signal_date)
+        manual_weights = self._account_weights(manual_account_id, clock)
+        paper_weights = self._account_weights(paper_account_id, clock)
 
         rows: list[TodaySignalRow] = []
         for pkg in packages:
@@ -219,6 +231,9 @@ class SignalsQueryFacade:
             strategy_id=strategy_id,
         )
         return TodaySignalsView(
+            lake_generation_id=require_lake_generation(
+                self._lake_query.latest_generation_id(), generation
+            ),
             signal_date=signal_date,
             active_strategy_count=len(active_specs),
             signals=tuple(rows),
@@ -530,7 +545,7 @@ class SignalsQueryFacade:
     def _account_weights(
         self,
         account_id: str | None,
-        as_of: date,
+        clock: QueryClock,
     ) -> dict[int, float]:
         if not account_id:
             return {}
@@ -540,9 +555,12 @@ class SignalsQueryFacade:
         events = self._journal.list_events(account_id)
         if not events:
             return {}
-        val_prices = load_close_prices_on(
-            self._lake_query, QueryClock.post_close(as_of)
+        as_of = (
+            clock.as_of_date - timedelta(days=1)
+            if clock.phase == "PRE_OPEN"
+            else clock.as_of_date
         )
+        val_prices = load_close_prices_on(self._lake_query, clock)
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,

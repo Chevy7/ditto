@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated
 
@@ -231,15 +232,14 @@ async def confirm_signal_plan_leg(
 async def withdraw_signal_plan_confirm(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
-    body: WithdrawSignalPlanConfirmRequest | None = None,
+    body: WithdrawSignalPlanConfirmRequest,
 ) -> APIResponse[WithdrawSignalPlanConfirmResponse]:
     """Clear ``confirmed_pending`` only; performs zero Manual ledger writes."""
-    payload = body or WithdrawSignalPlanConfirmRequest()
     result = await asyncio.to_thread(
         service.withdraw_confirmation,
         plan_id,
-        account_id=payload.account_id,
-        expected_plan_version=payload.expected_plan_version,
+        account_id=body.account_id,
+        expected_plan_version=body.expected_plan_version,
     )
     return APIResponse(
         data=WithdrawSignalPlanConfirmResponse(
@@ -523,8 +523,8 @@ async def batch_simulate_signals(
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[BatchSimulateResponse]:
     """Run batch what-if simulation with fixed confirmed legs & honest VaR."""
-    result = await asyncio.to_thread(
-        service.simulate,
+    result, generation = await asyncio.to_thread(
+        service.simulate_at_generation,
         BatchSimulateAppRequest(
             items=tuple(_to_item_request(item) for item in body.items),
             account_id=body.account_id,
@@ -539,8 +539,18 @@ async def batch_simulate_signals(
             max_industry_weight=body.max_industry_weight,
             starting_cash_includes_booked=body.starting_cash_includes_booked,
         ),
+        body.lake_generation_id,
     )
-    return APIResponse(data=BatchSimulateResponse.model_validate(result))
+    return APIResponse(
+        data=BatchSimulateResponse.model_validate(
+            {
+                **asdict(result),
+                "phase": body.phase,
+                "as_of_date": body.as_of_date,
+                "lake_generation_id": generation,
+            }
+        )
+    )
 
 
 @router.post(

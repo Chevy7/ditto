@@ -77,6 +77,10 @@ class LakeHotCache:
         self._lru: OrderedDict[tuple[str, str], CachedPartition] = OrderedDict()
         self._resident_bytes = 0
 
+    def latest_generation_id(self) -> int:
+        """Return the committed watermark across all partitions read by the cache."""
+        return self._catalog_store.latest_generation_id()
+
     @property
     def reader(self) -> LakePartitionReader:
         """Return underlying read-only Tier 1 Parquet partition reader."""

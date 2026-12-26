@@ -188,7 +188,7 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
         )
     assert vp_svc.get_volume_profile.call_args.kwargs["as_of_date"] == date(2026, 5, 9)
 
-    # 2. Risk overview & signals/today forward D-1 under PRE_OPEN
+    # Risk uses an explicit PRE_OPEN clock. The ledger cutoff stays in the service.
     risk_q = MagicMock()
     risk_q.get_overview.side_effect = ValueError("probe")
     with (
@@ -205,7 +205,8 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
                 phase="PRE_OPEN",
             )
         )
-    assert risk_q.get_overview.call_args.kwargs["as_of_date"] == date(2026, 5, 9)
+    assert risk_q.get_overview.call_args.kwargs["as_of_date"] == date(2026, 5, 10)
+    assert risk_q.get_overview.call_args.kwargs["clock"].phase == "PRE_OPEN"
 
     sig_q = MagicMock()
     sig_q.get_today_signals.side_effect = ValueError("probe")

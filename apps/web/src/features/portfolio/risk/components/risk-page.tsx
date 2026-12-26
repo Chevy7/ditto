@@ -6,7 +6,7 @@ import { FilterDrawerTrigger, HairlineBand, HairlineBandCell, WorkspaceSplitLayo
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatPlanProgressShort, type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
-import { type DecisionContextAnomaly, useQueryClockStore } from "@/entities/query-clock";
+import { type DecisionContextAnomaly, type QueryClockPhase, useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
@@ -96,6 +96,10 @@ export interface RiskPageProps {
 	readonly initialPlanId?: string | undefined;
 	readonly initialAccountId?: string | undefined;
 	readonly initialSignalDate?: string | undefined;
+	readonly initialAsOfDate?: string | undefined;
+	readonly initialPhase?: QueryClockPhase | undefined;
+	readonly initialGeneration?: number | undefined;
+	readonly initialExecutionDate?: string | undefined;
 	readonly initialBasisCloseDate?: string | undefined;
 	readonly initialPlanVersion?: number | undefined;
 	readonly initialDraftShares?: number | undefined;
@@ -119,6 +123,10 @@ export function RiskPage({
 	initialPlanId,
 	initialAccountId,
 	initialSignalDate,
+	initialAsOfDate,
+	initialPhase,
+	initialGeneration,
+	initialExecutionDate,
 	initialBasisCloseDate,
 	initialPlanVersion,
 	initialDraftShares,
@@ -133,14 +141,29 @@ export function RiskPage({
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 
-	const lockedBasisDate = initialBasisCloseDate ?? initialSignalDate ?? null;
+	const clockPhase = useQueryClockStore((s) => s.phase);
+	const livePhase = useQueryClockStore((s) => s.livePhase);
+	const valuationDate = initialAsOfDate ?? initialSignalDate;
+	const lockedBasisDate = initialBasisCloseDate;
 	const latestLiveDate = clockLiveDate ?? shanghaiTodayIso();
 	const [isRevaluedLatest, setIsRevaluedLatest] = useState(false);
 
-	const [asOfDate, setAsOfDate] = useState(() =>
-		lockedBasisDate ? lockedBasisDate : clockMode === "historical" && clockAsOfDate ? clockAsOfDate : latestLiveDate,
+	const [asOfDate, setAsOfDate] = useState(
+		() => valuationDate ?? (clockMode === "historical" && clockAsOfDate ? clockAsOfDate : latestLiveDate),
 	);
-	const isBasisOlderThanLive = Boolean(lockedBasisDate && clockMode === "live" && lockedBasisDate < latestLiveDate);
+	const [followSnapshot, setFollowSnapshot] = useState(false);
+	const phase = isRevaluedLatest ? livePhase : followSnapshot ? clockPhase : (initialPhase ?? clockPhase);
+	const generation = isRevaluedLatest ? undefined : initialGeneration;
+	const isBasisOlderThanLive = Boolean(
+		valuationDate &&
+			clockMode === "live" &&
+			(valuationDate < latestLiveDate ||
+				(valuationDate === latestLiveDate && initialPhase === "PRE_OPEN" && livePhase === "POST_CLOSE")),
+	);
+	const beyondSnapshot =
+		isHistoricalReadOnly &&
+		clockAsOfDate != null &&
+		(asOfDate > clockAsOfDate || (asOfDate === clockAsOfDate && phase === "POST_CLOSE" && clockPhase === "PRE_OPEN"));
 	const isRiskContextReadOnly = isHistoricalReadOnly || isBasisOlderThanLive || isRevaluedLatest;
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
@@ -159,21 +182,29 @@ export function RiskPage({
 	};
 
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
-	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
+	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}|${clockPhase}`);
 	useEffect(() => {
 		const prevSig = prevClockSigRef.current;
-		const nextSig = `${clockMode}|${effectiveClockDate}`;
+		const nextSig = `${clockMode}|${effectiveClockDate}|${clockPhase}`;
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
 		// Initial liveDate hydration (live| -> live|D) or locked historical basis date must not clobber explicit URL dates.
-		if (prevSig === "live|" && clockMode === "live") return;
-		if (lockedBasisDate && clockMode === "live") return;
+		if (prevSig.startsWith("live||") && clockMode === "live") return;
+		if (valuationDate) {
+			setRecomputedScenario(null);
+			setFollowSnapshot(isHistoricalReadOnly && clockAsOfDate === valuationDate);
+			if (isHistoricalReadOnly) {
+				setIsRevaluedLatest(false);
+				setAsOfDate(valuationDate);
+			}
+			return;
+		}
 		setRecomputedScenario(null);
 		if (effectiveClockDate) {
 			setIsRevaluedLatest(false);
 			setAsOfDate(effectiveClockDate);
 		}
-	}, [clockMode, effectiveClockDate, lockedBasisDate]);
+	}, [clockMode, effectiveClockDate, valuationDate, clockPhase, isHistoricalReadOnly, clockAsOfDate]);
 
 	const accountsQuery = useQuery(riskQueries.manualAccounts());
 	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
@@ -184,6 +215,9 @@ export function RiskPage({
 	const riskQuery = useQuery(
 		riskQueries.overview({
 			asOfDate,
+			phase,
+			generation,
+			enabled: !beyondSnapshot,
 			accountId: effectiveAccountId,
 			consolidatedManual: isConsolidatedManual,
 			clockMode,
@@ -197,9 +231,9 @@ export function RiskPage({
 			? undefined
 			: rawOverview;
 
-	const { plans } = useSignalPlansProgress({
+	const { plans, query: plansQuery } = useSignalPlansProgress({
 		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
-		enabled: !isConsolidatedManual,
+		enabled: Boolean(effectiveAccountId && !isConsolidatedManual),
 	});
 	const activePlans = useMemo(
 		() => (isConsolidatedManual ? [] : plans.filter((p) => p.status !== "vetoed")),
@@ -210,9 +244,17 @@ export function RiskPage({
 			// C1.1/R02/R09: Never fall back to activePlans[0] when explicit plan_id is missing/mismatched.
 			return activePlans.find((p) => p.plan_id === selectedPlanId) ?? null;
 		}
-		return activePlans[0] ?? null;
+		return null;
 	}, [activePlans, selectedPlanId]);
-	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && activePlans.length >= 0);
+	const missingExplicitPlan = Boolean(selectedPlanId && !focusedPlan && !plansQuery.isPending);
+	const planConflict =
+		focusedPlan &&
+		(focusedPlan.account_id !== effectiveAccountId ||
+			(focusedPlan.plan_id === initialPlanId &&
+				((initialSignalDate && focusedPlan.signal_date !== initialSignalDate) ||
+					(initialBasisCloseDate && focusedPlan.basis_close_date !== initialBasisCloseDate) ||
+					(initialExecutionDate && focusedPlan.earliest_executable_date !== initialExecutionDate))));
+	const basisDate = focusedPlan?.basis_close_date ?? lockedBasisDate;
 	const stalePlanVersion = Boolean(
 		focusedPlan &&
 			focusedPlan.plan_id === initialPlanId &&
@@ -222,29 +264,38 @@ export function RiskPage({
 	);
 
 	const defaultDraftTrade = useMemo<ScenarioTradeDraftRequest | null>(() => {
-		if (!focusedPlan) return null;
-		const planPrice = Number(focusedPlan.plan_price) || 10;
+		if (!focusedPlan || planConflict || stalePlanVersion || contextAnomalies.length) return null;
+		const planPrice = Number(focusedPlan.plan_price);
 		const draftShares =
 			focusedPlan.plan_id === initialPlanId && initialDraftShares != null && initialDraftShares > 0
 				? initialDraftShares
 				: focusedPlan.progress.confirmed_pending_shares > 0
 					? focusedPlan.progress.confirmed_pending_shares
-					: Math.max(100, Math.min(focusedPlan.progress.remaining_shares, focusedPlan.progress.planned_shares));
+					: (focusedPlan.progress.actionable_remaining_shares ?? focusedPlan.progress.remaining_shares);
 		const draftPrice =
 			focusedPlan.plan_id === initialPlanId && initialDraftPrice != null && initialDraftPrice > 0
 				? initialDraftPrice
 				: focusedPlan.confirmed_pending
 					? Number(focusedPlan.confirmed_pending.price)
 					: planPrice;
+		if (!(draftShares > 0 && draftPrice > 0)) return null;
 		const amount = Number((draftShares * draftPrice).toFixed(2));
 		return {
 			instrument_id: focusedPlan.instrument_id,
 			side: focusedPlan.side,
 			amount_cny: amount > 0 ? amount : null,
 		};
-	}, [focusedPlan, initialDraftPrice, initialDraftShares, initialPlanId]);
+	}, [
+		focusedPlan,
+		initialDraftPrice,
+		initialDraftShares,
+		initialPlanId,
+		planConflict,
+		stalePlanVersion,
+		contextAnomalies.length,
+	]);
 
-	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${focusedPlan?.plan_id ?? ""}`;
+	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}`;
 	const prevScenarioContextRef = useRef(scenarioContextKey);
 	useEffect(() => {
 		if (prevScenarioContextRef.current === scenarioContextKey) return;
@@ -267,6 +318,9 @@ export function RiskPage({
 		riskQueries.sameOriginComparison({
 			effectiveAccountId,
 			asOfDate,
+			phase,
+			generation: overview?.lake_generation_id,
+			ledgerHash: overview?.ledger_hash,
 			focusedPlan,
 			initialPlanId,
 			initialDraftShares,
@@ -274,7 +328,15 @@ export function RiskPage({
 			startingCashForCompare,
 			totalEquityForCompare,
 			hasBookedLegs,
-			enabled: Boolean(focusedPlan && overview && overview.account_state !== "missing_account" && !stalePlanVersion),
+			enabled: Boolean(
+				focusedPlan &&
+					overview &&
+					overview.account_state !== "missing_account" &&
+					!stalePlanVersion &&
+					!beyondSnapshot &&
+					!planConflict &&
+					contextAnomalies.length === 0,
+			),
 		}),
 	);
 
@@ -317,15 +379,18 @@ export function RiskPage({
 					)}
 				</div>
 			)}
-			{lockedBasisDate && isBasisOlderThanLive && (
+			{valuationDate && (
 				<div
 					data-testid="risk-basis-revaluation-banner"
 					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-strip) px-4 py-2 text-xs text-(--text-secondary)"
 				>
 					<span>
-						{isRevaluedLatest
-							? `计划依据 ${lockedBasisDate} · 按 ${asOfDate} 重估（只读对照，不覆盖原计划依据日）`
-							: `已锁定计划依据日 ${lockedBasisDate}（当前实时时钟 ${latestLiveDate}，只读核查）`}
+						{basisDate && `依据 ${basisDate} 收盘 · `}
+						{initialSignalDate && `信号 ${initialSignalDate} · `}
+						{(focusedPlan?.earliest_executable_date ?? initialExecutionDate) &&
+							`最早执行 ${focusedPlan?.earliest_executable_date ?? initialExecutionDate} · `}
+						{isRevaluedLatest ? `按 ${asOfDate} 重估` : `估值 ${asOfDate}`} · {phase === "PRE_OPEN" ? "盘前" : "盘后"}
+						{overview?.lake_generation_id != null && ` · 行情代际 ${overview.lake_generation_id}`}
 					</span>
 					{isRevaluedLatest ? (
 						<button
@@ -333,17 +398,18 @@ export function RiskPage({
 							data-testid="risk-restore-basis-btn"
 							onClick={() => {
 								setIsRevaluedLatest(false);
-								setAsOfDate(lockedBasisDate);
+								setAsOfDate(valuationDate);
 								setRecomputedScenario(null);
 							}}
 							className="rounded border border-(--border-default) bg-(--surface-panel-base) px-2 py-0.5 font-medium text-(--text-primary) hover:bg-(--interaction-hover-subtle-bg)"
 						>
-							切回 {lockedBasisDate}
+							切回 {valuationDate}
 						</button>
 					) : (
 						<button
 							type="button"
 							data-testid="risk-revalue-latest-btn"
+							hidden={!isBasisOlderThanLive}
 							onClick={() => {
 								setIsRevaluedLatest(true);
 								setAsOfDate(latestLiveDate);
@@ -357,7 +423,9 @@ export function RiskPage({
 				</div>
 			)}
 
-			{riskQuery.isLoading ? (
+			{beyondSnapshot ? (
+				<p role="alert">估值时点超出当前历史快照，请返回信号页重新选择。</p>
+			) : riskQuery.isLoading ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : riskQuery.isError || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
@@ -379,6 +447,17 @@ export function RiskPage({
 							</div>
 						);
 					})()}
+					{planConflict && <p role="alert">账户或日期与计划回执不符，已暂停试算。请返回信号页核对。</p>}
+					{!selectedPlanId && activePlans.length > 0 && (
+						<div className="flex flex-wrap gap-2 p-2 text-sm">
+							独立试算 · 可选择原计划
+							{activePlans.map((plan) => (
+								<button type="button" key={plan.plan_id} onClick={() => setSelectedPlanId(plan.plan_id)}>
+									{plan.signal_date} · #{plan.instrument_id} · {plan.side === "buy" ? "买入" : "卖出"}
+								</button>
+							))}
+						</div>
+					)}
 					{missingExplicitPlan && (
 						<div
 							role="alert"
@@ -505,126 +584,146 @@ export function RiskPage({
 					<RiskTailSection overview={overview} />
 
 					{/* Same-Starting-Point Mutually Exclusive Execution Plan Comparison */}
-					{focusedPlan && scenarioMode !== "current" && (
-						<section
-							aria-label="同一起点组合风险互斥对比"
-							data-testid="risk-same-origin-section"
-							className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-sm"
-						>
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<div>
-									<h2 className="ditto-sec-title text-(--text-primary)">
-										同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
-									</h2>
-									<p className="font-tabular text-(--text-tertiary)">
-										同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
-									</p>
-								</div>
-								<div className="flex flex-wrap items-center gap-1.5">
-									{activePlans.map((plan) => (
-										<button
-											key={plan.plan_id}
-											type="button"
-											aria-pressed={plan.plan_id === focusedPlan.plan_id}
-											onClick={() => setSelectedPlanId(plan.plan_id)}
-											className={`rounded-(--radius-2) border px-2 py-0.5 font-tabular text-xs ${
-												plan.plan_id === focusedPlan.plan_id
-													? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
-													: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
-											}`}
-										>
-											#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
-										</button>
-									))}
-								</div>
-							</div>
-
-							<ShareConservationScale
-								plannedShares={focusedPlan.progress.planned_shares}
-								bookedShares={focusedPlan.progress.booked_shares}
-								confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
-							/>
-
-							{sameOriginQuery.data?.same_origin_comparison && (
-								<>
-									<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle)/60 py-1.5">
-										<div data-testid="risk-starting-cash-basis" className="font-tabular text-(--text-primary)">
-											共同现金起点：¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
-											<span className="ml-1 rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-sans text-(--text-secondary)">
-												{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
-													? "含已登记"
-													: "登记前起点"}
-											</span>
-										</div>
-										<div
-											data-testid="risk-uncomputed-honesty-badges"
-											className="flex flex-wrap items-center gap-2 text-(--text-secondary)"
-										>
-											<span>
-												VaR：
-												{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
-													? "已重算"
-													: "未重算"}
-											</span>
-											<span>
-												压力测试：
-												{recomputedScenario?.status === "computed" ||
-												sameOriginQuery.data.stress_status !== "uncomputed"
-													? "已重算"
-													: "未重算"}
-											</span>
-										</div>
-									</div>
-
-									<div data-testid="risk-mutually-exclusive-compare" className="space-y-1.5">
-										<p className="text-(--text-tertiary)">
-											以下两情景共用同一起点，互斥不可相加（对比「仅做本笔」与「整笔做完」）：
+					{focusedPlan &&
+						!planConflict &&
+						!stalePlanVersion &&
+						!contextAnomalies.length &&
+						scenarioMode !== "current" && (
+							<section
+								aria-label="同一起点组合风险互斥对比"
+								data-testid="risk-same-origin-section"
+								className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-sm"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<div>
+										<h2 className="ditto-sec-title text-(--text-primary)">
+											同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
+										</h2>
+										<p className="font-tabular text-(--text-tertiary)">
+											同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
 										</p>
-										<div className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle)/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-											<div data-testid="risk-scenario-this-leg" className="space-y-1 py-2 pr-3 font-tabular">
-												<div className="font-sans font-semibold text-(--text-primary)">
-													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
-												</div>
-												<div className="text-(--text-secondary)">
-													现金变动：
-													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
-													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)} ·
-													后余额 ¥
-													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
-												</div>
-												<div className="text-(--text-tertiary)">
-													行业拟占：
-													{(
-														sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
-													).toFixed(1)}
-													%
-												</div>
+									</div>
+									<div className="flex flex-wrap items-center gap-1.5">
+										{activePlans.map((plan) => (
+											<button
+												key={plan.plan_id}
+												type="button"
+												aria-pressed={plan.plan_id === focusedPlan.plan_id}
+												onClick={() => setSelectedPlanId(plan.plan_id)}
+												className={`rounded-(--radius-2) border px-2 py-0.5 font-tabular text-xs ${
+													plan.plan_id === focusedPlan.plan_id
+														? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+														: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
+												}`}
+											>
+												#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
+											</button>
+										))}
+									</div>
+								</div>
+
+								<ShareConservationScale
+									plannedShares={focusedPlan.progress.planned_shares}
+									bookedShares={focusedPlan.progress.booked_shares}
+									confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
+								/>
+
+								{sameOriginQuery.isError && (
+									<p role="alert">
+										试算未更新，{describeApiError(sameOriginQuery.error)}{" "}
+										<button
+											type="button"
+											onClick={() => {
+												void plansQuery.refetch();
+												void riskQuery.refetch();
+												void sameOriginQuery.refetch();
+											}}
+										>
+											重新核对
+										</button>
+									</p>
+								)}
+								{!sameOriginQuery.isError && sameOriginQuery.data?.same_origin_comparison && (
+									<>
+										<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle)/60 py-1.5">
+											<div data-testid="risk-starting-cash-basis" className="font-tabular text-(--text-primary)">
+												共同现金起点：¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
+												<span className="ml-1 rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-sans text-(--text-secondary)">
+													{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
+														? "含已登记"
+														: "登记前起点"}
+												</span>
 											</div>
-											<div data-testid="risk-scenario-whole-plan" className="space-y-1 py-2 sm:pl-3 font-tabular">
-												<div className="font-sans font-semibold text-(--text-primary)">
-													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
+											<div
+												data-testid="risk-uncomputed-honesty-badges"
+												className="flex flex-wrap items-center gap-2 text-(--text-secondary)"
+											>
+												<span>
+													VaR：
+													{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
+														? "已重算"
+														: "未重算"}
+												</span>
+												<span>
+													压力测试：
+													{recomputedScenario?.status === "computed" ||
+													sameOriginQuery.data.stress_status !== "uncomputed"
+														? "已重算"
+														: "未重算"}
+												</span>
+											</div>
+										</div>
+
+										<div data-testid="risk-mutually-exclusive-compare" className="space-y-1.5">
+											<p className="text-(--text-tertiary)">
+												以下两情景共用同一起点，互斥不可相加（对比「仅做本笔」与「整笔做完」）：
+											</p>
+											<div className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle)/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+												<div data-testid="risk-scenario-this-leg" className="space-y-1 py-2 pr-3 font-tabular">
+													<div className="font-sans font-semibold text-(--text-primary)">
+														{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
+													</div>
+													<div className="text-(--text-secondary)">
+														现金变动：
+														{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
+														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)} ·
+														后余额 ¥
+														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
+													</div>
+													<div className="text-(--text-tertiary)">
+														行业拟占：
+														{(
+															sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
+														).toFixed(1)}
+														%
+													</div>
 												</div>
-												<div className="text-(--text-secondary)">
-													现金变动：
-													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
-													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)} ·
-													后余额 ¥
-													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
-												</div>
-												<div className="text-(--text-tertiary)">
-													行业拟占：
-													{(
-														sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
-													).toFixed(1)}
-													%
+												<div data-testid="risk-scenario-whole-plan" className="space-y-1 py-2 sm:pl-3 font-tabular">
+													<div className="font-sans font-semibold text-(--text-primary)">
+														{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
+													</div>
+													<div className="text-(--text-secondary)">
+														现金变动：
+														{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}
+														¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)}{" "}
+														· 后余额 ¥
+														{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
+													</div>
+													<div className="text-(--text-tertiary)">
+														行业拟占：
+														{(
+															sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after *
+															100
+														).toFixed(1)}
+														%
+													</div>
 												</div>
 											</div>
 										</div>
-									</div>
-								</>
-							)}
-						</section>
-					)}
+									</>
+								)}
+							</section>
+						)}
 
 					{/* V15 Horizontal Exposure Rulers (0%–50% with 30% limit tick & ADV liquidation days) */}
 					<RiskExposureRuler
@@ -653,11 +752,16 @@ export function RiskPage({
 								}
 							>
 								<LazyRiskScenarioRecomputePanel
+									key={scenarioContextKey}
+									phase={phase}
+									generation={overview.lake_generation_id}
 									accountId={effectiveAccountId}
 									asOfDate={asOfDate}
 									defaultDraftTrade={defaultDraftTrade}
 									result={recomputedScenario}
-									onResultChange={setRecomputedScenario}
+									onResultChange={(result) => {
+										if (prevScenarioContextRef.current === scenarioContextKey) setRecomputedScenario(result);
+									}}
 								/>
 							</Suspense>
 						</div>
@@ -770,7 +874,7 @@ export function RiskPage({
 						<span>评估日</span>
 						<DittoDateInput
 							ariaLabel="风险评估日"
-							disabled={isBasisOlderThanLive}
+							disabled={Boolean(valuationDate)}
 							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={asOfDate}
 							onChange={(raw) => {

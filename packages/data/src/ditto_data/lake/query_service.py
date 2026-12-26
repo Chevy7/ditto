@@ -201,6 +201,10 @@ class LakeQueryService:
         self._reference_store = reference_store
         self._exchange = exchange
 
+    def latest_generation_id(self) -> int:
+        """Return the current global catalog watermark, including an empty lake (0)."""
+        return self._cache.latest_generation_id()
+
     @property
     def reference_store(self) -> ReferenceReaderPort:
         """Read-only reference master/calendar store bound to this query facade."""

@@ -18,6 +18,8 @@ const INPUT_CLASS =
 export interface RiskScenarioRecomputePanelProps {
 	readonly accountId: string | undefined;
 	readonly asOfDate: string;
+	readonly phase: PortfolioRiskScenarioRecomputeRequest["phase"];
+	readonly generation: number;
 	readonly defaultDraftTrade?: ScenarioTradeDraftRequest | null | undefined;
 	readonly result: PortfolioRiskScenarioRecomputeResponse | null;
 	readonly onResultChange: (next: PortfolioRiskScenarioRecomputeResponse | null) => void;
@@ -48,6 +50,8 @@ function fmtSignedCny(val: number | null | undefined): string {
 export function RiskScenarioRecomputePanel({
 	accountId,
 	asOfDate,
+	phase,
+	generation,
 	defaultDraftTrade,
 	result,
 	onResultChange,
@@ -144,6 +148,8 @@ export function RiskScenarioRecomputePanel({
 		mutation.mutate({
 			account_id: accountId ?? null,
 			as_of_date: asOfDate,
+			phase,
+			lake_generation_id: generation,
 			covariance_method: covarianceMethod,
 			window_days: windowDays,
 			trades,

@@ -44,7 +44,7 @@ from ditto_features.risk_estimation.covariance import (
     ShrinkageCovarianceEstimator,
 )
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.query_clock import PRE_OPEN, QueryClock
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock, QueryPhase
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
@@ -85,6 +85,7 @@ from ditto_risk.portfolio_risk import (
 )
 from ditto_strategy.specs.store import StrategySpecStorePort
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 
@@ -183,6 +184,8 @@ class PortfolioRiskOverviewView:
 
     account_id: str
     account_state: RiskAccountState
+    phase: QueryPhase
+    lake_generation_id: int
     as_of_date: date
     total_equity: float
     cash_weight: float | None
@@ -239,6 +242,8 @@ class PortfolioRiskScenarioRecomputeView:
     """On-demand covariance 95% VaR & 3-tier macro stress comparison output."""
 
     account_id: str
+    phase: QueryPhase
+    lake_generation_id: int
     as_of_date: date
     status: Literal["computed", "insufficient_history"]
     covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]
@@ -437,9 +442,13 @@ class PortfolioRiskOverviewQueryService:
         as_of_date: date,
         consolidated_manual: bool = False,
         clock: QueryClock | None = None,
+        expected_lake_generation_id: int | None = None,
     ) -> PortfolioRiskOverviewView:
         """Compute concentration, exposures, honest tail risk & IC health."""
         resolved_clock = self._resolve_effective_clock(as_of_date, clock)
+        generation = require_lake_generation(
+            self._lake_query.latest_generation_id(), expected_lake_generation_id
+        )
         ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
         factor_health = self._compute_active_factor_health(resolved_clock)
         val_prices = load_close_prices_on(self._lake_query, resolved_clock)
@@ -452,6 +461,10 @@ class PortfolioRiskOverviewQueryService:
 
         if snap is None:
             return PortfolioRiskOverviewView(
+                phase=resolved_clock.phase,
+                lake_generation_id=require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                ),
                 account_id=resolved_id,
                 account_state="missing_account",
                 as_of_date=as_of_date,
@@ -616,6 +629,10 @@ class PortfolioRiskOverviewQueryService:
             max_industry_name=top_ind_bar.label if top_ind_bar is not None else None,
         )
         return PortfolioRiskOverviewView(
+            phase=resolved_clock.phase,
+            lake_generation_id=require_lake_generation(
+                self._lake_query.latest_generation_id(), generation
+            ),
             account_id=resolved_id,
             account_state=account_state,
             as_of_date=as_of_date,
@@ -668,9 +685,13 @@ class PortfolioRiskOverviewQueryService:
         request: PortfolioRiskScenarioRecomputeInput,
         *,
         clock: QueryClock | None = None,
+        expected_lake_generation_id: int | None = None,
     ) -> PortfolioRiskScenarioRecomputeView:
         """On-demand parametric covariance 95% VaR & 3-tier macro stress recompute."""
         resolved_clock = self._resolve_effective_clock(request.as_of_date, clock)
+        generation = require_lake_generation(
+            self._lake_query.latest_generation_id(), expected_lake_generation_id
+        )
         ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
         val_prices = load_close_prices_on(self._lake_query, resolved_clock)
         resolved_id, snap, _streams = self._resolve_target_snapshot(
@@ -712,6 +733,10 @@ class PortfolioRiskOverviewQueryService:
                 weights=(), covariance=empty_cov, total_equity=total_equity
             )
             return PortfolioRiskScenarioRecomputeView(
+                phase=resolved_clock.phase,
+                lake_generation_id=require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                ),
                 account_id=resolved_id,
                 as_of_date=request.as_of_date,
                 status="computed",
@@ -742,6 +767,10 @@ class PortfolioRiskOverviewQueryService:
         )
         if cov_mat is None:
             return PortfolioRiskScenarioRecomputeView(
+                phase=resolved_clock.phase,
+                lake_generation_id=require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                ),
                 account_id=resolved_id,
                 as_of_date=request.as_of_date,
                 status="insufficient_history",
@@ -782,6 +811,10 @@ class PortfolioRiskOverviewQueryService:
             base_note=note,
         )
         return PortfolioRiskScenarioRecomputeView(
+            phase=resolved_clock.phase,
+            lake_generation_id=require_lake_generation(
+                self._lake_query.latest_generation_id(), generation
+            ),
             account_id=resolved_id,
             as_of_date=request.as_of_date,
             status="computed",

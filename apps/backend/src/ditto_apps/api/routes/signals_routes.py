@@ -24,7 +24,7 @@ from ditto_application.queries.signals import (
     SignalsQueryFacade,
     Size1RQueryRequest,
 )
-from ditto_kernel.query_clock import QueryPhase
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.query_clock import clock_daily_end_bound
@@ -55,15 +55,21 @@ async def get_today_signals(
     signal_date: Annotated[date, Query(description="信号生成交易日 (YYYY-MM-DD)")],
     query: Annotated[SignalsQueryFacade, FromComponent()],
     phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
+    as_of_date: Annotated[
+        date | None, Query(description="估值日 (显式指定时保留原信号日)")
+    ] = None,
     manual_account_id: Annotated[str | None, Query(min_length=1)] = None,
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[TodaySignalsResponse]:
     """Return Active strategy target signals vs Paper/Manual holdings & minefields."""
-    effective_signal_date = clock_daily_end_bound(signal_date, phase)
+    effective_signal_date = (
+        signal_date if as_of_date else clock_daily_end_bound(signal_date, phase)
+    )
     view = await asyncio.to_thread(
         query.get_today_signals,
         signal_date=effective_signal_date,
+        valuation_clock=QueryClock(as_of_date or signal_date, phase),
         manual_account_id=manual_account_id,
         paper_account_id=paper_account_id,
         strategy_id=strategy_id,

@@ -10,6 +10,8 @@ import { RiskTailSection } from "./risk-tail-section";
 
 function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRiskOverviewResponse {
 	return {
+		phase: "POST_CLOSE",
+		lake_generation_id: 0,
 		as_of_date: "2026-06-05",
 		account_id: "manual-main",
 		account_state: "ready",

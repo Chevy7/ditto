@@ -7,6 +7,14 @@ const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
 
+function barrier() {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+
 const MAOTAI_ID = 100001;
 const HALT_ID = 100004;
 const QDII_ETF_ID = 200001;
@@ -84,9 +92,53 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(browserErrors).toEqual([]);
 	});
 
+	test("signal receipt retains PRE_OPEN across risk requests and reload", async ({ page }, testInfo) => {
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-06-05");
+		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
+		await expect(page.getByTestId("query-clock-pill")).toContainText("历史 2026-06-05 · 盘前");
+		await page.keyboard.press("Escape");
+		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+		await page.locator("tr", { hasText: "688981.SH" }).first().click();
+		const panel = page.getByTestId("signal-plan-execution-panel");
+		const link = panel.getByRole("link", { name: /同一起点对比/ });
+		await expect(link).toHaveAttribute("href", /plan_id=plan-n3-buy-smic/);
+		const receipt = new URL(await link.evaluate((a: HTMLAnchorElement) => a.href));
+		expect(receipt.searchParams.get("basis_close_date")).toBe("2026-06-04");
+		expect(receipt.searchParams.get("phase")).toBe("PRE_OPEN");
+		const generation = receipt.searchParams.get("lake_generation_id");
+		expect(generation).toMatch(/^[0-9]+$/);
+		for (const step of ["open", "reload"]) {
+			const overview = page.waitForResponse(
+				(res) => res.url().includes("/portfolio/risk/overview?") && res.url().includes("manual-n3-primary"),
+			);
+			const simulation = page.waitForResponse((res) => res.url().endsWith("/portfolio/signals/batch-simulate"));
+			if (step === "open") await link.click();
+			else await page.reload();
+			const risk = await overview;
+			const result = await simulation;
+			const request = result.request().postDataJSON();
+			const response = await result.json();
+			const clock = { as_of_date: "2026-06-05", phase: "PRE_OPEN", lake_generation_id: Number(generation) };
+			expect(new URL(risk.url()).searchParams.get("phase")).toBe("PRE_OPEN");
+			expect((await risk.json()).data).toMatchObject({ ...clock, available_cash_cny: 208000 });
+			expect(request).toMatchObject({ ...clock, focus_plan_id: "plan-n3-buy-smic", account_id: "manual-n3-primary" });
+			expect(response.data).toMatchObject({ ...clock, starting_cash: 208000, full_batch_cash: 188872 });
+			await expect(page.getByTestId("risk-scenario-this-leg")).toContainText("188,872");
+			await expect(page.getByTestId("risk-basis-revaluation-banner")).toContainText(
+				"依据 2026-06-04 收盘 · 信号 2026-06-05 · 最早执行 2026-06-05",
+			);
+			await testInfo.attach(`pre-open-${step}`, {
+				body: JSON.stringify({ request, response }),
+				contentType: "application/json",
+			});
+		}
+	});
+
 	test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({
 		page,
-	}) => {
+	}, testInfo) => {
 		test.setTimeout(90_000);
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1440, height: 860 });
@@ -98,6 +150,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const execPanel = page.getByTestId("signal-plan-execution-panel");
 		await expect(execPanel).toBeVisible();
 		await expect(execPanel).toContainText("当前剩余 700 股");
+
+		const riskLink = execPanel.getByRole("link", { name: /同一起点对比/ });
+		await expect(riskLink).toHaveAttribute("href", /basis_close_date=2026-06-04/);
+		await expect(riskLink).toHaveAttribute("href", /earliest_executable_date=2026-06-05/);
+		await expect(riskLink).toHaveAttribute("href", /lake_generation_id=[0-9]+/);
 
 		// 3 V15 semantic task modes (verify -> browse -> batch -> verify)
 		const layoutSplit = page.getByTestId("signals-layout-split");
@@ -143,6 +200,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(batchPanel).toContainText(/固定已确认|已确认 300 股/);
 		await expect(batchPanel).toContainText("400 股");
 
+		await expect(batchPanel).toContainText("226,000.00");
 		// 3-mode veto preview: BUY SMIC is NOT in batch -> mode="not_in_batch" & batch cash delta = ¥0.00
 		await page.getByTestId("signal-veto-btn-sig-n3-buy-smic").click();
 		const vetoPreview = page.getByTestId("signal-veto-preview-box");
@@ -150,13 +208,40 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(vetoPreview).toContainText("批量现金变化 ¥0.00");
 		await page.keyboard.press("Escape");
 
+		// Hold an actual version-2 response while version 3 is committed and rendered.
+		const held = barrier();
+		const release = barrier();
+		const drained = barrier();
+		await page.route(
+			"**/portfolio/signals/batch-simulate",
+			async (route) => {
+				const response = await route.fetch();
+				expect(response.status()).toBe(200);
+				held.resolve();
+				await release.promise;
+				await route.fulfill({ response });
+				drained.resolve();
+			},
+			{ times: 1 },
+		);
+		await testInfo.attach("confirmed-300", { body: await batchPanel.screenshot(), contentType: "image/png" });
 		// Switch selection back to 600519.SH (which has confirmed 300 shares pending)
 		await page.locator("tr", { hasText: "600519.SH" }).first().click();
 
+		await held.promise;
 		// Withdraw confirmation (draft-only, zero ledger writes) -> whole-veto returns -> verify in_batch veto & unveto restore
 		await execPanel.getByTestId("plan-withdraw-confirm-btn").click();
 		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toBeVisible();
 
+		await expect(batchPanel).toContainText("208,000.00");
+		await testInfo.attach("withdrawn", { body: await batchPanel.screenshot(), contentType: "image/png" });
+		release.resolve();
+		await drained.promise;
+		await testInfo.attach("late-confirmation", { body: await batchPanel.screenshot(), contentType: "image/png" });
+		await expect(batchPanel).toContainText("208,000.00");
+		await expect(batchPanel).not.toContainText("226,000.00");
+		await expect(batchPanel).toContainText("250,000.00");
+		await expect(batchPanel).toContainText("700 股");
 		await page.getByTestId("signal-veto-btn-sig-n3-exit-700").click();
 		await expect(page.getByTestId("signal-veto-preview-box")).toHaveAttribute("data-veto-mode", "in_batch");
 		await page.getByTestId("signal-veto-submit").click();
@@ -296,6 +381,47 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByLabel("备注")).toHaveValue("买单草稿-茅台");
 
 		expect(browserErrors).toEqual([]);
+	});
+
+	test("a stale withdrawal never clears the other tab's replacement", async ({ page, context }, testInfo) => {
+		const second = await context.newPage();
+		const panel = page.getByTestId("signal-plan-execution-panel");
+		const replacement = second.getByTestId("signal-plan-execution-panel");
+		for (const tab of [page, second]) {
+			await tab.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+			await tab.getByLabel("信号日期").fill("2026-06-05");
+			await tab.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+			const editor = tab.getByTestId("signal-plan-execution-panel");
+			await expect(editor).toContainText("已登记 400 / 700 股");
+			if (tab === page) {
+				await editor.getByLabel("本笔成交股数").fill("300");
+				await editor.getByTestId("plan-executed-at-input").fill("10:10:00");
+				await editor.getByTestId("plan-confirm-checkbox").click();
+			}
+			await expect(editor.getByTestId("plan-book-leg-btn")).toContainText("300 股");
+		}
+		await replacement.getByTestId("plan-withdraw-confirm-btn").click();
+		await replacement.getByLabel("本笔成交股数").fill("200");
+		await replacement.getByTestId("plan-confirm-checkbox").click();
+		await expect(replacement.getByTestId("plan-book-leg-btn")).toContainText("200 股");
+		const conflict = page.waitForResponse((res) => res.url().endsWith("/withdraw-confirm"));
+		await panel.getByTestId("plan-withdraw-confirm-btn").click();
+		expect((await conflict).status()).toBe(409);
+		await expect(panel).toContainText("计划已冲突");
+		await expect(panel.getByRole("alert")).toContainText("300 股");
+		await testInfo.attach("old-tab-conflict", { body: await panel.screenshot(), contentType: "image/png" });
+		await panel.getByText("重新核对计划").click();
+		await expect(panel.getByTestId("plan-book-leg-btn")).toContainText("200 股");
+		await second.reload();
+		await second.getByLabel("信号日期").fill("2026-06-05");
+		await second.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+		await expect(replacement.getByTestId("plan-book-leg-btn")).toContainText("200 股");
+		await expect(replacement).toContainText("已登记 400 / 700 股");
+		await testInfo.attach("new-tab-reopened", { body: await replacement.screenshot(), contentType: "image/png" });
+		await replacement.getByTestId("plan-withdraw-confirm-btn").click();
+		await expect(replacement.getByTestId("plan-whole-veto-btn")).toHaveCount(0);
+		await expect(replacement.getByTestId("plan-withdraw-confirm-btn")).toHaveCount(0);
+		await second.close();
 	});
 
 	test("3. Stage N3B (T04-T05 + T11): /markets/calendar 3-source & personal CRUD reload, SQLite Watchlist persistence, Screener RankCrossingPlot locked K1/K2 bounding-box, Chart dual-object switch & Focus Mode F + Esc unwind", async ({

@@ -673,6 +673,8 @@ class PortfolioRiskScenarioRecomputeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    lake_generation_id: int | None = Field(default=None, ge=0, strict=True)
     as_of_date: date
     account_id: str | None = Field(default=None, min_length=1)
     trades: tuple[ScenarioTradeDraftRequest, ...] = ()
@@ -687,6 +689,8 @@ class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    lake_generation_id: int = Field(ge=0)
     as_of_date: date
     status: Literal["computed", "insufficient_history"]
     covariance_method_requested: Literal["cne6_lite", "ledoit_wolf"]
@@ -718,6 +722,8 @@ class PortfolioRiskOverviewResponse(BaseModel):
         "insufficient_history",
         "ready",
     ]
+    phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    lake_generation_id: int = Field(ge=0)
     as_of_date: date
     total_equity: float
     cash_weight: float | None

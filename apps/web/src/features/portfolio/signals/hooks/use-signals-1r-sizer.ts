@@ -28,6 +28,7 @@ import { signalsQueries } from "../queries/signals-queries";
 
 export interface UseSignals1RSizerOptions {
 	readonly signalDate: string;
+	readonly valuationDate: string;
 	readonly clockPhase: QueryClockPhase;
 	readonly isHistoricalReadOnly: boolean;
 	readonly effectiveManualId: string;
@@ -48,6 +49,7 @@ export interface UseSignals1RSizerOptions {
  * 并维护按 (manualAccountId, signalDate) 隔离的录单草稿与幂等键。
  */
 export function useSignals1RSizer({
+	valuationDate,
 	signalDate,
 	clockPhase,
 	isHistoricalReadOnly,
@@ -205,7 +207,7 @@ export function useSignals1RSizer({
 				stop_price: input.stopPrice,
 				max_position_weight: 0.25,
 				ticker: selectedSignal?.ticker ?? "",
-				as_of_date: signalDate,
+				as_of_date: valuationDate,
 				phase: clockPhase,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
@@ -444,7 +446,7 @@ export function useSignals1RSizer({
 
 	const lotDiagnosticsQuery = useQuery(
 		signalsQueries.lotDiagnostics({
-			signalDate,
+			signalDate: valuationDate,
 			clockPhase,
 			effectiveManualId,
 			effectiveCapitalNum,

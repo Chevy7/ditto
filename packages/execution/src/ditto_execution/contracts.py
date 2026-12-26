@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -152,6 +153,10 @@ class OrderDraftBatchRecord:
 
 class SignalExecutionPlanStorePort(Protocol):
     """Persistence port for signal execution plans, fill legs, and draft batches."""
+
+    def atomic(self) -> AbstractContextManager[None]:
+        """Keep plan guard checks and associated writes in one transaction."""
+        ...
 
     def get_plan(self, plan_id: str) -> SignalExecutionPlanRecord | None:
         """Return one execution plan with all fill legs ordered by ``leg_seq``."""

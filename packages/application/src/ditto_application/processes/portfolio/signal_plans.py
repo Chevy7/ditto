@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -65,6 +64,7 @@ from ditto_risk.signal_batch_simulation import (
     simulate_signal_batch,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -505,14 +505,6 @@ class SignalExecutionPlanService:
                 },
             )
 
-    def _atomic_tx(self) -> AbstractContextManager[None]:
-        atomic_fn = getattr(self._store, "atomic", None)
-        if callable(atomic_fn):
-            ctx = atomic_fn()
-            if isinstance(ctx, AbstractContextManager):
-                return ctx
-        return nullcontext()
-
     def _save_and_view(
         self,
         plan: SignalExecutionPlan,
@@ -647,33 +639,34 @@ class SignalExecutionPlanService:
         self,
         plan_id: str,
         *,
-        account_id: str | None = None,
-        expected_plan_version: int | None = None,
+        account_id: str,
+        expected_plan_version: int,
     ) -> WithdrawConfirmationResult:
         """Clear ``confirmed_pending`` ONLY; zero Manual ledger mutations."""
-        plan = self._load_plan(plan_id)
-        _reject_consolidated_account(plan.account_id)
-        self._verify_plan_guard(
-            plan,
-            account_id=account_id,
-            expected_plan_version=expected_plan_version,
-        )
-        try:
-            updated, cleared = withdraw_pending_confirmation(
+        with self._store.atomic():
+            plan = self._load_plan(plan_id)
+            _reject_consolidated_account(plan.account_id)
+            self._verify_plan_guard(
                 plan,
-                updated_at=self._clock(),
+                account_id=account_id,
+                expected_plan_version=expected_plan_version,
             )
-        except SignalExecutionPlanError as exc:
-            _raise_plan_error(exc)
-            raise
-        view = self._save_and_view(updated, expected_version=plan.plan_version)
-        return WithdrawConfirmationResult(
-            plan=view.plan,
-            progress=view.progress,
-            cleared_shares=cleared.shares,
-            cleared_price=cleared.price,
-            cleared_executed_at=cleared.executed_at,
-        )
+            try:
+                updated, cleared = withdraw_pending_confirmation(
+                    plan,
+                    updated_at=self._clock(),
+                )
+            except SignalExecutionPlanError as exc:
+                _raise_plan_error(exc)
+                raise
+            view = self._save_and_view(updated, expected_version=plan.plan_version)
+            return WithdrawConfirmationResult(
+                plan=view.plan,
+                progress=view.progress,
+                cleared_shares=cleared.shares,
+                cleared_price=cleared.price,
+                cleared_executed_at=cleared.executed_at,
+            )
 
     def stop_remaining(self, command: StopRemainingCommand) -> SignalPlanView:
         """Stop unconfirmed remaining shares without changing planned_shares."""
@@ -809,7 +802,7 @@ class SignalExecutionPlanService:
         self, command: BookConfirmedLegCommand
     ) -> BookConfirmedLegResult:
         """Book ``confirmed_pending`` to Manual ledger and append an active leg."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(command.plan_id)
             _reject_consolidated_account(plan.account_id)
             if command.account_id is not None and command.account_id.strip():
@@ -908,7 +901,7 @@ class SignalExecutionPlanService:
         Replays identical idempotency_key safely without reversing an earlier leg (R03).
         Refused when ``confirmed_pending`` is non-None (confirmation isolation).
         """
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(command.plan_id)
             _reject_consolidated_account(plan.account_id)
             if command.account_id is not None and command.account_id.strip():
@@ -1014,7 +1007,7 @@ class SignalExecutionPlanService:
         audit: VetoPlanAudit | None = None,
     ) -> SignalPlanView:
         """Whole-plan veto atomically persisted with optional ``signal_veto`` row."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(plan_id)
             _reject_consolidated_account(plan.account_id)
             self._verify_plan_guard(
@@ -1070,7 +1063,7 @@ class SignalExecutionPlanService:
         expected_plan_version: int | None = None,
     ) -> SignalPlanView:
         """Atomically restore a vetoed plan and clear its exact scoped signal veto."""
-        with self._atomic_tx():
+        with self._store.atomic():
             plan = self._load_plan(plan_id)
             _reject_consolidated_account(plan.account_id)
             self._verify_plan_guard(
@@ -1758,6 +1751,18 @@ class SignalBatchSimulationService:
             row.instrument_id: (row.vendor_code, row.name)
             for row in self._reference_store.list_instruments()
         }
+
+    def simulate_at_generation(
+        self, request: BatchSimulateAppRequest, expected: int | None
+    ) -> tuple[BatchSimulateResult, int]:
+        """Read all holdings, prices and industries within one catalog generation."""
+        generation = require_lake_generation(
+            self._lake_query.latest_generation_id(), expected
+        )
+        result = self.simulate(request)
+        return result, require_lake_generation(
+            self._lake_query.latest_generation_id(), generation
+        )
 
     def simulate(self, request: BatchSimulateAppRequest) -> BatchSimulateResult:
         """Run deterministic batch cash, leave-one-out, 1R, and SW L1 simulation."""

@@ -158,8 +158,12 @@ export async function confirmSignalPlanLeg(
 	});
 }
 
-export async function withdrawSignalPlanConfirm(planId: string): Promise<WithdrawSignalPlanConfirmResponse> {
+export async function withdrawSignalPlanConfirm(
+	planId: string,
+	body: components["schemas"]["WithdrawSignalPlanConfirmRequest"],
+): Promise<WithdrawSignalPlanConfirmResponse> {
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/withdraw-confirm", {
+		body,
 		params: { path: { plan_id: planId } },
 	});
 }
@@ -259,8 +263,12 @@ export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
 	});
 }
 
-export async function batchSimulateSignals(body: BatchSimulateInput): Promise<BatchSimulateResponse> {
+export async function batchSimulateSignals(
+	body: BatchSimulateInput,
+	signal?: AbortSignal,
+): Promise<BatchSimulateResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
+		...(signal ? { signal } : {}),
 		body: {
 			max_industry_weight: 0.3,
 			single_risk_1r_budget_rate: 0.01,

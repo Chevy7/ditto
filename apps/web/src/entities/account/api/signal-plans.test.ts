@@ -142,7 +142,10 @@ describe("signal-plans API adapter", () => {
 		expect(confirmed.confirmed_pending?.shares).toBe(300);
 		expect(confirmed.progress.remaining_shares).toBe(400);
 
-		const withdrawn = await withdrawSignalPlanConfirm("plan-exit-700");
+		const withdrawn = await withdrawSignalPlanConfirm("plan-exit-700", {
+			account_id: confirmed.account_id,
+			expected_plan_version: confirmed.plan_version,
+		});
 		expect(withdrawn.cleared_shares).toBe(300);
 		expect(withdrawn.plan.confirmed_pending).toBeNull();
 

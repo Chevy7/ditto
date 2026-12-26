@@ -322,7 +322,7 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
 				const url = new URL(request.url);
 				const d = url.searchParams.get("as_of_date") ?? "";
-				requestedDates.push(d);
+				requestedDates.push(`${d}:${url.searchParams.get("phase")}`);
 				return HttpResponse.json({
 					data: {
 						as_of_date: d,
@@ -361,7 +361,9 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 			<RiskPage
 				initialAccountId="m1"
 				initialSignalDate="2026-06-05"
-				initialBasisCloseDate="2026-06-05"
+				initialBasisCloseDate="2026-06-04"
+				initialAsOfDate="2026-06-05"
+				initialPhase="PRE_OPEN"
 				returnTo="/portfolio/signals"
 				contextAnomalies={[{ kind: "invalid_date", field: "as_of_date", rawValue: "2026-13-70", message: "日期非法" }]}
 			/>,
@@ -369,20 +371,20 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 
 		await waitFor(() => {
 			expect(screen.getByTestId("risk-context-anomaly-banner")).toHaveTextContent("日期非法");
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("已锁定计划依据日 2026-06-05");
-			expect(requestedDates[0]).toBe("2026-06-05");
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("依据 2026-06-04 收盘");
+			expect(requestedDates[0]).toBe("2026-06-05:PRE_OPEN");
 		});
 
 		fireEvent.click(screen.getByTestId("risk-revalue-latest-btn"));
 		await waitFor(() => {
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent(
-				"计划依据 2026-06-05 · 按 2026-12-24 重估",
-			);
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("按 2026-12-24 重估");
 		});
 
+		await waitFor(() => expect(requestedDates.at(-1)).toBe("2026-12-24:POST_CLOSE"));
 		fireEvent.click(screen.getByTestId("risk-restore-basis-btn"));
+		await waitFor(() => expect(requestedDates.at(-1)).toBe("2026-06-05:PRE_OPEN"));
 		await waitFor(() => {
-			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("已锁定计划依据日 2026-06-05");
+			expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("依据 2026-06-04 收盘");
 		});
 	});
 

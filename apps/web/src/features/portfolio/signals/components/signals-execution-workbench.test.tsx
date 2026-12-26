@@ -139,6 +139,16 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(document.activeElement).toBe(bookBtn);
 		expect(bookBtn).toHaveTextContent("登记贵州卖出 400 股");
 
+		for (const value of ["10:1", "24:00:00", "10:60:00", ""]) {
+			fireEvent.change(timeInput, { target: { value } });
+			await user.click(bookBtn);
+			expect(timeInput).toHaveFocus();
+			expect(timeInput).toHaveAttribute("aria-invalid", "true");
+			await user.keyboard("{Enter}");
+			expect(timeInput).toHaveFocus();
+			expect(bookBtn).toHaveTextContent("400 股");
+		}
+		fireEvent.change(timeInput, { target: { value: "10:15:00" } });
 		// Test "撤回本笔确认" (draft-only, zero ledger writes)
 		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument());
@@ -286,6 +296,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		fireEvent.click(screen.getAllByTestId("ditto-table-row")[0]!);
 		await user.click(await screen.findByTestId("plan-withdraw-confirm-btn"));
 		const exitVetoBtn = await screen.findByTestId("signal-veto-btn-sig-exit-700");
+		await waitFor(() => expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("700 股"));
+		expect(screen.getByTestId("signals-batch-panel")).not.toHaveTextContent("固定已确认 300 股");
 
 		// Now switch veto preview to EXIT_SIGNAL (IN batch -> mode="in_batch")
 		await user.click(exitVetoBtn);
@@ -441,6 +453,11 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const { result } = renderHook(
 			() =>
 				useSignalsBatchBasket({
+					ledgerHash: "ledger-1",
+					generation: 0,
+					factsPending: false,
+					factsFailed: false,
+					retryFacts: () => undefined,
 					signalDate: "2026-10-15",
 					effectiveManualId: "manual-a",
 					effectiveStartingCash: 250_000,

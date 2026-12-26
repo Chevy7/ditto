@@ -677,15 +677,20 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 
 			{showBatchBar && (
 				<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
+					{wb.comparisonError && (
+						<div role="alert" className="text-sm text-(--status-danger-fg)">
+							现金试算未更新 · {wb.comparisonError}，请重试逐笔比较。
+						</div>
+					)}
 					<SignalBatchSimulationPanel
 						accountId={effectiveManualId}
 						signalDate={signalDate}
 						selectedCount={wb.selectedBatchItems.length}
 						simulation={wb.batchSimResult}
-						isSimulating={wb.batchSimulateMutation.isPending}
+						isSimulating={wb.comparisonPending}
 						isHistoricalReadOnly={isHistoricalReadOnly}
 						batchItems={wb.selectedBatchItems}
-						onRunCompare={() => wb.batchSimulateMutation.mutate(wb.selectedBatchItems)}
+						onRunCompare={wb.runComparison}
 						onExcludeFromBatch={(instrumentId) => {
 							wb.toggleExcludeRemaining(instrumentId);
 						}}
@@ -793,6 +798,9 @@ function SignalsPageSession({ initialViewMode = "verify", onViewModeChange, rend
 		showRightPane && selectedSignal ? (
 			<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
 				<SignalPlanExecutionPanel
+					valuationDate={wb.effectiveSimAsOfDate}
+					valuationPhase={wb.effectiveSimPhase}
+					generation={signalsQuery.data?.lake_generation_id}
 					signal={selectedSignal}
 					plan={selectedPlan}
 					accountId={effectiveManualId}

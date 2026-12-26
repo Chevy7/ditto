@@ -464,6 +464,9 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			: null;
 
 		const response: BatchSimulateResponse = {
+			phase: body.phase,
+			as_of_date: body.as_of_date ?? null,
+			lake_generation_id: body.lake_generation_id ?? 10,
 			starting_cash: startingCash,
 			cash_basis: cashBasis,
 			baseline_confirmed_cash: Number(baselineConfirmedCash.toFixed(2)),

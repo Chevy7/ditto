@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 
 def _coerce_optional_decimal(value: object) -> object:
@@ -185,18 +186,18 @@ class ConfirmSignalPlanLegRequest(BaseModel):
 
     shares: int = Field(gt=0)
     price: Decimal = Field(gt=0, strict=False)
-    executed_at: str = Field(pattern=r"^\d{2}:\d{2}:\d{2}$")
+    executed_at: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     expected_plan_version: int | None = Field(default=None, ge=1)
 
 
 class WithdrawSignalPlanConfirmRequest(BaseModel):
-    """Optional ownership/version guards when withdrawing ``confirmed_pending``."""
+    """Required ownership/version guards when withdrawing ``confirmed_pending``."""
 
     model_config = _REQUEST_CONFIG
 
-    account_id: str | None = Field(default=None, min_length=1, max_length=128)
-    expected_plan_version: int | None = Field(default=None, ge=1)
+    account_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    expected_plan_version: int = Field(ge=1)
 
 
 class StopSignalPlanRemainingRequest(BaseModel):
@@ -258,10 +259,22 @@ class BookSignalPlanLegRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
     tags: list[str] = Field(default_factory=list, max_length=16)
     signal_id: str | None = Field(default=None, min_length=1, max_length=256)
-    executed_at: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}:\d{2}$")
+    executed_at: (
+        Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
+        | SkipJsonSchema[None]
+    ) = None
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     expected_plan_version: int | None = Field(default=None, ge=1)
     external_reference: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @field_validator("executed_at")
+    @classmethod
+    def _require_time_if_supplied(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError(
+                "Omit executed_at to keep the confirmed time, or provide HH:MM:SS"
+            )
+        return value
 
 
 class BookSignalPlanLegResponse(BaseModel):
@@ -445,6 +458,7 @@ class BatchSimulateRequest(BaseModel):
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
     phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    lake_generation_id: int | None = Field(default=None, ge=0)
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
     holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)
@@ -562,6 +576,9 @@ class BatchSimulateResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
 
+    phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    as_of_date: date | None
+    lake_generation_id: int = Field(ge=0)
     starting_cash: float
     cash_basis: CashBasisLiteral
     baseline_confirmed_cash: float
