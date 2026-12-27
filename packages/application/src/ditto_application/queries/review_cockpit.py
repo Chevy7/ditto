@@ -80,7 +80,6 @@ from ditto_portfolio.account_projection import (
     consolidate_portfolio_snapshots,
     dated_business_events,
     is_consolidated_manual_account_id,
-    resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
     SevenTermEquityConservation,
@@ -178,7 +177,7 @@ class _WaterfallInputs:
     end_date: date
     start_prices: dict[InstrumentId, Decimal]
     end_prices: dict[InstrumentId, Decimal]
-    period_events: tuple[AccountEvent, ...]
+    period_events: tuple[tuple[str, AccountEvent], ...]
     trades: tuple[TradeReplayMetrics, ...]
     manual_return: float | None
     nav_basis: float
@@ -424,7 +423,9 @@ class ReviewCockpitQueryService:
             visible_events, through=end_date.isoformat()
         )
         period_events = tuple(
-            event for day, event in effective_visible if start_date.isoformat() <= day
+            (day, event)
+            for day, event in effective_visible
+            if start_date.isoformat() <= day
         )
 
         movements = ledger_movements(
@@ -964,10 +965,10 @@ class ReviewCockpitQueryService:
         e_iso = end_date.isoformat()
         sig_notional: dict[tuple[str, int, str], list[tuple[float, float]]] = {}
         day_notional: dict[tuple[str, int, str], list[tuple[float, float]]] = {}
-        for ev in resolve_effective_events(visible):
+        for day, ev in dated_business_events(visible, through=e_iso):
             et = ev.replacement_event_type or ev.event_type
             if (
-                not (s_iso <= ev.trade_date <= e_iso)
+                day < s_iso
                 or ev.instrument_id is None
                 or et not in {AccountEventType.BUY, AccountEventType.SELL}
             ):
@@ -981,9 +982,7 @@ class ReviewCockpitQueryService:
                 sig_notional.setdefault((ev.signal_id, iid, direction), []).append(
                     (px * qty, qty)
                 )
-            day_notional.setdefault((ev.trade_date, iid, direction), []).append(
-                (px * qty, qty)
-            )
+            day_notional.setdefault((day, iid, direction), []).append((px * qty, qty))
         return self._vwap_by_key(sig_notional), self._vwap_by_key(day_notional)
 
     @staticmethod
@@ -1029,7 +1028,7 @@ class ReviewCockpitQueryService:
             ctx.paper_account_id, ctx.start_date, ctx.end_date
         )
         timing_inputs: list[TimingTradeInput] = []
-        for ev in ctx.period_events:
+        for day, ev in ctx.period_events:
             eff_type = ev.replacement_event_type or ev.event_type
             if (
                 eff_type not in {AccountEventType.BUY, AccountEventType.SELL}
@@ -1043,7 +1042,7 @@ class ReviewCockpitQueryService:
             iid = int(ev.instrument_id)
             paper_px = (
                 paper_by_sig.get((ev.signal_id, iid, direction))
-                or paper_by_day.get((ev.trade_date, iid, direction))
+                or paper_by_day.get((day, iid, direction))
                 or (float(ev.planned_entry) if ev.planned_entry is not None else None)
             )
             if paper_px is None or paper_px <= _EPS:
@@ -1293,11 +1292,11 @@ class ReviewCockpitQueryService:
         account_id: str,
         start_date: date,
         end_date: date,
-        period_events: tuple[AccountEvent, ...],
+        period_events: tuple[tuple[str, AccountEvent], ...],
     ) -> tuple[PlanDeviationItem, ...]:
         target_ids = self._resolve_target_account_ids(account_id)
         events_by_acct_iid: dict[tuple[str, int], list[AccountEvent]] = {}
-        for ev in period_events:
+        for _, ev in period_events:
             if ev.instrument_id is not None:
                 events_by_acct_iid.setdefault(
                     (ev.account_id, int(ev.instrument_id)), []

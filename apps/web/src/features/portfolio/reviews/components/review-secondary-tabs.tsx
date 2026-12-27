@@ -16,7 +16,8 @@ const LazyIntradayTcaSection = lazy(() =>
 
 export interface ReviewTcaTabProps {
 	readonly tca: IntradayTcaResponse | undefined;
-	readonly allTrades: readonly TradeReplayMetricsResponse[];
+	readonly status: "pending" | "success" | "error";
+	readonly onRetry: () => void;
 	readonly activeDisciplineTag: string | null;
 	readonly lastReadTcaTradeId: string | null;
 	readonly tradeTagsById: Readonly<Record<string, readonly string[]>>;
@@ -32,7 +33,8 @@ export interface ReviewTcaTabProps {
  */
 export function ReviewTcaTab({
 	tca,
-	allTrades,
+	status,
+	onRetry,
 	activeDisciplineTag,
 	lastReadTcaTradeId,
 	tradeTagsById,
@@ -49,67 +51,59 @@ export function ReviewTcaTab({
 	);
 	const scatterPoints = useMemo<readonly MaeMfeScatterPoint[]>(() => {
 		const tcaRows = matchedRows ?? [];
-		if (activeDisciplineTag || tcaRows.length > 0) {
-			return tcaRows.flatMap((row) => {
-				if (row.t0_lockin_mae_rate == null || row.t0_lockin_mfe_rate == null) {
-					return [];
-				}
-				return [
-					{
-						id: row.trade_id,
-						label: `${row.ticker} ${row.name}`,
-						maePct: row.t0_lockin_mae_rate * 100,
-						mfePct: row.t0_lockin_mfe_rate * 100,
-						rMultiple: row.t0_lockin_mfe_r ?? null,
-						tradeDate: row.trade_date,
-					},
-				];
-			});
-		}
-		return allTrades.flatMap((t) => {
-			if (t.mae_rate === null || t.mfe_rate === null) {
+
+		return tcaRows.flatMap((row) => {
+			if (row.t0_lockin_mae_rate == null || row.t0_lockin_mfe_rate == null) {
 				return [];
 			}
 			return [
 				{
-					id: t.trade_id,
-					label: `${t.ticker} ${t.name}`,
-					maePct: t.mae_rate * 100,
-					mfePct: t.mfe_rate * 100,
-					rMultiple: t.realized_r ?? null,
-					tradeDate: t.entry_date,
+					id: row.trade_id,
+					label: `${row.ticker} ${row.name}`,
+					maePct: row.t0_lockin_mae_rate * 100,
+					mfePct: row.t0_lockin_mfe_rate * 100,
+					rMultiple: row.t0_lockin_mfe_r ?? null,
+					tradeDate: row.trade_date,
 				},
 			];
 		});
-	}, [allTrades, matchedRows, activeDisciplineTag]);
+	}, [matchedRows]);
 
+	if (status === "pending")
+		return (
+			<p role="status" className="p-4 text-xs text-(--text-secondary)">
+				正在读取日内成交分析…
+			</p>
+		);
+	if (status === "error" || !tca)
+		return (
+			<div role="alert" className="flex items-center gap-2 p-4 text-xs">
+				日内成交分析读取失败。
+				<Button size="sm" variant="outline" onClick={onRetry}>
+					重试日内成交分析
+				</Button>
+			</div>
+		);
+	const through = tca.as_of_date && tca.as_of_date < tca.end_date ? tca.as_of_date : tca.end_date;
 	const leftPane = (
 		<div className="min-h-full bg-(--surface-panel-base) p-4">
-			{tca ? (
-				<>
-					<p className="mb-2 text-xs text-(--text-secondary)">
-						{tca.as_of_date ? `成交按历史时点筛选，交易日截至 ${tca.as_of_date}。` : "成交按最新账本修订列示。"}
-						分时行情取自现有缓存，可能包含后续修订。
-					</p>
-					<Suspense
-						fallback={
-							<div className="p-4 text-xs text-(--text-tertiary)">正在加载日内微观执行归因（T+1 实盘 TCA）…</div>
-						}
-					>
-						<LazyIntradayTcaSection
-							tca={tca}
-							activeTagFilter={activeDisciplineTag}
-							highlightedTradeId={lastReadTcaTradeId}
-							tradeTagsById={tradeTagsById}
-							onClearTagFilter={onClearTagFilter}
-							onReturnToTag={onReturnToTag}
-							onSelectTrade={onSelectTrade5m}
-						/>
-					</Suspense>
-				</>
-			) : (
-				<p className="py-6 text-xs text-(--text-tertiary)">当前复盘区间暂无带时刻标签的日内微观 TCA 成交样本。</p>
-			)}
+			<p className="mb-2 text-xs text-(--text-secondary)">
+				{tca.as_of_date ? `成交按历史时点筛选，交易日截至 ${through}。` : "成交按最新账本修订列示。"}
+				分时行情取自现有缓存，可能包含后续修订。
+			</p>
+			<Suspense
+				fallback={<div className="p-4 text-xs text-(--text-tertiary)">正在加载日内微观执行归因（T+1 实盘 TCA）…</div>}
+			>
+				<LazyIntradayTcaSection
+					tca={tca}
+					activeTagFilter={activeDisciplineTag}
+					highlightedTradeId={lastReadTcaTradeId}
+					tradeTagsById={tradeTagsById}
+					onClearTagFilter={onClearTagFilter}
+					onReturnToTag={onReturnToTag}
+					onSelectTrade={onSelectTrade5m}
+				/>
+			</Suspense>
 		</div>
 	);
 

@@ -373,10 +373,12 @@ describe("ManualAccountWorkspace", () => {
 			expect(requests).toHaveLength(2);
 			expect(requests[0]?.idempotency_key).toMatch(/^manual-event:/);
 			expect(requests[1]).toEqual(requests[0]);
-			fireEvent.change(screen.getByLabelText("总额"), { target: { value: "1001" } });
+			const changed = explicit ? "-0.001" : "1001";
+			fireEvent.change(screen.getByLabelText("总额"), { target: { value: changed } });
 			await user.click(screen.getByTestId("manual-event-submit-btn"));
 			await waitFor(() => expect(requests).toHaveLength(3));
 			expect(requests[2]?.idempotency_key).not.toBe(requests[0]?.idempotency_key);
+			expect(requests[2]?.gross_amount).toBe(changed);
 		},
 	);
 

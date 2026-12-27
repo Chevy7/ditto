@@ -1,10 +1,11 @@
-import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { server } from "@/test/setup-msw";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -100,6 +101,94 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 				expect(document.activeElement).toBe(caseLink);
 			});
 		}
+	});
+
+	it("never replaces historical TCA with the latest daily trade, including its five-minute replay", async () => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-16", "PRE_OPEN");
+		const seen: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/intraday-tca", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				const morning = query.get("phase") === "PRE_OPEN";
+				seen.push(query.get("phase") ?? "");
+				const trades = morning
+					? []
+					: [
+							{
+								trade_id: "trd-1",
+								instrument_id: 1000001,
+								trade_date: "2026-10-08",
+								ticker: "600519.SH",
+								name: "测试成交",
+								executed_at: "10:01:00",
+								side: "buy",
+								quantity: 100,
+								fill_price: 1540,
+								fees_cny: 0,
+								t0_lockin_mae_rate: -0.01,
+								t0_lockin_mfe_rate: 0.02,
+							},
+						];
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: query.get("end_date"),
+						as_of_date: morning ? "2026-10-15" : "2026-10-16",
+						total_trades: trades.length,
+						with_executed_at_count: trades.length,
+						missing_executed_at_count: 0,
+						trades,
+						total_fees_cny: 0,
+						total_price_diff_cny: 0,
+						total_net_excess_cny: 0,
+						time_buckets: [],
+						orthogonality_note: "历史成交样本",
+					},
+				});
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialTab="tca"
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-12"
+			/>,
+		);
+		await screen.findByText(/样本 N=0/);
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
+		expect(screen.getByText(/交易日截至 2026-10-12/)).toBeInTheDocument();
+		act(() => useQueryClockStore.getState().setPhase("POST_CLOSE"));
+		await screen.findByTestId("tca-trade-row-trd-1");
+		expect(screen.getByTestId("mae-mfe-scatter")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /测试成交 · 10:01/ }));
+		await screen.findByTestId("mock-trade-replay-drawer");
+		act(() => useQueryClockStore.getState().setPhase("PRE_OPEN"));
+		await screen.findByText(/样本 N=0/);
+		expect(screen.queryByTestId("mock-trade-replay-drawer")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
+		expect(seen).toContain("POST_CLOSE");
+	});
+
+	it("keeps a failed historical TCA out of the five-minute scatter", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/reviews/intraday-tca", () =>
+				HttpResponse.json({ error_code: "UNAVAILABLE" }, { status: 503 }),
+			),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialTab="tca"
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-12"
+			/>,
+		);
+		await screen.findByText(/日内成交分析读取失败/);
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
 	});
 
 	it("links Discipline Tags <-> Intraday TCA bidirectionally while remembering last-read row", async () => {

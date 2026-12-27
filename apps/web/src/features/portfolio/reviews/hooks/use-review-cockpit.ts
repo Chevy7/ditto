@@ -111,6 +111,17 @@ export function useReviewCockpit({
 
 	// React immediately to global QueryClock changes (including live cross-day rollover)
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	// A phase change cannot retain a previously selected fill. Keep the
+	// independent review date range intact when only the phase changes.
+	const priorPhase = useRef(clockPhase);
+	useEffect(() => {
+		if (priorPhase.current !== clockPhase && selectedTradeInitialPeriod === "5m") {
+			setSelectedTradeId(null);
+			setSelectedTradeInitialPeriod("daily");
+			setLastReadTcaTradeId(null);
+		}
+		priorPhase.current = clockPhase;
+	}, [clockPhase, selectedTradeInitialPeriod]);
 	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
 	useEffect(() => {
 		const prevSig = prevClockSigRef.current;
@@ -281,16 +292,16 @@ export function useReviewCockpit({
 		return allTrades.filter((t) => idSet.has(t.trade_id));
 	}, [allTrades, cockpitQuery.data, selectedLegId]);
 
+	const tcaRows = intradayTcaQuery.isSuccess ? intradayTcaQuery.data.trades : undefined;
 	const tcaTradeById = useMemo(() => {
 		const map = new Map<string, NonNullable<NonNullable<typeof intradayTcaQuery.data>["trades"]>[number]>();
-		for (const item of intradayTcaQuery.data?.trades ?? []) map.set(item.trade_id, item);
+		for (const item of tcaRows ?? []) map.set(item.trade_id, item);
 		return map;
-	}, [intradayTcaQuery.data?.trades]);
+	}, [tcaRows]);
 
 	const activeTrade = useMemo<TradeReplayMetricsResponse | null>(() => {
 		if (!selectedTradeId) return null;
-		const matched = allTrades.find((t) => t.trade_id === selectedTradeId);
-		if (matched) return matched;
+		if (selectedTradeInitialPeriod !== "5m") return allTrades.find((t) => t.trade_id === selectedTradeId) ?? null;
 		const tcaRow = tcaTradeById.get(selectedTradeId);
 		if (!tcaRow) return null;
 		// C1.7: Never fabricate closed exits at day VWAP for buy-only TCA fills.
@@ -322,23 +333,23 @@ export function useReviewCockpit({
 			tags: [],
 			note: "",
 		};
-	}, [allTrades, selectedTradeId, tcaTradeById]);
+	}, [allTrades, selectedTradeId, selectedTradeInitialPeriod, tcaTradeById]);
 
 	const activeTradeTca = useMemo(() => {
 		if (!activeTrade) return null;
 		const byId = tcaTradeById.get(activeTrade.trade_id);
 		if (byId) return byId;
 		return (
-			(intradayTcaQuery.data?.trades ?? []).find(
+			(tcaRows ?? []).find(
 				(item) => item.instrument_id === activeTrade.instrument_id && item.trade_date === activeTrade.entry_date,
 			) ?? null
 		);
-	}, [activeTrade, intradayTcaQuery.data?.trades, tcaTradeById]);
+	}, [activeTrade, tcaRows, tcaTradeById]);
 
 	const activeOverlayBundle = useMemo(() => {
-		if (!activeTrade || !tradesQuery.data) return null;
+		if (!activeTrade || !tradesQuery.data || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;
 		return tradesQuery.data.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
-	}, [activeTrade, tradesQuery.data]);
+	}, [activeTrade, tradesQuery.data, isHistoricalReadOnly, selectedTradeInitialPeriod]);
 
 	const instrumentLabelMap = useMemo(() => {
 		const map = new Map<number, ReviewInstrumentLabel>();

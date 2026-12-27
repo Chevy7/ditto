@@ -538,7 +538,6 @@ class ReviewMarkdownExportQueryService:
                     account_id=request.account_id,
                     start_date=request.start_date,
                     end_date=request.end_date,
-                    as_of_date=request.end_date,
                 )
             except (AppError, ValueError):
                 tca_report = None

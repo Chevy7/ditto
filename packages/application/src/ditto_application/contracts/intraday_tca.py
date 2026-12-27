@@ -82,7 +82,7 @@ class IntradayTcaReportLike(Protocol):
 
 
 class IntradayTcaLoaderPort(Protocol):
-    """Read-only callback loading period intraday TCA for Markdown review export."""
+    """Load period TCA from the latest ledger for Markdown export."""
 
     def __call__(
         self,
@@ -90,7 +90,6 @@ class IntradayTcaLoaderPort(Protocol):
         account_id: str,
         start_date: date,
         end_date: date,
-        as_of_date: date,
     ) -> IntradayTcaReportLike | None:
         """Return period intraday TCA report or None when unavailable."""
         ...

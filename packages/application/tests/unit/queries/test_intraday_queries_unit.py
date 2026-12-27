@@ -567,6 +567,7 @@ def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
     assert vp_closed.freshness_semantics == "intraday_cached_non_pit"
 
 
+@pytest.mark.pit
 def test_intraday_tca_query_preserves_missing_executed_at_without_imputation(
     tmp_path: Path,
 ) -> None:

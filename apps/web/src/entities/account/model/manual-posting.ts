@@ -98,7 +98,7 @@ export interface ManualAccountEvent {
 function roundMagnitude(value: bigint, divisor: bigint) {
 	return (value + divisor / 2n) / divisor;
 }
-function units(input: string | number, scale: number, source: "request" | "receipt" = "request") {
+function units(input: string | number, scale: number, source: "request" | "receipt" | "nonnegative" = "request") {
 	if (source === "receipt" && (typeof input !== "string" || input.trim() !== input)) return null;
 	if (typeof input !== "string" && typeof input !== "number") return null;
 	const value = String(input).trim();
@@ -109,6 +109,8 @@ function units(input: string | number, scale: number, source: "request" | "recei
 	const shift = scale + Number(match[4] ?? 0) - fraction.length;
 	if (Math.abs(shift) > 256) return null;
 	const raw = BigInt((match[2] ?? "") + fraction);
+	// HTTP checks quantity, price and charges before ledger quantization.
+	if (source === "nonnegative" && match[1] === "-" && raw !== 0n) return null;
 	const factor = 10n ** BigInt(Math.abs(shift));
 	// Requests are quantized by the ledger. A receipt is already quantized
 	// and must describe the exact stored amount, without a second rounding.
@@ -147,11 +149,11 @@ export function sameManualPosting(left: ManualEventRequest, right: ManualEventRe
 
 type PostingPayload = Omit<ManualEventRequest, "event_type"> & { event_type: ManualBusinessEventType | "reversal" };
 function postingAmounts(body: PostingPayload) {
-	const quantity = units(body.quantity, 4),
-		price = units(body.price, 4);
-	const fees = units(body.fees, 2),
-		tax = units(body.tax, 2);
-	let gross = units(body.gross_amount, 2);
+	const quantity = units(body.quantity, 4, "nonnegative"),
+		price = units(body.price, 4, "nonnegative");
+	const fees = units(body.fees, 2, "nonnegative"),
+		tax = units(body.tax, 2, "nonnegative");
+	let gross = units(body.gross_amount, 2, "nonnegative");
 	if (quantity === null || price === null || gross === null || fees === null || tax === null) return null;
 	if (gross === 0n && (body.event_type === "buy" || body.event_type === "sell") && quantity > 0n && price > 0n)
 		gross = roundMagnitude(quantity * price, 1000000n);

@@ -867,6 +867,7 @@ def test_microstructure_precheck_pulse_and_system_ops_endpoints(
 
 
 @pytest.mark.integration
+@pytest.mark.pit
 def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
     tmp_path: Path,
 ) -> None:

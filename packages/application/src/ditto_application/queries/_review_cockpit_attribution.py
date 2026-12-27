@@ -626,17 +626,17 @@ def _build_day_portfolio_buckets(
         return None
     ind_cap: dict[str, float] = {}
     ind_pnl: dict[str, float] = {}
+    unallocated = 0.0
     for item in instrument_performance(open_snap, end_snap, day_events):
         if item.capital <= _EPS:
+            # Post-sale price corrections or dividends have no security return base.
+            unallocated += item.pnl
             continue
         ind = resolve_industry_on(ind_intervals, item.instrument_id, curr_d)
         ind_cap[ind] = ind_cap.get(ind, 0.0) + item.capital
         ind_pnl[ind] = ind_pnl.get(ind, 0.0) + item.pnl
 
     sum_ind_cap = sum(ind_cap.values())
-    if sum_ind_cap <= _EPS:
-        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
-
     if sum_ind_cap <= nav_basis + _EPS:
         buckets = [
             BrinsonBucketInput(
@@ -670,8 +670,16 @@ def _build_day_portfolio_buckets(
                 )
             )
     cash_w = max(0.0, 1.0 - sum(b.weight for b in buckets))
-    if cash_w > _EPS or not buckets:
-        buckets.append(BrinsonBucketInput("Cash", max(cash_w, 0.0), 0.0))
+    if cash_w > _EPS:
+        label = "现金及未分配损益" if abs(unallocated) > _EPS else "Cash"
+        buckets.append(
+            BrinsonBucketInput(label, cash_w, unallocated / (nav_basis * cash_w))
+        )
+    elif abs(unallocated) > _EPS:
+        # No residual weight. Preserve NAV without attributing the adjustment
+        # to a currently held security or inventing a zero-capital return.
+        total_return = (sum(ind_pnl.values()) + unallocated) / nav_basis
+        return (BrinsonBucketInput("未分配损益", 1.0, total_return),)
     return tuple(buckets)
 
 
@@ -896,9 +904,7 @@ def _portfolio_day_weights_and_return(
     }
     end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
     total_pnl = sum(
-        item.pnl
-        for item in instrument_performance(open_snap, end_snap, day_events)
-        if item.capital > _EPS
+        item.pnl for item in instrument_performance(open_snap, end_snap, day_events)
     )
 
     # Always evaluate daily portfolio return against nav_basis (never divide

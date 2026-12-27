@@ -296,6 +296,7 @@ def _make_ev(
     tax: str = "0",
     net: str | None = None,
     risk_1r: str | None = None,
+    signal_id: str | None = None,
     tags: tuple[str, ...] = (),
     rev: str | None = None,
     correct_buy: str | None = None,
@@ -326,6 +327,7 @@ def _make_ev(
             net_cash=Decimal(net) if net is not None else None,
             risk_1r=Decimal(risk_1r) if risk_1r is not None else None,
             tags=tags,
+            signal_id=signal_id,
             reverses_event_id=rev,
             corrects_event_id=correct_buy,
             replacement_event_type=corrected_type if correct_buy else None,
@@ -1475,7 +1477,9 @@ def test_review_fifo_follows_trade_days_for_late_entries(
         meta_pool.close_all()
 
 
-@pytest.mark.parametrize("case", ["control", "net", "dividend", "transfer", "flat"])
+@pytest.mark.parametrize(
+    "case", ["control", "down", "net", "dividend", "transfer", "flat"]
+)
 def test_review_movement_controls_keep_capital_and_trade_identity(
     tmp_path: Path, case: str
 ) -> None:
@@ -1495,9 +1499,10 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
         )
         day = 2
         if case == "dividend":
+            day = 3
             journal.append(
                 _make_ev(
-                    acct, "div", AccountEventType.DIVIDEND, d0, d0, iid=1, gross="10"
+                    acct, "div", AccountEventType.DIVIDEND, d1, d1, iid=1, gross="10"
                 )
             )
         else:
@@ -1520,7 +1525,7 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
                     net="-1005" if case == "net" else None,
                 )
             )
-            if case == "control":
+            if case in ("down", "control"):
                 journal.append(
                     _make_ev(
                         acct,
@@ -1543,8 +1548,8 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
                         d2,
                         iid=1,
                         qty="100",
-                        px="11",
-                        gross="1100",
+                        px="9" if case == "down" else "11",
+                        gross="900" if case == "down" else "1100",
                         correct_buy="lot",
                     )
                 )
@@ -1576,6 +1581,7 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
         expected = {
             "dividend": 10,
             "control": 200,
+            "down": 400,
             "transfer": 150,
             "net": -5,
             "flat": 0,
@@ -1586,7 +1592,21 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
                 account_id=scope, start_date=start, end_date=end
             )
             assert actual.cash_identity.net_pnl_after_fees == expected
-            if case == "control":
+            if case in ("control", "down", "dividend", "flat"):
+                assert actual.brinson.portfolio_return == pytest.approx(
+                    expected / 10000
+                )
+                if actual.style_attribution is not None:
+                    assert actual.style_attribution.portfolio_return == pytest.approx(
+                        expected / 10000
+                    )
+            if case in ("control", "down"):
+                on_change = service.get_cockpit(
+                    account_id=scope, start_date=end, end_date=end
+                )
+                assert on_change.brinson.portfolio_return == pytest.approx(
+                    (expected - 300) / 10300
+                )
                 trades = service.list_trades(
                     account_id=scope,
                     start_date=start,
@@ -1596,7 +1616,7 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
                 assert [
                     (t.entry_date, t.exit_date, t.net_pnl, t.is_closed)
                     for t in trades.trades
-                ] == [(start, date(2026, 3, 3), 200, True)]
+                ] == [(start, date(2026, 3, 3), expected, True)]
             assert [item.pnl_amount for item in actual.top_contributors] == [expected]
             if case == "dividend":
                 assert actual.segment_returns == ()
@@ -1609,3 +1629,103 @@ def test_review_movement_controls_keep_capital_and_trade_identity(
     finally:
         journal.close()
         meta_pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("correct", ["manual", "paper"])
+def test_review_uses_original_slot_for_paper_timing(
+    tmp_path: Path, correct: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
+    pool = SQLitePool(str(tmp_path / "strat.sqlite"))
+    try:
+        strat_store = SQLiteStrategySpecStore(pool)
+        strat_store.init_schema()
+        sig_store = SQLiteEodSignalStore(pool)
+        sig_store.init_schema()
+        _seed_regression_model_strategy(strat_store, sig_store)
+        d0, d2 = "2026-03-02", "2026-03-04"
+        for kind, name, px in [
+            (AccountKind.MANUAL, "manual", 11),
+            (AccountKind.PAPER, "paper", 10),
+        ]:
+            acc = AccountDefinition(
+                account_id=name, kind=kind, name=name, opened_at=_NOW
+            )
+            journal.create_account(acc)
+            journal.append(
+                _make_ev(
+                    acc,
+                    name + "-cash",
+                    AccountEventType.OPENING_CASH,
+                    d0,
+                    d0,
+                    gross="10000",
+                )
+            )
+            original = 9 if correct == name else px
+            journal.append(
+                _make_ev(
+                    acc,
+                    name + "-lot",
+                    AccountEventType.BUY,
+                    d0,
+                    d0,
+                    iid=1,
+                    qty="100",
+                    px=str(original),
+                    gross=str(original * 100),
+                    signal_id="sig-" + name,
+                )
+            )
+            if name == "paper":
+                journal.append(
+                    _make_ev(
+                        acc,
+                        "other",
+                        AccountEventType.BUY,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px="13",
+                        gross="1300",
+                    )
+                )
+            if correct == name:
+                journal.append(
+                    _make_ev(
+                        acc,
+                        name + "-amend",
+                        AccountEventType.CORRECTION,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px=str(px),
+                        gross=str(px * 100),
+                        signal_id="sig-" + name,
+                        correct_buy=name + "-lot",
+                    )
+                )
+        svc = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            strategy_store=strat_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        actual = svc.get_cockpit(
+            account_id="manual",
+            paper_account_id="paper",
+            strategy_id="s1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 10),
+        )
+        assert actual.alpha_waterfall is not None
+        assert actual.alpha_waterfall.delta_timing == pytest.approx(-100 / 10000)
+    finally:
+        journal.close()
+        pool.close_all()

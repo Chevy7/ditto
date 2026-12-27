@@ -376,7 +376,10 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				) : rc.activeTab === "tca" ? (
 					<ReviewTcaTab
 						tca={rc.intradayTcaQuery.data}
-						allTrades={rc.allTrades}
+						status={rc.intradayTcaQuery.status}
+						onRetry={() => {
+							void rc.intradayTcaQuery.refetch();
+						}}
 						activeDisciplineTag={rc.activeDisciplineTag}
 						lastReadTcaTradeId={linkedTradeId}
 						tradeTagsById={rc.tradeTagsById}

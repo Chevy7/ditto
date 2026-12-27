@@ -167,32 +167,15 @@ export const reviewsQueries = {
 		readonly asOfDate: string | null;
 		readonly phase: QueryClockPhase;
 		readonly clockMode: string;
-	}) =>
-		queryOptions({
-			queryKey: [
-				...reviewCockpitKeys.intradayTca({
-					accountId: params.accountId,
-					startDate: params.startDate,
-					endDate: params.endDate,
-					asOfDate: params.asOfDate,
-					phase: params.phase,
-				}),
-				params.clockMode,
-			] as const,
-			queryFn: ({ signal }) =>
-				fetchReviewIntradayTca(
-					{
-						accountId: params.accountId,
-						startDate: params.startDate,
-						endDate: params.endDate,
-						asOfDate: params.asOfDate,
-						phase: params.phase,
-					},
-					signal,
-				),
-			enabled: Boolean(params.accountId && params.startDate && params.endDate),
+	}) => {
+		const { clockMode, ...request } = params;
+		return queryOptions({
+			queryKey: [...reviewCockpitKeys.intradayTca(request), clockMode] as const,
+			queryFn: ({ signal }) => fetchReviewIntradayTca(request, signal),
+			enabled: Boolean(request.accountId && request.startDate && request.endDate),
 			retry: false,
-		}),
+		});
+	},
 	liveBacktestDrift: (params: {
 		readonly paperAccountId: string | undefined;
 		readonly strategyId: string | undefined;
