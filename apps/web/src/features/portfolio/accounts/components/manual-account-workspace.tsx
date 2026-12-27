@@ -117,7 +117,8 @@ export function ManualAccountWorkspace({
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 
 	const readOnly = isConsolidated || clockMode === "historical";
-	const clockPhase = useQueryClockStore((state) => (state.mode === "historical" ? state.phase : state.livePhase));
+	// 实时账本包含当日已登记流水，历史盘前只读前一日截止的流水和计划。
+	const clockPhase = useQueryClockStore((state) => (state.mode === "historical" ? state.phase : "POST_CLOSE"));
 	useEffect(() => {
 		if (!readOnly) return;
 		setReversalDraft(undefined);
@@ -126,7 +127,9 @@ export function ManualAccountWorkspace({
 		setReconcileDrawerOpen(false);
 		setRenamingAccount(false);
 	}, [readOnly]);
-	const ledgerQuery = useQuery(manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated));
+	const ledgerQuery = useQuery(
+		manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated, { phase: clockPhase }),
+	);
 	const consolidatedRiskQuery = useQuery(
 		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated),
 	);
@@ -203,6 +206,7 @@ export function ManualAccountWorkspace({
 	if (!accountId)
 		return (
 			<ManualAccountEntry
+				readOnly={readOnly}
 				asOf={effectiveAsOf}
 				initialOnboarding={initialOnboarding}
 				onAccountSelected={(createdId, openStatementImport) => {

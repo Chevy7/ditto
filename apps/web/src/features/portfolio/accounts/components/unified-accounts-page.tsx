@@ -413,6 +413,7 @@ export function UnifiedAccountsPage({
 			currentTab === "manual" ? activeManualId : "",
 			effectiveAsOf,
 			isConsolidatedManualAccountId(activeManualId),
+			{ phase: clockMode === "historical" ? clockPhase : "POST_CLOSE" },
 		),
 	);
 	const paperSummaryLedger = useQuery(

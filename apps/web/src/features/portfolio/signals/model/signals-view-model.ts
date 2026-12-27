@@ -62,7 +62,7 @@ export interface ManualFillDraft {
 	readonly idempotencyKey: string;
 	readonly plannedQuantity: number;
 	readonly plannedEntrySnapshot: number;
-	readonly plannedRisk1rSnapshot: number;
+	readonly plannedRisk1rSnapshot: number | null;
 	readonly quantity: string;
 	readonly price: string;
 	readonly fees: string;

@@ -94,7 +94,10 @@ export function SignalsManualFillPanel({
 						</span>
 						<span>计划止损：¥{fillDraft.plannedStop || "—"}</span>
 						<span>计划目标：¥{fillDraft.plannedTarget || "—"}</span>
-						<span>计划 1R：¥{fillDraft.plannedRisk1rSnapshot.toFixed(2)}</span>
+						<span>
+							计划 1R：
+							{fillDraft.plannedRisk1rSnapshot === null ? "—" : `¥${fillDraft.plannedRisk1rSnapshot.toFixed(2)}`}
+						</span>
 						<span>信号日：{fillDraft.signalDate}</span>
 					</div>
 				</div>

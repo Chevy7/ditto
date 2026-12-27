@@ -432,6 +432,47 @@ describe("ManualAccountWorkspace", () => {
 		);
 	});
 
+	it("changes both ledger and plan phase when inspecting the same historical day", async () => {
+		const phases: string[] = [];
+		const planPhases: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				planPhases.push(new URL(request.url).searchParams.get("phase") ?? "missing");
+				return HttpResponse.json({ data: { plans: [] } });
+			}),
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+				phases.push(new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE");
+				return HttpResponse.json({ data: ledger });
+			}),
+		);
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			useQueryClockStore.getState().enterHistorical("2026-08-31", "PRE_OPEN");
+			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+			expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
+			expect(phases).toEqual(["PRE_OPEN"]);
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			await waitFor(() => expect(phases).toEqual(["PRE_OPEN", "POST_CLOSE"]));
+			await waitFor(() => expect(planPhases).toEqual(phases));
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
+	it("keeps account selection but hides creation and onboarding during historical replay", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			useQueryClockStore.getState().enterHistorical("2026-08-31", "PRE_OPEN");
+			render(<ManualAccountWorkspace initialOnboarding asOf="2026-08-31" />, { wrapper: createWrapper() });
+			expect(screen.queryByLabelText("新建实盘账户")).toBeNull();
+			expect(screen.getByText(/返回实时后可建账/)).toBeVisible();
+			expect(screen.queryByTestId("toggle-day0-onboarding-wizard")).toBeNull();
+			act(() => useQueryClockStore.getState().returnToLive());
+			expect(screen.getByLabelText("新建实盘账户")).toBeVisible();
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
+
 	it("closes a pending reversal and hides manual writes in historical mode", async () => {
 		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
 		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");

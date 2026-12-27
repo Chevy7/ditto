@@ -62,7 +62,24 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 			current_shares: 100,
 			editable: false,
 		};
+		let planRequests = 0;
 		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () => {
+				planRequests++;
+				return HttpResponse.json({
+					data: {
+						plans: [
+							{
+								instrument_id: 123,
+								plan_id: "discarded",
+								side: "sell",
+								status: "vetoed",
+								progress: { status: "vetoed" },
+							},
+						],
+					},
+				});
+			}),
 			http.get("/api/v1/markets/calendar", () =>
 				HttpResponse.json({
 					data: {
@@ -81,7 +98,22 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 								title: "宏观报告",
 							},
 							{ ...common, event_id: "e1", title: "甲股解禁" },
-							{ ...common, event_id: "e2", category: "earnings", title: "甲股业绩" },
+							{
+								...common,
+								event_id: "e2",
+								category: "earnings",
+								title: "甲股业绩",
+								plan_progress: {
+									plan_id: "owned",
+									side: "sell",
+									planned_shares: 700,
+									booked_shares: 300,
+									confirmed_pending_shares: 0,
+									remaining_shares: 400,
+									status: "partially_booked",
+									progress_label: "已登记 300 / 700 股 · 余 400 股",
+								},
+							},
 						],
 						active_holding_alert_count: 2,
 						exited_holding_event_count: 0,
@@ -94,6 +126,9 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		await within(list).findByText("甲股业绩");
 		expect(list).toHaveTextContent("距 2026-12-30");
 		expect(list).toHaveTextContent("2 天后");
+		expect(planRequests).toBe(0);
+		expect(within(list).getAllByText("已登记 300 / 700 股 · 余 400 股")).toHaveLength(1);
+		expect(list).not.toHaveTextContent("已否决");
 		const first = screen.getByTestId("calendar-grid-day-2027-01-01");
 		expect(first).toHaveTextContent("甲股解禁");
 		expect(first).toHaveTextContent("甲股业绩");

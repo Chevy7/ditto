@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { toQueryClockParams, useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
@@ -161,13 +160,6 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
 	const calendarQuery = useQuery(marketsQueries.calendar(calendarParams, liveBoundaryKey));
 	const todayIso = isHistorical ? null : (calendarQuery.data?.clock.as_of_date ?? null);
-	const planClock =
-		snapshotClock ?? (clockLiveDate ? { as_of_date: clockLiveDate, phase: clockLivePhase } : calendarQuery.data?.clock);
-	const plansProgress = useSignalPlansProgress({
-		accountId,
-		enabled: !!planClock,
-		valuation: planClock ? { asOfDate: planClock.as_of_date, phase: planClock.phase } : undefined,
-	});
 
 	const resetForm = () => {
 		setEditingEventId(null);
@@ -260,31 +252,6 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		bounds.startDate;
 	const selectedDayEvents = eventsByDate.get(activeSelectedDate) ?? [];
 	const overlaps = overlappingHoldings(selectedDayEvents);
-
-	const resolveLiveProgress = (ev: CalendarEventItemResponse) => {
-		const livePlan = ev.plan_progress
-			? plansProgress.byPlanId.get(ev.plan_progress.plan_id)
-			: ev.instrument_id
-				? plansProgress.byInstrumentId.get(ev.instrument_id)
-				: undefined;
-		if (livePlan) {
-			return {
-				label: formatPlanProgressShort(livePlan.progress),
-				plannedShares: livePlan.progress.planned_shares,
-				bookedShares: livePlan.progress.booked_shares,
-				confirmedPendingShares: livePlan.progress.confirmed_pending_shares,
-			};
-		}
-		if (ev.plan_progress) {
-			return {
-				label: ev.plan_progress.progress_label,
-				plannedShares: ev.plan_progress.planned_shares,
-				bookedShares: ev.plan_progress.booked_shares,
-				confirmedPendingShares: ev.plan_progress.confirmed_pending_shares,
-			};
-		}
-		return null;
-	};
 
 	const startEditing = (ev: CalendarEventItemResponse) => {
 		setEditingEventId(ev.event_id);
@@ -509,7 +476,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				) : (
 					<div className="divide-y divide-(--border-subtle)">
 						{selectedDayEvents.map((ev) => {
-							const progress = resolveLiveProgress(ev);
+							const progress = ev.plan_progress;
 							return (
 								<article key={ev.event_id} className="space-y-1.5 py-2 first:pt-0 last:pb-0">
 									<div className="flex flex-wrap items-center justify-between gap-2">
@@ -545,12 +512,12 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 										<div className="space-y-1 pt-1">
 											<div className="flex items-center justify-between">
 												<span className="text-(--text-secondary)">退出/执行进度</span>
-												<span className="font-data font-medium text-(--brand-accent)">{progress.label}</span>
+												<span className="font-data font-medium text-(--brand-accent)">{progress.progress_label}</span>
 											</div>
 											<ShareConservationScale
-												plannedShares={progress.plannedShares}
-												bookedShares={progress.bookedShares}
-												confirmedPendingShares={progress.confirmedPendingShares}
+												plannedShares={progress.planned_shares}
+												bookedShares={progress.booked_shares}
+												confirmedPendingShares={progress.confirmed_pending_shares}
 												compact
 											/>
 										</div>
@@ -592,7 +559,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				) : (
 					<ul className="divide-y divide-(--border-subtle)">
 						{events.map((ev) => {
-							const progress = resolveLiveProgress(ev);
+							const progress = ev.plan_progress;
 							const isSelected = activeSelectedDate === ev.event_date;
 							return (
 								<li
@@ -702,7 +669,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 												data-testid={`calendar-plan-progress-${ev.instrument_id}`}
 												className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)"
 											>
-												{progress.label}
+												{progress.progress_label}
 											</span>
 										)}
 									</div>

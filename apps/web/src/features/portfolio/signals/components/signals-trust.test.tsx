@@ -116,7 +116,21 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect(screen.getByText("0.00%")).toBeInTheDocument();
 		expect(await screen.findByText(/账户估值不全/)).toBeInTheDocument();
 		expect(screen.getByLabelText("总资金")).toHaveValue(null);
-		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeEnabled();
+		let sent: unknown;
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ params, request }) => {
+				sent = await request.json();
+				return HttpResponse.json({
+					data: { status: "created", account: { account_id: params["accountId"] }, event: { event_id: "evt-1" } },
+				});
+			}),
+		);
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(screen.getByLabelText("初始风险 1R")).toHaveValue(null);
+		expect(screen.getByTestId("signal-fill-planned-summary")).toHaveTextContent("计划 1R：—");
+		fireEvent.change(screen.getByLabelText("实盘成交股数"), { target: { value: "100" } });
+		fireEvent.click(screen.getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(sent).toMatchObject({ quantity: 100, price: 12, risk_1r: null }));
 	});
 	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
 		server.use(

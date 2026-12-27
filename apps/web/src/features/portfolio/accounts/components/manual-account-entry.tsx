@@ -26,9 +26,11 @@ function nextManualAccountId(): string {
 export function ManualAccountEntry({
 	asOf,
 	initialOnboarding = false,
+	readOnly = false,
 	onAccountSelected,
 }: {
 	readonly asOf: string;
+	readonly readOnly?: boolean;
 	readonly initialOnboarding?: boolean | undefined;
 	readonly onAccountSelected?: ((accountId: string, openStatementImport?: boolean) => void) | undefined;
 }) {
@@ -49,7 +51,7 @@ export function ManualAccountEntry({
 	const [identityCommitted, setIdentityCommitted] = useState(false);
 
 	async function create(): Promise<void> {
-		if (!name.trim() || !openedAt) return;
+		if (readOnly || !name.trim() || !openedAt) return;
 		const cashText = openingCash.trim();
 		const cash = cashText === "" ? 0 : Number(cashText);
 		if (cashText !== "" && (!Number.isFinite(cash) || cash < 0)) {
@@ -98,7 +100,7 @@ export function ManualAccountEntry({
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<AccountIdentityStrip kind="manual" />
-			{wizardOpen && (
+			{!readOnly && wizardOpen && (
 				<div className="border-b border-(--border-subtle)">
 					<ManualAccountOnboardingWizard
 						defaultCutoffDate={asOf}
@@ -134,8 +136,8 @@ export function ManualAccountEntry({
 						)}
 						{accountsQuery.data && realAccounts.length === 0 && (
 							<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle) py-4 text-xs text-(--text-secondary)">
-								<p>还没有 MANUAL 账户；可在下方创建第一个。</p>
-								{!wizardOpen && (
+								<p>{readOnly ? "还没有 MANUAL 账户。" : "还没有 MANUAL 账户；可在下方创建第一个。"}</p>
+								{!readOnly && !wizardOpen && (
 									<Button
 										type="button"
 										size="xs"
@@ -196,73 +198,79 @@ export function ManualAccountEntry({
 					</section>
 				}
 				right={
-					<section aria-label="新建实盘账户" className="space-y-4 bg-(--surface-canvas) p-4">
-						<div>
-							<p className="font-data text-xs font-semibold tracking-wider text-(--status-ok-fg)">实盘账本</p>
-							<h2 className="mt-1 text-base font-semibold text-(--text-primary)">创建我的实际账户记录</h2>
-							<p className="mt-1 text-xs leading-5 text-(--text-secondary)">
-								仅保存你确认的实盘成交与资金事件，与模拟盘完全隔离。
-							</p>
-						</div>
-						<div className="grid gap-3">
-							<label className="flex flex-col gap-1 text-xs text-(--text-secondary)">
-								账户名称
-								<input
-									aria-label="账户名称"
-									placeholder="例如：华泰 A 股主账户"
-									className={INPUT_CLASS}
-									value={name}
-									disabled={identityCommitted}
-									onChange={(event) => setName(event.currentTarget.value)}
-								/>
-							</label>
-							<div className="flex flex-col gap-1 text-xs text-(--text-secondary)">
-								<span>开户日期{identityCommitted ? "（身份已落账，不可再改）" : ""}</span>
-								<DittoDateInput
-									ariaLabel="开户日期"
-									value={openedAt}
-									disabled={identityCommitted}
-									onChange={setOpenedAt}
-									className="w-full"
-								/>
+					readOnly ? (
+						<p role="status" className="p-4 text-sm text-(--text-secondary)">
+							历史账本只读 · 返回实时后可建账
+						</p>
+					) : (
+						<section aria-label="新建实盘账户" className="space-y-4 bg-(--surface-canvas) p-4">
+							<div>
+								<p className="font-data text-xs font-semibold tracking-wider text-(--status-ok-fg)">实盘账本</p>
+								<h2 className="mt-1 text-base font-semibold text-(--text-primary)">创建我的实际账户记录</h2>
+								<p className="mt-1 text-xs leading-5 text-(--text-secondary)">
+									仅保存你确认的实盘成交与资金事件，与模拟盘完全隔离。
+								</p>
 							</div>
-							<label className="flex flex-col gap-1 text-xs text-(--text-secondary)">
-								期初现金（CNY）
-								<input
-									aria-label="期初现金"
-									inputMode="decimal"
-									placeholder="例如：500000"
-									className={INPUT_CLASS}
-									value={openingCash}
-									onChange={(event) => setOpeningCash(event.currentTarget.value)}
-								/>
-							</label>
-						</div>
-						<div className="flex flex-wrap items-center gap-3">
-							<Button
-								type="button"
-								size="sm"
-								disabled={busy || !name.trim() || !openedAt}
-								onClick={() => void create()}
-							>
-								{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
-							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								size="xs"
-								data-testid="toggle-day0-onboarding-wizard"
-								onClick={() => setWizardOpen((v) => !v)}
-							>
-								{wizardOpen ? "收起三步建账向导" : "打开三步存量建账向导"}
-							</Button>
-							{status && (
-								<span role="status" className="text-xs text-(--text-secondary)">
-									{status}
-								</span>
-							)}
-						</div>
-					</section>
+							<div className="grid gap-3">
+								<label className="flex flex-col gap-1 text-xs text-(--text-secondary)">
+									账户名称
+									<input
+										aria-label="账户名称"
+										placeholder="例如：华泰 A 股主账户"
+										className={INPUT_CLASS}
+										value={name}
+										disabled={identityCommitted}
+										onChange={(event) => setName(event.currentTarget.value)}
+									/>
+								</label>
+								<div className="flex flex-col gap-1 text-xs text-(--text-secondary)">
+									<span>开户日期{identityCommitted ? "（身份已落账，不可再改）" : ""}</span>
+									<DittoDateInput
+										ariaLabel="开户日期"
+										value={openedAt}
+										disabled={identityCommitted}
+										onChange={setOpenedAt}
+										className="w-full"
+									/>
+								</div>
+								<label className="flex flex-col gap-1 text-xs text-(--text-secondary)">
+									期初现金（CNY）
+									<input
+										aria-label="期初现金"
+										inputMode="decimal"
+										placeholder="例如：500000"
+										className={INPUT_CLASS}
+										value={openingCash}
+										onChange={(event) => setOpeningCash(event.currentTarget.value)}
+									/>
+								</label>
+							</div>
+							<div className="flex flex-wrap items-center gap-3">
+								<Button
+									type="button"
+									size="sm"
+									disabled={busy || !name.trim() || !openedAt}
+									onClick={() => void create()}
+								>
+									{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									data-testid="toggle-day0-onboarding-wizard"
+									onClick={() => setWizardOpen((v) => !v)}
+								>
+									{wizardOpen ? "收起三步建账向导" : "打开三步存量建账向导"}
+								</Button>
+								{status && (
+									<span role="status" className="text-xs text-(--text-secondary)">
+										{status}
+									</span>
+								)}
+							</div>
+						</section>
+					)
 				}
 			/>
 		</div>

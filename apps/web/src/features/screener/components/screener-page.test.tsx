@@ -159,6 +159,9 @@ describe("ScreenerPage", () => {
 		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
 		await waitFor(() => expect(onNavigateToStrategyDraft).toHaveBeenCalledWith("strat-screener-momentum-clean"));
 		expect(mathRandomSpy).not.toHaveBeenCalled();
+		fireEvent.change(screen.getByLabelText("选股观察日"), { target: { value: "2026-12-10" } });
+		await waitFor(() => expect(vi.mocked(screenerApi.fetchScreenerDailyChanges).mock.lastCall?.[0]).toBe("2026-12-10"));
+		expect(planClocks).toEqual(["2026-12-12 POST_CLOSE", "2026-12-12 PRE_OPEN"]);
 		expect(uuidSpy).toHaveBeenCalled();
 		expect(convertSpy).toHaveBeenCalledWith(
 			expect.objectContaining({

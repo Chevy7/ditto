@@ -204,8 +204,8 @@ export function ScreenerPage({
 			? "POST_CLOSE"
 			: clockPhase;
 	const signalPlans = useSignalPlansProgress({
-		enabled: Boolean(observationDate && observationPhase),
-		valuation: observationDate && observationPhase ? { asOfDate: observationDate, phase: observationPhase } : undefined,
+		enabled: Boolean(effectiveClockDate),
+		valuation: effectiveClockDate ? { asOfDate: effectiveClockDate, phase: clockPhase } : undefined,
 	});
 	const latestRun =
 		savedRun?.trade_date === observationDate && savedRun.as_of_phase === observationPhase ? savedRun : null;
