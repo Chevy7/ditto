@@ -284,7 +284,10 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			expect(hero).toHaveTextContent("跨资产环境 · 12-17 · 均衡");
 			expect(hero).not.toHaveTextContent(`${advancing}/32`);
 			fireEvent.click(screen.getByText("核对市场数据"));
-			expect(screen.getByText(/A 股涨跌.*2026-12-16.*5,104 只.*lake:eq_bar_daily:gen-1/)).toBeVisible();
+			const breadth = screen.getByText(/A 股涨跌.*2026-12-16.*5,104 只/);
+			expect(breadth).toBeVisible();
+			expect(await screen.findByText(/当日报价 2\/2 只/)).toBeVisible();
+			expect(breadth).toHaveTextContent("lake:eq_bar_daily:gen-1");
 			expect(await screen.findByText(/权益风险溢价.*中债源降级/)).toBeVisible();
 			expect(hero).toHaveTextContent("未分类单列");
 		},

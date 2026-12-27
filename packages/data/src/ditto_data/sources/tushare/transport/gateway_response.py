@@ -99,13 +99,36 @@ def _valid_rows(fields: object, rows: object) -> bool:
 
 
 def _raise_business_error(code: int, raw_message: object, token: str) -> NoReturn:
-    if code in (2002, 40101):
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
+    normalized = "".join(message.casefold().split())
+    invalid_credential = any(
+        marker in normalized
+        for marker in (
+            "invalidtoken",
+            "tokeninvalid",
+            "expiredtoken",
+            "tokenexpired",
+            "tokenrejected",
+            "token不对",
+            "token错误",
+            "token已过期",
+            "token过期",
+            "token无效",
+            "token失效",
+            "token不正确",
+        )
+    )
+    if code in (2002, 40101) or invalid_credential:
         error = SourceAuthenticationError(
             message=f"Tushare 认证失败或没有权限 (code={code})", source="tushare"
         )
         error.details["code"] = code
+        error.details["failure_code"] = (
+            "SOURCE_PERMISSION_DENIED"
+            if code == 2002 and not invalid_credential and has_endpoint_denial(message)
+            else "SOURCE_AUTHENTICATION_ERROR"
+        )
         raise error
-    message = raw_message.strip() if isinstance(raw_message, str) else ""
     if token:
         message = message.replace(token, "<redacted>")
     message = message.encode("utf-8", errors="replace").decode()[:300]
@@ -115,7 +138,7 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
         raise quota
     if code == TUSHARE_GATEWAY_REJECTED and message.startswith(_UNSUPPORTED_ENDPOINT):
         failure_code = "SOURCE_UNSUPPORTED"
-    elif message.startswith(_INVALID_PARAMETERS):
+    elif any(reason in message for reason in _INVALID_PARAMETERS):
         failure_code = "SOURCE_PARAMETER_ERROR"
     elif code in (TUSHARE_GATEWAY_REJECTED, HTTPStatus.FORBIDDEN):
         # Ambiguous gateway refusals remain non-retryable. Only an explicit

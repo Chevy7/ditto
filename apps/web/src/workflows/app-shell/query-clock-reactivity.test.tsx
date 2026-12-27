@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -714,3 +714,90 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		expect(screen.queryByTestId("query-clock-refresh-error")).not.toBeInTheDocument();
 	});
 });
+
+it.each([false, true])(
+	"refreshes a dependent view at fixed generation even with an outstanding first request (%s)",
+	async (slowStart) => {
+		let status: string | null = "ready";
+		const clock = { as_of_date: "2026-12-26", phase: "PRE_OPEN" };
+		let release = () => {};
+		const initial = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const loadMacro = vi.fn(async () => status ?? "absent");
+		if (slowStart)
+			loadMacro.mockImplementationOnce(async () => {
+				await initial;
+				return "prior snapshot";
+			});
+		const loadHistory = vi.fn(async () => "pinned");
+		const loadIndustry = vi.fn(async () => "independent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						current_clock: clock,
+						datasets: status
+							? [
+									{
+										dataset_key: "rate_cn_yield_daily",
+										family: "rates",
+										wave: "wave2",
+										status,
+										latest_business_date: "2026-12-25",
+										row_count: 51,
+										lake_generation_id: 41,
+										source: "test",
+									},
+								]
+							: [],
+						service_alive: true,
+						overall_status: "healthy",
+						lake_initialized: true,
+						anomalies: [],
+						drift_logs: [],
+						waves: [],
+						affected_uses: [],
+						use_readiness: [],
+						upstream_sources: [],
+					},
+				}),
+			),
+		);
+		function Probe() {
+			const health = useSystemDataHealth();
+			const macro = useQuery({ queryKey: ["markets", "macro", { mode: "live" }], queryFn: loadMacro });
+			useQuery({ queryKey: ["markets", "macro", { mode: "historical" }], queryFn: loadHistory });
+			useQuery({ queryKey: ["markets", "industry", { mode: "live" }], queryFn: loadIndustry });
+			return (
+				<div>
+					{health.data?.current_clock.as_of_date} {macro.data}
+				</div>
+			);
+		}
+		render(
+			<QueryClientProvider client={client}>
+				<Probe />
+			</QueryClientProvider>,
+		);
+		await screen.findByText(slowStart ? "2026-12-26" : "2026-12-26 ready");
+		for (const next of ["empty_suspect", "failed", "ready", null, "ready"]) {
+			status = next;
+			await act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all }));
+			if (next === "empty_suspect") {
+				try {
+					await waitFor(() => expect(loadMacro).toHaveBeenCalledTimes(2));
+				} finally {
+					release();
+				}
+			}
+			await screen.findByText(`2026-12-26 ${next ?? "absent"}`);
+			expect(screen.queryByText(/prior snapshot/)).toBeNull();
+		}
+		await act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all }));
+		expect(loadMacro).toHaveBeenCalledTimes(6);
+		expect(loadHistory).toHaveBeenCalledTimes(1);
+		expect(loadIndustry).toHaveBeenCalledTimes(1);
+	},
+);

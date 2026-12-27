@@ -52,6 +52,7 @@ from ditto_data.sources.tushare import build_tushare_instrument_lookup_df
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
+from ditto_data.sources.tushare.transport.aimd_limiter import is_fatal_source_error
 from ditto_data.sources.tushare.transport.pagination import supports_offset_pagination
 
 __all__ = [
@@ -375,7 +376,10 @@ def _safe_query(
     except (SourceAuthenticationError, SourceRateLimitError):
         raise
     except Exception as exc:
-        if propagate_permission and is_permission_denied_error(exc):
+        if is_permission_denied_error(exc):
+            if propagate_permission:
+                raise
+        elif is_fatal_source_error(exc):
             raise
         return pl.DataFrame()
 

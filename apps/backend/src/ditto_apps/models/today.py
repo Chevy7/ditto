@@ -10,6 +10,7 @@ from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ditto_apps.models.account_ledger import PendingCorporateActionResponse
+from ditto_apps.models.market_yields import YieldEvidenceResponse
 from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
@@ -180,6 +181,9 @@ class MacroSentimentPulseResponse(BaseModel):
 
     cn_10y_yield: float | None = None
     cn_10y_date: str | None = None
+    erp_yield_date: str | None = None
+    cn_yield: YieldEvidenceResponse | None = None
+    us_yield: YieldEvidenceResponse | None = None
     us_10y_yield: float | None = None
     us_10y_date: str | None = None
     cn_us_10y_spread: float | None = None
@@ -234,6 +238,7 @@ class TodaySummaryResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     market_breadth: MarketBreadthResponse
     account_pnl: TodayAccountPnlResponse | None = None

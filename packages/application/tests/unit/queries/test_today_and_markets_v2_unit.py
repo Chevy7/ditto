@@ -9,7 +9,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
@@ -469,9 +469,9 @@ def _seed_today_summary_lake(
         "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "instrument_id": [400001, 400001],
-                "trade_date": [d2, d3],
-                "yield_rate": [0.02, 0.99],
+                "instrument_id": [400001, 400001, 400001],
+                "trade_date": [d1, d2, d3],
+                "yield_rate": [0.02, 0.02, 0.99],
             }
         ),
     )
@@ -875,8 +875,9 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
     assert quad.lake_generation_id == lake_query.latest_generation_id()
     # The rate table has D3, but D2 is the most recent visible PE date.
     assert quad.q1_erp_bands.cn_yield_date == d2
-    assert quad.q1_erp_bands.cn_yield_source == "rate_cn_yield_daily"
-    assert quad.q1_erp_bands.cn_yield_status == "ready"
+    assert quad.q1_erp_bands.cn_yield is not None
+    assert quad.q1_erp_bands.cn_yield.source == "rate_cn_yield_daily"
+    assert quad.q1_erp_bands.cn_yield.status == "ready"
 
     # Q1: index_valuation follows next_pre_open_trade_date (T1.8):
     # at POST_CLOSE(d3), d1 and d2 are visible while d3/d4 are excluded!
@@ -1101,6 +1102,24 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 nav_lag_days=2,
             ),
             InstrumentMasterRow(
+                200004,
+                "510500.SH",
+                "510500",
+                "未报价",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+            ),
+            InstrumentMasterRow(
+                200005,
+                "510501.SH",
+                "510501",
+                "仅旧报价",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+            ),
+            InstrumentMasterRow(
                 200003,
                 "518880.SH",
                 "518880",
@@ -1218,6 +1237,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
         }
     )
 
+    bar_rows.append({**bar_rows[0], "instrument_id": 200005})
     writer.write_yearly_frame("etf_bar_daily", pl.DataFrame(bar_rows))
     writer.write_yearly_frame("etf_nav_daily", pl.DataFrame(nav_rows))
 
@@ -1226,6 +1246,8 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
     assert rot.data_available is True
+    assert sum(group.count for group in rot.groups) == 5
+    assert rot.current_quote_count == 3
     assert tuple(g.asset_class_group for g in rot.groups) == CANONICAL_ETF_ASSET_CLASSES
 
     items_by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}
@@ -2244,3 +2266,151 @@ def test_instrument_risk_profile_zero_lag_etf_nav_matches_exact_date(
         )
         == 6.00
     )
+
+
+@pytest.mark.parametrize("stale", [None, 0.0, -1.0, float("nan")])
+def test_market_prices_select_valid_quotes_within_window(stale: float | None) -> None:
+    from ditto_features.market_context.macro_quadrants import (
+        compute_fed_liquidity_series,
+    )
+
+    old, first, last = date(2020, 1, 3), date(2024, 1, 3), date(2026, 1, 5)
+    gold = pl.DataFrame(
+        {
+            "symbol": ["XAUUSD", "XAUUSD", "AU9999", "AU9999"],
+            "trade_date": [old, first, first, last],
+            "close": [400.0, stale, 510.0, 520.0],
+        }
+    )
+    index = pl.DataFrame(
+        {
+            "index_code": ["IXIC", "NDX", "NDX"],
+            "trade_date": [old, first, last],
+            "close": [1.0, 18000.0, 19000.0],
+        }
+    )
+    prices = compute_fed_liquidity_series(
+        lookback_start=first, fred_df=pl.DataFrame(), fx_df=gold, idx_df=index
+    )
+    assert (prices.gold_symbol, prices.latest_gold_close) == ("AU9999", 520.0)
+    assert (prices.nasdaq_symbol, prices.latest_nasdaq_close) == ("NDX", 19000.0)
+    assert [(p.gold_close, p.nasdaq_close) for p in prices.points] == [
+        (510.0, 18000.0),
+        (520.0, 19000.0),
+    ]
+
+    missing = compute_fed_liquidity_series(
+        lookback_start=first, fred_df=pl.DataFrame(), fx_df=gold.head(2), idx_df=index
+    )
+    assert missing.gold_symbol is missing.latest_gold_close is None
+
+
+@pytest.mark.parametrize("with_earlier_quote", [True, False])
+def test_same_valuation_yields_in_today_and_markets(
+    tmp_path: Path, *, with_earlier_quote: bool
+) -> None:
+    store, catalog, writer, lake = _build_lake(tmp_path)
+    d1, d2, d3 = date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 28)
+    _seed_weekdays_calendar(store, date(2026, 12, 1), d3)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                300001, "000300.SH", "000300", "沪深300", "index", "SSE"
+            ),
+            InstrumentMasterRow(400001, "CN10Y", "CN10Y", "十年期国债", "rate", "CGB"),
+        ]
+    )
+    writer.write_partition(
+        "idx_valuation_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [300001],
+                "trade_date": [d1],
+                "available_date": [d2],
+                "pe_ttm": [10.0],
+                "pe": [10.0],
+                "total_market_cap": [5e13],
+                "float_market_cap": [3e13],
+                "pb": [1.3],
+                "turnover_rate": [0.01],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "rate_cn_yield_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [400001] * 3,
+                "trade_date": [d1, d2, d3],
+                "yield_rate": [0.02, 0.03, 0.90],
+            }
+        ).tail(3 if with_earlier_quote else 2),
+    )
+    clock = QueryClock.post_close(d2)
+    pulse = (
+        TodaySummaryQueryService(
+            lake_query=lake,
+            reference_store=store,
+            catalog_store=catalog,
+            account_journal=_seed_390_account_journal(),
+        )
+        .get_summary(clock=clock)
+        .macro_pulse
+    )
+    markets = MarketsQueryFacade(
+        lake_query=lake, reference_store=store, catalog_store=catalog
+    )
+    macro = markets.get_macro_quadrants(clock=clock)
+    assert pulse.cn_10y_date == d2
+    assert pulse.cn_10y_yield == pytest.approx(0.03)
+    assert pulse.csi300_valuation_date == d1
+    assert pulse.csi300_erp == macro.q1_erp_bands.latest_erp
+    if with_earlier_quote:
+        assert pulse.csi300_erp == pytest.approx(0.08)
+        assert pulse.erp_yield_date == macro.q1_erp_bands.cn_yield_date == d1
+    else:
+        assert pulse.csi300_erp is pulse.erp_yield_date is None
+    assert (
+        pulse.cn_yield == macro.q2_cn_us_spread.cn_yield == macro.q1_erp_bands.cn_yield
+    )
+    assert pulse.cn_yield is not None
+    assert pulse.cn_yield.last_date == d2
+    assert pulse.cn_yield.observations == (2 if with_earlier_quote else 1)
+
+
+def test_summary_cannot_attach_a_new_generation_to_a_previous_valuation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, catalog, writer, lake = _build_lake(tmp_path)
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+    _seed_today_summary_lake(store, writer, d1, d2, d3)
+    svc = TodaySummaryQueryService(
+        lake_query=lake, reference_store=store, catalog_store=catalog
+    )
+    before = lake.latest_generation_id()
+    from ditto_application.queries.market_yields import MarketYieldReader, YieldSeries
+
+    original = MarketYieldReader.china
+
+    def change_after_read(reader: MarketYieldReader, clock: QueryClock) -> YieldSeries:
+        series = original(reader, clock)
+        if lake.latest_generation_id() == before:
+            writer.write_partition(
+                "rate_cn_yield_daily",
+                pl.DataFrame(
+                    {
+                        "instrument_id": [400001],
+                        "trade_date": [d1],
+                        "yield_rate": [0.03],
+                    }
+                ),
+            )
+        return series
+
+    monkeypatch.setattr(MarketYieldReader, "china", change_after_read)
+    with pytest.raises(AppConflictError, match="代际已更新"):
+        svc.get_summary(clock=QueryClock.post_close(d2))
+    fresh = svc.get_summary(clock=QueryClock.post_close(d2))
+    assert fresh.lake_generation_id == lake.latest_generation_id() > before
+    assert fresh.macro_pulse.csi300_erp == pytest.approx(0.05)

@@ -141,6 +141,23 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 			macro_pulse: {
 				cn_10y_yield: 0.0205,
 				cn_10y_date: asOfDate,
+				cn_yield: {
+					source: "rate_cn_yield_daily",
+					first_date: asOfDate,
+					last_date: asOfDate,
+					observations: 1,
+					status: "degraded",
+					generation_id: 1324,
+				},
+				us_yield: {
+					source: "rate_us_yield_daily",
+					first_date: asOfDate,
+					last_date: asOfDate,
+					observations: 1,
+					status: "ready",
+					generation_id: 1325,
+				},
+				erp_yield_date: asOfDate,
 				us_10y_yield: 0.0428,
 				us_10y_date: asOfDate,
 				cn_us_10y_spread: -0.0223,

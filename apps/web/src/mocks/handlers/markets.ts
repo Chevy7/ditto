@@ -674,6 +674,15 @@ export const marketsHandlers: RequestHandler[] = [
 		const phase = params.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE";
 		const lookbackYears = Number(params.get("lookback_years") ?? 10);
 		const isHistorical = asOfDate < "2026-11-01";
+		const yieldDay = isHistorical || asOfDate < "2026-12-22" ? asOfDate : "2026-12-22";
+		const china = {
+			source: isHistorical ? "macro_cn_indicator_vintages" : "rate_cn_yield_daily",
+			first_date: yieldDay,
+			last_date: yieldDay,
+			observations: 1,
+			status: "degraded",
+			generation_id: 1324,
+		};
 		return HttpResponse.json({
 			data: {
 				clock: { as_of_date: asOfDate, phase },
@@ -686,10 +695,8 @@ export const marketsHandlers: RequestHandler[] = [
 					latest_pe_ttm: 12.15,
 					latest_earnings_yield: 0.0823,
 					latest_cn_10y_yield: 0.0205,
-					cn_yield_date: isHistorical ? asOfDate : "2026-12-22",
-					cn_yield_source: "rate_cn_yield_daily",
-					cn_yield_status: "degraded",
-					cn_yield_generation_id: 1324,
+					cn_yield_date: yieldDay,
+					cn_yield: china,
 					effective_obs_count: 3,
 					calendar_obs_count: 4,
 					latest_erp: isHistorical ? 0.0562 : 0.0618,
@@ -711,6 +718,15 @@ export const marketsHandlers: RequestHandler[] = [
 				},
 				q2_cn_us_spread: {
 					latest_date: asOfDate,
+					cn_yield: china,
+					us_yield: {
+						source: "rate_us_yield_daily",
+						first_date: asOfDate,
+						last_date: asOfDate,
+						observations: 1,
+						status: "ready",
+						generation_id: 1325,
+					},
 					latest_cn_10y: 0.0205,
 					latest_us_10y: 0.0428,
 					latest_spread: -0.0223,
@@ -1054,6 +1070,7 @@ export const marketsHandlers: RequestHandler[] = [
 				clock: { as_of_date: asOfDate, phase },
 				data_available: true,
 				trade_date: asOfDate,
+				current_quote_count: 2,
 				groups: [
 					{
 						asset_class_group: "broad_index",

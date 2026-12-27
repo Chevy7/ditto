@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareAssetPrices } from "./cross-asset-prices";
+import { compareAssetPrices, readAssetPrices } from "./cross-asset-prices";
 
 const clock = { as_of_date: "2026-12-26", phase: "PRE_OPEN" } as const;
 const quote = (obs_date: string, gold_close: number | null, nasdaq_close: number | null) => ({
@@ -9,6 +9,22 @@ const quote = (obs_date: string, gold_close: number | null, nasdaq_close: number
 });
 
 describe("three-year cross-asset chart", () => {
+	it("retains individual quotation dates without manufacturing a comparison or showing a future spot", () => {
+		const prior = quote("2026-12-22", 2300, null);
+		const last = quote("2026-12-24", null, 17050);
+		const future = quote("2026-12-26", 5000, 9000);
+		const result = readAssetPrices([quote("2022-01-01", 1, 1), prior, last, future], clock, 3);
+		expect(result.relative).toBeNull();
+		expect(result.gold).toEqual({ date: "2026-12-22", value: 2300 });
+		expect(result.nasdaq).toEqual({ date: "2026-12-24", value: 17050 });
+
+		const chart = readAssetPrices([quote("2026-12-21", 2000, 18000), prior, last], clock, 3);
+		expect(chart.relative?.caption).toContain("黄金截至 2026-12-22");
+		expect(chart.relative?.gold.at(-1)).toBeNull();
+		expect(readAssetPrices([last, prior], clock, 3).gold).toBeNull();
+		expect(readAssetPrices([last], null, 3).nasdaq).toBeNull();
+	});
+
 	it("does not suggest a comparison when the optional observation series was omitted", () => {
 		expect(compareAssetPrices(undefined, clock, 3)).toBeNull();
 	});

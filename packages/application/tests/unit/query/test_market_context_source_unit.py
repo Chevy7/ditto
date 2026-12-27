@@ -8,10 +8,18 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppConflictError, AppQueryError
+from ditto_application.queries.market_context import (
+    MarketContextFacade,
+    MarketContextQueryService,
+    MarketContextRequest,
+)
 from ditto_application.queries.market_context_source import PublishedMarketContextSource
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput
+from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.services.lake_market import LakeMarketReader
+from ditto_features.market_context.service import MarketRegimeService
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -21,18 +29,20 @@ from packages.application.tests.lake_v2_test_support import (
 )
 
 
-def _pit_context(cutoff: datetime) -> PITQueryContext:
+def _pit_context(market: LakeMarketReader) -> PITQueryContext:
+    cutoff = datetime(2026, 8, 31, 8, 0, tzinfo=UTC)
     return PITQueryContext(
         as_of=cutoff,
         knowledge_cutoff=cutoff,
         publication_cutoff=cutoff,
-        source_snapshots=(
+        source_snapshots=tuple(
             DatasetSnapshot(
-                dataset_id="eq_bar_daily",
+                dataset_id=wm.dataset_key,
                 dataset_version="lake",
-                source_snapshot_ids=("lake:eq_bar_daily:gen-1",),
+                source_snapshot_ids=(market.version_id(wm.dataset_key),),
                 created_at=cutoff,
-            ),
+            )
+            for wm in market.catalog_store.list_watermarks()
         ),
     )
 
@@ -109,7 +119,7 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
 
     # 2026-08-31 16:00 Asia/Shanghai == 2026-08-31 08:00 UTC -> POST_CLOSE(2026-08-31)
     facts = PublishedMarketContextSource(fx.lake_market).load(
-        _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
+        _pit_context(fx.lake_market)
     )
 
     observations = {item.name: item for item in facts.metrics}
@@ -193,7 +203,7 @@ def test_market_context_global_index_feeds_pit_safe_return_without_future_leak(
     # trading day is 2026-08-31), while US 2026-08-31 (0.80 sentinel) is NOT
     # yet visible until PRE_OPEN(2026-09-01).
     facts = PublishedMarketContextSource(fx.lake_market).load(
-        _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
+        _pit_context(fx.lake_market)
     )
 
     # PIT-visible global benchmark return feeds global_return_1d with zero leak.
@@ -218,8 +228,11 @@ def test_market_context_source_declares_missing_inputs_when_lake_empty(
     fx = build_lake_fixture(tmp_path)
     seed_weekday_calendar(fx.reference_store, date(2026, 8, 1), date(2026, 9, 5))
 
+    fx.writer.write_partition(
+        "eq_bar_daily", empty_lake_frame("eq_bar_daily"), partition_key="2026"
+    )
     facts = PublishedMarketContextSource(fx.lake_market).load(
-        _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
+        _pit_context(fx.lake_market)
     )
 
     assert facts.regime_input.advancing_count is None
@@ -231,14 +244,19 @@ def test_market_context_source_declares_missing_inputs_when_lake_empty(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_market_context_source_wraps_lake_io_failure() -> None:
-    lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.bars.side_effect = OSError("disk unavailable")
-
-    with pytest.raises(AppQueryError, match="failed closed"):
-        PublishedMarketContextSource(lake_market).load(
-            _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
-        )
+def test_market_context_source_wraps_lake_io_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    fx.writer.write_partition(
+        "eq_bar_daily", empty_lake_frame("eq_bar_daily"), partition_key="2026"
+    )
+    monkeypatch.setattr(
+        fx.lake_market, "bars", MagicMock(side_effect=OSError("private path"))
+    )
+    with pytest.raises(AppQueryError, match="failed closed") as exc:
+        PublishedMarketContextSource(fx.lake_market).load(_pit_context(fx.lake_market))
+    assert "private path" not in str(exc.value)
 
 
 @pytest.mark.unit
@@ -332,7 +350,103 @@ def test_market_context_global_return_falls_back_to_close_over_pre_close(
     )
 
     facts = PublishedMarketContextSource(fx.lake_market).load(
-        _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
+        _pit_context(fx.lake_market)
     )
 
     assert facts.regime_input.global_return_1d == pytest.approx(0.02)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "scope", ["failed", "index_only", "stale", "degraded", "invalid"]
+)
+def test_market_context_reads_only_verified_snapshot_generations(
+    tmp_path: Path, scope: str
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    at = datetime(2026, 12, 26, 1, tzinfo=UTC)
+    latest = date(2026, 12, 25)
+    seed_weekday_calendar(fx.reference_store, date(2026, 11, 1), date(2026, 12, 31))
+    seed_instruments(
+        fx.reference_store,
+        [300001],
+        asset_class="index",
+        ts_codes={300001: "000300.SH"},
+    )
+    write_index_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [300001] * 21,
+                "trade_date": [latest - timedelta(days=i) for i in reversed(range(21))],
+                "close": [100.0 + i for i in range(21)],
+            }
+        ),
+    )
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "trade_date": [latest, latest],
+                "close": [9.0, 11.0],
+                "pre_close": [10.0, 10.0],
+            }
+        ),
+    )
+    idx = fx.lake_market.version_id("idx_bar_daily")
+    eq = fx.lake_market.version_id("eq_bar_daily")
+    facade = MarketContextFacade(
+        lake_market=fx.lake_market,
+        query=MarketContextQueryService(
+            PublishedMarketContextSource(fx.lake_market), MarketRegimeService()
+        ),
+    )
+
+    def read(*tokens: str):
+        return facade.get_context(
+            MarketContextRequest(
+                as_of=at,
+                knowledge_cutoff=at,
+                publication_cutoff=at,
+                source_snapshot_ids=tokens,
+            )
+        )
+
+    control = read()
+    assert {m.name for m in control.metrics} >= {
+        "a_share_breadth",
+        "benchmark_return_20d",
+    }
+    assert set(control.evidence_refs) == {eq, idx}
+    if scope == "stale":
+        with pytest.raises(AppConflictError):
+            read("lake:eq_bar_daily:gen-1")
+        return
+    if scope == "invalid":
+        with pytest.raises(AppQueryError):
+            read("not-a-snapshot")
+        return
+    if scope == "index_only":
+        limited = read(idx)
+    else:
+        fx.catalog_store.record_ingestion_run(
+            IngestionRunInput(
+                wave="wave1",
+                dataset_key="eq_bar_daily",
+                target_date=latest,
+                status="failed",
+                update_watermark_status="degraded" if scope == "degraded" else "failed",
+            )
+        )
+        assert fx.lake_market.version_id("eq_bar_daily") == eq
+        limited = read()
+    assert set(limited.evidence_refs).issubset(limited.source_snapshot_ids)
+    metrics = {m.name: m for m in limited.metrics}
+    assert metrics["benchmark_return_20d"].value == pytest.approx(0.2)
+    if scope == "degraded":
+        assert metrics["a_share_breadth"].freshness == "stale"
+    else:
+        assert limited.source_snapshot_ids == (idx,)
+        assert "a_share_breadth" not in metrics
+        assert "advancing_count" in limited.missing_inputs

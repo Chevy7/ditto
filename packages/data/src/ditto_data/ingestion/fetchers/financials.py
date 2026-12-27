@@ -427,10 +427,10 @@ def _fetch_disclosure_date_events(
 ) -> pl.DataFrame | None:
     disc_parts: list[pl.DataFrame] = []
     for q_end_str in _disclosure_quarter_ends_for_window(start_date, end_date):
-        disc_q = _safe_query(
-            client,
-            "disclosure_date",
-            "ts_code,ann_date,end_date,pre_date,actual_date,modify_date",
+        # Preserve source failures for the dataset's wave/permission policy.
+        disc_q = client.query(
+            api_name="disclosure_date",
+            fields="ts_code,ann_date,end_date,pre_date,actual_date,modify_date",
             end_date=q_end_str,
         )
         if not disc_q.is_empty():

@@ -8,7 +8,12 @@ from typing import Literal, Protocol, runtime_checkable
 
 from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
-from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    clock_from_cutoff,
+    lake_version_token,
+    parse_lake_version_id,
+)
 from ditto_features.market_context.contracts import (
     MarketRegimeFeatureSet,
     MarketRegimeInput,
@@ -16,7 +21,7 @@ from ditto_features.market_context.contracts import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.contracts.lake_generation import require_lake_generation
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
@@ -34,6 +39,8 @@ __all__ = [
     "MarketRegimeEvaluator",
     "MarketSnapshotsUnavailableError",
     "UnavailableMarketContextSource",
+    "market_observation_start",
+    "verified_market_sources",
 ]
 
 type ContextStatus = Literal["ready", "degraded", "blocked"]
@@ -191,18 +198,23 @@ class MarketSnapshotsUnavailableError(AppQueryError):
     """No observed source overlaps the requested window. Do not evaluate."""
 
 
+def market_observation_start(dataset_key: str, through: date) -> date | None:
+    """Use the same window to qualify the snapshot and bound the data read."""
+    days = _LAKE_CONTEXT_WINDOW_DAYS.get(dataset_key)
+    return shift_date_clamped(through, -days) if days is not None else None
+
+
 def _watermark_usable_for_window(
     wm: DatasetWatermarkRow,
     *,
     dataset_key: str,
     through: date,
 ) -> bool:
-    window_days = _LAKE_CONTEXT_WINDOW_DAYS.get(dataset_key)
-    latest_date = wm.latest_business_date
-    return not (
-        window_days is not None
-        and latest_date is not None
-        and latest_date < shift_date_clamped(through, -window_days)
+    start = market_observation_start(dataset_key, through)
+    return (
+        start is None
+        or wm.latest_business_date is None
+        or wm.latest_business_date >= start
     )
 
 
@@ -232,7 +244,7 @@ def _lake_dataset_snapshots(
     if request.as_of.utcoffset() is None:
         raise AppQueryError("market context requires timezone-aware cutoffs")
     try:
-        through = clock_from_cutoff(request.as_of).as_of_date
+        through = clock_from_cutoff(request.publication_cutoff).as_of_date
     except ValueError as exc:
         raise AppQueryError(str(exc)) from exc
     # An uninitialised store has no implicit scope at all. Keep the explicit-ID
@@ -241,7 +253,6 @@ def _lake_dataset_snapshots(
         key: wm
         for key in _LAKE_CONTEXT_DATASETS
         if (wm := lake_market.catalog_store.get_watermark(key)) is not None
-        and wm.status in {"ready", "degraded"}
         and wm.lake_generation_id > 0
     }
     if not published:
@@ -252,11 +263,14 @@ def _lake_dataset_snapshots(
         DatasetSnapshot(
             dataset_id=dataset_key,
             dataset_version="lake",
-            source_snapshot_ids=(lake_market.version_id(dataset_key),),
+            source_snapshot_ids=(
+                lake_version_token(dataset_key, marker.lake_generation_id),
+            ),
             created_at=request.publication_cutoff,
         )
         for dataset_key, marker in published.items()
-        if _watermark_usable_for_window(
+        if marker.status in {"ready", "degraded"}
+        and _watermark_usable_for_window(
             marker,
             dataset_key=dataset_key,
             through=through,
@@ -273,7 +287,45 @@ def _dataset_from_token(token: str) -> str:
         parts = token.split(":")
         if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
             return parts[1]
-    return "eq_bar_daily"
+    raise AppQueryError("invalid market source snapshot ID")
+
+
+def verified_market_sources(
+    market: LakeMarketReader,
+    context: PITQueryContext,
+) -> dict[str, DatasetWatermarkRow]:
+    """Verify publication identities on either side of a data read."""
+    sources: dict[str, DatasetWatermarkRow] = {}
+    for snapshot in context.source_snapshots:
+        dataset = snapshot.dataset_id
+        if (
+            dataset not in _LAKE_CONTEXT_DATASETS
+            or len(snapshot.source_snapshot_ids) != 1
+        ):
+            raise AppQueryError(
+                "market context requires one Lake snapshot per known source"
+            )
+        token = snapshot.source_snapshot_ids[0]
+        parsed = parse_lake_version_id(token)
+        # Explicit requests must name a canonical, positive SQLite generation.
+        if (
+            parsed is None
+            or parsed[0] != dataset
+            or not 0 < parsed[1] < (1 << 63)
+            or token != lake_version_token(*parsed)
+        ):
+            raise AppQueryError("invalid market source snapshot ID")
+        marker = market.catalog_store.get_watermark(dataset)
+        if (
+            marker is None
+            or marker.status not in {"ready", "degraded"}
+            or marker.lake_generation_id != parsed[1]
+        ):
+            raise AppConflictError(
+                "市场来源版本已不可用。请重新读取", code="MARKET_SNAPSHOT_CHANGED"
+            )
+        sources[dataset] = marker
+    return sources
 
 
 class MarketContextFacade:

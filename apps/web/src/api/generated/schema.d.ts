@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 8a576e583de22d63d372c8dcab4158336899dd81f679554a449f46590e597308
+ * Schema SHA-256: 1894de86215abe2d49bf9b87d1614f323d2a1c79b406d1bd4d31800422864a98
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9339,6 +9339,7 @@ export interface components {
          * @description Q2: CN-US 10Y spread vs USDCNY.
          */
         CnUsSpreadQuadrantResponse: {
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
             /** Fx Symbol */
             fx_symbol?: string | null;
             /** Latest Cn 10Y */
@@ -9353,6 +9354,7 @@ export interface components {
             latest_usdcny?: number | null;
             /** Points */
             points?: components["schemas"]["CnUsSpreadPointResponse"][];
+            us_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
         };
         /** @enum {string} */
         CombineMethodParam: "equal_weight" | "icir_weighted" | "sequential_orthogonalize" | "rolling_ridge";
@@ -11355,6 +11357,8 @@ export interface components {
          */
         ETFRotationResponse: {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Current Quote Count */
+            current_quote_count: number;
             /** Data Available */
             data_available: boolean;
             /** Groups */
@@ -11446,14 +11450,9 @@ export interface components {
              * @default 0
              */
             calendar_obs_count: number;
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
             /** Cn Yield Date */
             cn_yield_date?: string | null;
-            /** Cn Yield Generation Id */
-            cn_yield_generation_id?: number | null;
-            /** Cn Yield Source */
-            cn_yield_source?: ("rate_cn_yield_daily" | "macro_cn_indicator_vintages") | null;
-            /** Cn Yield Status */
-            cn_yield_status?: ("ready" | "degraded" | "empty_suspect" | "failed" | "optional_skip" | "pending") | null;
             /** Coverage Ratio */
             coverage_ratio?: number | null;
             /** Current Percentile Rank */
@@ -14901,12 +14900,15 @@ export interface components {
             cn_10y_yield?: number | null;
             /** Cn Us 10Y Spread */
             cn_us_10y_spread?: number | null;
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
             /** Csi300 Erp */
             csi300_erp?: number | null;
             /** Csi300 Pe Ttm */
             csi300_pe_ttm?: number | null;
             /** Csi300 Valuation Date */
             csi300_valuation_date?: string | null;
+            /** Erp Yield Date */
+            erp_yield_date?: string | null;
             /** Fed Liquidity Date */
             fed_liquidity_date?: string | null;
             /** Fed Net Liquidity Bn Usd */
@@ -14919,6 +14921,7 @@ export interface components {
             us_10y_date?: string | null;
             /** Us 10Y Yield */
             us_10y_yield?: number | null;
+            us_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
         };
         /**
          * MacroStressShockTierResponse
@@ -22259,6 +22262,8 @@ export interface components {
             /** Data Available */
             data_available: boolean;
             data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             macro_pulse: components["schemas"]["MacroSentimentPulseResponse"];
             market_breadth: components["schemas"]["MarketBreadthResponse"];
             /** Pending Corporate Actions */
@@ -23897,6 +23902,27 @@ export interface components {
             trade_count: number;
             /** Year */
             year: number;
+        };
+        /**
+         * YieldEvidenceResponse
+         * @description PIT sample bounds with current source health.
+         */
+        YieldEvidenceResponse: {
+            /** First Date */
+            first_date: string | null;
+            /** Generation Id */
+            generation_id: number | null;
+            /** Last Date */
+            last_date: string | null;
+            /** Observations */
+            observations: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "rate_cn_yield_daily" | "rate_us_yield_daily" | "macro_cn_indicator_vintages" | "macro_us_indicator_vintages";
+            /** Status */
+            status: ("ready" | "degraded" | "empty_suspect" | "failed" | "optional_skip" | "pending") | null;
         };
         ditto_platform__foundation__json_types__JsonValue: components["schemas"]["JsonPrimitive"] | components["schemas"]["ditto_platform__foundation__json_types__JsonValue"][] | {
             [key: string]: components["schemas"]["ditto_platform__foundation__json_types__JsonValue"];

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Query
 
 from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.envelope import APIResponse
+from ditto_apps.models.market_yields import YieldEvidenceResponse
 from ditto_apps.models.markets import (
     AlfredVintageAnnotationResponse,
     CnUsSpreadPointResponse,
@@ -141,9 +142,7 @@ def _to_macro_quadrants_response(
             calendar_obs_count=q1.calendar_obs_count,
             coverage_ratio=q1.coverage_ratio,
             cn_yield_date=_iso_opt(q1.cn_yield_date),
-            cn_yield_source=q1.cn_yield_source,
-            cn_yield_status=q1.cn_yield_status,
-            cn_yield_generation_id=q1.cn_yield_generation_id,
+            cn_yield=YieldEvidenceResponse.from_view(q1.cn_yield),
             points=[
                 ErpBandPointResponse(
                     trade_date=p.trade_date.isoformat(),
@@ -157,6 +156,8 @@ def _to_macro_quadrants_response(
         ),
         q2_cn_us_spread=CnUsSpreadQuadrantResponse(
             latest_date=_iso_opt(q2.latest_date),
+            cn_yield=YieldEvidenceResponse.from_view(q2.cn_yield),
+            us_yield=YieldEvidenceResponse.from_view(q2.us_yield),
             latest_cn_10y=q2.latest_cn_10y,
             latest_us_10y=q2.latest_us_10y,
             latest_spread=q2.latest_spread,
@@ -340,6 +341,7 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
             else None
         ),
         data_available=view.data_available,
+        current_quote_count=view.current_quote_count,
         trade_date=_iso_opt(view.trade_date),
         groups=[
             ETFRotationGroupResponse(

@@ -338,6 +338,19 @@ def test_market_context_distinguishes_unavailable_window_from_invalid_ids(
     )
     assert invalid_scope.status_code == 422
     assert invalid_scope.json()["error_code"] == "MARKET_CONTEXT_INVALID"
+    for value, status, code in (
+        ("unpublished", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-001", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-²", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-" + "9" * 64, 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-999999", 409, "MARKET_SNAPSHOT_CHANGED"),
+    ):
+        reply = client.get(
+            "/api/v1/markets/context",
+            params={**request_clock, "source_snapshot_id": value},
+        )
+        assert reply.status_code == status, reply.text[:200]
+        assert reply.json()["error_code"] == code
 
 
 def test_conformance_covers_every_openapi_operation() -> None:

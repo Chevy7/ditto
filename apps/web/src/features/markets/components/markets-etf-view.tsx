@@ -202,7 +202,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 		[],
 	);
 
-	if (query.isPending && !query.isFetching) return <p role="status">等待业务时钟 · 暂停读取 ETF 轮动</p>;
+	if (!query.isEnabled) return <p role="status">等待业务时钟 · 暂停读取 ETF 轮动</p>;
 	if (query.isLoading) {
 		return <LoadingSkeleton variant="table" rows={6} />;
 	}

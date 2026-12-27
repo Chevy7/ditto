@@ -82,6 +82,11 @@ describe("Today v2 (HomePage)", () => {
 		expect(macroStrip).toHaveTextContent("中债10Y");
 		expect(macroStrip).toHaveTextContent("美债10Y");
 		expect(macroStrip).toHaveTextContent("CSI300 ERP");
+		expect(macroStrip).toHaveTextContent("中债10Y · 降级");
+		const evidence = screen.getByTestId("today-macro-evidence");
+		expect(evidence).toHaveTextContent(/ERP 估值日 2026-.*利率日 2026-/);
+		expect(evidence).toHaveTextContent(/中债.*1 个观测.*源代际 1324/);
+		expect(evidence).toHaveTextContent(/美债.*源代际 1325/);
 		expect(macroStrip).toHaveTextContent("美联储净流动性");
 		expect(macroStrip).toHaveTextContent("A股成交额");
 		expect(macroStrip).toHaveTextContent("涨跌停比");

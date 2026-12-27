@@ -58,6 +58,46 @@ describe("Markets v2 three views", () => {
 		server.use(...marketsHandlers);
 	});
 
+	it("distinguishes a pending business clock from a successful but empty response", async () => {
+		useQueryClockStore.getState().reset();
+		render(
+			<>
+				<MarketsOverviewView onSelectView={vi.fn()} />
+				<MarketsMacroView />
+				<MarketsIndustryView />
+			</>,
+			{ wrapper: createWrapper() },
+		);
+		expect(screen.getAllByText(/等待业务时钟/)).toHaveLength(3);
+		expect(screen.queryByText(/暂无可比走势|暂无申万|暂无 ETF/)).toBeNull();
+		act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-23", "POST_CLOSE"));
+		await screen.findByTestId("macro-quadrant-erp");
+		expect(screen.queryByText(/等待业务时钟/)).toBeNull();
+	});
+
+	it("withholds the headline on a cached macro 503 and restores it on a read-only retry", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<MarketsOverviewView onSelectView={vi.fn()} />
+			</QueryClientProvider>,
+		);
+		await screen.findByText(/权益风险溢价.*2026-12-23/);
+		server.use(
+			http.get("/api/v1/markets/macro-quadrants", () => HttpResponse.json({ detail: "服务暂停" }, { status: 503 }), {
+				once: true,
+			}),
+		);
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: ["markets", "macro"] });
+		});
+		expect(await screen.findByText(/宏观总览刷新失败，保留上次结果/)).toBeVisible();
+		expect(screen.queryByText(/权益风险溢价.*2026-12-23/)).toBeNull();
+		expect(screen.getByText(/权益风险溢价.*暂不可用/)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "重试宏观总览" }));
+		expect(await screen.findByText(/权益风险溢价.*2026-12-23/)).toBeVisible();
+	});
+
 	it("names the exact joint base and sample range on the three-year chart", async () => {
 		render(<MarketsOverviewView onSelectView={vi.fn()} />, { wrapper: createWrapper() });
 		expect(await screen.findByText(/近 3 年.*2025-06-02.*2026-12-23.*基准日.*2025-06-02/)).toBeVisible();
@@ -94,6 +134,11 @@ describe("Markets v2 three views", () => {
 			useQueryClockStore.getState().enterHistorical("2026-09-15", "POST_CLOSE");
 		});
 		expect(await screen.findByText("5.62%")).toBeInTheDocument();
+		const spread = screen.getByTestId("macro-quadrant-spread");
+		expect(spread).toHaveTextContent(/宏观利率.*2026-09-15.*源代际 1324/);
+		expect(spread).not.toHaveTextContent("中债10Y");
+		expect(spread).toHaveTextContent("美债");
+		expect(screen.getByTestId("macro-quadrant-erp")).toHaveTextContent(/宏观利率 2026-09-15/);
 
 		// Spec A7: historical mode separates non-same-window stage strip ("独立示例") outside chart time axis
 		// and moves single-point copper-gold ratio into the raw reading zone
@@ -417,6 +462,7 @@ describe("Markets v2 three views", () => {
 						clock: { as_of_date: "2026-12-25", phase: "close" },
 						trade_date: "2026-12-25",
 						data_available: true,
+						current_quote_count: items.length,
 						groups: [{ asset_class_group: "broad_index", count: items.length, items }],
 					},
 				}),
@@ -454,7 +500,7 @@ describe("Markets v2 three views", () => {
 				}
 				return HttpResponse.json({
 					success: true,
-					data: { trade_date: "2026-12-10", data_available: false, groups: [] },
+					data: { trade_date: "2026-12-10", data_available: false, current_quote_count: 0, groups: [] },
 				});
 			}),
 		);

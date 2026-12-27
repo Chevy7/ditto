@@ -14775,6 +14775,16 @@
       "CnUsSpreadQuadrantResponse": {
         "description": "Q2: CN-US 10Y spread vs USDCNY.",
         "properties": {
+          "cn_yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YieldEvidenceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fx_symbol": {
             "anyOf": [
               {
@@ -14847,6 +14857,16 @@
             },
             "title": "Points",
             "type": "array"
+          },
+          "us_yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YieldEvidenceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "CnUsSpreadQuadrantResponse",
@@ -20169,6 +20189,11 @@
               }
             ]
           },
+          "current_quote_count": {
+            "minimum": 0.0,
+            "title": "Current Quote Count",
+            "type": "integer"
+          },
           "data_available": {
             "title": "Data Available",
             "type": "boolean"
@@ -20205,7 +20230,8 @@
           }
         },
         "required": [
-          "data_available"
+          "data_available",
+          "current_quote_count"
         ],
         "title": "ETFRotationResponse",
         "type": "object"
@@ -20480,6 +20506,16 @@
             "title": "Calendar Obs Count",
             "type": "integer"
           },
+          "cn_yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YieldEvidenceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cn_yield_date": {
             "anyOf": [
               {
@@ -20490,52 +20526,6 @@
               }
             ],
             "title": "Cn Yield Date"
-          },
-          "cn_yield_generation_id": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cn Yield Generation Id"
-          },
-          "cn_yield_source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "rate_cn_yield_daily",
-                  "macro_cn_indicator_vintages"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cn Yield Source"
-          },
-          "cn_yield_status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "ready",
-                  "degraded",
-                  "empty_suspect",
-                  "failed",
-                  "optional_skip",
-                  "pending"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cn Yield Status"
           },
           "coverage_ratio": {
             "anyOf": [
@@ -29416,6 +29406,16 @@
             ],
             "title": "Cn Us 10Y Spread"
           },
+          "cn_yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YieldEvidenceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "csi300_erp": {
             "anyOf": [
               {
@@ -29448,6 +29448,17 @@
               }
             ],
             "title": "Csi300 Valuation Date"
+          },
+          "erp_yield_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Erp Yield Date"
           },
           "fed_liquidity_date": {
             "anyOf": [
@@ -29500,6 +29511,16 @@
               }
             ],
             "title": "Us 10Y Yield"
+          },
+          "us_yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YieldEvidenceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -48646,6 +48667,18 @@
               }
             ]
           },
+          "lake_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Generation Id"
+          },
           "macro_pulse": {
             "$ref": "#/components/schemas/MacroSentimentPulseResponse"
           },
@@ -53051,6 +53084,89 @@
           "total_fees"
         ],
         "title": "YearlyPerformanceResponse",
+        "type": "object"
+      },
+      "YieldEvidenceResponse": {
+        "description": "PIT sample bounds with current source health.",
+        "properties": {
+          "first_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Date"
+          },
+          "generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Id"
+          },
+          "last_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Date"
+          },
+          "observations": {
+            "minimum": 0.0,
+            "title": "Observations",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "rate_cn_yield_daily",
+              "rate_us_yield_daily",
+              "macro_cn_indicator_vintages",
+              "macro_us_indicator_vintages"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "degraded",
+                  "empty_suspect",
+                  "failed",
+                  "optional_skip",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "source",
+          "first_date",
+          "last_date",
+          "observations",
+          "status",
+          "generation_id"
+        ],
+        "title": "YieldEvidenceResponse",
         "type": "object"
       },
       "ditto_platform__foundation__json_types__JsonValue": {

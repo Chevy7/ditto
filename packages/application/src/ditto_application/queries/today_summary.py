@@ -20,10 +20,11 @@ from ditto_data.lake.lineage import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.market_context.macro_quadrants import (
+    CSI300_CODE,
     count_limit_list_on_date,
     extract_fred_series,
+    latest_valuation,
     normalize_usd_billions,
-    normalize_yield_decimal,
 )
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
@@ -48,6 +49,7 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
 from ditto_application.queries._lake_frames import (
     latest_visible_date,
@@ -61,6 +63,7 @@ from ditto_application.queries.dividend_actions import (
     AccountTrustQueryService,
     PendingCorporateActionItem,
 )
+from ditto_application.queries.market_yields import MarketYieldReader, YieldEvidence
 
 __all__ = [
     "CORE_INDEX_DEFINITIONS",
@@ -88,7 +91,6 @@ _DEFAULT_CLOCK_DATASETS: Final[tuple[str, ...]] = (
     "etf_bar_daily",
     "idx_bar_daily",
 )
-_CSI300_CODE: Final[str] = "000300.SH"
 _LARGE_MOVE_THRESHOLD: Final[float] = 0.05
 _LIMIT_PRICE_EPS: Final[float] = 1e-4
 _ETF_LIMIT_PRICE_EPS: Final[float] = 5e-4
@@ -207,6 +209,9 @@ class MacroSentimentPulseView:
     a_share_turnover_cny: float | None
     limit_up_count: int
     limit_down_count: int
+    erp_yield_date: date | None = None
+    cn_yield: YieldEvidence | None = None
+    us_yield: YieldEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +260,7 @@ class TodaySummaryView:
     active_strategy_signals: tuple[TodayStrategySignalView, ...] = ()
     data_lineage_summary: DataLineageSummary | None = None
     pending_corporate_actions: tuple[PendingCorporateActionItem, ...] = ()
+    lake_generation_id: int | None = None
 
 
 def _empty_breadth() -> MarketBreadthView:
@@ -381,6 +387,7 @@ class TodaySummaryQueryService:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
+        self._yields = MarketYieldReader(lake_query, reference_store, catalog_store)
         self._journal = account_journal
         deps = strategy_deps if strategy_deps is not None else TodayStrategyDeps()
         self._strategy_runs = deps.strategy_run_store
@@ -403,6 +410,7 @@ class TodaySummaryQueryService:
             clock is not None or historical_at is not None
         ):
             raise AppQueryError("working ledger date conflicts with a historical clock")
+        generation = self._lake.latest_generation_id()
         resolved_clock = resolve_default_clock(
             self._catalog_store,
             _DEFAULT_CLOCK_DATASETS,
@@ -473,6 +481,9 @@ class TodaySummaryQueryService:
             except (AppNotFoundError, FileNotFoundError):
                 pending_corporate_actions = ()
         return TodaySummaryView(
+            lake_generation_id=require_lake_generation(
+                self._lake.latest_generation_id(), generation
+            ),
             clock=resolved_clock,
             data_available=data_available,
             market_breadth=breadth,
@@ -919,76 +930,17 @@ class TodaySummaryQueryService:
             contributions=contrib_views,
         )
 
-    def _latest_rate_point(
-        self,
-        dataset_key: str,
-        codes: Sequence[str],
-        *,
-        clock: QueryClock,
-    ) -> tuple[date | None, float | None]:
-        for code in codes:
-            iid = self._reference_store.resolve_instrument_id(code)
-            if iid is None:
-                continue
-            df = self._lake.query(dataset_key, clock=clock, instrument_ids=[iid])
-            if df.is_empty() or "yield_rate" not in df.columns:
-                continue
-            valid = df.filter(pl.col("yield_rate").is_not_null()).sort("trade_date")
-            if valid.is_empty():
-                continue
-            last_row = valid.row(-1, named=True)
-            val = safe_float(last_row.get("yield_rate"))
-            td = last_row.get("trade_date")
-            if val is not None:
-                return (
-                    td if isinstance(td, date) else None,
-                    normalize_yield_decimal(val),
-                )
-        return None, None
-
     def _build_macro_pulse(
         self,
         clock: QueryClock,
         *,
         breadth: MarketBreadthView,
     ) -> MacroSentimentPulseView:
-        cn_10y_date, cn_10y = self._latest_rate_point(
-            "rate_cn_yield_daily",
-            ("CN10Y", "CN_BOND_YIELD_10Y"),
-            clock=clock,
-        )
-        if cn_10y is None:
-            cn_df = self._lake.query("macro_cn_indicator_vintages", clock=clock)
-            if not cn_df.is_empty():
-                cn_rows = cn_df.filter(
-                    (pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
-                    & pl.col("value").is_not_null()
-                ).sort("obs_date")
-                if not cn_rows.is_empty():
-                    last_cn = cn_rows.row(-1, named=True)
-                    raw_cn = safe_float(last_cn["value"])
-                    if raw_cn is not None:
-                        cn_10y = normalize_yield_decimal(raw_cn)
-                    obs_cn = last_cn["obs_date"]
-                    cn_10y_date = obs_cn if isinstance(obs_cn, date) else None
-
-        us_10y_date, us_10y = self._latest_rate_point(
-            "rate_us_yield_daily",
-            ("US10Y", "DGS10", "US_BOND_YIELD_10Y"),
-            clock=clock,
-        )
+        cn = self._yields.china(clock)
+        cn_10y_date, cn_10y = cn.latest
         fred_df = self._lake.query("macro_us_indicator_vintages", clock=clock)
-        if us_10y is None:
-            us_10y_date, us_10y_raw, us_10y_unit = _latest_fred_point(
-                fred_df,
-                series_id="DGS10",
-                indicator_codes=("US_BOND_YIELD_10Y",),
-            )
-            us_10y = (
-                normalize_yield_decimal(us_10y_raw, us_10y_unit)
-                if us_10y_raw is not None
-                else None
-            )
+        us = self._yields.us(clock, fred_df)
+        us_10y_date, us_10y = us.latest
         spread = (
             (cn_10y - us_10y) if (cn_10y is not None and us_10y is not None) else None
         )
@@ -1018,7 +970,7 @@ class TodaySummaryQueryService:
             liq_dates = [d for d in (walcl_d, tga_d, rrp_d) if d is not None]
             fed_liq_date = max(liq_dates) if liq_dates else None
 
-        csi300_iid = self._reference_store.resolve_instrument_id(_CSI300_CODE)
+        csi300_iid = self._reference_store.resolve_instrument_id(CSI300_CODE)
         val_df = (
             self._lake.query(
                 "idx_valuation_daily", clock=clock, instrument_ids=[csi300_iid]
@@ -1026,23 +978,7 @@ class TodaySummaryQueryService:
             if csi300_iid is not None
             else pl.DataFrame()
         )
-        csi300_pe: float | None = None
-        csi300_val_date: date | None = None
-        if not val_df.is_empty():
-            v_rows = val_df.filter(
-                pl.col("pe_ttm").is_not_null() & (pl.col("pe_ttm") > 0.0)
-            ).sort("trade_date")
-            if not v_rows.is_empty():
-                last_v = v_rows.row(-1, named=True)
-                csi300_pe = safe_float(last_v["pe_ttm"])
-                td_v = last_v["trade_date"]
-                csi300_val_date = td_v if isinstance(td_v, date) else None
-
-        csi300_erp = (
-            ((1.0 / csi300_pe) - cn_10y)
-            if (csi300_pe is not None and csi300_pe > 0.0 and cn_10y is not None)
-            else None
-        )
+        valuation = latest_valuation(val_df, cn.points)
 
         return MacroSentimentPulseView(
             cn_10y_yield=cn_10y,
@@ -1052,9 +988,12 @@ class TodaySummaryQueryService:
             cn_us_10y_spread=spread,
             fed_net_liquidity_bn_usd=fed_net_liq,
             fed_liquidity_date=fed_liq_date,
-            csi300_pe_ttm=csi300_pe,
-            csi300_erp=csi300_erp,
-            csi300_valuation_date=csi300_val_date,
+            cn_yield=cn.evidence,
+            us_yield=us.evidence,
+            csi300_pe_ttm=valuation.pe_ttm,
+            csi300_erp=valuation.erp,
+            csi300_valuation_date=valuation.trade_date,
+            erp_yield_date=valuation.yield_date,
             a_share_turnover_cny=breadth.total_turnover_cny,
             limit_up_count=breadth.limit_up_count,
             limit_down_count=breadth.limit_down_count,

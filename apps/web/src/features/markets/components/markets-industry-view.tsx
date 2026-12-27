@@ -272,6 +272,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 		[],
 	);
 
+	if (!query.isEnabled) return <p role="status">等待业务时钟 · 暂停读取行业热力图</p>;
 	if (query.isLoading) {
 		return <LoadingSkeleton variant="chart" />;
 	}

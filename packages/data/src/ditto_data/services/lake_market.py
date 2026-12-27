@@ -37,6 +37,7 @@ __all__ = [
     "adjusted_closes",
     "clock_from_cutoff",
     "lake_version_id",
+    "lake_version_token",
     "open_trading_schedule",
     "parse_lake_version_id",
     "resolve_query_clock",
@@ -88,6 +89,11 @@ def resolve_query_clock(
     return None
 
 
+def lake_version_token(dataset_key: str, generation: int) -> str:
+    """Format an already observed publication without consulting the catalog again."""
+    return f"lake:{dataset_key}:gen-{generation}"
+
+
 def lake_version_id(
     catalog_store: LakeCatalogStore,
     dataset_key: str = "eq_bar_daily",
@@ -95,7 +101,7 @@ def lake_version_id(
     """Return deterministic Lake v2 generation identifier for API provenance."""
     wm = catalog_store.get_watermark(dataset_key)
     gen = wm.lake_generation_id if wm is not None else 0
-    return f"lake:{dataset_key}:gen-{gen}"
+    return lake_version_token(dataset_key, gen)
 
 
 _SKIPPED_BAR_INSTRUMENTS_SHOWN: Final = 8
@@ -343,9 +349,12 @@ def parse_lake_version_id(identity: str) -> tuple[str, int] | None:
         return None
     rest = identity.removeprefix(prefix)
     dataset_key, sep, gen_part = rest.rpartition(":gen-")
-    if not sep or not dataset_key or not gen_part.isdigit():
+    if not sep or not dataset_key or not gen_part.isdecimal():
         return None
-    return dataset_key, int(gen_part)
+    try:
+        return dataset_key, int(gen_part)
+    except ValueError:
+        return None
 
 
 def open_trading_schedule(

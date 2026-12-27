@@ -556,6 +556,12 @@ def test_today_route_390_reconciliation_and_operation_ids(
         assert pnl["valuation_complete"] is True
         assert len(pnl["contributions"]) == 2
         assert data["macro_pulse"]["fed_net_liquidity_bn_usd"] == pytest.approx(6200.0)
+        assert data["lake_generation_id"] > 0
+        pulse = data["macro_pulse"]
+        assert pulse["erp_yield_date"] == "2026-06-01"
+        assert pulse["cn_yield"]["source"] == "macro_cn_indicator_vintages"
+        assert pulse["cn_yield"]["last_date"] == "2026-06-02"
+        assert pulse["us_yield"]["source"] == "macro_us_indicator_vintages"
         alert_flags = {
             a["instrument_id"]: a["alert_flags"] for a in data["watchlist_alerts"]
         }
@@ -590,6 +596,7 @@ class _TodaySummaryViewStub:
     macro_pulse: MacroSentimentPulseView
     watchlist_alerts: tuple[object, ...]
     active_strategy_signals: tuple[_StrategySignalStub, ...]
+    lake_generation_id: int | None = None
     data_lineage_summary: object | None = None
 
 
@@ -722,6 +729,14 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         assert r_macro.status_code == 200
         macro_data = r_macro.json()["data"]
         assert macro_data["q1_erp_bands"]["latest_erp"] == pytest.approx(0.06)
+        q1, q2 = macro_data["q1_erp_bands"], macro_data["q2_cn_us_spread"]
+        assert q1["cn_yield"] == q2["cn_yield"]
+        assert q1["cn_yield_date"] == "2026-06-01"
+        assert q2["cn_yield"]["source"] == "macro_cn_indicator_vintages"
+        assert q2["cn_yield"]["observations"] == 2
+        assert q2["cn_yield"]["generation_id"] is not None
+        assert q2["cn_yield"]["status"] == "ready"
+        assert q2["us_yield"]["source"] == "macro_us_indicator_vintages"
         assert macro_data["q3_fed_liquidity"]["latest_fed_net_liquidity_bn_usd"] == (
             pytest.approx(6200.0)
         )
@@ -753,6 +768,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         validated_etf = ETFRotationResponse.model_validate(etf_data)
         assert isinstance(validated_etf.groups[0], ETFRotationGroupResponse)
         assert len(etf_data["groups"]) == 6
+        assert etf_data["current_quote_count"] == 1
         broad = next(
             g for g in etf_data["groups"] if g["asset_class_group"] == "broad_index"
         )

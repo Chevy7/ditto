@@ -4,6 +4,7 @@ import { ContextBar, ContextBarItem, ContextBarSep } from "@/components/indicato
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { MarketContext } from "../api/market-evidence";
+import { assessedRegime, regimeLabel } from "../model/market-observations";
 import type {
 	MarketCatalogInstrument,
 	MarketCatalogQuery,
@@ -12,7 +13,7 @@ import type {
 	MarketObservationDatesQuery,
 	MarketsViewMode,
 } from "./market-view-contracts";
-import { assessedRegime, observationDatesLabel, regimeLabel } from "./market-view-contracts";
+import { observationDatesLabel } from "./market-view-contracts";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView, type MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";

@@ -17,7 +17,7 @@ from datetime import date
 from typing import Final, Literal
 
 import polars as pl
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, WatermarkStatus
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.price_limits import derive_stock_limit_flags
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.market_context.etf_rotation import (
@@ -26,7 +26,6 @@ from ditto_features.market_context.etf_rotation import (
 from ditto_features.market_context.macro_quadrants import (
     CSI300_CODE,
     FUTURES_PRODUCTS,
-    cn_yield_points,
     compute_alfred_vintage_revisions,
     compute_cn_us_spread_series,
     compute_erp_band_series,
@@ -34,7 +33,6 @@ from ditto_features.market_context.macro_quadrants import (
     compute_futures_basis_series,
     compute_limit_sentiment_series,
     compute_small_cap_turnover_share,
-    normalize_yield_decimal,
 )
 from ditto_kernel.etf_taxonomy import (
     CANONICAL_ETF_ASSET_CLASSES,
@@ -54,6 +52,11 @@ from ditto_application.queries._lake_frames import (
     resolve_latest_watermark_clock,
     shift_date_clamped,
     subtract_years,
+)
+from ditto_application.queries.market_yields import (
+    MarketYieldReader,
+    YieldEvidence,
+    YieldSeries,
 )
 
 __all__ = [
@@ -136,11 +139,7 @@ class ErpBandQuadrantView:
     calendar_obs_count: int = 0
     coverage_ratio: float | None = None
     cn_yield_date: date | None = None
-    cn_yield_source: (
-        Literal["rate_cn_yield_daily", "macro_cn_indicator_vintages"] | None
-    ) = None
-    cn_yield_status: WatermarkStatus | None = None
-    cn_yield_generation_id: int | None = None
+    cn_yield: YieldEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +164,8 @@ class CnUsSpreadQuadrantView:
     latest_usdcny: float | None
     fx_symbol: str | None
     points: tuple[CnUsSpreadPointView, ...]
+    cn_yield: YieldEvidence | None = None
+    us_yield: YieldEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +406,7 @@ class ETFRotationView:
     data_available: bool
     trade_date: date | None
     groups: tuple[ETFRotationGroupView, ...]
+    current_quote_count: int = 0
     lake_generation_id: int | None = None
 
 
@@ -502,6 +504,7 @@ class MarketsQueryFacade:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
+        self._yields = MarketYieldReader(lake_query, reference_store, catalog_store)
         self._exchange = exchange
 
     # ------------------------------------------------------------------
@@ -522,32 +525,6 @@ class MarketsQueryFacade:
             .replace_strict(code_map, default=None, return_dtype=pl.String)
             .alias(alias)
         )
-
-    def _rate_yield_points(
-        self,
-        dataset_key: str,
-        codes: Sequence[str],
-        *,
-        clock: QueryClock,
-    ) -> list[tuple[date, float]]:
-        for code in codes:
-            iid = self._reference_store.resolve_instrument_id(code)
-            if iid is None:
-                continue
-            df = self._lake.query(dataset_key, clock=clock, instrument_ids=[iid])
-            if df.is_empty() or "yield_rate" not in df.columns:
-                continue
-            valid = df.filter(
-                pl.col("trade_date").is_not_null() & pl.col("yield_rate").is_not_null()
-            ).sort("trade_date")
-            pts: list[tuple[date, float]] = []
-            for td, raw_v in valid.select(["trade_date", "yield_rate"]).iter_rows():
-                val = safe_float(raw_v)
-                if isinstance(td, date) and val is not None:
-                    pts.append((td, normalize_yield_decimal(val)))
-            if pts:
-                return pts
-        return []
 
     def get_macro_quadrants(
         self,
@@ -572,26 +549,9 @@ class MarketsQueryFacade:
             return _empty_macro_quadrants(lookback_years)
 
         lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
-        cn_points = self._rate_yield_points(
-            "rate_cn_yield_daily",
-            ("CN10Y", "CN_BOND_YIELD_10Y"),
-            clock=resolved_clock,
-        )
-        cn_source: Literal["rate_cn_yield_daily", "macro_cn_indicator_vintages"] = (
-            "rate_cn_yield_daily"
-        )
-        if not cn_points:
-            cn_source = "macro_cn_indicator_vintages"
-            cn_df = self._lake.query(
-                "macro_cn_indicator_vintages", clock=resolved_clock
-            )
-            cn_points = cn_yield_points(cn_df)
-        us_rate_points = self._rate_yield_points(
-            "rate_us_yield_daily",
-            ("US10Y", "DGS10", "US_BOND_YIELD_10Y"),
-            clock=resolved_clock,
-        )
+        cn = self._yields.china(resolved_clock)
         fred_df = self._lake.query("macro_us_indicator_vintages", clock=resolved_clock)
+        us = self._yields.us(resolved_clock, fred_df)
         fx_part = self._attach_vendor_code_col(
             self._lake.query("fx_bar_daily", clock=resolved_clock), alias="symbol"
         )
@@ -627,18 +587,19 @@ class MarketsQueryFacade:
         q1 = self._build_q1_erp_bands(
             resolved_clock,
             lookback_start=lookback_start,
-            cn_points=cn_points,
-            cn_source=cn_source,
+            cn=cn,
         )
         q2_res = compute_cn_us_spread_series(
             lookback_start=lookback_start,
-            cn_points=cn_points,
-            us_rate_points=us_rate_points,
+            cn_points=cn.points,
+            us_rate_points=us.points,
             fred_df=fred_df,
             fx_df=fx_df,
         )
         q2 = CnUsSpreadQuadrantView(
             latest_date=q2_res.latest_date,
+            cn_yield=cn.evidence,
+            us_yield=us.evidence,
             latest_cn_10y=q2_res.latest_cn_10y,
             latest_us_10y=q2_res.latest_us_10y,
             latest_spread=q2_res.latest_spread,
@@ -718,8 +679,7 @@ class MarketsQueryFacade:
         clock: QueryClock,
         *,
         lookback_start: date,
-        cn_points: Sequence[tuple[date, float]],
-        cn_source: Literal["rate_cn_yield_daily", "macro_cn_indicator_vintages"],
+        cn: YieldSeries,
     ) -> ErpBandQuadrantView:
         csi_iid = self._reference_store.resolve_instrument_id(CSI300_CODE)
         val_df = (
@@ -732,7 +692,7 @@ class MarketsQueryFacade:
             if csi_iid is not None
             else pl.DataFrame()
         )
-        res = compute_erp_band_series(val_df, cn_points, index_code=CSI300_CODE)
+        res = compute_erp_band_series(val_df, cn.points, index_code=CSI300_CODE)
         effective_obs = len(res.points)
         cal_obs = 0
         if res.latest_date is not None and lookback_start <= res.latest_date:
@@ -745,24 +705,9 @@ class MarketsQueryFacade:
             except LookupError:
                 cal_obs = effective_obs
         cov_ratio = round(effective_obs / cal_obs, 6) if cal_obs > 0 else None
-        yield_day = max(
-            (
-                day
-                for day, _ in cn_points
-                if res.latest_date is not None and day <= res.latest_date
-            ),
-            default=None,
-        )
-        rate_watermark = (
-            self._catalog_store.get_watermark(cn_source) if yield_day else None
-        )
         return ErpBandQuadrantView(
-            cn_yield_date=yield_day,
-            cn_yield_source=cn_source if yield_day else None,
-            cn_yield_status=rate_watermark.status if rate_watermark else None,
-            cn_yield_generation_id=rate_watermark.lake_generation_id
-            if rate_watermark
-            else None,
+            cn_yield_date=res.points[-1].yield_date if res.points else None,
+            cn_yield=cn.evidence,
             index_code=res.index_code,
             latest_date=res.latest_date,
             latest_pe_ttm=res.latest_pe_ttm,
@@ -1409,6 +1354,7 @@ class MarketsQueryFacade:
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
+        current_quote_count = 0
         for iid in all_etf_ids:
             m = compute_etf_rotation_item_metrics(
                 instrument_id=iid,
@@ -1417,6 +1363,13 @@ class MarketsQueryFacade:
                 nav_history=nav_rows_by_id.get(iid, []),
                 clock=resolved_clock,
             )
+            if (
+                latest_trade_date is not None
+                and m.trade_date == latest_trade_date
+                and m.close is not None
+                and m.close > 0
+            ):
+                current_quote_count += 1
             bucketed[m.asset_class_group].append(
                 ETFRotationItemView(
                     instrument_id=m.instrument_id,
@@ -1476,6 +1429,7 @@ class MarketsQueryFacade:
             ),
             clock=resolved_clock,
             data_available=bool(all_etf_ids and not etf_df.is_empty()),
+            current_quote_count=current_quote_count,
             trade_date=latest_trade_date,
             groups=tuple(groups),
         )

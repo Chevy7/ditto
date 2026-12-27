@@ -1781,9 +1781,32 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("code", [403, 50101])
 @pytest.mark.parametrize(
-    ("message", "expected"), [("参数错误", "failed"), ("接口权限不足", "skipped")]
+    ("dataset", "forecast", "code", "message", "expected"),
+    [
+        (dataset, forecast, code, message, expected)
+        for dataset, forecast in [
+            ("eq_chip_distribution_daily", False),
+            ("fin_earnings_events", False),
+            ("fin_earnings_events", True),
+        ]
+        for code, message, expected in [
+            (403, "参数错误", "failed"),
+            (50101, "参数错误", "failed"),
+            (403, "接口权限不足", "skipped"),
+            (50101, "接口权限不足", "skipped"),
+            (403, "未知拒绝", "failed"),
+            (50101, "未知拒绝", "failed"),
+            (403, "Forbidden: invalid token", "failed"),
+            (50101, "Forbidden: invalid token", "failed"),
+            (2002, "您的token不对", "failed"),
+            (2002, "没有权限", "skipped"),
+        ]
+    ]
+    + [
+        ("fin_earnings_events", forecast, 0, "", "success")
+        for forecast in (False, True)
+    ],
 )
 def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
     tmp_path: Path,
@@ -1791,14 +1814,37 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
     code: int,
     message: str,
     expected: str,
+    dataset: str,
+    forecast: bool,
 ) -> None:
     ref, cat = _seed_stores(tmp_path)
     target = date(2026, 6, 5)
-    dataset = "eq_chip_distribution_daily"
+    endpoint = (
+        "cyq_perf" if dataset == "eq_chip_distribution_daily" else "disclosure_date"
+    )
     calls: list[str] = []
 
     def reply(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
         calls.append(api_name)
+        if api_name == "forecast_vip" and forecast:
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "ann_date": ["20260605"],
+                    "end_date": ["20260331"],
+                    "type": ["预增"],
+                    "p_change_min": [20.0],
+                    "p_change_max": [30.0],
+                    "net_profit_min": [100.0],
+                    "net_profit_max": [120.0],
+                    "last_parent_net": [80.0],
+                    "first_ann_date": ["20260605"],
+                    "summary": ["预告"],
+                    "update_flag": [0],
+                }
+            )
+        if api_name != endpoint or code == 0:
+            return pl.DataFrame()
         validate_tushare_response({"code": code, "msg": message, "data": None})
         raise AssertionError("invalid envelope accepted")
 
@@ -1835,14 +1881,18 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
     ).run_wave("wave2", target_date=target, only_datasets=(dataset,))
     (outcome,) = wave.outcomes
     assert outcome.status == expected
-    assert outcome.rows_written == 0
-    assert calls == ["cyq_perf"]
+    assert outcome.rows_written == int(expected == "success" and forecast)
+    if code != 0:
+        assert calls.count(endpoint) == 1
+    else:
+        assert endpoint in calls
     (saved,) = cat.list_ingestion_runs(dataset_key=dataset, limit=5)
     assert saved.status == expected
     wm = cat.get_watermark(dataset)
     assert wm is not None
     assert wm.optional_skip is (expected == "skipped")
-    assert wm.latest_business_date is None
+    if expected != "success":
+        assert wm.latest_business_date is None
     badges = [a.rule_code for a in cat.list_dq_anomalies(dataset_key=dataset)]
     assert ("OPTIONAL_SKIP_DEGRADED" in badges) is (expected == "skipped")
     for required in (frozenset(), frozenset({dataset})):
@@ -1853,5 +1903,6 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
             current_wave_statuses={},
             active_strategy_datasets=required,
         )
-        assert decision.can_trigger is (not required)
-        assert frozenset(decision.blocked_tier1_datasets) == required
+        blocked = required if expected != "success" else frozenset()
+        assert decision.can_trigger is (not blocked)
+        assert frozenset(decision.blocked_tier1_datasets) == blocked

@@ -35,6 +35,7 @@ __all__ = [
     "FedLiquidityCalcResult",
     "FuturesBasisDailyPoint",
     "FuturesBasisSnapshot",
+    "LatestValuation",
     "LimitSentimentCalcPoint",
     "align_series_backward",
     "cn_yield_points",
@@ -50,6 +51,7 @@ __all__ = [
     "extract_fred_series",
     "fred_normalized_billions_points",
     "fred_normalized_yield_points",
+    "latest_valuation",
     "normalize_usd_billions",
     "normalize_yield_decimal",
     "pick_first_matching_symbol",
@@ -322,6 +324,7 @@ class ErpBandCalcPoint:
     """Single computed CSI300 ERP observation."""
 
     trade_date: date
+    yield_date: date
     pe_ttm: float
     earnings_yield: float
     cn_10y_yield: float
@@ -343,6 +346,87 @@ class ErpBandCalcResult:
     p80: float | None
     current_percentile_rank: float | None
     points: tuple[ErpBandCalcPoint, ...]
+
+
+def _valid_valuations(val_df: pl.DataFrame) -> pl.DataFrame:
+    if val_df.is_empty():
+        return val_df
+    return (
+        val_df.filter(
+            pl.col("trade_date").is_not_null()
+            & pl.col("pe_ttm").is_finite()
+            & (pl.col("pe_ttm") > 0.0)
+        )
+        .select(["trade_date", "pe_ttm"])
+        .sort("trade_date")
+    )
+
+
+def _erp_points(
+    csi_val: pl.DataFrame, cn_points: Sequence[tuple[date, float]]
+) -> list[ErpBandCalcPoint]:
+    if csi_val.is_empty() or not cn_points:
+        return []
+    cn_frame = date_value_frame(cn_points, "cn_10y_yield")
+    joined = csi_val.join_asof(
+        cn_frame,
+        left_on="trade_date",
+        right_on="obs_date",
+        strategy="backward",
+    ).filter(pl.col("cn_10y_yield").is_not_null())
+    if joined.is_empty():
+        return []
+
+    points: list[ErpBandCalcPoint] = []
+    for td, yd, pe_raw, cn_raw in joined.select(
+        ["trade_date", "obs_date", "pe_ttm", "cn_10y_yield"]
+    ).iter_rows():
+        pe_v = _safe_float(pe_raw)
+        cn_v = _safe_float(cn_raw)
+        if (
+            not isinstance(td, date)
+            or not isinstance(yd, date)
+            or pe_v is None
+            or pe_v <= 0.0
+            or cn_v is None
+        ):
+            continue
+        ey = 1.0 / pe_v
+        erp = ey - cn_v
+        points.append(
+            ErpBandCalcPoint(
+                trade_date=td,
+                yield_date=yd,
+                pe_ttm=pe_v,
+                earnings_yield=ey,
+                cn_10y_yield=cn_v,
+                erp=erp,
+            )
+        )
+    return points
+
+
+@dataclass(frozen=True, slots=True)
+class LatestValuation:
+    trade_date: date | None = None
+    pe_ttm: float | None = None
+    yield_date: date | None = None
+    erp: float | None = None
+
+
+def latest_valuation(
+    val_df: pl.DataFrame, cn_points: Sequence[tuple[date, float]]
+) -> LatestValuation:
+    """Keep PE visible even when no yield was observed on or before that date."""
+    last = _valid_valuations(val_df).tail(1)
+    if last.is_empty():
+        return LatestValuation()
+    day, pe = last.row(0)
+    paired = _erp_points(last, cn_points)
+    if not paired:
+        return LatestValuation(trade_date=day, pe_ttm=pe)
+    point = paired[0]
+    return LatestValuation(day, pe, point.yield_date, point.erp)
 
 
 def compute_erp_band_series(
@@ -367,48 +451,8 @@ def compute_erp_band_series(
     )
     if val_df.is_empty() or not cn_points:
         return empty
-    csi_val = (
-        val_df.filter(
-            pl.col("trade_date").is_not_null()
-            & pl.col("pe_ttm").is_not_null()
-            & (pl.col("pe_ttm") > 0.0)
-        )
-        .select(["trade_date", "pe_ttm"])
-        .sort("trade_date")
-    )
-    if csi_val.is_empty():
-        return empty
-    cn_frame = date_value_frame(cn_points, "cn_10y_yield")
-    joined = csi_val.join_asof(
-        cn_frame,
-        left_on="trade_date",
-        right_on="obs_date",
-        strategy="backward",
-    ).filter(pl.col("cn_10y_yield").is_not_null())
-    if joined.is_empty():
-        return empty
-
-    points: list[ErpBandCalcPoint] = []
-    erp_vals: list[float] = []
-    for td, pe_raw, cn_raw in joined.select(
-        ["trade_date", "pe_ttm", "cn_10y_yield"]
-    ).iter_rows():
-        pe_v = _safe_float(pe_raw)
-        cn_v = _safe_float(cn_raw)
-        if not isinstance(td, date) or pe_v is None or pe_v <= 0.0 or cn_v is None:
-            continue
-        ey = 1.0 / pe_v
-        erp = ey - cn_v
-        erp_vals.append(erp)
-        points.append(
-            ErpBandCalcPoint(
-                trade_date=td,
-                pe_ttm=pe_v,
-                earnings_yield=ey,
-                cn_10y_yield=cn_v,
-                erp=erp,
-            )
-        )
+    points = _erp_points(_valid_valuations(val_df), cn_points)
+    erp_vals = [point.erp for point in points]
     if not points:
         return empty
 
@@ -461,20 +505,11 @@ def compute_cn_us_spread_series(
     *,
     lookback_start: date,
     cn_points: Sequence[tuple[date, float]],
-    us_rate_points: Sequence[tuple[date, float]] = (),
+    us_rate_points: Sequence[tuple[date, float]],
     fred_df: pl.DataFrame,
     fx_df: pl.DataFrame,
 ) -> CnUsSpreadCalcResult:
     """Align CN 10Y, US 10Y, and USDCNY via backward asof join."""
-    us_points = (
-        list(us_rate_points)
-        if us_rate_points
-        else fred_normalized_yield_points(
-            fred_df,
-            series_id="DGS10",
-            indicator_codes=("US_BOND_YIELD_10Y",),
-        )
-    )
     fx_symbol, fx_points = pick_first_matching_symbol(
         fx_df,
         code_col="symbol",
@@ -499,7 +534,7 @@ def compute_cn_us_spread_series(
     aligned = align_series_backward(
         {
             "cn_10y": date_value_frame(cn_points, "cn_10y"),
-            "us_10y": date_value_frame(us_points, "us_10y"),
+            "us_10y": date_value_frame(us_rate_points, "us_10y"),
             "usdcny": date_value_frame(fx_points, "usdcny"),
         },
         start_date=lookback_start,
@@ -564,6 +599,14 @@ class FedLiquidityCalcResult:
     points: tuple[FedLiquidityCalcPoint, ...]
 
 
+def _prices_in_window(frame: pl.DataFrame, start: date) -> pl.DataFrame:
+    """Apply the comparison window before picking a single, consistent instrument."""
+    if frame.is_empty():
+        return frame
+    price = pl.col("close")
+    return frame.filter(pl.col("trade_date") >= start, price.is_finite(), price > 0)
+
+
 def compute_fed_liquidity_series(
     *,
     lookback_start: date,
@@ -584,6 +627,8 @@ def compute_fed_liquidity_series(
     real_yield_pts = fred_normalized_yield_points(
         fred_df, series_id="DFII10", indicator_codes=("US_TIPS_REAL_YIELD_10Y",)
     )
+    fx_df = _prices_in_window(fx_df, lookback_start)
+    idx_df = _prices_in_window(idx_df, lookback_start)
     gold_symbol, gold_pts = pick_first_matching_symbol(
         fx_df,
         code_col="symbol",

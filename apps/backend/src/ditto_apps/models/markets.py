@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ditto_apps.models.market_yields import YieldEvidenceResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 from ditto_apps.models.today import OptionalQueryClockParams
 
@@ -115,16 +116,7 @@ class ErpBandQuadrantResponse(BaseModel):
     calendar_obs_count: int = 0
     coverage_ratio: float | None = None
     cn_yield_date: str | None = None
-    cn_yield_source: (
-        Literal["rate_cn_yield_daily", "macro_cn_indicator_vintages"] | None
-    ) = None
-    cn_yield_status: (
-        Literal[
-            "ready", "degraded", "empty_suspect", "failed", "optional_skip", "pending"
-        ]
-        | None
-    ) = None
-    cn_yield_generation_id: int | None = Field(default=None, ge=0)
+    cn_yield: YieldEvidenceResponse | None = None
     points: list[ErpBandPointResponse] = Field(default_factory=list)
 
 
@@ -146,6 +138,8 @@ class CnUsSpreadQuadrantResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     latest_date: str | None = None
+    cn_yield: YieldEvidenceResponse | None = None
+    us_yield: YieldEvidenceResponse | None = None
     latest_cn_10y: float | None = None
     latest_us_10y: float | None = None
     latest_spread: float | None = None
@@ -420,6 +414,7 @@ class ETFRotationResponse(BaseModel):
     clock: QueryClockBoundaryResponse | None = None
     lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
+    current_quote_count: int = Field(ge=0)
     trade_date: str | None = None
     groups: list[ETFRotationGroupResponse] = Field(default_factory=list)
 

@@ -32,8 +32,9 @@ function getSyncState(queryClient: QueryClient): DataHealthSyncState {
 	if (!state) {
 		state = {
 			committedClock: null,
-			committedGenerations: null,
-			pendingFailedDatasets: new Set<string>(),
+			observedSources: null,
+			refreshingClock: null,
+			pendingDatasets: new Set<string>(),
 			lastProcessedUpdatedAt: 0,
 			syncToken: 0,
 		};
@@ -42,14 +43,27 @@ function getSyncState(queryClient: QueryClient): DataHealthSyncState {
 	return state;
 }
 
-function buildGenMap(
-	datasets: readonly Pick<DatasetHealthEntry, "dataset_key" | "lake_generation_id">[],
-): Record<string, number> {
-	const map: Record<string, number> = {};
-	for (const entry of datasets) {
-		map[entry.dataset_key] = entry.lake_generation_id;
+/** Unpublished failures retain their last generation, but change what the UI may claim. */
+function changedSources(
+	previous: ReadonlyMap<string, DatasetHealthEntry>,
+	current: ReadonlyMap<string, DatasetHealthEntry>,
+) {
+	const changed = new Set<string>();
+	for (const key of previous.keys()) if (!current.has(key)) changed.add(key);
+	for (const [key, next] of current) {
+		const prior = previous.get(key);
+		if (
+			!prior ||
+			prior.lake_generation_id !== next.lake_generation_id ||
+			prior.status !== next.status ||
+			prior.optional_skip !== next.optional_skip ||
+			prior.latest_business_date !== next.latest_business_date ||
+			prior.row_count !== next.row_count ||
+			prior.source !== next.source
+		)
+			changed.add(key);
 	}
-	return map;
+	return changed;
 }
 
 export function useSystemTradingCalendar(exchange = "SSE") {
@@ -79,42 +93,43 @@ export function useSystemDataHealth() {
 		if (sync.lastProcessedUpdatedAt === dataUpdatedAt) return;
 		sync.lastProcessedUpdatedAt = dataUpdatedAt;
 
-		const nextGenerations = buildGenMap(datasets ?? []);
+		const nextSources = new Map(datasets?.map((entry) => [entry.dataset_key, entry] as const));
+		const previousSources = sync.observedSources;
+		sync.observedSources = nextSources;
 		const prevClock = sync.committedClock;
 		if (prevClock === null) {
 			sync.committedClock = { date: asOfDate, phase };
-			sync.committedGenerations = nextGenerations;
 			useQueryClockStore.getState().setLiveBoundary(asOfDate, phase);
 			return;
 		}
 
 		const clockChanged = prevClock.date !== asOfDate || prevClock.phase !== phase;
-		const prevGens = sync.committedGenerations;
-		const changed = new Set<string>(sync.pendingFailedDatasets);
-		if (prevGens) {
-			for (const [k, nextGen] of Object.entries(nextGenerations)) {
-				const prevGen = prevGens[k];
-				if (prevGen !== undefined && nextGen > prevGen) changed.add(k);
-			}
-		}
-		if (!clockChanged && changed.size === 0) return;
-
+		const changed = changedSources(previousSources ?? new Map(), nextSources);
+		// Keep an unresolved scope until its latest refresh succeeds. A fast reversal
+		// (ready → failed → ready) must fence off the in-flight failed snapshot.
+		if (!changed.size && sync.refreshingClock?.date === asOfDate && sync.refreshingClock.phase === phase) return;
+		for (const key of changed) sync.pendingDatasets.add(key);
+		if (!clockChanged && !sync.pendingDatasets.size) return;
+		sync.refreshingClock = { date: asOfDate, phase };
 		const token = ++sync.syncToken;
-		void import("../model/dataset-cache-invalidation").then(({ syncLiveHealthTransition }) =>
-			syncLiveHealthTransition({
-				queryClient,
-				sync,
-				token,
-				asOfDate,
-				phase,
-				previousDate: prevClock.date,
-				previousPhase: prevClock.phase,
-				clockChanged,
-				changedDatasets: Array.from(changed),
-				nextGenerations,
-				calendarQueryKey: systemDataHealthKeys.tradingCalendar,
-			}),
-		);
+		void import("../model/dataset-cache-invalidation")
+			.then(({ syncLiveHealthTransition }) =>
+				syncLiveHealthTransition({
+					queryClient,
+					sync,
+					token,
+					asOfDate,
+					phase,
+					previousDate: prevClock.date,
+					previousPhase: prevClock.phase,
+					clockChanged,
+					changedDatasets: Array.from(sync.pendingDatasets),
+					calendarQueryKey: systemDataHealthKeys.tradingCalendar,
+				}),
+			)
+			.finally(() => {
+				if (sync.syncToken === token) sync.refreshingClock = null;
+			});
 	}, [asOfDate, dataUpdatedAt, datasets, phase, queryClient]);
 
 	return query;

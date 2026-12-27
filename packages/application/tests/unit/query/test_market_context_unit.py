@@ -237,7 +237,6 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
         if key in {"eq_bar_daily", "idx_bar_daily"}
         else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -251,6 +250,8 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     )
 
     assert result == "market-context-view"
+    # A second lookup can label the selected frame with a newer publication.
+    lake_market.version_id.assert_not_called()
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == (
         "lake:eq_bar_daily:gen-1",
@@ -337,7 +338,6 @@ def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
         if key in {"eq_bar_daily", "idx_bar_daily"}
         else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -410,7 +410,6 @@ def test_drift_during_read_cannot_certify_a_market_context() -> None:
         if key == "eq_bar_daily"
         else None
     )
-    lake_market.version_id.return_value = "lake:eq_bar_daily:gen-41"
     query = MagicMock()
     query.get_context.return_value = MarketContextQueryService(
         _Source(_facts(_context()), []), MarketRegimeService()

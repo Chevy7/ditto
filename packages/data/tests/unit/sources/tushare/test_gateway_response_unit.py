@@ -331,3 +331,25 @@ def test_structured_failure_has_priority_over_numbers_and_permission_words(
         details={"code": 403, "failure_code": failure},
     )
     assert not is_permission_denied_error(parsed)
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (2002, "token不对"),
+        (2002, "token invalid"),
+        (403, "Forbidden: invalid token"),
+        (50101, "Forbidden: expired token"),
+        (40101, "权限不足"),
+        (403, "您的 Token 已过期"),
+    ],
+)
+def test_explicit_auth_is_not_a_dataset_permission(code: int, message: str) -> None:
+    with pytest.raises(SourceAuthenticationError) as error:
+        validate_tushare_response(
+            {"code": code, "msg": message + " private-value", "data": None}
+        )
+    assert not is_permission_denied_error(error.value)
+    assert not _should_retry_tushare_error(error.value)
+    assert "private-value" not in str(error.value)
+    assert "private-value" not in str(error.value.details)

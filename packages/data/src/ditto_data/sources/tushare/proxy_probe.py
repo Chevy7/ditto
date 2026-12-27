@@ -289,6 +289,12 @@ def is_permission_denied_error(exc: Exception) -> bool:
     """
     if isinstance(exc, SourceRateLimitError):
         return False
+    if isinstance(exc, DataSourceError) and "failure_code" in exc.details:
+        failure_code = exc.details["failure_code"]
+        return isinstance(failure_code, str) and failure_code.upper() in (
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_UNSUPPORTED",
+        )
     if isinstance(exc, SourceAuthenticationError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
         return status_code == _HTTP_FORBIDDEN or exc.details.get("code") in (
@@ -297,12 +303,6 @@ def is_permission_denied_error(exc: Exception) -> bool:
         )
     if isinstance(exc, DataSourceError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
-        if "failure_code" in exc.details:
-            failure_code = exc.details["failure_code"]
-            return isinstance(failure_code, str) and failure_code.upper() in (
-                "SOURCE_PERMISSION_DENIED",
-                "SOURCE_UNSUPPORTED",
-            )
         if status_code is not None:
             return status_code == _HTTP_FORBIDDEN
         if exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE:

@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
+import { yieldEvidence } from "@/entities/query-clock";
 import { Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatPct, formatSignedPct } from "@/lib/format-market";
 import { useMacroQuadrants } from "../hooks/use-markets";
-import { compareAssetPrices } from "../model/cross-asset-prices";
-import { ErpObservations, yieldSource } from "./markets-observations";
+import { formatAssetReading, readAssetPrices } from "../model/cross-asset-prices";
+import { erpObservations } from "../model/market-observations";
 
 const LOOKBACK_OPTIONS = [3, 5, 10] as const;
 
@@ -23,6 +24,7 @@ export function MarketsMacroView() {
 	const isHistoricalMode = clockMode === "historical";
 	const query = useMacroQuadrants(lookbackYears);
 
+	if (!query.isEnabled) return <p role="status">等待业务时钟 · 暂停读取宏观四象限</p>;
 	if (query.isLoading) {
 		return (
 			<div className="grid grid-cols-1 gap-(--section-gap) lg:grid-cols-2">
@@ -48,6 +50,9 @@ export function MarketsMacroView() {
 	if (!data) return null;
 
 	const { q1_erp_bands: q1, q2_cn_us_spread: q2, q3_fed_liquidity: q3, q4_futures_sentiment: q4 } = data;
+	const erp = erpObservations(q1);
+	const cn = yieldEvidence(q2.cn_yield);
+	const us = yieldEvidence(q2.us_yield);
 	const q1Points = q1.points ?? [];
 	const q2Points = q2.points ?? [];
 	const q3Points = q3.points ?? [];
@@ -56,7 +61,7 @@ export function MarketsMacroView() {
 	const q4SentimentSeries = q4.sentiment_series ?? [];
 	const q4Vintages = q4.alfred_vintages ?? [];
 
-	const relativePrices = compareAssetPrices(q3Points, data.clock, lookbackYears);
+	const { gold, nasdaq, relative: relativePrices } = readAssetPrices(q3Points, data.clock, lookbackYears);
 
 	return (
 		<div data-info-level="l1" data-info-unit="markets-macro-quadrants" className="space-y-(--section-gap)">
@@ -153,7 +158,7 @@ export function MarketsMacroView() {
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
 								<span>PE_TTM {q1.latest_pe_ttm?.toFixed(2) ?? "—"}</span>
 								<span>
-									{yieldSource(q1)} 10Y {formatPct(q1.latest_cn_10y_yield)}
+									{erp.label} 10Y {formatPct(q1.latest_cn_10y_yield)}
 								</span>
 								<span>
 									P20/P50/P80 {formatPct(q1.p20, 1)}/{formatPct(q1.p50, 1)}/{formatPct(q1.p80, 1)}
@@ -163,7 +168,7 @@ export function MarketsMacroView() {
 								</span>
 							</div>
 						</div>
-						<ErpObservations band={q1} />
+						<p className="text-xs text-(--text-secondary)">{erp.detail}</p>
 						<MacroMiniChart
 							title={`CSI300 ERP 近 ${lookbackYears} 年历史分位带`}
 							ariaLabel={`沪深300 股权风险溢价 ERP 近 ${lookbackYears} 年历史分位带图`}
@@ -191,7 +196,7 @@ export function MarketsMacroView() {
 				<Panel data-testid="macro-quadrant-spread">
 					<PanelHeader
 						title="二、中美 10Y 利差 vs 人民币汇率"
-						subtitle={`中债10Y − 美债10Y · ${q2.fx_symbol ?? "USDCNY"}`}
+						subtitle={`${cn.label}10Y − ${us.label}10Y · ${q2.fx_symbol ?? "USDCNY"}`}
 					/>
 					<PanelBody className="space-y-3 p-3">
 						<div className="flex flex-wrap items-baseline justify-between gap-3 text-xs">
@@ -206,10 +211,19 @@ export function MarketsMacroView() {
 								</span>
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
-								<span>中债10Y {formatPct(q2.latest_cn_10y)}</span>
-								<span>美债10Y {formatPct(q2.latest_us_10y)}</span>
+								<span>
+									{cn.label}10Y {formatPct(q2.latest_cn_10y)} · {cn.asOf}
+								</span>
+								<span>
+									{us.label}10Y {formatPct(q2.latest_us_10y)} · {us.asOf}
+								</span>
 							</div>
 						</div>
+						<details className="space-y-1 text-xs text-(--text-secondary)">
+							<summary className="w-fit cursor-pointer">核对利率来源</summary>
+							<p>{cn.evidence}</p>
+							<p>{us.evidence}</p>
+						</details>
 						<MacroMiniChart
 							title="中美 10Y 利差 vs 汇率"
 							ariaLabel="中美十年期国债利差与人民币汇率双轴走势图"
@@ -260,8 +274,8 @@ export function MarketsMacroView() {
 								</span>
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
-								<span>黄金 {q3.latest_gold_close?.toFixed(1) ?? "—"}</span>
-								<span>纳指 {q3.latest_nasdaq_close?.toFixed(1) ?? "—"}</span>
+								<span>黄金 {formatAssetReading(gold)}</span>
+								<span>纳指 {formatAssetReading(nasdaq)}</span>
 							</div>
 						</div>
 						<MacroMiniChart
@@ -297,14 +311,7 @@ export function MarketsMacroView() {
 								<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--color-foreground-tertiary)">
 									<span>黄金 / 纳指相对走势（起点 = 100） · {relativePrices.caption}</span>
 									<span data-testid="macro-risk-assets-spot" className="font-data tabular-nums">
-										纵轴为归一读数 · 现价：黄金{" "}
-										{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
-											? q3.latest_gold_close.toFixed(0)
-											: "—"}{" "}
-										· 纳指{" "}
-										{q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
-											? q3.latest_nasdaq_close.toFixed(0)
-											: "—"}
+										纵轴为归一读数 · 黄金 {formatAssetReading(gold, 0)} · 纳指 {formatAssetReading(nasdaq, 0)}
 									</span>
 								</div>
 								<MacroMiniChart
@@ -337,13 +344,9 @@ export function MarketsMacroView() {
 							data-testid="macro-copper-gold-raw-reading"
 							className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-2.5 py-1.5 text-xs"
 						>
-							<span className="font-medium text-(--text-secondary)">原始读数区 · 铜金比（单点）</span>
+							<span className="font-medium text-(--text-secondary)">原始读数区 · 铜金比</span>
 							<span className="font-data text-(--text-tertiary) tabular-nums">
-								黄金现货{" "}
-								{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
-									? q3.latest_gold_close.toFixed(1)
-									: "—"}{" "}
-								· 铜金比单点移出时间轴，仅展示原始读数（零伪趋势线）
+								黄金 {formatAssetReading(gold)} · 铜金比暂无可核对读数
 							</span>
 						</div>
 					</PanelBody>

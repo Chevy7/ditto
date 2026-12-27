@@ -139,31 +139,6 @@ export const ALL_LIVE_DOMAIN_QUERY_PREFIXES: readonly QueryKeyPrefix[] = [
 	H10_RATES_PREFIX,
 ];
 
-export function buildDatasetGenerationMap(
-	datasets: readonly Pick<DatasetHealthEntry, "dataset_key" | "lake_generation_id">[],
-): Record<string, number> {
-	const map: Record<string, number> = {};
-	for (const entry of datasets) {
-		map[entry.dataset_key] = entry.lake_generation_id;
-	}
-	return map;
-}
-
-/** Return dataset keys whose `lake_generation_id` strictly increased vs `prev`. */
-export function diffDatasetGenerations(
-	prev: Readonly<Record<string, number>>,
-	next: Readonly<Record<string, number>>,
-): readonly string[] {
-	const changed: string[] = [];
-	for (const [datasetKey, nextGen] of Object.entries(next)) {
-		const prevGen = prev[datasetKey];
-		if (prevGen !== undefined && nextGen > prevGen) {
-			changed.push(datasetKey);
-		}
-	}
-	return changed;
-}
-
 /** Resolve deduplicated TanStack Query key prefixes affected by `changedDatasets`. */
 export function resolveAffectedQueryPrefixes(changedDatasets: readonly string[]): readonly QueryKeyPrefix[] {
 	const seen = new Set<string>();
@@ -192,8 +167,9 @@ export function queryKeyMatchesPrefix(queryKey: readonly unknown[], prefix: Quer
 
 export interface DataHealthSyncState {
 	committedClock: { readonly date: string; readonly phase: QueryClockPhase } | null;
-	committedGenerations: Record<string, number> | null;
-	readonly pendingFailedDatasets: Set<string>;
+	observedSources: ReadonlyMap<string, DatasetHealthEntry> | null;
+	refreshingClock: { readonly date: string; readonly phase: QueryClockPhase } | null;
+	readonly pendingDatasets: Set<string>;
 	lastProcessedUpdatedAt: number;
 	syncToken: number;
 }
@@ -236,13 +212,15 @@ async function refetchActivePrefixesAndCountErrors(
 	if (activeQueries.length === 0) return 0;
 
 	await Promise.allSettled(
-		activeQueries.map((query) =>
-			queryClient.refetchQueries({
-				queryKey: query.queryKey,
-				exact: true,
-				type: "active",
-			}),
-		),
+		activeQueries.map((query) => {
+			const scope = { queryKey: query.queryKey, exact: true, type: "active" } as const;
+			// A refetch shares an unfinished initial read when no data is cached.
+			// Its source identity has changed, so that read can no longer qualify.
+			if (query.state.fetchStatus === "fetching" && query.state.data === undefined) {
+				void queryClient.cancelQueries(scope);
+			}
+			return queryClient.refetchQueries(scope);
+		}),
 	);
 	let failed = 0;
 	for (const query of activeQueries) {
@@ -264,7 +242,6 @@ export interface LiveHealthTransitionInput {
 	readonly previousPhase: QueryClockPhase;
 	readonly clockChanged: boolean;
 	readonly changedDatasets: readonly string[];
-	readonly nextGenerations: Record<string, number>;
 	readonly calendarQueryKey: readonly unknown[];
 }
 
@@ -279,7 +256,6 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		previousPhase,
 		clockChanged,
 		changedDatasets,
-		nextGenerations,
 		calendarQueryKey,
 	} = input;
 	if (sync.syncToken !== token) return;
@@ -290,8 +266,8 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
 		}
 		sync.committedClock = { date: asOfDate, phase };
-		sync.committedGenerations = nextGenerations;
-		sync.pendingFailedDatasets.clear();
+
+		sync.pendingDatasets.clear();
 		store.setLiveBoundary(asOfDate, phase);
 		store.setLiveRefreshError(null);
 		if (previousDate !== asOfDate) {
@@ -344,8 +320,8 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 			return;
 		}
 		sync.committedClock = { date: asOfDate, phase };
-		sync.committedGenerations = nextGenerations;
-		sync.pendingFailedDatasets.clear();
+
+		sync.pendingDatasets.clear();
 		currentState.setLiveRefreshError(null);
 		return;
 	}
@@ -353,8 +329,7 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 	if (changedDatasets.length > 0) {
 		const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
 		if (affectedPrefixes.length === 0) {
-			sync.committedGenerations = nextGenerations;
-			sync.pendingFailedDatasets.clear();
+			sync.pendingDatasets.clear();
 			return;
 		}
 		markInactiveLiveQueriesStale(queryClient, affectedPrefixes);
@@ -365,17 +340,16 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		if (currentState.mode !== "live") return;
 		if (failedCount > 0) {
 			for (const ds of changedDatasets) {
-				sync.pendingFailedDatasets.add(ds);
+				sync.pendingDatasets.add(ds);
 			}
 			currentState.setLiveRefreshError({
 				targetDate: asOfDate,
 				targetPhase: phase,
 				failedCount,
-				message: `数据湖新代际刷新失败（${changedDatasets.join(", ")}），当前仍显示旧快照`,
+				message: `数据源刷新失败（${changedDatasets.join(", ")}），当前仍显示旧快照`,
 			});
 		} else {
-			sync.committedGenerations = nextGenerations;
-			sync.pendingFailedDatasets.clear();
+			sync.pendingDatasets.clear();
 			currentState.setLiveRefreshError(null);
 		}
 	}
