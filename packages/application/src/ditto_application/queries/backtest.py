@@ -925,9 +925,20 @@ class BacktestQueryFacade:
             report["coverage"] = _saved_report_coverage(
                 run, record, report, nav_rows, inputs.metadata if inputs else {}
             )
-            if "report_files" in record.metadata and nav_rows:
+            indexed = "report_files" in record.metadata
+            captured = _captured_benchmark_levels(nav_rows)
+            if indexed and nav_rows:
                 report["benchmark_status"] = _archived_benchmark_status(
-                    report, nav_rows, run, _captured_benchmark_levels(nav_rows)
+                    report, nav_rows, run, captured
+                )
+            elif captured is None:
+                # A saved strategy series alone cannot supply a benchmark. Tell
+                # readers when no benchmark was requested before they fetch it.
+                report["benchmark_status"] = (
+                    "unavailable"
+                    if report["benchmark_instrument_id"] is not None
+                    or report.get("benchmark_gap") is not None
+                    else "not_configured"
                 )
         return report
 
@@ -1202,9 +1213,11 @@ class BacktestQueryFacade:
             elif run is not None and _benchmark_request(run) is not None:
                 return [], True
         if not indexed and captured is None and rows:
-            # A legacy run exists, but no curve was frozen with it. An empty
-            # result keeps it distinct from an unknown run (404).
-            return [], False
+            # A legacy run may have saved only the strategy series. Keep
+            # "configured but no frozen curve" distinct from "not configured".
+            run = self._run_model.get_run(run_id)
+            if run is not None and _benchmark_request(run) is not None:
+                return [], False
         return captured, indexed
 
 

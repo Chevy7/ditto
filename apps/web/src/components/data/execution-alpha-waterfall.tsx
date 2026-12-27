@@ -75,10 +75,10 @@ function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
 	);
 }
 
-function formatSignedPct(fraction: number): string {
+function formatSignedPct(fraction: number, unit: "%" | " 个百分点" = "%"): string {
 	const pct = fraction * 100;
 	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
-	return `${sign}${Math.abs(pct).toFixed(2)}%`;
+	return `${sign}${Math.abs(pct).toFixed(2)}${unit}`;
 }
 
 function formatSignedBps(fraction: number): string {
@@ -361,7 +361,7 @@ export function ExecutionAlphaWaterfall({
 				aria-valuenow={resolvedStepIndex}
 				aria-valuetext={
 					focusedBar
-						? `第 ${resolvedStepIndex + 1} / ${bridgeBars.length} 步：${focusedBar.fullLabel} ${focusedBar.interactiveLeg ? formatSignedPct(focusedBar.displayValue).replace("%", " 个百分点") : formatSignedPct(focusedBar.displayValue)}`
+						? `第 ${resolvedStepIndex + 1} / ${bridgeBars.length} 步：${focusedBar.fullLabel} ${formatSignedPct(focusedBar.displayValue, focusedBar.interactiveLeg ? " 个百分点" : "%")}`
 						: "8 步归因瀑布"
 				}
 				onKeyDown={(event) => {

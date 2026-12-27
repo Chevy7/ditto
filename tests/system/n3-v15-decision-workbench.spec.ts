@@ -1096,7 +1096,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 	}) => {
 		test.setTimeout(75000);
 		const reports = [
-			["n3-bt-base", "按初始资金逐日复算", "未找到冻结基准轨迹"],
+			["n3-bt-base", "按初始资金逐日复算", "本运行未配置基准"],
 			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 复算"],
 			["n3-bt-gap", "按初始资金逐日复算", "000300.SH"],
 			["n3-bt-units", "末值或净值单位不一致", "未找到冻结基准轨迹"],
@@ -1126,7 +1126,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			const exchanged = Object.fromEntries(
 				await Promise.all([...results].map(async ([path, res]) => [path, await res.json()])),
 			);
-			expect(exchanged[`/api/v1/backtests/runs/${id}/nav`].data).toHaveLength(40);
+			const prefix = `/api/v1/backtests/runs/${id}`;
+			expect(exchanged[`${prefix}/nav`].data).toHaveLength(40);
+			if (id === "n3-bt-base") {
+				expect(exchanged[`${prefix}/report`].data.benchmark_status).toBe("not_configured");
+				expect(results.has(`${prefix}/benchmark`)).toBe(false);
+			} else if (id === "n3-bt-units") {
+				expect(exchanged[`${prefix}/report`].data.benchmark_status).toBe("unavailable");
+				expect(exchanged[`${prefix}/benchmark`].data).toMatchObject({ navs: [], dates: [], benchmark_return: null });
+			}
 			await test
 				.info()
 				.attach(`${id}-sources`, {

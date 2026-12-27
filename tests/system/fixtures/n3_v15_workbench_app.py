@@ -826,7 +826,8 @@ def _seed_backtest_runs(
                             "currency": "CNY",
                             **(
                                 {"benchmark_id": 3000001}
-                                if run_id in {"n3-bt-matched", "n3-bt-gap"}
+                                if run_id
+                                in {"n3-bt-matched", "n3-bt-gap", "n3-bt-units"}
                                 else {}
                             ),
                             "planned_sessions": [d.isoformat() for d in window_days],

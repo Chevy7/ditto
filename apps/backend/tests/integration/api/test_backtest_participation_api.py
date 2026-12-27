@@ -543,6 +543,7 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         "frozen",
         "empty",
         "legacy",
+        "legacy_no_index",
         "missing_nav_digest",
         "missing_benchmark",
         "gap",
@@ -555,6 +556,7 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
 def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     pool, runs, artifacts = backtest_catalog
     config = {
+        "legacy_no_index": "{}",
         "gap_explicit_none": '{"benchmark_id":null}',
         "gap_derived_id": "{}",
         "gap_wrong_id": '{"benchmark_id":2000002}',
@@ -606,7 +608,7 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
             run_id="saved",
             artifact_type=ArtifactKind.BACKTEST_REPORT,
             file_path=str(directory),
-            metadata={} if evidence == "legacy" else {"report_files": digests},
+            metadata={} if evidence.startswith("legacy") else {"report_files": digests},
         )
     )
     market = Mock(spec=MarketQueryFacade)
@@ -615,8 +617,9 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     )
     with _readback_client(pool, runs, artifacts, market=market) as client:
         _assert_saved_report_readback(client, nav, evidence)
-        if evidence.startswith("gap"):
-            market.find_bars.assert_not_called()
+        # The live market could supply 100 -> 150. It is not evidence of
+        # the archived run, even when the legacy report has no digest.
+        market.find_bars.assert_not_called()
         if evidence == "gap_derived_id":
             report.write_bytes(b"corrupt")
             broken = client.get("/api/v1/backtests/runs/saved/benchmark")
@@ -644,6 +647,13 @@ def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) 
         if evidence == "empty":
             assert nav_response.json()["data"] == []
         benchmark = client.get(f"{url}/benchmark")
+        if evidence.startswith("legacy"):
+            status = client.get(f"{url}/report").json()["data"]["benchmark_status"]
+            if evidence == "legacy_no_index":
+                assert status == "not_configured"
+                assert benchmark.status_code == 404
+                return
+            assert status == "unavailable"
         if evidence.startswith("gap"):
             archived = client.get(f"{url}/report").json()["data"]
             assert archived["benchmark_status"] == "unavailable"
@@ -659,12 +669,16 @@ def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) 
             benchmark.json()["data"]["navs"]
             == {
                 "frozen": [1.0, 1.1],
-                "legacy": [1.0, 1.5],
+                "legacy": [],
                 "empty": [],
             }[evidence]
         )
         if evidence != "frozen":
+            assert benchmark.json()["data"]["dates"] == []
+            assert benchmark.json()["data"]["benchmark_return"] is None
             return
+        assert benchmark.json()["data"]["dates"] == ["2026-11-16", "2026-11-17"]
+        assert benchmark.json()["data"]["benchmark_return"] == pytest.approx(0.1)
         nav.write_bytes(b"corrupt")
 
     assert client.get(url).json()["data"]["report_state"] == "missing"

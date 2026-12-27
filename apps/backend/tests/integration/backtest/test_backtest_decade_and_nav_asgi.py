@@ -867,6 +867,13 @@ def _seed_nav_benchmark_runs(
         .read_dataset("etf_bar_daily")
         .with_columns(pl.col("trade_date").cast(pl.String))
     )
+    # Independently verify the lake has 55 real quotes with these 5 holes.
+    # The saved performance endpoint must not rebuild a curve from them.
+    quotes_in_lake = seeded.filter(pl.col("instrument_id") == bench_id)
+    assert quotes_in_lake.height == 55
+    assert set(quotes_in_lake["trade_date"]) == {
+        day.isoformat() for i, day in enumerate(trading_days) if i not in bench_hole
+    }
     frames = {
         InstrumentId(iid): seeded.filter(pl.col("instrument_id") == iid).drop(
             "instrument_id"
@@ -919,10 +926,11 @@ async def test_backtest_nav_benchmark_gap_and_missing_benchmark_404(
         )
         assert bench_resp.status_code == 200
         bench_data = bench_resp.json()["data"]
-        assert len(bench_data["dates"]) == 55
-        assert len(bench_data["navs"]) == 55
-        hole_dates = {trading_days[i].isoformat() for i in bench_hole}
-        assert set(bench_data["dates"]).isdisjoint(hole_dates)
+        assert len(trading_days) == 60
+        assert len(bench_hole) == 5
+        assert bench_data["dates"] == []
+        assert bench_data["navs"] == []
+        assert bench_data["benchmark_return"] is None
 
         rep_resp = await client.get(f"/api/v1/backtests/runs/{run_with_bench}/report")
         assert rep_resp.status_code == 200
