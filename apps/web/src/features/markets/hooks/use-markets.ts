@@ -49,6 +49,11 @@ export function useLiveMarketOverview(enabled = true) {
 	);
 }
 
+export function useMacroOverview(lookbackYears = 10) {
+	const clock = useActiveClockKey();
+	return useQuery(marketsQueries.macroOverview(lookbackYears, clock));
+}
+
 export function useMacroQuadrants(lookbackYears = 10, enabled = true) {
 	const clock = useActiveClockKey();
 	return useQuery(marketsQueries.macro(lookbackYears, clock, enabled));

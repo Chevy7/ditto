@@ -24,8 +24,8 @@ export function yieldEvidence(source: Source | null | undefined) {
 	const notice = source?.status === "ready" ? "" : status;
 	const coverage =
 		source?.first_date && source.last_date
-			? `${source.first_date} 至 ${source.last_date} · ${source.observations} 个观测`
-			: source?.observations === 0
+			? `${source.first_date} 至 ${source.last_date} · ${source.observation_count} 个观测`
+			: source?.observation_count === 0
 				? "0 个观测"
 				: "覆盖待核";
 	const publication = `当前源${status} · 源代际 ${source?.generation_id ?? "待核"}`;

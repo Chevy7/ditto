@@ -2,7 +2,13 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { type QueryClockKey, type QueryClockPhase, toQueryClockParams } from "@/features/shell";
 import { type FetchMarketsCalendarParams, fetchMarketsCalendar, marketsCalendarKeys } from "../api/calendar";
 import { fetchMarketContext, type MarketContext } from "../api/market-evidence";
-import { fetchEtfRotation, fetchIndustryHeatmap, fetchMacroQuadrants } from "../api/markets";
+import {
+	fetchEtfRotation,
+	fetchIndustryHeatmap,
+	fetchMacroOverview,
+	fetchMacroQuadrants,
+	type MarketProjection,
+} from "../api/markets";
 import { fetchNextDayPlan, listNextDayPlans } from "../api/next-day-plans";
 import { fetchWatchlistQuotes, type WatchlistQuotesMode } from "../api/watchlist-quotes";
 import type { WatchlistEntryFn, WatchlistSearchFn } from "../components/market-view-contracts";
@@ -10,7 +16,8 @@ import { liveOverviewKeys } from "./live-overview";
 
 export const marketsKeys = {
 	all: ["markets"] as const,
-	macro: (lookbackYears: number, clock: QueryClockKey) => [...marketsKeys.all, "macro", lookbackYears, clock] as const,
+	macro: (lookbackYears: number, clock: QueryClockKey, projection: MarketProjection = "full") =>
+		[...marketsKeys.all, "macro", lookbackYears, clock, projection] as const,
 	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
 	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
 	liveOverview: () => liveOverviewKeys.all,
@@ -43,10 +50,17 @@ function selectedBoundary(clock: QueryClockKey) {
 }
 
 export const marketsQueries = {
+	macroOverview: (lookbackYears: number, clock: QueryClockKey) =>
+		queryOptions({
+			queryKey: marketsKeys.macro(lookbackYears, clock, "overview"),
+			queryFn: ({ signal }) => fetchMacroOverview({ lookbackYears, ...selectedBoundary(clock) }, signal),
+			enabled: !!clock.asOfDate,
+			staleTime: 60_000,
+		}),
 	macro: (lookbackYears: number, clock: QueryClockKey, enabled = true) => {
 		return queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock),
-			queryFn: () => fetchMacroQuadrants({ lookbackYears, ...selectedBoundary(clock) }),
+			queryFn: ({ signal }) => fetchMacroQuadrants({ lookbackYears, ...selectedBoundary(clock) }, signal),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});

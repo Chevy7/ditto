@@ -294,6 +294,10 @@ def test_empty_lake_returns_data_available_false_without_date_today(
     markets_svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
+    empty_overview = markets_svc.get_macro_overview()
+    assert empty_overview.clock is None
+    assert not empty_overview.data_available
+    assert not empty_overview.price_points
     macro = markets_svc.get_macro_quadrants()
     assert macro.clock is None
     assert macro.data_available is False
@@ -871,6 +875,23 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
+    overview = svc.get_macro_overview(
+        clock=QueryClock.post_close(d3), lookback_years=10
+    )
+    assert overview.clock == quad.clock
+    assert overview.lake_generation_id == quad.lake_generation_id
+    assert not overview.q1_erp_bands.points
+    assert (
+        overview.q1_erp_bands.current_percentile_rank
+        == quad.q1_erp_bands.current_percentile_rank
+    )
+    assert overview.q1_erp_bands.p20 == quad.q1_erp_bands.p20
+    assert overview.q1_erp_bands.p80 == quad.q1_erp_bands.p80
+    assert overview.q1_erp_bands.effective_obs_count == 2
+    assert overview.q1_erp_bands.cn_yield == quad.q1_erp_bands.cn_yield
+    assert [
+        (p.obs_date, p.gold_close, p.nasdaq_close) for p in overview.price_points
+    ] == [(d1, 2350.0, None), (d2, None, 17050.0)]
     assert quad.data_available is True
     assert quad.lake_generation_id == lake_query.latest_generation_id()
     # The rate table has D3, but D2 is the most recent visible PE date.
@@ -2305,6 +2326,7 @@ def test_market_prices_select_valid_quotes_within_window(stale: float | None) ->
     assert missing.gold_symbol is missing.latest_gold_close is None
 
 
+@pytest.mark.pit
 @pytest.mark.parametrize("with_earlier_quote", [True, False])
 def test_same_valuation_yields_in_today_and_markets(
     tmp_path: Path, *, with_earlier_quote: bool
@@ -2376,7 +2398,16 @@ def test_same_valuation_yields_in_today_and_markets(
     )
     assert pulse.cn_yield is not None
     assert pulse.cn_yield.last_date == d2
-    assert pulse.cn_yield.observations == (2 if with_earlier_quote else 1)
+    assert pulse.cn_yield.observation_count == (2 if with_earlier_quote else 1)
+    pre = markets.get_macro_quadrants(clock=QueryClock.pre_open(d3))
+    post = markets.get_macro_quadrants(clock=QueryClock.post_close(d3))
+    assert pre.q2_cn_us_spread.cn_yield == pulse.cn_yield
+    assert post.q2_cn_us_spread.cn_yield is not None
+    assert post.q2_cn_us_spread.cn_yield.last_date == d3
+    assert (
+        post.q2_cn_us_spread.cn_yield.observation_count
+        == pulse.cn_yield.observation_count + 1
+    )
 
 
 def test_summary_cannot_attach_a_new_generation_to_a_previous_valuation(
@@ -2414,3 +2445,71 @@ def test_summary_cannot_attach_a_new_generation_to_a_previous_valuation(
     fresh = svc.get_summary(clock=QueryClock.post_close(d2))
     assert fresh.lake_generation_id == lake.latest_generation_id() > before
     assert fresh.macro_pulse.csi300_erp == pytest.approx(0.05)
+
+
+@pytest.mark.pit
+def test_macro_overview_chooses_symbols_inside_three_years(tmp_path: Path) -> None:
+    store, catalog, writer, lake = _build_lake(tmp_path)
+    old, first, last = date(2020, 1, 3), date(2024, 1, 3), date(2026, 1, 5)
+    end = date(2026, 1, 6)
+    _seed_weekdays_calendar(store, old, end)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(310001, "IXIC", "IXIC", "纳斯达克", "index", "NASDAQ"),
+            InstrumentMasterRow(310002, "NDX", "NDX", "纳斯达克100", "index", "NASDAQ"),
+            InstrumentMasterRow(
+                600001, "XAUUSD", "XAUUSD", "黄金现货", "commodity", "SGE"
+            ),
+            InstrumentMasterRow(600002, "AU9999", "AU9999", "黄金", "commodity", "SGE"),
+        ]
+    )
+    for day, available, gold, nasdaq in (
+        (old, date(2020, 1, 6), 400.0, 1.0),
+        (first, date(2024, 1, 4), 100.0, 200.0),
+        (last, end, 110.0, 180.0),
+    ):
+        writer.write_partition(
+            "commodity_spot_bar_daily",
+            pl.DataFrame(
+                {
+                    "instrument_id": [600001 if day == old else 600002],
+                    "trade_date": [day],
+                    "available_date": [available],
+                    "close": [gold],
+                    "change_rate": [0.005],
+                }
+            ),
+            partition_key=str(day.year),
+        )
+        writer.write_partition(
+            "idx_global_bar_daily",
+            pl.DataFrame(
+                {
+                    "instrument_id": [310001 if day == old else 310002],
+                    "trade_date": [day],
+                    "available_date": [available],
+                    "close": [nasdaq],
+                    "change_rate": [0.005],
+                    "open": [nasdaq],
+                    "high": [nasdaq],
+                    "low": [nasdaq],
+                    "pre_close": [nasdaq],
+                }
+            ),
+            partition_key=str(day.year),
+        )
+    markets = MarketsQueryFacade(
+        lake_query=lake, reference_store=store, catalog_store=catalog
+    )
+    clock = QueryClock.post_close(end)
+    detail = markets.get_macro_quadrants(clock=clock)
+    assert (
+        detail.q3_fed_liquidity.gold_symbol,
+        detail.q3_fed_liquidity.nasdaq_symbol,
+    ) == ("XAUUSD", "IXIC")
+    preview = markets.get_macro_overview(clock=clock)
+    assert preview.lookback_years == detail.lookback_years == 10
+    assert (preview.gold_symbol, preview.nasdaq_symbol) == ("AU9999", "NDX")
+    assert [
+        (p.obs_date, p.gold_close, p.nasdaq_close) for p in preview.price_points
+    ] == [(first, 100.0, 200.0), (last, 110.0, 180.0)]

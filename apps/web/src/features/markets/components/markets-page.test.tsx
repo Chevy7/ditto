@@ -147,6 +147,52 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			expect(screen.queryAllByText(/均衡/)).toHaveLength(0);
 		},
 	);
+	it.each([null, 0])("only ranks a current ETF with a known 20D return (%s)", async (rate) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
+		const current = {
+			instrument_id: 1,
+			name: "新上市",
+			ticker: "515000",
+			asset_class_group: "broad_index",
+			trade_date: "2026-12-25",
+			close: 1,
+			return_20d: rate,
+			change_rate: 0,
+			ols_r2: null,
+		};
+		const stale = {
+			...current,
+			instrument_id: 2,
+			name: "上日领先",
+			ticker: "513000",
+			trade_date: "2026-12-24",
+			return_20d: 0.99,
+		};
+		server.use(
+			http.get("/api/v1/markets/etf-rotation", () =>
+				HttpResponse.json({
+					data: {
+						projection: "overview",
+						data_available: true,
+						current_quote_count: 1,
+						trade_date: current.trade_date,
+						groups: [{ asset_class_group: "broad_index", count: 2, items: [stale, current] }],
+					},
+				}),
+			),
+		);
+		render(<MarketsPage />, { wrapper: wrapper() });
+		await screen.findByRole("link", { name: "新上市" });
+		expect(screen.queryByText(/上日领先/)).toBeNull();
+		expect(screen.getByText(/当日报价 1\/2/)).toBeInTheDocument();
+		if (rate === null) {
+			expect(screen.queryByText(/动量领跑/)).toBeNull();
+			expect(screen.getByText("暂无可比较的 20 日收益")).toBeVisible();
+		} else {
+			expect(screen.getByText("新上市 (515000)")).toBeVisible();
+			expect(screen.getByText(/动量领跑/)).toBeVisible();
+		}
+	});
 	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		const user = userEvent.setup();

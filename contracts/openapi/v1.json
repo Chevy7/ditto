@@ -2557,47 +2557,6 @@
         "title": "APIResponse[LotDiscretizationDiagnosticsResponse]",
         "type": "object"
       },
-      "APIResponse_MacroQuadrantsResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/MacroQuadrantsResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[MacroQuadrantsResponse]",
-        "type": "object"
-      },
       "APIResponse_ManualAccountCatalogResponse_": {
         "properties": {
           "data": {
@@ -5794,6 +5753,55 @@
           "data"
         ],
         "title": "APIResponse[UndoLastSignalPlanLegResponse]",
+        "type": "object"
+      },
+      "APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroQuadrantsResponse"
+              },
+              {
+                "$ref": "#/components/schemas/MacroOverviewResponse"
+              }
+            ],
+            "description": "响应数据",
+            "title": "Data"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[Union[MacroQuadrantsResponse, MacroOverviewResponse]]",
         "type": "object"
       },
       "APIResponse_UniverseResponse_": {
@@ -29292,6 +29300,129 @@
         ],
         "title": "MacroFrequency",
         "type": "string"
+      },
+      "MacroOverviewResponse": {
+        "description": "Ten-year (by default) ERP metrics and up to three years of prices.",
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "gold_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gold Symbol"
+          },
+          "lake_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Generation Id"
+          },
+          "lookback_years": {
+            "title": "Lookback Years",
+            "type": "integer"
+          },
+          "nasdaq_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nasdaq Symbol"
+          },
+          "price_points": {
+            "items": {
+              "$ref": "#/components/schemas/MacroPricePointResponse"
+            },
+            "title": "Price Points",
+            "type": "array"
+          },
+          "projection": {
+            "const": "overview",
+            "title": "Projection",
+            "type": "string"
+          },
+          "q1_erp_bands": {
+            "$ref": "#/components/schemas/ErpBandQuadrantResponse"
+          }
+        },
+        "required": [
+          "projection",
+          "clock",
+          "lake_generation_id",
+          "data_available",
+          "lookback_years",
+          "q1_erp_bands",
+          "gold_symbol",
+          "nasdaq_symbol",
+          "price_points"
+        ],
+        "title": "MacroOverviewResponse",
+        "type": "object"
+      },
+      "MacroPricePointResponse": {
+        "description": "Exact observations on one day, without carrying prices across markets.",
+        "properties": {
+          "gold_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gold Close"
+          },
+          "nasdaq_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nasdaq Close"
+          },
+          "obs_date": {
+            "title": "Obs Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "obs_date",
+          "gold_close",
+          "nasdaq_close"
+        ],
+        "title": "MacroPricePointResponse",
+        "type": "object"
       },
       "MacroQuadrantsResponse": {
         "description": "Full response payload for ``GET /api/v1/markets/macro-quadrants``.",
@@ -53123,9 +53254,9 @@
             ],
             "title": "Last Date"
           },
-          "observations": {
+          "observation_count": {
             "minimum": 0.0,
-            "title": "Observations",
+            "title": "Observation Count",
             "type": "integer"
           },
           "source": {
@@ -53162,7 +53293,7 @@
           "source",
           "first_date",
           "last_date",
-          "observations",
+          "observation_count",
           "status",
           "generation_id"
         ],
@@ -63462,6 +63593,20 @@
             }
           },
           {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "overview"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
+          },
+          {
             "description": "Historical lookback window in years (1-30, default 10)",
             "in": "query",
             "name": "lookback_years",
@@ -63493,7 +63638,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/APIResponse_MacroQuadrantsResponse_"
+                  "$ref": "#/components/schemas/APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__"
                 }
               }
             },

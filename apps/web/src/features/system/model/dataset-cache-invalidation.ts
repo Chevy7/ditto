@@ -192,12 +192,13 @@ function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): b
 	return true;
 }
 
-function markInactiveLiveQueriesStale(queryClient: QueryClient, prefixes: readonly QueryKeyPrefix[]): void {
+function invalidateChangedSources(queryClient: QueryClient, prefixes: readonly QueryKeyPrefix[]): void {
 	if (prefixes.length === 0) return;
-	void queryClient.invalidateQueries({
-		predicate: (query) => isLiveDomainQuery(query, prefixes),
-		refetchType: "none",
-	});
+	// A late success clears isInvalidated even with no observer. Fence the old
+	// request first, including readers that do not consume their AbortSignal.
+	const predicate = (query: Query) => isLiveDomainQuery(query, prefixes);
+	void queryClient.cancelQueries({ predicate });
+	void queryClient.invalidateQueries({ predicate, refetchType: "none" });
 }
 
 async function refetchActivePrefixesAndCountErrors(
@@ -213,13 +214,7 @@ async function refetchActivePrefixesAndCountErrors(
 
 	await Promise.allSettled(
 		activeQueries.map((query) => {
-			const scope = { queryKey: query.queryKey, exact: true, type: "active" } as const;
-			// A refetch shares an unfinished initial read when no data is cached.
-			// Its source identity has changed, so that read can no longer qualify.
-			if (query.state.fetchStatus === "fetching" && query.state.data === undefined) {
-				void queryClient.cancelQueries(scope);
-			}
-			return queryClient.refetchQueries(scope);
+			return queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" });
 		}),
 	);
 	let failed = 0;
@@ -241,6 +236,7 @@ export interface LiveHealthTransitionInput {
 	readonly previousDate: string;
 	readonly previousPhase: QueryClockPhase;
 	readonly clockChanged: boolean;
+	readonly sameTarget: boolean;
 	readonly changedDatasets: readonly string[];
 	readonly calendarQueryKey: readonly unknown[];
 }
@@ -255,33 +251,30 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		previousDate,
 		previousPhase,
 		clockChanged,
+		sameTarget,
 		changedDatasets,
 		calendarQueryKey,
 	} = input;
 	if (sync.syncToken !== token) return;
 
+	const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
+	invalidateChangedSources(queryClient, affectedPrefixes);
 	const store = useQueryClockStore.getState();
 	if (store.mode === "historical") {
-		if (changedDatasets.length > 0) {
-			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
-		}
 		sync.committedClock = { date: asOfDate, phase };
 
 		sync.pendingDatasets.clear();
 		store.setLiveBoundary(asOfDate, phase);
 		store.setLiveRefreshError(null);
-		if (previousDate !== asOfDate) {
+		if (previousDate !== asOfDate && !sameTarget) {
 			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
 		}
 		return;
 	}
 
 	if (clockChanged) {
-		if (previousDate !== asOfDate) {
+		if (previousDate !== asOfDate && !sameTarget) {
 			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
-		}
-		if (changedDatasets.length > 0) {
-			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
 		}
 		store.setLiveBoundary(asOfDate, phase);
 		await Promise.resolve();
@@ -296,6 +289,7 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 				if (q.state.fetchStatus === "fetching" && q.promise) {
 					return q.promise;
 				}
+				if (sameTarget && !q.state.isInvalidated) return Promise.resolve();
 				return queryClient.refetchQueries({ queryKey: q.queryKey, exact: true, type: "active" });
 			}),
 		);
@@ -327,12 +321,10 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 	}
 
 	if (changedDatasets.length > 0) {
-		const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
 		if (affectedPrefixes.length === 0) {
 			sync.pendingDatasets.clear();
 			return;
 		}
-		markInactiveLiveQueriesStale(queryClient, affectedPrefixes);
 
 		const failedCount = await refetchActivePrefixesAndCountErrors(queryClient, affectedPrefixes);
 		if (sync.syncToken !== token) return;

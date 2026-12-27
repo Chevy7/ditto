@@ -14,8 +14,10 @@ from ditto_application.queries.live_market_overview import (
     LiveMarketOverviewView,
 )
 from ditto_application.queries.markets import (
+    ErpBandQuadrantView,
     ETFRotationView,
     IndustryHeatmapView,
+    MacroOverviewView,
     MacroQuadrantsView,
     MarketsQueryFacade,
 )
@@ -46,6 +48,8 @@ from ditto_apps.models.markets import (
     LiveMarketGroupResponse,
     LiveMarketOverviewResponse,
     LiveMarketQuoteItemResponse,
+    MacroOverviewResponse,
+    MacroPricePointResponse,
     MacroQuadrantsQueryParams,
     MacroQuadrantsResponse,
     MarketsClockQueryParams,
@@ -108,6 +112,62 @@ def _to_live_overview_response(
     )
 
 
+def _erp_bands(q1: ErpBandQuadrantView) -> ErpBandQuadrantResponse:
+    return ErpBandQuadrantResponse(
+        index_code=q1.index_code,
+        latest_date=_iso_opt(q1.latest_date),
+        latest_pe_ttm=q1.latest_pe_ttm,
+        latest_earnings_yield=q1.latest_earnings_yield,
+        latest_cn_10y_yield=q1.latest_cn_10y_yield,
+        latest_erp=q1.latest_erp,
+        p20=q1.p20,
+        p50=q1.p50,
+        p80=q1.p80,
+        current_percentile_rank=q1.current_percentile_rank,
+        effective_obs_count=q1.effective_obs_count,
+        calendar_obs_count=q1.calendar_obs_count,
+        coverage_ratio=q1.coverage_ratio,
+        cn_yield_date=_iso_opt(q1.cn_yield_date),
+        cn_yield=YieldEvidenceResponse.from_view(q1.cn_yield),
+        points=[
+            ErpBandPointResponse(
+                trade_date=p.trade_date.isoformat(),
+                pe_ttm=p.pe_ttm,
+                earnings_yield=p.earnings_yield,
+                cn_10y_yield=p.cn_10y_yield,
+                erp=p.erp,
+            )
+            for p in q1.points
+        ],
+    )
+
+
+def _macro_overview(view: MacroOverviewView) -> MacroOverviewResponse:
+    return MacroOverviewResponse(
+        projection="overview",
+        lake_generation_id=view.lake_generation_id,
+        clock=QueryClockBoundaryResponse(
+            as_of_date=view.clock.as_of_date.isoformat(),
+            phase=view.clock.phase,
+        )
+        if view.clock
+        else None,
+        data_available=view.data_available,
+        lookback_years=view.lookback_years,
+        q1_erp_bands=_erp_bands(view.q1_erp_bands),
+        gold_symbol=view.gold_symbol,
+        nasdaq_symbol=view.nasdaq_symbol,
+        price_points=[
+            MacroPricePointResponse(
+                obs_date=p.obs_date.isoformat(),
+                gold_close=p.gold_close,
+                nasdaq_close=p.nasdaq_close,
+            )
+            for p in view.price_points
+        ],
+    )
+
+
 def _to_macro_quadrants_response(
     view: MacroQuadrantsView,
 ) -> MacroQuadrantsResponse:
@@ -127,33 +187,7 @@ def _to_macro_quadrants_response(
         ),
         data_available=view.data_available,
         lookback_years=view.lookback_years,
-        q1_erp_bands=ErpBandQuadrantResponse(
-            index_code=q1.index_code,
-            latest_date=_iso_opt(q1.latest_date),
-            latest_pe_ttm=q1.latest_pe_ttm,
-            latest_earnings_yield=q1.latest_earnings_yield,
-            latest_cn_10y_yield=q1.latest_cn_10y_yield,
-            latest_erp=q1.latest_erp,
-            p20=q1.p20,
-            p50=q1.p50,
-            p80=q1.p80,
-            current_percentile_rank=q1.current_percentile_rank,
-            effective_obs_count=q1.effective_obs_count,
-            calendar_obs_count=q1.calendar_obs_count,
-            coverage_ratio=q1.coverage_ratio,
-            cn_yield_date=_iso_opt(q1.cn_yield_date),
-            cn_yield=YieldEvidenceResponse.from_view(q1.cn_yield),
-            points=[
-                ErpBandPointResponse(
-                    trade_date=p.trade_date.isoformat(),
-                    pe_ttm=p.pe_ttm,
-                    earnings_yield=p.earnings_yield,
-                    cn_10y_yield=p.cn_10y_yield,
-                    erp=p.erp,
-                )
-                for p in q1.points
-            ],
-        ),
+        q1_erp_bands=_erp_bands(q1),
         q2_cn_us_spread=CnUsSpreadQuadrantResponse(
             latest_date=_iso_opt(q2.latest_date),
             cn_yield=YieldEvidenceResponse.from_view(q2.cn_yield),
@@ -384,16 +418,25 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
 
 @router.get(
     "/macro-quadrants",
-    response_model=APIResponse[MacroQuadrantsResponse],
+    response_model=APIResponse[MacroQuadrantsResponse | MacroOverviewResponse],
     operation_id="markets_get_macro_quadrants",
 )
 @inject
 async def get_markets_macro_quadrants(
     service: Annotated[MarketsQueryFacade, FromComponent()],
     query: Annotated[MacroQuadrantsQueryParams, Query()],
-) -> APIResponse[MacroQuadrantsResponse]:
+) -> APIResponse[MacroQuadrantsResponse | MacroOverviewResponse]:
     """Read PIT-truncated global macro four-quadrant view + ALFRED vintages."""
     try:
+        if query.projection == "overview":
+            overview = await asyncio.to_thread(
+                service.get_macro_overview,
+                clock=query.to_query_clock(),
+                lookback_years=query.lookback_years,
+            )
+            return APIResponse(
+                data=_macro_overview(overview), read_semantics="pit_asof"
+            )
         view = await asyncio.to_thread(
             service.get_macro_quadrants,
             clock=query.to_query_clock(),

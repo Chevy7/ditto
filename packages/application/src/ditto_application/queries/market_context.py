@@ -21,7 +21,7 @@ from ditto_features.market_context.contracts import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.contracts.lake_generation import require_lake_generation
-from ditto_application.exceptions import AppConflictError, AppQueryError
+from ditto_application.exceptions import AppConflictError, AppFieldError, AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
@@ -218,13 +218,24 @@ def _watermark_usable_for_window(
     )
 
 
+def _invalid_snapshot(message: str) -> AppQueryError:
+    code = "MARKET_CONTEXT_INVALID"
+    return AppQueryError(
+        message,
+        error_code=code,
+        field_errors=(
+            AppFieldError(pointer="/source_snapshot_id", code=code, detail=message),
+        ),
+    )
+
+
 def _lake_dataset_snapshots(
     lake_market: LakeMarketReader,
     request: MarketContextRequest,
 ) -> tuple[DatasetSnapshot, ...]:
     if request.source_snapshot_ids:
         if len(set(request.source_snapshot_ids)) != len(request.source_snapshot_ids):
-            raise AppQueryError(
+            raise _invalid_snapshot(
                 "market context requires unique explicit source snapshot IDs"
             )
         grouped: dict[str, list[str]] = {}
@@ -256,7 +267,7 @@ def _lake_dataset_snapshots(
         and wm.lake_generation_id > 0
     }
     if not published:
-        raise AppQueryError(
+        raise _invalid_snapshot(
             "market context requires unique explicit source snapshot IDs"
         )
     snapshots = [
@@ -287,7 +298,7 @@ def _dataset_from_token(token: str) -> str:
         parts = token.split(":")
         if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
             return parts[1]
-    raise AppQueryError("invalid market source snapshot ID")
+    raise _invalid_snapshot("invalid market source snapshot ID")
 
 
 def verified_market_sources(
@@ -302,7 +313,7 @@ def verified_market_sources(
             dataset not in _LAKE_CONTEXT_DATASETS
             or len(snapshot.source_snapshot_ids) != 1
         ):
-            raise AppQueryError(
+            raise _invalid_snapshot(
                 "market context requires one Lake snapshot per known source"
             )
         token = snapshot.source_snapshot_ids[0]
@@ -314,7 +325,7 @@ def verified_market_sources(
             or not 0 < parsed[1] < (1 << 63)
             or token != lake_version_token(*parsed)
         ):
-            raise AppQueryError("invalid market source snapshot ID")
+            raise _invalid_snapshot("invalid market source snapshot ID")
         marker = market.catalog_store.get_watermark(dataset)
         if (
             marker is None

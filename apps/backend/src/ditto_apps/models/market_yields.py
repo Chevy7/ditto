@@ -19,7 +19,7 @@ class YieldEvidenceResponse(BaseModel):
     ]
     first_date: str | None
     last_date: str | None
-    observations: int = Field(ge=0)
+    observation_count: int = Field(ge=0)
     status: (
         Literal[
             "ready", "degraded", "empty_suspect", "failed", "optional_skip", "pending"
@@ -38,7 +38,7 @@ class YieldEvidenceResponse(BaseModel):
             source=evidence.source,
             first_date=evidence.first_date.isoformat() if evidence.first_date else None,
             last_date=evidence.last_date.isoformat() if evidence.last_date else None,
-            observations=evidence.observations,
+            observation_count=evidence.observation_count,
             status=evidence.status,
             generation_id=evidence.generation_id,
         )

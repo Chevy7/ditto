@@ -3,7 +3,7 @@
 import httpx
 import polars as pl
 import pytest
-from ditto_data.sources.base import (
+from ditto_data.errors.network import (
     SourceAuthenticationError,
     SourceFetchError,
     SourceRateLimitError,
@@ -299,6 +299,8 @@ class TestResponseToDataFrame:
         ("请联系管理员添加此权限", "SOURCE_PERMISSION_DENIED", True),
         ("接口权限不足", "SOURCE_PERMISSION_DENIED", True),
         ("未分类的错误", "SOURCE_CONTRACT_ERROR", False),
+        ("Forbidden", "SOURCE_CONTRACT_ERROR", False),
+        ("Forbidden: upstream", "SOURCE_CONTRACT_ERROR", False),
     ],
 )
 def test_gateway_business_classification_survives_decoding(
@@ -339,6 +341,10 @@ def test_structured_failure_has_priority_over_numbers_and_permission_words(
         (2002, "token不对"),
         (2002, "token invalid"),
         (403, "Forbidden: invalid token"),
+        (403, "Forbidden: token is invalid"),
+        (50101, "Forbidden: token has expired"),
+        (50101, "Permission denied. Your TOKEN is not valid."),
+        (2002, "没有权限: token 已失效"),
         (50101, "Forbidden: expired token"),
         (40101, "权限不足"),
         (403, "您的 Token 已过期"),
@@ -353,3 +359,19 @@ def test_explicit_auth_is_not_a_dataset_permission(code: int, message: str) -> N
     assert not _should_retry_tushare_error(error.value)
     assert "private-value" not in str(error.value)
     assert "private-value" not in str(error.value.details)
+
+
+@pytest.mark.parametrize("code", [2002, 403, 50101])
+def test_mixed_credentials_do_not_override_a_parameter_or_quota_error(
+    code: int,
+) -> None:
+    with pytest.raises(SourceRateLimitError) as quota:
+        validate_tushare_response(
+            {"code": code, "msg": "没有权限, 每分钟最多访问该接口10次"}
+        )
+    assert not is_permission_denied_error(quota.value)
+    for prefix in ("Forbidden: ", "权限不足" + " " * 350):
+        with pytest.raises(SourceFetchError) as invalid:
+            validate_tushare_response({"code": code, "msg": prefix + "参数错误"})
+        assert invalid.value.details["failure_code"] == "SOURCE_PARAMETER_ERROR"
+        assert not is_permission_denied_error(invalid.value)

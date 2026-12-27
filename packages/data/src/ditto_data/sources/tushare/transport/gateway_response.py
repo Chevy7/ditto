@@ -1,5 +1,6 @@
 """Tushare HTTP 工具函数."""
 
+import re
 from collections.abc import Mapping
 from http import HTTPStatus
 from typing import NoReturn, cast
@@ -27,7 +28,6 @@ _RATE_LIMIT_MSG_MARKERS = (
 TUSHARE_GATEWAY_REJECTED = 50101
 
 _PERMISSION_DENIED_MARKERS = (
-    "forbidden",
     "没有接口访问权限",
     "没有权限",
     "权限不足",
@@ -98,54 +98,49 @@ def _valid_rows(fields: object, rows: object) -> bool:
     )
 
 
+_INVALID_CREDENTIAL = re.compile(
+    r"(?:invalid|expired|rejected)token|"
+    r"token(?:(?:is|was|has|hasbeen)?(?:invalid|notvalid|expired|rejected|revoked)|"
+    r"(?:已)?(?:不对|错误|过期|无效|失效|不正确))"
+)
+
+
 def _raise_business_error(code: int, raw_message: object, token: str) -> NoReturn:
-    message = raw_message.strip() if isinstance(raw_message, str) else ""
-    normalized = "".join(message.casefold().split())
-    invalid_credential = any(
-        marker in normalized
-        for marker in (
-            "invalidtoken",
-            "tokeninvalid",
-            "expiredtoken",
-            "tokenexpired",
-            "tokenrejected",
-            "token不对",
-            "token错误",
-            "token已过期",
-            "token过期",
-            "token无效",
-            "token失效",
-            "token不正确",
-        )
+    raw = raw_message.strip() if isinstance(raw_message, str) else ""
+    # Classify the complete envelope before truncating or masking the public text.
+    normalized = "".join(c for c in raw.casefold() if c.isalnum())
+    invalid_credential = (
+        code == 40101 or _INVALID_CREDENTIAL.search(normalized) is not None
     )
-    if code in (2002, 40101) or invalid_credential:
+    quota_exceeded = any(marker in raw.casefold() for marker in _RATE_LIMIT_MSG_MARKERS)
+    invalid_parameters = any(reason in raw for reason in _INVALID_PARAMETERS)
+    if invalid_credential or (
+        code == 2002 and not (quota_exceeded or invalid_parameters)
+    ):
         error = SourceAuthenticationError(
             message=f"Tushare 认证失败或没有权限 (code={code})", source="tushare"
         )
         error.details["code"] = code
         error.details["failure_code"] = (
             "SOURCE_PERMISSION_DENIED"
-            if code == 2002 and not invalid_credential and has_endpoint_denial(message)
+            if not invalid_credential and has_endpoint_denial(raw)
             else "SOURCE_AUTHENTICATION_ERROR"
         )
         raise error
-    if token:
-        message = message.replace(token, "<redacted>")
+    message = raw.replace(token, "<redacted>") if token else raw
     message = message.encode("utf-8", errors="replace").decode()[:300]
-    if any(marker in message.casefold() for marker in _RATE_LIMIT_MSG_MARKERS):
+    if quota_exceeded:
         quota = SourceRateLimitError(message=message, source="tushare")
         quota.details["code"] = code
         raise quota
-    if code == TUSHARE_GATEWAY_REJECTED and message.startswith(_UNSUPPORTED_ENDPOINT):
-        failure_code = "SOURCE_UNSUPPORTED"
-    elif any(reason in message for reason in _INVALID_PARAMETERS):
+    if invalid_parameters:
         failure_code = "SOURCE_PARAMETER_ERROR"
+    elif code == TUSHARE_GATEWAY_REJECTED and raw.startswith(_UNSUPPORTED_ENDPOINT):
+        failure_code = "SOURCE_UNSUPPORTED"
     elif code in (TUSHARE_GATEWAY_REJECTED, HTTPStatus.FORBIDDEN):
-        # Ambiguous gateway refusals remain non-retryable. Only an explicit
-        # endpoint denial allows an optional dataset to skip this partition.
         failure_code = (
             "SOURCE_PERMISSION_DENIED"
-            if has_endpoint_denial(message)
+            if has_endpoint_denial(raw)
             else "SOURCE_CONTRACT_ERROR"
         )
     else:

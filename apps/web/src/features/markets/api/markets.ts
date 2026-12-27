@@ -3,6 +3,8 @@ import { apiClient } from "@/api/transport";
 import type { QueryClockPhase } from "@/features/shell";
 import { assertQueryClockPair } from "@/lib/format-market";
 
+export type MacroOverviewResponse = components["schemas"]["MacroOverviewResponse"];
+export type MarketProjection = "full" | "overview";
 export type MacroQuadrantsResponse = components["schemas"]["MacroQuadrantsResponse"];
 export type IndustryHeatmapResponse = components["schemas"]["IndustryHeatmapResponse"];
 export type IndustryHeatmapGroupResponse = components["schemas"]["IndustryHeatmapGroupResponse"];
@@ -54,19 +56,39 @@ export interface MacroQuadrantsRequest extends MarketsClockRequest {
 	readonly lookbackYears?: number | undefined;
 }
 
-export async function fetchMacroQuadrants(request: MacroQuadrantsRequest = {}): Promise<MacroQuadrantsResponse> {
+async function fetchMacro(request: MacroQuadrantsRequest, projection: MarketProjection, signal?: AbortSignal) {
 	const clockQuery = assertQueryClockPair({
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
 	return apiClient.get("/api/v1/markets/macro-quadrants", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				...clockQuery,
+				projection,
 				...(request.lookbackYears !== undefined ? { lookback_years: request.lookbackYears } : {}),
 			},
 		},
 	});
+}
+
+export async function fetchMacroQuadrants(
+	request: MacroQuadrantsRequest = {},
+	signal?: AbortSignal,
+): Promise<MacroQuadrantsResponse> {
+	const data = await fetchMacro(request, "full", signal);
+	if (!("q2_cn_us_spread" in data)) throw new Error("宏观数据视图不匹配，请重新加载。");
+	return data;
+}
+
+export async function fetchMacroOverview(
+	request: MacroQuadrantsRequest = {},
+	signal?: AbortSignal,
+): Promise<MacroOverviewResponse> {
+	const data = await fetchMacro(request, "overview", signal);
+	if (!("price_points" in data) || data.projection !== "overview") throw new Error("宏观总览视图不匹配，请重新加载。");
+	return data;
 }
 
 export async function fetchIndustryHeatmap(request: MarketsClockRequest = {}): Promise<IndustryHeatmapResponse> {

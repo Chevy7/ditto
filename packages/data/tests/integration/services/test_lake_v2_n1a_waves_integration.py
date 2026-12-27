@@ -11,7 +11,9 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import DataSourceError
 from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
 from ditto_data.ingestion.signal_gate import evaluate_cross_wave_signal_gate
 from ditto_data.ingestion.wave_scheduler import DataLakeWaveScheduler, WaveTaskPayload
 from ditto_data.lake.cache import LakeHotCache
@@ -1130,7 +1132,6 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
     tmp_path: Path,
 ) -> None:
     """Empty stores, empty/malformed responses, and permission classifier edges."""
-    from ditto_data.errors.network import DataSourceError
     from ditto_data.ingestion.fetchers.cn_macro import fetch_cn_macro_series_range
     from ditto_data.ingestion.fetchers.equities import (
         fetch_equity_cyq_perf_dates,
@@ -1648,7 +1649,6 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correctness #9 & Spec (c).2: Fuyao-only handlers enforce fallback_guard state."""
-    from ditto_data.errors.network import DataSourceError
     from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 
     ref_store, cat_store = _seed_stores(tmp_path)
@@ -1801,6 +1801,10 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
             (50101, "Forbidden: invalid token", "failed"),
             (2002, "您的token不对", "failed"),
             (2002, "没有权限", "skipped"),
+            (2002, "Forbidden: 参数错误", "failed"),
+            (403, "Forbidden: token is invalid", "failed"),
+            (50101, "Forbidden: token has expired", "failed"),
+            (403, "Forbidden", "failed"),
         ]
     ]
     + [
@@ -1906,3 +1910,38 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
         blocked = required if expected != "success" else frozenset()
         assert decision.can_trigger is (not blocked)
         assert frozenset(decision.blocked_tier1_datasets) == blocked
+
+
+@pytest.mark.parametrize("code", [2002, 403, 50101])
+def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
+    tmp_path: Path, code: int
+) -> None:
+    ref, cat = _seed_stores(tmp_path)
+
+    def reply(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
+        if api_name == "balancesheet_vip":
+            validate_tushare_response({"code": code, "msg": "没有接口访问权限"})
+        if api_name == "income_vip":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "f_ann_date": ["20260430"],
+                    "ann_date": ["20260430"],
+                    "end_date": [params["period"]],
+                    "report_type": ["1"],
+                    "total_revenue": [120.0],
+                }
+            )
+        return pl.DataFrame()
+
+    client = _DispatchTushareClient(reply)
+    with pytest.raises(DataSourceError) as error:
+        fetch_equity_financial_raw_year(
+            client=cast(TushareClient, client),
+            reference_store=ref,
+            catalog_store=cat,
+            year=2026,
+            report_types=("1",),
+        )
+    assert error.value.details["failure_code"] == "SOURCE_PERMISSION_DENIED"
+    assert [call[0] for call in client.calls] == ["income_vip", "balancesheet_vip"]

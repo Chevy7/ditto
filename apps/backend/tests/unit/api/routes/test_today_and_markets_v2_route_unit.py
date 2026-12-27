@@ -733,7 +733,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         assert q1["cn_yield"] == q2["cn_yield"]
         assert q1["cn_yield_date"] == "2026-06-01"
         assert q2["cn_yield"]["source"] == "macro_cn_indicator_vintages"
-        assert q2["cn_yield"]["observations"] == 2
+        assert q2["cn_yield"]["observation_count"] == 2
         assert q2["cn_yield"]["generation_id"] is not None
         assert q2["cn_yield"]["status"] == "ready"
         assert q2["us_yield"]["source"] == "macro_us_indicator_vintages"
@@ -765,6 +765,27 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         )
         assert r_etf.status_code == 200
         etf_data = r_etf.json()["data"]
+        preview_params = {
+            "as_of_date": "2026-06-02",
+            "phase": "POST_CLOSE",
+            "projection": "overview",
+        }
+        preview_path = "/api/v1/markets/macro-quadrants"
+        response = client.get(preview_path, params=preview_params)
+        assert response.status_code == 200
+        preview = response.json()["data"]
+        assert preview["projection"] == "overview"
+        assert preview["clock"] == macro_data["clock"]
+        assert preview["lake_generation_id"] == macro_data["lake_generation_id"]
+        assert "q2_cn_us_spread" not in preview
+        assert "q4_futures_sentiment" not in preview
+        assert preview["q1_erp_bands"] == dict(macro_data["q1_erp_bands"], points=[])
+        assert (
+            client.get(
+                preview_path, params=dict(preview_params, projection="invalid")
+            ).status_code
+            == 422
+        )
         validated_etf = ETFRotationResponse.model_validate(etf_data)
         assert isinstance(validated_etf.groups[0], ETFRotationGroupResponse)
         assert len(etf_data["groups"]) == 6

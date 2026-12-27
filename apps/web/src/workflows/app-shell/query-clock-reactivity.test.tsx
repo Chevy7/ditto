@@ -715,56 +715,71 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 	});
 });
 
+function setupRateHealth() {
+	const feed: { status: string | null; clock: { as_of_date: string; phase: string } } = {
+		status: "ready",
+		clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
+	};
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	server.use(
+		http.get("/api/v1/system/data-health", () =>
+			HttpResponse.json({
+				data: {
+					current_clock: feed.clock,
+					datasets: feed.status
+						? [
+								{
+									dataset_key: "rate_cn_yield_daily",
+									family: "rates",
+									wave: "wave2",
+									status: feed.status,
+									latest_business_date: "2026-12-25",
+									row_count: 51,
+									lake_generation_id: 41,
+									source: "test",
+								},
+							]
+						: [],
+					service_alive: true,
+					overall_status: "healthy",
+					lake_initialized: true,
+					anomalies: [],
+					drift_logs: [],
+					waves: [],
+					affected_uses: [],
+					use_readiness: [],
+					upstream_sources: [],
+				},
+			}),
+		),
+	);
+
+	return { client, feed, refresh: () => act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all })) };
+}
+
+function pendingSnapshot() {
+	let release = () => {};
+	const pending = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return {
+		release,
+		read: async () => {
+			await pending;
+			return "prior snapshot";
+		},
+	};
+}
+
 it.each([false, true])(
 	"refreshes a dependent view at fixed generation even with an outstanding first request (%s)",
 	async (slowStart) => {
-		let status: string | null = "ready";
-		const clock = { as_of_date: "2026-12-26", phase: "PRE_OPEN" };
-		let release = () => {};
-		const initial = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const loadMacro = vi.fn(async () => status ?? "absent");
-		if (slowStart)
-			loadMacro.mockImplementationOnce(async () => {
-				await initial;
-				return "prior snapshot";
-			});
+		const { client, feed, refresh } = setupRateHealth();
+		const { release, read } = pendingSnapshot();
+		const loadMacro = vi.fn(async () => feed.status ?? "absent");
+		if (slowStart) loadMacro.mockImplementationOnce(read);
 		const loadHistory = vi.fn(async () => "pinned");
 		const loadIndustry = vi.fn(async () => "independent");
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-		server.use(
-			http.get("/api/v1/system/data-health", () =>
-				HttpResponse.json({
-					data: {
-						current_clock: clock,
-						datasets: status
-							? [
-									{
-										dataset_key: "rate_cn_yield_daily",
-										family: "rates",
-										wave: "wave2",
-										status,
-										latest_business_date: "2026-12-25",
-										row_count: 51,
-										lake_generation_id: 41,
-										source: "test",
-									},
-								]
-							: [],
-						service_alive: true,
-						overall_status: "healthy",
-						lake_initialized: true,
-						anomalies: [],
-						drift_logs: [],
-						waves: [],
-						affected_uses: [],
-						use_readiness: [],
-						upstream_sources: [],
-					},
-				}),
-			),
-		);
 		function Probe() {
 			const health = useSystemDataHealth();
 			const macro = useQuery({ queryKey: ["markets", "macro", { mode: "live" }], queryFn: loadMacro });
@@ -783,8 +798,8 @@ it.each([false, true])(
 		);
 		await screen.findByText(slowStart ? "2026-12-26" : "2026-12-26 ready");
 		for (const next of ["empty_suspect", "failed", "ready", null, "ready"]) {
-			status = next;
-			await act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all }));
+			feed.status = next;
+			await refresh();
 			if (next === "empty_suspect") {
 				try {
 					await waitFor(() => expect(loadMacro).toHaveBeenCalledTimes(2));
@@ -795,9 +810,76 @@ it.each([false, true])(
 			await screen.findByText(`2026-12-26 ${next ?? "absent"}`);
 			expect(screen.queryByText(/prior snapshot/)).toBeNull();
 		}
-		await act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all }));
+		await refresh();
 		expect(loadMacro).toHaveBeenCalledTimes(6);
 		expect(loadHistory).toHaveBeenCalledTimes(1);
 		expect(loadIndustry).toHaveBeenCalledTimes(1);
 	},
 );
+
+it.each(["failure", "reversal"])("discards a pending clock read after a health %s", async (change) => {
+	const { client, feed, refresh } = setupRateHealth();
+	const { release, read } = pendingSnapshot();
+	const loadMacro = vi.fn(async () => feed.status);
+	const loadIndustry = vi.fn(async () => "independent");
+	function Probe() {
+		useSystemDataHealth();
+		const phase = useQueryClockStore((s) => (s.liveDate ? s.livePhase : "PRE_OPEN"));
+		const macro = useQuery({ queryKey: ["markets", "macro", { mode: "live", phase }], queryFn: loadMacro });
+		useQuery({ queryKey: ["markets", "industry", { mode: "live", phase }], queryFn: loadIndustry });
+		return (
+			<div>
+				{phase} {macro.data}
+			</div>
+		);
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Probe />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("PRE_OPEN ready");
+	await waitFor(() => expect(useQueryClockStore.getState().liveDate).toBe("2026-12-26"));
+	loadMacro.mockImplementationOnce(read);
+	feed.clock.phase = "POST_CLOSE";
+	try {
+		await refresh();
+		await waitFor(() => expect(loadMacro).toHaveBeenCalledTimes(2));
+		await screen.findByText("POST_CLOSE");
+		if (change === "failure") feed.status = "failed";
+		else feed.clock.phase = "PRE_OPEN";
+		await refresh();
+		await screen.findByText(change === "failure" ? "POST_CLOSE failed" : "PRE_OPEN ready");
+	} finally {
+		release();
+	}
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.queryByText(/prior snapshot/)).toBeNull();
+	if (change === "failure") expect(loadIndustry).toHaveBeenCalledTimes(2);
+});
+
+it("discards a late inactive result before returning to a still-fresh cache key", async () => {
+	const { client, feed, refresh } = setupRateHealth();
+	function Probe() {
+		useSystemDataHealth();
+		return null;
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Probe />
+		</QueryClientProvider>,
+	);
+	await waitFor(() => expect(useQueryClockStore.getState().liveDate).toBe("2026-12-26"));
+	const { release, read } = pendingSnapshot();
+	const queryKey = ["markets", "macro", { mode: "live" }];
+	const late = client.fetchQuery({ queryKey, queryFn: read }).catch(() => undefined);
+	feed.status = "failed";
+	try {
+		await refresh();
+		await waitFor(() => expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true));
+	} finally {
+		release();
+	}
+	await late;
+	expect(await client.fetchQuery({ queryKey, queryFn: async () => feed.status })).toBe("failed");
+});

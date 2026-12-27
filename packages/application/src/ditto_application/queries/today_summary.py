@@ -937,10 +937,10 @@ class TodaySummaryQueryService:
         breadth: MarketBreadthView,
     ) -> MacroSentimentPulseView:
         cn = self._yields.china(clock)
-        cn_10y_date, cn_10y = cn.latest
+        cn_10y_date, cn_10y = cn.latest or (None, None)
         fred_df = self._lake.query("macro_us_indicator_vintages", clock=clock)
         us = self._yields.us(clock, fred_df)
-        us_10y_date, us_10y = us.latest
+        us_10y_date, us_10y = us.latest or (None, None)
         spread = (
             (cn_10y - us_10y) if (cn_10y is not None and us_10y is not None) else None
         )

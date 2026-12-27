@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 1894de86215abe2d49bf9b87d1614f323d2a1c79b406d1bd4d31800422864a98
+ * Schema SHA-256: 30c8f79d67465af503231cc4bd3942fa5e510a29e60d97a77812582ad24577db
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -4994,18 +4994,6 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[MacroQuadrantsResponse] */
-        APIResponse_MacroQuadrantsResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["MacroQuadrantsResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
         /** APIResponse[ManualAccountCatalogResponse] */
         APIResponse_ManualAccountCatalogResponse_: {
             /** @description 响应数据 */
@@ -5934,6 +5922,21 @@ export interface components {
         APIResponse_UndoLastSignalPlanLegResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["UndoLastSignalPlanLegResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[Union[MacroQuadrantsResponse, MacroOverviewResponse]] */
+        APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["MacroQuadrantsResponse"] | components["schemas"]["MacroOverviewResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -14868,6 +14871,43 @@ export interface components {
          * @enum {string}
          */
         MacroFrequency: "daily" | "weekly" | "monthly" | "quarterly";
+        /**
+         * MacroOverviewResponse
+         * @description Ten-year (by default) ERP metrics and up to three years of prices.
+         */
+        MacroOverviewResponse: {
+            clock: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Gold Symbol */
+            gold_symbol: string | null;
+            /** Lake Generation Id */
+            lake_generation_id: number | null;
+            /** Lookback Years */
+            lookback_years: number;
+            /** Nasdaq Symbol */
+            nasdaq_symbol: string | null;
+            /** Price Points */
+            price_points: components["schemas"]["MacroPricePointResponse"][];
+            /**
+             * Projection
+             * @constant
+             */
+            projection: "overview";
+            q1_erp_bands: components["schemas"]["ErpBandQuadrantResponse"];
+        };
+        /**
+         * MacroPricePointResponse
+         * @description Exact observations on one day, without carrying prices across markets.
+         */
+        MacroPricePointResponse: {
+            /** Gold Close */
+            gold_close: number | null;
+            /** Nasdaq Close */
+            nasdaq_close: number | null;
+            /** Obs Date */
+            obs_date: string;
+        };
         /**
          * MacroQuadrantsResponse
          * @description Full response payload for ``GET /api/v1/markets/macro-quadrants``.
@@ -23914,8 +23954,8 @@ export interface components {
             generation_id: number | null;
             /** Last Date */
             last_date: string | null;
-            /** Observations */
-            observations: number;
+            /** Observation Count */
+            observation_count: number;
             /**
              * Source
              * @enum {string}
@@ -29144,6 +29184,7 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
                 phase?: components["schemas"]["QueryPhase"] | null;
+                projection?: "full" | "overview";
                 /** @description Historical lookback window in years (1-30, default 10) */
                 lookback_years?: number;
             };
@@ -29164,7 +29205,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_MacroQuadrantsResponse_"];
+                    "application/json": components["schemas"]["APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__"];
                 };
             };
             /** @description Bad request */

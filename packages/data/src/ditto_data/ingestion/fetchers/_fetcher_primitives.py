@@ -366,7 +366,6 @@ def _safe_query(
     api_name: str,
     fields: str,
     *,
-    propagate_permission: bool = False,
     extra_params: Mapping[str, str] | None = None,
     **params: str,
 ) -> pl.DataFrame:
@@ -376,10 +375,8 @@ def _safe_query(
     except (SourceAuthenticationError, SourceRateLimitError):
         raise
     except Exception as exc:
-        if is_permission_denied_error(exc):
-            if propagate_permission:
-                raise
-        elif is_fatal_source_error(exc):
+        # Only the dataset owner knows whether an omitted source is acceptable.
+        if is_permission_denied_error(exc) or is_fatal_source_error(exc):
             raise
         return pl.DataFrame()
 
@@ -731,7 +728,6 @@ class _DailyCollectOptions:
     """Policy options for ``_collect_daily_parts``."""
 
     date_param: str = "trade_date"
-    propagate_permission: bool = True
     fail_closed: bool = True
     auxiliary_permission_degradable: bool = False
     catalog_store: LakeCatalogStore | None = None
@@ -797,7 +793,6 @@ def _collect_daily_parts(
                 worker,
                 api_name,
                 fields,
-                propagate_permission=opts.propagate_permission,
                 extra_params=params,
             )
 

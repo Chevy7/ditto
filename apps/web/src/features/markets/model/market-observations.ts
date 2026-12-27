@@ -1,4 +1,5 @@
 import { yieldEvidence } from "@/entities/query-clock";
+import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { MarketContext } from "../api/market-evidence";
 import type { ETFRotationResponse, IndustryHeatmapResponse, MacroQuadrantsResponse } from "../api/markets";
 
@@ -55,7 +56,7 @@ function metricTitle(name: string) {
 
 interface ObservationsProps {
 	readonly context: MarketContext | undefined;
-	readonly macro: MacroQuadrantsResponse | undefined;
+	readonly macro: Pick<MacroQuadrantsResponse, "lake_generation_id" | "q1_erp_bands"> | undefined;
 	readonly industry: IndustryHeatmapResponse | undefined;
 	readonly etf: ETFRotationResponse | undefined;
 }
@@ -76,4 +77,44 @@ export function marketObservations({ context, macro, industry, etf }: Observatio
 			reference: metric.evidence_ref,
 		})),
 	};
+}
+export function buildVerdict(
+	context: MarketContext | undefined,
+	tradeDate: string | null | undefined,
+	advancing: number | null,
+	total: number,
+) {
+	const day = tradeDate?.slice(5, 10) ?? "日期待核";
+	const headline =
+		total > 0 && advancing != null ? `申万一级 · ${day} · ${advancing}/${total} 行业上涨` : "申万一级行情待补齐";
+	const label = context?.status === "blocked" ? "输入不全，暂停判断" : regimeLabel(assessedRegime(context));
+	const summary = `跨资产环境 · ${sessionDateTime(context?.as_of ?? "")?.slice(5, 10) ?? "日期待核"} · ${label}${context?.status === "degraded" ? "（降级）" : ""}`;
+	return { headline, summary };
+}
+
+export function overviewEtfs(data: ETFRotationResponse | undefined) {
+	const items = (data?.groups ?? [])
+		.flatMap((group) => group.items ?? [])
+		.filter(
+			(item) =>
+				item.trade_date &&
+				item.trade_date === data?.trade_date &&
+				item.close != null &&
+				Number.isFinite(item.close) &&
+				item.close > 0,
+		)
+		.sort((a, b) => (b.return_20d ?? Number.NEGATIVE_INFINITY) - (a.return_20d ?? Number.NEGATIVE_INFINITY))
+		.slice(0, 6);
+	const first = items[0];
+	const leader = Number.isFinite(first?.return_20d) ? first : null;
+	return { items, leader, tied: leader != null && leader.return_20d === items[1]?.return_20d };
+}
+
+export function overviewIndustries(data: IndustryHeatmapResponse | undefined) {
+	return (data?.industries ?? [])
+		.filter((group) => group.industry_code !== "UNCLASSIFIED")
+		.sort(
+			(a, b) =>
+				(b.weighted_change_rate ?? Number.NEGATIVE_INFINITY) - (a.weighted_change_rate ?? Number.NEGATIVE_INFINITY),
+		);
 }

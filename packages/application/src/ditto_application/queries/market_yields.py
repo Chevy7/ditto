@@ -32,7 +32,7 @@ class YieldEvidence:
     source: YieldDataset
     first_date: date | None
     last_date: date | None
-    observations: int
+    observation_count: int
     status: WatermarkStatus | None
     generation_id: int | None
 
@@ -43,8 +43,8 @@ class YieldSeries:
     evidence: YieldEvidence
 
     @property
-    def latest(self) -> tuple[date | None, float | None]:
-        return self.points[-1] if self.points else (None, None)
+    def latest(self) -> tuple[date, float] | None:
+        return self.points[-1] if self.points else None
 
 
 class MarketYieldReader:
@@ -70,7 +70,7 @@ class MarketYieldReader:
                 source=source,
                 first_date=points[0][0] if points else None,
                 last_date=points[-1][0] if points else None,
-                observations=len(points),
+                observation_count=len(points),
                 status=mark.status if mark else None,
                 generation_id=mark.lake_generation_id if mark else None,
             ),

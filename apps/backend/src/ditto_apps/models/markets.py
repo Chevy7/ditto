@@ -39,6 +39,8 @@ __all__ = [
     "LiveMarketQuoteItemResponse",
     "LivePairedSpreadUnit",
     "LiveQuoteFreshnessState",
+    "MacroOverviewResponse",
+    "MacroPricePointResponse",
     "MacroQuadrantsQueryParams",
     "MacroQuadrantsResponse",
     "MarketsClockQueryParams",
@@ -61,6 +63,7 @@ class MarketsClockQueryParams(OptionalQueryClockParams):
 class MacroQuadrantsQueryParams(OptionalQueryClockParams):
     """HTTP query parameters for ``GET /api/v1/markets/macro-quadrants``."""
 
+    projection: Literal["full", "overview"] = "full"
     lookback_years: int = Field(
         default=10,
         ge=1,
@@ -252,6 +255,32 @@ class FuturesSentimentQuadrantResponse(BaseModel):
     latest_broken_limit_count: int
     sentiment_series: list[LimitSentimentPointResponse] = Field(default_factory=list)
     alfred_vintages: list[AlfredVintageAnnotationResponse] = Field(default_factory=list)
+
+
+class MacroPricePointResponse(BaseModel):
+    """Exact observations on one day, without carrying prices across markets."""
+
+    model_config = _RESPONSE_CONFIG
+
+    obs_date: str
+    gold_close: float | None
+    nasdaq_close: float | None
+
+
+class MacroOverviewResponse(BaseModel):
+    """Ten-year (by default) ERP metrics and up to three years of prices."""
+
+    model_config = _RESPONSE_CONFIG
+
+    projection: Literal["overview"]
+    clock: QueryClockBoundaryResponse | None
+    lake_generation_id: int | None = Field(ge=0)
+    data_available: bool
+    lookback_years: int
+    q1_erp_bands: ErpBandQuadrantResponse
+    gold_symbol: str | None
+    nasdaq_symbol: str | None
+    price_points: list[MacroPricePointResponse]
 
 
 class MacroQuadrantsResponse(BaseModel):

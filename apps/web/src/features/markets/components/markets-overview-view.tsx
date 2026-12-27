@@ -7,12 +7,17 @@ import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { describeApiError } from "@/lib/api-error-text";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
-import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { MarketContext } from "../api/market-evidence";
-import { ETF_BUCKET_LABELS, type ETFRotationItemResponse } from "../api/markets";
-import { useEtfRotation, useIndustryHeatmap, useMacroQuadrants } from "../hooks/use-markets";
+import { ETF_BUCKET_LABELS } from "../api/markets";
+import { useEtfRotation, useIndustryHeatmap, useMacroOverview } from "../hooks/use-markets";
 import { compareAssetPrices } from "../model/cross-asset-prices";
-import { assessedRegime, erpObservations, marketObservations, regimeLabel } from "../model/market-observations";
+import {
+	buildVerdict,
+	erpObservations,
+	marketObservations,
+	overviewEtfs,
+	overviewIndustries,
+} from "../model/market-observations";
 import type { MarketsViewMode } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
@@ -33,20 +38,6 @@ function heatBucket(rate: number | null | undefined): string {
 	if (rate <= -0.015) return "n2";
 	if (rate < 0) return "n1";
 	return "0";
-}
-
-function buildVerdict(
-	context: MarketContext | undefined,
-	tradeDate: string | null | undefined,
-	advancing: number | null,
-	total: number,
-) {
-	const day = tradeDate?.slice(5, 10) ?? "日期待核";
-	const headline =
-		total > 0 && advancing != null ? `申万一级 · ${day} · ${advancing}/${total} 行业上涨` : "申万一级行情待补齐";
-	const label = context?.status === "blocked" ? "输入不全，暂停判断" : regimeLabel(assessedRegime(context));
-	const summary = `跨资产环境 · ${sessionDateTime(context?.as_of ?? "")?.slice(5, 10) ?? "日期待核"} · ${label}${context?.status === "degraded" ? "（降级）" : ""}`;
-	return { headline, summary };
 }
 
 function OverviewFailure({
@@ -77,57 +68,35 @@ function OverviewFailure({
 }
 
 export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart }: MarketsOverviewViewProps) {
-	const macroQuery = useMacroQuadrants(10);
+	const macroQuery = useMacroOverview(10);
 	const industryQuery = useIndustryHeatmap();
 	const etfQuery = useEtfRotation();
 
 	const currentIndustry = industryQuery.isError ? undefined : industryQuery.data;
 	const currentEtf = etfQuery.isError ? undefined : etfQuery.data;
 	const currentMacro = macroQuery.isError ? undefined : macroQuery.data;
-	const industries = useMemo(
-		() => (industryQuery.data?.industries ?? []).filter((g) => g.industry_code !== "UNCLASSIFIED"),
-		[industryQuery.data?.industries],
-	);
+	const sortedIndustries = useMemo(() => overviewIndustries(industryQuery.data), [industryQuery.data]);
 	const advancingCount = currentIndustry?.advancing_formal_count ?? null;
 	const formalCount = currentIndustry?.effective_formal_count ?? 0;
 	const expectedFormalCount = currentIndustry?.expected_formal_count ?? 31;
 	const unclassifiedSummary = currentIndustry?.unclassified_summary ?? null;
-	const sortedIndustries = useMemo(
-		() =>
-			[...industries].sort(
-				(a, b) =>
-					(b.weighted_change_rate ?? Number.NEGATIVE_INFINITY) - (a.weighted_change_rate ?? Number.NEGATIVE_INFINITY),
-			),
-		[industries],
-	);
-	const topIndustry = currentIndustry ? (sortedIndustries[0] ?? null) : null;
+	const topIndustry =
+		currentIndustry && Number.isFinite(sortedIndustries[0]?.weighted_change_rate) ? sortedIndustries[0] : null;
 	const topIndustryName = currentIndustry?.top_formal_industry_name ?? topIndustry?.industry_name ?? null;
 	const topIndustryRate = currentIndustry?.top_formal_change_rate ?? topIndustry?.weighted_change_rate ?? null;
 
-	const topEtfs = useMemo<readonly ETFRotationItemResponse[]>(() => {
-		const all = (etfQuery.data?.groups ?? []).flatMap((g) => g.items ?? []);
-		return all
-			.filter(
-				(item) =>
-					item.trade_date &&
-					item.trade_date === etfQuery.data?.trade_date &&
-					typeof item.close === "number" &&
-					item.close > 0,
-			)
-			.sort((a, b) => (b.return_20d ?? Number.NEGATIVE_INFINITY) - (a.return_20d ?? Number.NEGATIVE_INFINITY))
-			.slice(0, 6);
-	}, [etfQuery.data]);
-	const leadingEtf = currentEtf ? (topEtfs[0] ?? null) : null;
+	const { items: topEtfs, leader, tied } = useMemo(() => overviewEtfs(etfQuery.data), [etfQuery.data]);
+	const leadingEtf = currentEtf ? leader : null;
 
 	const q1 = currentMacro?.q1_erp_bands;
 	const crossAssetSeries = useMemo(() => {
 		const data = macroQuery.data;
 		if (!data?.data_available) return null;
-		const prices = compareAssetPrices(data.q3_fed_liquidity.points, data.clock, 3);
+		const prices = compareAssetPrices(data.price_points, data.clock, 3);
 		if (!prices) return null;
 		return {
 			dates: prices.dates,
-			subtitle: prices.caption,
+			subtitle: [prices.caption, data.gold_symbol, data.nasdaq_symbol].filter(Boolean).join(" · "),
 			series: [
 				{ id: "gold", label: "黄金（基期=100）", values: prices.gold, color: "var(--chart-run-4)" },
 				{ id: "nasdaq", label: "纳指（基期=100）", values: prices.nasdaq, color: "var(--chart-run-1)" },
@@ -195,7 +164,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				</HairlineBandCell>
 
 				<HairlineBandCell
-					label="核心 ETF 20D 动量领跑"
+					label={leadingEtf ? (tied ? "核心 ETF 20D 动量并列领跑" : "核心 ETF 20D 动量领跑") : "核心 ETF 20D 动量"}
 					meta={leadingEtf ? ETF_BUCKET_LABELS[leadingEtf.asset_class_group] : "—"}
 				>
 					<FormattedFigure
@@ -211,7 +180,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 							? `${leadingEtf.name} (${leadingEtf.ticker})`
 							: etfQuery.isError
 								? "ETF 轮动暂不可用"
-								: "等待 ETF 轮动截面"}
+								: topEtfs.length > 0
+									? "暂无可比较的 20 日收益"
+									: "等待 ETF 轮动截面"}
 					</span>
 				</HairlineBandCell>
 			</HairlineBand>
@@ -365,7 +336,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					<div className="flex items-baseline gap-2">
 						<h2 className="text-sm font-semibold text-(--text-primary)">申万一级行业动量扩散</h2>
 						<span className="text-sm text-(--text-tertiary)">
-							共 {industries.length} 个行业 · 点击进入树图下钻成分股
+							共 {sortedIndustries.length} 个行业 · 点击进入树图下钻成分股
 						</span>
 					</div>
 					<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("industry")}>

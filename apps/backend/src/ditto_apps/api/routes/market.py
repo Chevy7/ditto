@@ -294,6 +294,8 @@ async def get_market_context(
             read_semantics="pit_asof",
         )
     except (AppQueryError, ValueError) as exc:
+        if isinstance(exc, AppQueryError) and exc.field_errors:
+            raise
         raise UnprocessableEntityError(
             str(exc),
             error_code="MARKET_CONTEXT_INVALID",

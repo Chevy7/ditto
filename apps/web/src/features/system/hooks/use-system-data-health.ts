@@ -103,11 +103,14 @@ export function useSystemDataHealth() {
 			return;
 		}
 
-		const clockChanged = prevClock.date !== asOfDate || prevClock.phase !== phase;
+		const sameTarget = sync.refreshingClock?.date === asOfDate && sync.refreshingClock.phase === phase;
+		// A second transition can return to the committed boundary before the first settles.
+		const clockChanged =
+			prevClock.date !== asOfDate || prevClock.phase !== phase || (sync.refreshingClock !== null && !sameTarget);
 		const changed = changedSources(previousSources ?? new Map(), nextSources);
 		// Keep an unresolved scope until its latest refresh succeeds. A fast reversal
 		// (ready → failed → ready) must fence off the in-flight failed snapshot.
-		if (!changed.size && sync.refreshingClock?.date === asOfDate && sync.refreshingClock.phase === phase) return;
+		if (!changed.size && sameTarget) return;
 		for (const key of changed) sync.pendingDatasets.add(key);
 		if (!clockChanged && !sync.pendingDatasets.size) return;
 		sync.refreshingClock = { date: asOfDate, phase };
@@ -123,6 +126,7 @@ export function useSystemDataHealth() {
 					previousDate: prevClock.date,
 					previousPhase: prevClock.phase,
 					clockChanged,
+					sameTarget,
 					changedDatasets: Array.from(sync.pendingDatasets),
 					calendarQueryKey: systemDataHealthKeys.tradingCalendar,
 				}),
