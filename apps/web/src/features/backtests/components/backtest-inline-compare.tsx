@@ -1,11 +1,12 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
+import { validNav } from "../lib/report-evidence";
 import { backtestDisplayTitle, backtestShortId } from "../lib/run-display";
-import { backtestNavQueryOptions } from "../queries/backtest-queries";
+import { backtestCompareDivergenceQueryOptions, backtestNavQueryOptions } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
 
 export interface BacktestInlineCompareProps {
@@ -25,12 +26,14 @@ export function BacktestInlineCompare({
 		queries: runs.map((run) => backtestNavQueryOptions(run.runId, { staleTime: 60_000 })),
 	});
 
+	const pair = useQuery(backtestCompareDivergenceQueryOptions(runs[0]?.runId ?? "", runs[1]?.runId ?? ""));
+	const verified = pair.data && !pair.isError && pair.data.analysis.comparison_status !== "incomparable_no_overlap";
 	const aligned = useMemo(() => {
 		const seriesMaps = runs.map((run, idx) => {
 			const pts = navQueries[idx]?.data ?? [];
 			const baseNav = pts.find((p) => Number.isFinite(p.nav) && p.nav > 0)?.nav ?? null;
 			const map = new Map<string, number>();
-			if (baseNav) {
+			if (baseNav && validNav(pts)) {
 				for (const pt of pts) {
 					map.set(pt.tradeDate, pt.nav / baseNav);
 				}
@@ -57,7 +60,8 @@ export function BacktestInlineCompare({
 
 	const activeDate = pinnedDate && aligned.dates.includes(pinnedDate) ? pinnedDate : (aligned.dates.at(-1) ?? null);
 	const anchorDelta = useMemo(() => {
-		if (!activeDate || aligned.series.length < 2) return null;
+		if (!verified || !activeDate || aligned.series.length < 2) return null;
+		if (aligned.series[0]?.values[0] == null || aligned.series[1]?.values[0] == null) return null;
 		const idx = aligned.dates.indexOf(activeDate);
 		if (idx < 0) return null;
 		const baseVal = aligned.series[0]?.values[idx] ?? null;
@@ -68,7 +72,7 @@ export function BacktestInlineCompare({
 			varPct: (varVal - 1) * 100,
 			excessPp: (varVal - baseVal) * 100,
 		};
-	}, [activeDate, aligned.dates, aligned.series]);
+	}, [verified, activeDate, aligned.dates, aligned.series]);
 
 	const isLoading = navQueries.some((q) => q.isLoading);
 

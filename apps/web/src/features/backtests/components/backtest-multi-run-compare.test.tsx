@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { RECENT_RESEARCH_STORAGE_KEY } from "@/lib/recent-research";
 import { server } from "@/test/setup-msw";
 import type { BacktestRun } from "../types";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
@@ -12,6 +14,7 @@ import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 type CockpitStubProps = {
 	series: { id: string; bars: unknown[]; color?: string }[];
 	chartId: string;
+	subPanes?: { id: string }[];
 	identity?: { dataSourceName?: string };
 };
 const cockpitProps: CockpitStubProps[] = [];
@@ -114,6 +117,150 @@ describe("BacktestMultiRunCompare", () => {
 		await expect(screen.findByText("未配置基准")).resolves.toBeInTheDocument();
 	});
 
+	it("withholds the interval and point spread when the server rejects look-alike NAVs", async () => {
+		server.use(
+			navHandler("run-a", [
+				{ trade_date: "2026-01-05", nav: 100 },
+				{ trade_date: "2026-01-07", nav: 100 },
+			]),
+			navHandler("run-b", [
+				{ trade_date: "2026-01-05", nav: 100 },
+				{ trade_date: "2026-01-07", nav: 101 },
+			]),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+			http.get("/api/v1/backtests/compare-divergence", () =>
+				HttpResponse.json({
+					data: {
+						baseline_run_id: "run-a",
+						variant_run_id: "run-b",
+						analysis: {
+							comparison_status: "incomparable_no_overlap",
+							summary_sentence: "交易日缺失",
+							common_date_count: 2,
+							first_divergence_date: null,
+							same_day_return_diff_pp: null,
+							is_coincident: false,
+							post_5d_window_dates: [],
+							post_window_observed_days: 0,
+							post_5d_cumulative_diff_pp: null,
+							missing_trading_days: ["2026-01-06"],
+							notes: ["缺 01-06"],
+							remarks: [],
+							post_5d_impact_contributors: [],
+							cost_breakdown: null,
+							explanation: "缺 01-06",
+						},
+					},
+				}),
+			),
+		);
+		cockpitProps.length = 0;
+		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		await screen.findByTestId("chart-cockpit-stub");
+		await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("不可比较"));
+		expect(cockpitProps.at(-1)?.subPanes?.map((p) => p.id)).not.toContain("nav-point-spread");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("不可比较");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).not.toContain("一致");
+	});
+	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		const pairs: string[] = [];
+		server.use(
+			...["v3.3", "v3.4", "v2.1"].map((id) => navHandler(id, days)),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				params["runId"] === "v3.3"
+					? HttpResponse.json({ detail: "unavailable" }, { status })
+					: HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+			http.get("/api/v1/backtests/compare-divergence", ({ request }) => {
+				pairs.push(request.url);
+				return HttpResponse.json({ detail: "unexpected pair" }, { status: 500 });
+			}),
+		);
+		render(
+			<BacktestMultiRunCompare
+				runs={[run("v3.3"), run("v3.4"), run("v2.1")]}
+				initialBaselineId="v3.3"
+				initialVariantId="v3.4"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await waitFor(() => expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4"));
+		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
+		expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeDisabled();
+		expect(screen.getByText(/指定对照.*v3.3.*v3.4/)).toBeInTheDocument();
+		expect(pairs).toEqual([]);
+	});
+	it("keeps the exact pair while the pinned report is pending, then reads only the requested runs", async () => {
+		let release: () => void = () => {};
+		const received = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		server.use(
+			...["v3.3", "v3.4", "v2.1"].map((id) => navHandler(id, days)),
+			http.get("/api/v1/backtests/runs/:runId/report", async ({ params }) => {
+				const id = String(params["runId"]);
+				if (id === "v3.3") await received;
+				return HttpResponse.json({ data: reportDto(id) });
+			}),
+		);
+		render(
+			<BacktestMultiRunCompare
+				runs={[run("v3.3"), run("v3.4"), run("v2.1")]}
+				initialBaselineId="v3.3"
+				initialVariantId="v3.4"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		try {
+			await waitFor(() => expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4"));
+			expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
+			expect(screen.queryByTestId("evidence-save-btn")).not.toBeInTheDocument();
+		} finally {
+			release();
+		}
+		await waitFor(() => expect(screen.getByTestId("compare-baseline-select")).toHaveValue("v3.3"));
+		expect(screen.getByTestId("compare-variant-select")).toHaveValue("v3.4");
+		expect(await screen.findByTestId("divergence-reading")).toBeInTheDocument();
+	});
+
+	it("an independent historical drawer preserves the live Today comparison", async () => {
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		server.use(
+			navHandler("run-a", days),
+			navHandler("run-b", days),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+		);
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		clock.enterHistorical("2026-09-18", "POST_CLOSE");
+		window.localStorage.setItem(RECENT_RESEARCH_STORAGE_KEY, "primary");
+		const view = render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		try {
+			await waitFor(() =>
+				expect(screen.getByTestId("chart-cockpit-stub")).toHaveAttribute("data-chart-series-ids", "run-a,run-b"),
+			);
+			expect(window.localStorage.getItem(RECENT_RESEARCH_STORAGE_KEY)).toBe("primary");
+		} finally {
+			view.unmount();
+			clock.reset();
+			window.localStorage.removeItem(RECENT_RESEARCH_STORAGE_KEY);
+		}
+	});
 	it("overlays normalized navs of caliber-compatible runs with caliber verification", async () => {
 		server.use(
 			navHandler("run-a", [
@@ -146,7 +293,7 @@ describe("BacktestMultiRunCompare", () => {
 			identity: { dataSourceName: expect.stringContaining("run-a#1 · run-b#2") },
 		});
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("严格历史可得性未认证");
-		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("口径核对：一致");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toMatch(/口径核对：(配对待核|已记录轴相同)/);
 		// 口径核对表：六轴 + 结论，两个 run 均并入
 		const caliber = await screen.findByTestId("multi-run-caliber");
 		expect(caliber.querySelector("tr[data-run-id='run-a']")).toHaveTextContent("并入叠加");

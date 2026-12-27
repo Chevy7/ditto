@@ -4,9 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
+import { backtestReportNotice } from "../types";
 import { BacktestListPage } from "./backtest-list-page";
+import { BacktestRunInspector } from "./backtest-run-inspector";
 
 function wrapper({ children }: { readonly children: ReactNode }) {
 	return (
@@ -54,6 +57,66 @@ const LIVE_RUNS = [
 ];
 
 describe("BacktestListPage", () => {
+	it.each([
+		["completed", "available", "ready", 0, 0, "报告与净值已归档"],
+		["completed", "available", "missing_nav_series", 0, 0, "缺净值序列"],
+		["completed", "missing", null, 0, 0, "原报告缺失"],
+		["running", null, null, 8, 0, "已处理 8 个交易日"],
+		["running", null, null, 6, 4, "进度待核"],
+		["running", null, null, 3, 5, "60%"],
+		["failed", null, null, 4, 5, "失败"],
+		["cancelled", null, null, 0, 0, "取消"],
+	] as const)(
+		"inspects %s %s %s %d/%d with no invented progress",
+		(status, reportState, reportAvailability, completedDays, totalDays, expected) => {
+			const run = {
+				runId: "selected",
+				strategyId: "momentum",
+				strategyVersion: "3.4",
+				mode: "backtest",
+				status,
+				startedAt: "2026-06-05T09:00:00+08:00",
+				completedAt: status === "completed" ? "2026-06-05T13:25:00+08:00" : "",
+				parentRunId: "source-v33",
+				errorMessage: "",
+				benchmarkReturn: null,
+				progressPct: totalDays === 5 ? 60 : 0,
+				completedDays,
+				totalDays,
+				currentStep: status === "running" ? "simulating_days" : "",
+				reportState,
+				reportAvailability,
+			};
+			if (reportAvailability === "ready") {
+				const missing = { ...run, reportAvailability: "missing_nav_series" as const };
+				const onlyReport = backtestReportNotice({ ...missing, missingArtifacts: ["backtest_report.json"] });
+				expect(onlyReport).toContain("缺报告");
+				expect(onlyReport).not.toContain("缺净值");
+				const onlyNav = backtestReportNotice({
+					...missing,
+					reportState: "no_trades",
+					missingArtifacts: ["nav.parquet"],
+				});
+				expect(onlyNav).toContain("缺净值");
+				expect(onlyNav).not.toContain("报告完整");
+			}
+			render(<BacktestRunInspector selected={run} compareRuns={[]} directCompareHref={null} pinnedDate={null} />, {
+				wrapper,
+			});
+			const panel = screen.getByRole("complementary", { name: "回测运行详情" });
+			expect(panel).toHaveTextContent(expected);
+			expect(panel).not.toHaveTextContent(/\/\s*—\s*日/);
+			if (status !== "running") {
+				expect(panel).not.toHaveTextContent(/执行进度|当前阶段/);
+				if (status === "completed") expect(panel).toHaveTextContent(/完成时间.*13:25/);
+				else expect(panel).not.toHaveTextContent("已完成");
+			} else if (totalDays !== 5) {
+				expect(panel).not.toHaveTextContent(/\d%/);
+				expect(panel).toHaveTextContent("逐日撮合");
+			}
+			expect(panel).toHaveTextContent("source-v33");
+		},
+	);
 	beforeEach(() => {
 		sessionStorage.clear();
 		useBacktestComparison.setState({ runIds: [], error: null });
@@ -62,6 +125,52 @@ describe("BacktestListPage", () => {
 				HttpResponse.json({ data: { ...LIVE_RUNS[0], run_id: params["runId"] } }),
 			),
 		);
+	});
+	it("never publishes the snapshot selection to live URL or a different phase", async () => {
+		const user = userEvent.setup();
+		server.use(http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: LIVE_RUNS })));
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		clock.enterHistorical("2026-09-09", "POST_CLOSE");
+		const updates: string[][] = [];
+		const view = render(<BacktestListPage onCompareSearchChange={({ runs }) => updates.push([...runs])} />, {
+			wrapper,
+		});
+		try {
+			const row = () => screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
+			await user.click(await row());
+			expect(await row()).toBeChecked();
+			act(() => clock.enterHistorical("2026-09-09", "PRE_OPEN"));
+			expect(await row()).not.toBeChecked();
+			act(() => clock.reset());
+			expect(await row()).not.toBeChecked();
+			expect(updates).toEqual([]);
+			await user.click(await row());
+			expect(updates).toEqual([["bt-live-001"]]);
+		} finally {
+			view.unmount();
+			clock.reset();
+		}
+	});
+	it("restores the original pair before showing a later page with a third version", async () => {
+		const selected = ["v3.3", "v3.4", "v2.1"];
+		const version = (id: string) => ({
+			...LIVE_RUNS[0],
+			run_id: id,
+			strategy_id: "rotation",
+			strategy_version: id.slice(1),
+		});
+		useBacktestComparison.setState({ runIds: selected });
+		server.use(
+			http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: selected.slice(1).map(version) })),
+			http.get("/api/v1/backtests/runs/:runId", ({ params }) =>
+				HttpResponse.json({ data: version(String(params["runId"])) }),
+			),
+		);
+		render(<BacktestListPage />, { wrapper });
+		const summary = await screen.findByTestId("backtest-inline-divergence");
+		expect(summary).toHaveTextContent(/3\.3.*3\.4/);
+		expect(summary).not.toHaveTextContent("2.1");
 	});
 	it("renders and filters only live governed run summaries", async () => {
 		const user = userEvent.setup();
@@ -291,4 +400,55 @@ describe("BacktestListPage", () => {
 		const countsBody = (await rCounts.json()) as { data: Record<string, number> };
 		expect(typeof countsBody.data).toBe("object");
 	});
+});
+
+it("reopens page two and the chosen run from the same 47-row catalogue", async () => {
+	const rows = Array.from({ length: 47 }, (_, i) => ({
+		run_id: `r-${i + 1}`,
+		strategy_id: "sample",
+		strategy_version: "3.4",
+		mode: "backtest",
+		status: i < 9 || (i >= 20 && i < 26) ? "completed" : i === 46 ? "running" : i >= 38 ? "cancelled" : "failed",
+		started_at: "2026-06-05T09:00:00Z",
+		completed_at: "2026-06-05T09:03:00Z",
+		report_state: "available",
+		report_availability: "ready",
+		error_message: "",
+		parent_run_id: "",
+		benchmark_return: null,
+		progress_pct: 0,
+		current_step: "",
+		completed_days: 0,
+		total_days: 0,
+	}));
+	const serve = () => {
+		server.use(
+			http.get("/api/v1/backtests/runs/status-counts", () =>
+				HttpResponse.json({ data: { completed: 15, failed: 23, cancelled: 8, running: 1 } }),
+			),
+			http.get("/api/v1/backtests/runs", ({ request }) => {
+				const q = new URL(request.url).searchParams;
+				const start = Number(q.get("offset"));
+				return HttpResponse.json({
+					data: rows.filter((r) => !q.get("status") || r.status === q.get("status")).slice(start, start + 20),
+				});
+			}),
+		);
+	};
+	sessionStorage.clear();
+	serve();
+	const user = userEvent.setup();
+	const first = render(<BacktestListPage />, { wrapper });
+	expect(await screen.findByRole("button", { name: "选择回测 r-1" })).toBeInTheDocument();
+	expect(screen.getByText(/15 已完成/)).toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "下一页" }));
+	await user.click(await screen.findByRole("button", { name: "选择回测 r-25" }));
+	first.unmount();
+	render(<BacktestListPage />, { wrapper });
+	expect(await screen.findByRole("button", { name: "选择回测 r-25" })).toBeInTheDocument();
+	expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("r-25");
+	await user.selectOptions(screen.getByLabelText("按状态筛选回测"), "completed");
+	expect(await screen.findByRole("button", { name: "选择回测 r-1" })).toBeInTheDocument();
+	expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("r-25");
+	sessionStorage.clear();
 });

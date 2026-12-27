@@ -1,6 +1,7 @@
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
+import { validNav } from "./report-evidence";
 
 /**
  * 多 run 净值叠加视图模型（12-03 定案 + Phase 2 升级）：
@@ -93,11 +94,12 @@ export function multiRunSeries(
 
 	const normalized = runs.map((run) => {
 		if (!useBase100) return normalizedNavPoints(run.nav);
-		const valid = run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0);
+		if (!validNav(run.nav)) return [];
+		const valid = run.nav;
 		const firstValid = valid[0];
 		if (!firstValid) return [];
-		const anchor =
-			(effectiveRebaseDate ? valid.find((pt) => pt.tradeDate >= effectiveRebaseDate) : firstValid) ?? firstValid;
+		const anchor = effectiveRebaseDate ? valid.find((pt) => pt.tradeDate === effectiveRebaseDate) : firstValid;
+		if (!anchor) return [];
 		return valid.map<CockpitBar>((pt) => ({
 			time: dateToUnix(pt.tradeDate),
 			close: (pt.nav * 100) / anchor.nav,
@@ -137,16 +139,20 @@ export function variantMinusBaselinePointSeries(
 	variantNav: readonly { readonly tradeDate: string; readonly nav: number }[],
 	rebaseDate?: string | null,
 ): CockpitBar[] {
-	const baseMap = new Map(
-		baselineNav.filter((p) => Number.isFinite(p.nav) && p.nav > 0).map((p) => [p.tradeDate, p.nav]),
-	);
-	const varMap = new Map(
-		variantNav.filter((p) => Number.isFinite(p.nav) && p.nav > 0).map((p) => [p.tradeDate, p.nav]),
-	);
-	const commonDates = [...baseMap.keys()].filter((d) => varMap.has(d)).sort();
-	const firstCommonDate = commonDates[0];
-	if (!firstCommonDate) return [];
-	const anchorDate = (rebaseDate ? commonDates.find((d) => d >= rebaseDate) : firstCommonDate) ?? firstCommonDate;
+	if (!validNav(baselineNav) || !validNav(variantNav)) return [];
+	const baseMap = new Map(baselineNav.map((p) => [p.tradeDate, p.nav]));
+	const varMap = new Map(variantNav.map((p) => [p.tradeDate, p.nav]));
+	const commonDates = [...baseMap.keys()].filter((d) => varMap.has(d));
+	const first = commonDates[0],
+		last = commonDates.at(-1);
+	if (!first || !last || first === last) return [];
+	const inside = (p: { tradeDate: string }) => p.tradeDate >= first && p.tradeDate <= last;
+	if (
+		baselineNav.filter(inside).length !== commonDates.length ||
+		variantNav.filter(inside).length !== commonDates.length
+	)
+		return [];
+	const anchorDate = rebaseDate || first;
 	const base0 = baseMap.get(anchorDate);
 	const var0 = varMap.get(anchorDate);
 	if (!base0 || !var0) return [];
@@ -193,12 +199,12 @@ export function computeIntervalComparison(
 			missingReason: "请选择有效的起止日期区间",
 		};
 	}
-	const baseSlice = baselineNav.filter(
-		(p) => p.tradeDate >= fromDate && p.tradeDate <= toDate && Number.isFinite(p.nav) && p.nav > 0,
-	);
-	const varSlice = variantNav.filter(
-		(p) => p.tradeDate >= fromDate && p.tradeDate <= toDate && Number.isFinite(p.nav) && p.nav > 0,
-	);
+	const baseSlice = validNav(baselineNav)
+		? baselineNav.filter((p) => p.tradeDate >= fromDate && p.tradeDate <= toDate)
+		: [];
+	const varSlice = validNav(variantNav)
+		? variantNav.filter((p) => p.tradeDate >= fromDate && p.tradeDate <= toDate)
+		: [];
 	const baseStart = baseSlice[0];
 	const baseEnd = baseSlice.at(-1);
 	const varStart = varSlice[0];
@@ -216,7 +222,11 @@ export function computeIntervalComparison(
 		baseSlice.length >= 2 &&
 		varSlice.length >= 2 &&
 		baseStart.tradeDate === varStart.tradeDate &&
-		baseEnd.tradeDate === varEnd.tradeDate;
+		baseEnd.tradeDate === varEnd.tradeDate &&
+		baseStart.tradeDate === fromDate &&
+		baseEnd.tradeDate === toDate &&
+		baseSlice.length === varSlice.length &&
+		baseSlice.every((p, i) => p.tradeDate === varSlice[i]?.tradeDate);
 
 	if (
 		baseStart &&
@@ -228,7 +238,7 @@ export function computeIntervalComparison(
 		!alignedEndpoints
 	) {
 		missingParts.push(
-			`区间起止交易日未对齐（基线 ${baseStart.tradeDate}→${baseEnd.tradeDate} vs 变体 ${varStart.tradeDate}→${varEnd.tradeDate}）`,
+			`区间端点或内部交易日未对齐（基线 ${baseStart.tradeDate}→${baseEnd.tradeDate} vs 变体 ${varStart.tradeDate}→${varEnd.tradeDate}）`,
 		);
 	}
 
@@ -400,6 +410,8 @@ export function buildPinnedDaySecurityComparison(params: {
 export type MultiRunMetricsRow = {
 	readonly runId: string;
 	readonly strategyId: string;
+	readonly strategyVersion?: string;
+	readonly strategyName?: string | null | undefined;
 	readonly period: string;
 	readonly initialCash: string;
 	readonly finalNav: string;
@@ -429,6 +441,8 @@ function metricsRow(run: BacktestRun, read: ReportReadState): MultiRunMetricsRow
 		return {
 			runId: run.runId,
 			strategyId: run.strategyId,
+			strategyVersion: run.strategyVersion,
+			strategyName: run.strategyName,
 			period: "—",
 			initialCash: "—",
 			finalNav: "—",
@@ -442,6 +456,8 @@ function metricsRow(run: BacktestRun, read: ReportReadState): MultiRunMetricsRow
 	return {
 		runId: run.runId,
 		strategyId: run.strategyId,
+		strategyVersion: run.strategyVersion,
+		strategyName: run.strategyName,
 		period:
 			read.report.periodStart && read.report.periodEnd ? `${read.report.periodStart} → ${read.report.periodEnd}` : "—",
 		initialCash: money(read.report.initialCash),

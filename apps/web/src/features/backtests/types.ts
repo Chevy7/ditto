@@ -48,8 +48,12 @@ const REPORT_AVAILABILITY_LABELS: Readonly<Record<string, string>> = {
 export function backtestReportNotice(run: BacktestRun): string {
 	const frequency =
 		run.frequencyIssue === "monthly" ? "月频" : run.frequencyIssue === "weekly" ? "周频" : run.frequencyIssue;
-	const availLabel =
-		run.reportAvailability && run.reportAvailability !== "ready"
+	const missingReport = run.missingArtifacts?.includes("backtest_report.json");
+	const availLabel = missingReport
+		? run.missingArtifacts?.includes("nav.parquet")
+			? "缺报告与净值序列"
+			: "缺报告"
+		: run.reportAvailability && run.reportAvailability !== "ready"
 			? (REPORT_AVAILABILITY_LABELS[run.reportAvailability] ?? run.reportAvailability)
 			: null;
 	const missingDetail =
@@ -57,7 +61,7 @@ export function backtestReportNotice(run: BacktestRun): string {
 	return [
 		frequency && `已证实调仓频率错配（原声明${frequency}）`,
 		availLabel ? `${availLabel}${missingDetail}` : run.reportState === "missing" && "原报告缺失",
-		run.reportState === "no_trades" && "报告完整，无成交",
+		!availLabel && run.reportState === "no_trades" && "报告完整，无成交",
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -326,6 +330,8 @@ export interface BacktestRunCoverage {
 }
 
 export interface BacktestReport {
+	readonly artifactCreatedAt?: string | null;
+	readonly benchmarkInstrumentId?: number | null;
 	readonly coverage?: BacktestRunCoverage | null;
 	readonly decisionCoverage?:
 		| readonly {

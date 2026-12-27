@@ -417,7 +417,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 				<StageProgressBar
 					title="正在向量化求解 2D 参数网格"
 					currentStage="simulating_days"
-					progressPct={55}
+					progressPct={null}
 					cancellable
 					onCancel={() => abortRef.current?.abort()}
 					testId="sweep-progress-bar"

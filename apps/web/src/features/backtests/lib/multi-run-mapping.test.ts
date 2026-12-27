@@ -425,6 +425,16 @@ describe("multi-run-mapping", () => {
 			{ tradeDate: "2024-10-09", nav: 102 },
 			{ tradeDate: "2024-10-10", nav: 105 },
 		];
+		for (const broken of [
+			baseNav.slice(1),
+			[...baseNav, ...baseNav.slice(-1)],
+			baseNav.filter((r) => r.tradeDate !== "2024-10-09"),
+			baseNav.map((r) => (r.tradeDate === "2024-10-09" ? { ...r, nav: 0 } : r)),
+		]) {
+			expect(computeIntervalComparison(baseNav, broken, "2024-10-08", "2024-10-10").diffPp).toBeNull();
+			expect(variantMinusBaselinePointSeries(baseNav, broken, "2024-10-08")).toEqual([]);
+		}
+		expect(computeIntervalComparison(baseNav, baseNav, "2024-10-07", "2024-10-10").diffPp).toBeNull();
 		const earlyEndedVar = [
 			{ tradeDate: "2024-10-08", nav: 100 },
 			{ tradeDate: "2024-10-09", nav: 101 },

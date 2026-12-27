@@ -19,16 +19,12 @@ import {
 } from "@/lib/recent-research";
 import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest, pollBacktestRun } from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
+import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
+import { backtestStatusLabel, backtestStatusVariant, formatRunTime, runOutcome, runProgress } from "../lib/run-display";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
-import { useBacktestComparison } from "../stores/backtest-comparison-store";
-import {
-	type BacktestRun,
-	type BacktestTradeRecord,
-	backtestReportNotice,
-	isBacktestInProgress,
-	legacyBacktestUsage,
-} from "../types";
+
+import { type BacktestRun, type BacktestTradeRecord, isBacktestInProgress, legacyBacktestUsage } from "../types";
 import { BacktestAuditView } from "./backtest-audit-view";
 import { BacktestCorporateActions } from "./backtest-corporate-actions";
 import { BacktestDividends } from "./backtest-dividends";
@@ -62,21 +58,6 @@ export interface BacktestPageProps {
 	readonly onOpenTradeQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
-function statusVariant(status: string): "healthy" | "warning" | "critical" | "idle" {
-	switch (status.toLowerCase()) {
-		case "completed":
-			return "healthy";
-		case "running":
-		case "pending":
-			return "warning";
-		case "failed":
-		case "cancelled":
-			return "critical";
-		default:
-			return "idle";
-	}
-}
-
 function WorkbenchPanel({
 	children,
 	description,
@@ -97,13 +78,26 @@ function WorkbenchPanel({
 	);
 }
 
-export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickChart }: BacktestPageProps = {}) {
+export function BacktestPage(props: BacktestPageProps = {}) {
+	const clock = useReportClock();
+	return <ReportWorkspace key={clock ?? "live"} {...props} clock={clock} />;
+}
+function ReportWorkspace({
+	routeSearch: propRouteSearch,
+	onOpenTradeQuickChart,
+	clock,
+}: BacktestPageProps & { clock: string | null }) {
 	const { id } = useParams({ strict: false }) as { id?: string };
-	const routeSearch = useMemo<BacktestRouteSearch>(() => {
+	const urlSearch = useMemo<BacktestRouteSearch>(() => {
 		if (propRouteSearch) return propRouteSearch;
 		if (typeof window === "undefined" || !window.location.search) return {};
 		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
 	}, [propRouteSearch]);
+	// A standalone cursor describes a report. A live comparison URL belongs to the live workspace.
+	const routeSearch: BacktestRouteSearch =
+		clock && (urlSearch.runs || urlSearch.baseline || urlSearch.variant)
+			? { tab: urlSearch.tab ?? "overview" }
+			: urlSearch;
 	const queryClient = useQueryClient();
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
@@ -121,7 +115,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 		runQuery.data?.reportState === "no_trades" ||
 		(runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing");
 	const reportQuery = useBacktestReport(hasReport ? runId : "");
-	const { runIds: sessionCompareIds, error: compareError, setIncluded } = useBacktestComparison();
+	const { runIds: sessionCompareIds, error: compareError, setIncluded } = useReportComparison();
 
 	const urlCompareIds = useMemo(() => {
 		const raw = routeSearch.runs;
@@ -134,8 +128,8 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 
 	const activeCompareIds = useMemo(() => {
 		if (urlCompareIds.length >= 2) return urlCompareIds;
-		if (sessionCompareIds.length >= 2) return sessionCompareIds;
-		return runId ? [...new Set([runId, ...sessionCompareIds])] : sessionCompareIds;
+		if (sessionCompareIds.length) return sessionCompareIds;
+		return runId ? [runId] : [];
 	}, [runId, sessionCompareIds, urlCompareIds]);
 
 	const [compareNotice, setCompareNotice] = useState("");
@@ -144,6 +138,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	const [caliberOpen, setCaliberOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState(false);
 	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
+		selectionBlocked: true,
 		baselineRunId: routeSearch.baseline ?? null,
 		variantRunId: routeSearch.variant ?? null,
 		fromDate: routeSearch.from ?? "",
@@ -234,7 +229,8 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 	const run = runQuery.data;
 	const report = reportQuery.data;
 	const inProgress = isBacktestInProgress(run.status);
-	const reportNotice = backtestReportNotice(run);
+	const progress = runProgress(run);
+	const reportNotice = run.status === "completed" ? runOutcome(run) : null;
 
 	async function exportReport(): Promise<void> {
 		const [request, savedReport] = await Promise.all([
@@ -318,11 +314,17 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										v{run.strategyVersion || "—"}
 									</span>
 								</h1>
-								<StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />
+								<StatusBadge
+									label={backtestStatusLabel(run.status)}
+									variant={backtestStatusVariant(run.status)}
+									size="sm"
+								/>
 								<span className="font-data text-(--color-foreground-secondary) tabular-nums">
 									{report?.periodStart
 										? `${report.periodStart} → ${report.periodEnd}`
-										: `${run.completedDays}/${run.totalDays || "—"} 日`}
+										: run.startDate && run.endDate
+											? `${run.startDate} → ${run.endDate}`
+											: ""}
 								</span>
 								{report?.rebalanceFreq && (
 									<span className="font-data text-(--color-foreground-secondary)">调仓 {report.rebalanceFreq}</span>
@@ -346,7 +348,21 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										含 {delistingCount} 只退市估值敏感标的
 									</span>
 								)}
-								{reportNotice && <span className="text-(--color-risk-warning-fg)">{reportNotice}</span>}
+								{!progress && (
+									<span className="font-data tabular-nums">
+										{run.status === "completed" ? "完成时间" : "结束时间"} {formatRunTime(run.completedAt)}
+									</span>
+								)}
+								{reportNotice && <span>{reportNotice}</span>}
+								{run.parentRunId && <span className="break-all font-data">来源运行 {run.parentRunId}</span>}
+								{!inProgress &&
+									(run.reportState === "missing" ||
+										run.status !== "completed" ||
+										(run.reportAvailability && run.reportAvailability !== "ready")) && (
+										<Button size="xs" variant="outline" onClick={() => setCaliberOpen(true)}>
+											核对原请求与重跑条件
+										</Button>
+									)}
 								<span className="sr-only">{run.runId}</span>
 
 								<div className="ml-auto flex items-center gap-1.5">
@@ -395,11 +411,22 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									</strong>
 								</span>
 								<span>
-									末样本日：<strong className="text-(--text-primary)">{report?.periodEnd ?? "未发布"}</strong>
+									末样本日{" "}
+									<strong className="text-(--text-primary)">
+										{report?.coverage?.actualEnd ?? report?.periodEnd ?? "未发布"}
+									</strong>
 								</span>
 								<span>
 									游标读数日：<strong className="text-(--text-primary)">{compareCtx.pinnedDate ?? "未固定"}</strong>
 								</span>
+								{isHistoricalMode && (
+									<span
+										data-testid="independent-backtest-report"
+										className="font-sans font-medium text-(--status-warn-fg)"
+									>
+										独立报告 · 不属于 {clockAsOfDate} 当时可知信息 · 比较仅限本快照
+									</span>
+								)}
 								{!isHistoricalMode && (
 									<button
 										type="button"
@@ -412,13 +439,13 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 								)}
 							</div>
 
-							{inProgress ? (
+							{progress ? (
 								<div className="p-2">
 									<StageProgressBar
 										title={`正在执行写实回测 (${run.runId})`}
-										currentStage={run.currentStep || "simulating_days"}
-										progressPct={run.progressPct}
-										detailText={`${run.completedDays} / ${run.totalDays || "—"} 交易日`}
+										currentStage={run.currentStep || progress.stage}
+										progressPct={progress.percent}
+										detailText={`${progress.stage} · ${progress.detail}`}
 										cancellable
 										cancelling={cancelMutation.isPending}
 										onCancel={() => cancelMutation.mutate()}
@@ -432,8 +459,8 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									<span>
 										{run.errorMessage ||
 											(run.reportState === "missing"
-												? "原报告不可用，点右上「口径明细与 ID」查看请求与冻结来源。"
-												: "运行尚未完成；请求与输入状态见「口径明细与 ID」。")}
+												? `${runOutcome(run)} · 查看原请求与冻结来源`
+												: `${runOutcome(run)} · 查看原请求与冻结版本`)}
 									</span>
 									<a
 										href="/research/backtests?status=active"
@@ -485,12 +512,15 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 											</>
 										) : (
 											<p className="text-xs text-(--color-foreground-secondary)">
-												{run.reportState === "missing" ? "原报告缺失，净值不可用。" : "本次运行尚无完成的净值报告。"}
+												{run.reportState === "missing"
+													? `${runOutcome(run)}，暂无法核对净值。`
+													: "本次运行尚无完成的净值报告。"}
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
 										{(isHistoricalMode || notesOpen) && (
 											<PrivateResearchNotesPanel
+												key={`${run.runId}:${clockMode}:${clockAsOfDate}`}
 												snapshotAsOfDate={
 													isHistoricalMode && clockAsOfDate
 														? clockAsOfDate
@@ -499,7 +529,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 												subjectType="backtest_run"
 												subjectId={run.runId}
 												isHistoricalMode={isHistoricalMode}
-												title="回测私人研究手记（绑定快照日）"
+												title={`回测私人研究手记（绑定快照日） · ${run.runId}`}
 											/>
 										)}
 									</div>
@@ -513,7 +543,9 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
 										{report && <BacktestRunCoverage report={report} />}
 										{run.reportState === "missing" ? (
-											<p className="text-xs text-(--color-foreground-secondary)">原报告缺失，收益统计不可用。</p>
+											<p className="text-xs text-(--color-foreground-secondary)">
+												{runOutcome(run)}，暂无法核对收益统计。
+											</p>
 										) : (
 											<BacktestReturnsView jobId={runId} />
 										)}
@@ -613,7 +645,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 													initialToDate={routeSearch.to ?? null}
 													initialPinnedDate={routeSearch.pinnedDate ?? null}
 													activeSubTab={tab === "robustness" ? "compare" : tab}
-													suppressContinuePersist={isIndependentTab}
+													suppressContinuePersist={isIndependentTab || isHistoricalMode}
 													onContextChange={setCompareCtx}
 													onRestoreEvidenceTab={(nextTab) => {
 														if (
@@ -631,7 +663,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 												/>
 											</Suspense>
 											<BacktestJudgmentSection
-												runIds={activeCompareIds}
+												runIds={compareCtx.selectionBlocked ? [] : activeCompareIds}
 												runs={compareRuns}
 												baselineRunId={compareCtx.baselineRunId}
 												variantRunId={compareCtx.variantRunId}

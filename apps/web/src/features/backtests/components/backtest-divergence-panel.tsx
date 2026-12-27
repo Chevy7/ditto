@@ -9,6 +9,7 @@ import {
 	type SavedComparisonEvidenceResponse,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import { divergenceLabel } from "../lib/divergence-readings";
 import { backtestCompareDivergenceQueryOptions } from "../queries/backtest-queries";
 
 export interface RealCalendarPlotPoint {
@@ -24,6 +25,8 @@ export interface BenchmarkCalendarPoint {
 
 export interface BacktestDivergencePanelProps {
 	readonly baselineRunId: string;
+	readonly baselineLabel?: string | undefined;
+	readonly variantLabel?: string | undefined;
 	readonly variantRunId: string;
 	readonly activeSubTab: string;
 	readonly cursorDate: string | null;
@@ -348,6 +351,8 @@ function RealCalendarDualSvg({
  */
 export function BacktestDivergencePanel({
 	baselineRunId,
+	baselineLabel,
+	variantLabel,
 	variantRunId,
 	activeSubTab,
 	cursorDate,
@@ -373,6 +378,8 @@ export function BacktestDivergencePanel({
 		),
 	);
 
+	const fullPeriod = divergenceQuery.data?.analysis.aligned_series;
+	const savedIdentity = `${baselineRunId} ${baselineLabel || "—"} → ${variantRunId} ${variantLabel || "—"} · 全期 ${fullPeriod?.[0]?.trade_date ?? "—"} 至 ${fullPeriod?.at(-1)?.trade_date ?? "—"}`;
 	const saveEvidenceMutation = useMutation({
 		mutationFn: () =>
 			createComparisonEvidence({
@@ -383,6 +390,10 @@ export function BacktestDivergencePanel({
 				zoom_start: zoomStart || null,
 				zoom_end: zoomEnd || null,
 				snapshot_readings: {
+					comparison_identity: savedIdentity,
+					comparison_status: divergenceQuery.data?.analysis.comparison_status ?? null,
+					post_window_observed_days: divergenceQuery.data?.analysis.post_window_observed_days ?? null,
+					common_date_count: divergenceQuery.data?.analysis.common_date_count ?? null,
 					first_divergence_date: divergenceQuery.data?.analysis.first_divergence_date ?? null,
 					same_day_return_diff_pp: divergenceQuery.data?.analysis.same_day_return_diff_pp ?? null,
 					post_5d_cumulative_diff_pp: divergenceQuery.data?.analysis.post_5d_cumulative_diff_pp ?? null,
@@ -404,7 +415,8 @@ export function BacktestDivergencePanel({
 		},
 	});
 
-	const analysis = divergenceQuery.data?.analysis;
+	const analysis = divergenceQuery.isError ? undefined : divergenceQuery.data?.analysis;
+	const costs = analysis?.cost_breakdown;
 	const benchMap = useMemo(
 		() => new Map(benchmarkPoints.map((pt) => [pt.tradeDate, pt.value] as const)),
 		[benchmarkPoints],
@@ -446,12 +458,18 @@ export function BacktestDivergencePanel({
 			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 				<div className="space-y-0.5">
 					<h3 className="text-sm font-semibold text-(--text-primary)">首分歧日分离归因与真实历日对照</h3>
+					{analysis && (
+						<p className="font-medium" data-testid="divergence-reading" data-status={analysis.comparison_status}>
+							{divergenceLabel(analysis)} · {variantRunId} − {baselineRunId} · 共同 {analysis.common_date_count} 日 ·
+							阈值 ≥ 0.15 个百分点
+						</p>
+					)}
 					<p data-testid="divergence-headline" className="text-(--text-secondary)">
 						{divergenceQuery.isLoading
 							? "正在扫描两版净值首分歧日与 4 项费用明细…"
 							: divergenceQuery.isError
 								? "首分歧日分析读取失败"
-								: (analysis?.summary_sentence ?? "未检测到显著分歧。")}
+								: (analysis?.summary_sentence ?? "缺少可核对的收益差")}
 					</p>
 				</div>
 				{(() => {
@@ -504,9 +522,7 @@ export function BacktestDivergencePanel({
 						<p className="mt-1 font-data text-lg font-semibold text-(--text-primary) tabular-nums">
 							{fmtSignedPp(analysis.same_day_return_diff_pp)}
 						</p>
-						<p className="mt-1 text-(--text-tertiary)">
-							仅反映分歧当日（D0）净值日收益差，与下方「分歧后 5 日持仓影响」严格分列、严禁直接相加。
-						</p>
+						<p className="mt-1 text-(--text-tertiary)">仅计分歧当日，后续窗口从下一个交易日开始。</p>
 					</article>
 
 					<article
@@ -514,7 +530,7 @@ export function BacktestDivergencePanel({
 						className="space-y-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
 					>
 						<div className="flex items-baseline justify-between gap-2">
-							<h4 className="font-semibold text-(--text-primary)">分歧后 5 日持仓影响</h4>
+							<h4 className="font-semibold text-(--text-primary)">分歧后 5 日复合收益差</h4>
 							<span className="font-data text-(--text-tertiary) tabular-nums">
 								{analysis.comparison_status === "divergent_short_window"
 									? `仅观察 ${analysis.post_window_observed_days ?? analysis.post_5d_window_dates.length} 日（不足 5 日）`
@@ -526,6 +542,9 @@ export function BacktestDivergencePanel({
 						<p className="font-data text-lg font-semibold text-(--text-primary) tabular-nums">
 							{fmtSignedPp(analysis.post_5d_cumulative_diff_pp)}
 						</p>
+						{analysis.post_5d_impact_contributors.length > 0 && (
+							<div>分歧后 5 日持仓影响 · 仅列已观察的 {analysis.post_window_observed_days} 日估算</div>
+						)}
 						{analysis.post_5d_impact_contributors.length > 0 && (
 							<ul className="space-y-0.5 font-data tabular-nums">
 								{analysis.post_5d_impact_contributors.slice(0, 4).map((c) => (
@@ -590,7 +609,10 @@ export function BacktestDivergencePanel({
 			</div>
 
 			{/* 4-Item Cost Breakdown Comparison Table */}
-			{analysis && (
+			{analysis && !costs && analysis.comparison_status !== "incomparable_no_overlap" && (
+				<p className="text-xs text-(--text-secondary)">缺完整逐笔费用，暂不比较四项费用。</p>
+			)}
+			{analysis && costs && analysis.comparison_status !== "incomparable_no_overlap" && (
 				<div className="space-y-1.5">
 					<h4 className="font-semibold text-(--text-primary)">4 项执行成本对照单（佣金 / 印花税 / 过户费 / 滑点）</h4>
 					<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
@@ -616,13 +638,13 @@ export function BacktestDivergencePanel({
 									<tr key={item.key} className={item.key === "total_cost" ? "bg-(--surface-canvas) font-semibold" : ""}>
 										<td className="px-2.5 py-1.5 font-sans text-(--text-primary)">{item.label}</td>
 										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-											{fmtCny(analysis.cost_breakdown.baseline[item.key])}
+											{fmtCny(costs.baseline[item.key])}
 										</td>
 										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-											{fmtCny(analysis.cost_breakdown.variant[item.key])}
+											{fmtCny(costs.variant[item.key])}
 										</td>
 										<td className="px-2.5 py-1.5 text-right text-(--text-primary)">
-											{fmtSignedCny(analysis.cost_breakdown.delta[item.key])}
+											{fmtSignedCny(costs.delta[item.key])}
 										</td>
 									</tr>
 								))}
@@ -654,7 +676,7 @@ export function BacktestDivergencePanel({
 						type="button"
 						size="xs"
 						data-testid="evidence-save-btn"
-						disabled={saveEvidenceMutation.isPending}
+						disabled={saveEvidenceMutation.isPending || !divergenceQuery.isSuccess || divergenceQuery.isFetching}
 						onClick={() => saveEvidenceMutation.mutate()}
 					>
 						{saveEvidenceMutation.isPending ? "保存证据…" : "保存比较证据"}
@@ -679,8 +701,12 @@ export function BacktestDivergencePanel({
 						data-testid="saved-evidence-receipt"
 						className="rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2.5 py-1.5 font-data text-xs text-(--text-primary)"
 					>
-						已保存比较证据 {savedReceipt.evidence_id} · 游标日 {savedReceipt.cursor_date ?? "未固定"} · 缩放窗{" "}
-						{savedReceipt.zoom_start ?? "—"} → {savedReceipt.zoom_end ?? "—"} · 子标签 {savedReceipt.active_tab}
+						已保存比较证据 {savedReceipt.evidence_id} ·{" "}
+						{typeof savedReceipt.snapshot_readings["comparison_identity"] === "string"
+							? savedReceipt.snapshot_readings["comparison_identity"]
+							: `${savedReceipt.baseline_run_id} → ${savedReceipt.variant_run_id}`}{" "}
+						· 游标日 {savedReceipt.cursor_date ?? "未固定"} · 缩放窗 {savedReceipt.zoom_start ?? "—"} →{" "}
+						{savedReceipt.zoom_end ?? "—"} · 子标签 {savedReceipt.active_tab}
 					</div>
 				)}
 

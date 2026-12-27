@@ -338,7 +338,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 			expect(box.x).toBeGreaterThanOrEqual(hitBox.x - 1);
 			expect(box.x + box.width).toBeLessThanOrEqual(hitBox.x + hitBox.width + 1);
 			await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-			const clearFilterBtn = page.getByRole("button", { name: /当前按瀑布腿「veto」过滤/ });
+			const clearFilterBtn = page.getByRole("button", { name: /当前按「主动否决」筛选/ });
 			await expect(clearFilterBtn).toBeVisible();
 			await clearFilterBtn.click();
 			await expect(clearFilterBtn).toHaveCount(0);

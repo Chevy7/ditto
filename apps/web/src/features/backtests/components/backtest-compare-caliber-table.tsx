@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { useReportClock } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXES,
 	CALIBER_AXIS_LABELS,
@@ -124,6 +125,7 @@ export function BacktestCompareMetricsTable({
 	commonEnd,
 	pinnedDate,
 }: BacktestCompareMetricsTableProps) {
+	const clock = useReportClock();
 	const metricsColumns = useMemo<readonly DittoTableColumn<MultiRunMetricsRow>[]>(
 		() => [
 			{
@@ -133,16 +135,18 @@ export function BacktestCompareMetricsTable({
 				sortable: true,
 				sortKey: "runId",
 				render: (r) => {
-					const reportHref = buildBacktestCompareHref({
-						primaryRunId: r.runId,
-						tab: "overview",
-						runs: runs.map((item) => item.runId),
-						baseline: effectiveBaselineId,
-						variant: effectiveVariantId,
-						from: commonStart || null,
-						to: commonEnd || null,
-						pinnedDate,
-					});
+					const reportHref = clock
+						? buildBacktestCompareHref({ primaryRunId: r.runId, tab: "overview" })
+						: buildBacktestCompareHref({
+								primaryRunId: r.runId,
+								tab: "overview",
+								runs: runs.map((item) => item.runId),
+								baseline: effectiveBaselineId,
+								variant: effectiveVariantId,
+								from: commonStart || null,
+								to: commonEnd || null,
+								pinnedDate,
+							});
 					return (
 						<a
 							href={reportHref}
@@ -199,7 +203,7 @@ export function BacktestCompareMetricsTable({
 				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
+		[clock, commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
 	);
 
 	return (

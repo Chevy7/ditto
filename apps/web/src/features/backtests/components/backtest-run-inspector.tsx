@@ -4,6 +4,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import { useReportClock } from "../hooks/use-report-comparison";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -11,13 +12,16 @@ import {
 	backtestStatusVariant,
 	backtestTrackLabel,
 	formatDrawdownRatePct,
+	formatRunTime,
 	formatRunWindow,
 	formatSharpe,
 	formatSignedRatePct,
 	formatTurnoverCost,
+	runOutcome,
+	runProgress,
 } from "../lib/run-display";
 import { backtestDivergenceHeadlineQueryOptions } from "../queries/backtest-queries";
-import { type BacktestRun, backtestReportNotice } from "../types";
+import type { BacktestRun } from "../types";
 
 export interface BacktestRunInspectorProps {
 	readonly selected: BacktestRun | null;
@@ -32,7 +36,9 @@ export function BacktestRunInspector({
 	directCompareHref,
 	pinnedDate,
 }: BacktestRunInspectorProps) {
+	const clock = useReportClock();
 	const router = useRouter({ warn: false });
+	const progress = selected ? runProgress(selected) : null;
 	const baseline = compareRuns[0] ?? null;
 	const variant = compareRuns[1] ?? null;
 
@@ -70,11 +76,7 @@ export function BacktestRunInspector({
 							</p>
 						</div>
 
-						{backtestReportNotice(selected) && (
-							<p className="border-l-2 border-(--status-warn-fg) pl-2.5 text-(--status-warn-fg)">
-								{backtestReportNotice(selected)}
-							</p>
-						)}
+						{selected.status === "completed" && <p className="text-(--text-primary)">{runOutcome(selected)}</p>}
 
 						<div className="grid grid-cols-3 gap-2 border-y border-(--border-subtle) py-2.5 font-data tabular-nums">
 							<div>
@@ -112,22 +114,35 @@ export function BacktestRunInspector({
 							<dd className="font-data tabular-nums text-(--text-primary)">{formatTurnoverCost(selected)}</dd>
 							<dt className="text-(--text-secondary)">基准收益</dt>
 							<dd className="font-data tabular-nums text-(--text-primary)">
-								{selected.benchmarkReturn === null ? "未发布" : `${selected.benchmarkReturn}%`}
+								{selected.benchmarkReturn === null ? "未发布" : `摘要 ${selected.benchmarkReturn}% · 待核轨迹`}
 							</dd>
-							<dt className="text-(--text-secondary)">执行进度</dt>
-							<dd className="font-data tabular-nums text-(--text-primary)">
-								{selected.progressPct}%（{selected.completedDays} / {selected.totalDays || "—"} 日）
-							</dd>
-							<dt className="text-(--text-secondary)">当前阶段</dt>
-							<dd className="break-all font-data text-(--text-secondary)">{selected.currentStep || "已完成"}</dd>
+							{progress && (
+								<>
+									<dt className="text-(--text-secondary)">当前阶段</dt>
+									<dd>{progress.stage}</dd>
+									<dt className="text-(--text-secondary)">执行进度</dt>
+									<dd className="font-data tabular-nums">
+										{progress.percent !== null ? `${progress.percent}% · ` : ""}
+										{progress.detail}
+									</dd>
+								</>
+							)}
 							<dt className="text-(--text-secondary)">启动时间</dt>
-							<dd className="font-data tabular-nums text-(--text-secondary)">
-								{selected.startedAt ? selected.startedAt.slice(0, 16).replace("T", " ") : "未记录"}
-							</dd>
-							<dt className="text-(--text-secondary)">完成时间</dt>
-							<dd className="font-data tabular-nums text-(--text-secondary)">
-								{selected.completedAt ? selected.completedAt.slice(0, 16).replace("T", " ") : "尚未完成"}
-							</dd>
+							<dd className="font-data tabular-nums">{formatRunTime(selected.startedAt)}</dd>
+							{!progress && (
+								<>
+									<dt className="text-(--text-secondary)">
+										{selected.status === "completed" ? "完成时间" : "结束时间"}
+									</dt>
+									<dd className="font-data tabular-nums">{formatRunTime(selected.completedAt)}</dd>
+								</>
+							)}
+							{selected.parentRunId && (
+								<>
+									<dt className="text-(--text-secondary)">来源运行</dt>
+									<dd className="break-all font-data">{selected.parentRunId}</dd>
+								</>
+							)}
 						</dl>
 
 						{selected.errorMessage && (
@@ -168,9 +183,9 @@ export function BacktestRunInspector({
 										to="/research/backtests/$id"
 										params={{ id: compareRuns[0].runId }}
 										search={{
-											runs: compareRuns.map((r) => r.runId).join(","),
+											...(!clock ? { runs: compareRuns.map((r) => r.runId).join(",") } : {}),
 											tab: "compare",
-											...(pinnedDate ? { pinnedDate } : {}),
+											...(!clock && pinnedDate ? { pinnedDate } : {}),
 										}}
 										onClick={() => {
 											useNavigationTrailStore.getState().pushFrame({
@@ -208,7 +223,8 @@ export function BacktestRunInspector({
 							{pinnedDate && <span className="font-data text-xs text-(--brand-accent)">锚点 {pinnedDate}</span>}
 						</div>
 						<p className="text-(--text-secondary)">
-							基线：{backtestDisplayTitle(baseline)} · 变体：{backtestDisplayTitle(variant)}
+							基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
+							{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
 						</p>
 						{divergenceQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在计算首次收益与持仓分歧日…</p>
@@ -218,7 +234,7 @@ export function BacktestRunInspector({
 							<dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1.5 font-data tabular-nums">
 								<dt className="text-(--text-secondary)">首次分歧日</dt>
 								<dd className="text-(--text-primary)">
-									{divergenceQuery.data.firstDivergenceDate ?? "区间内无明显分歧"}
+									{divergenceQuery.data.firstDivergenceDate ?? divergenceQuery.data.reading}
 								</dd>
 								<dt className="text-(--text-secondary)">分歧当日差</dt>
 								<dd className="text-(--text-primary)">
@@ -226,11 +242,13 @@ export function BacktestRunInspector({
 										? `${divergenceQuery.data.sameDayDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.sameDayDiffPp).toFixed(2)} pp`
 										: "—"}
 								</dd>
-								<dt className="text-(--text-secondary)">后 5 日影响</dt>
+								<dt className="text-(--text-secondary)">后 5 日收益差</dt>
 								<dd className="text-(--text-primary)">
 									{divergenceQuery.data.post5dDiffPp !== null
 										? `${divergenceQuery.data.post5dDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.post5dDiffPp).toFixed(2)} pp`
-										: "—"}
+										: divergenceQuery.data.firstDivergenceDate
+											? divergenceQuery.data.reading
+											: "不适用"}
 								</dd>
 								<dt className="text-(--text-secondary)">首要归因</dt>
 								<dd className="font-sans text-(--text-primary)">{divergenceQuery.data.summarySentence}</dd>

@@ -18,6 +18,8 @@ import {
 	formatSignedPercent,
 	normalizedNavPoints,
 } from "../lib/nav-chart-mapping";
+import { benchmarkPath, drawdownMessages, reportPath } from "../lib/report-evidence";
+import { formatRunTime } from "../lib/run-display";
 import type { CapacityCurvePoint, DrawdownAnatomyItem, RegimePerformanceRow } from "../types";
 
 interface BacktestOverviewProps {
@@ -36,32 +38,70 @@ function formatCapitalWan(capitalCny: number): string {
 export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const navQuery = useBacktestNav(jobId);
 	const reportQuery = useBacktestReport(jobId);
-	const shouldFetchBenchmark = !reportQuery.isLoading && reportQuery.data?.benchmarkStatus !== "not_configured";
+	const shouldFetchBenchmark = reportQuery.isSuccess && reportQuery.data.benchmarkStatus !== "not_configured";
 	const benchmarkQuery = useBacktestBenchmark(jobId, shouldFetchBenchmark);
 	const runQuery = useBacktestRun(jobId);
 
-	const navBars = useMemo(() => normalizedNavPoints(navQuery.data ?? []), [navQuery.data]);
-	const benchmarkData = benchmarkQuery.data;
-	const benchmarkAvailable = !benchmarkQuery.isLoading && benchmarkData !== undefined && benchmarkData.dates.length > 0;
-	const benchmarkBars = useMemo(
-		() => (benchmarkAvailable && benchmarkData ? alignedBenchmarkPoints(navBars, benchmarkData) : []),
-		[benchmarkAvailable, benchmarkData, navBars],
-	);
-	const hasBenchmark = benchmarkBars.length > 0;
-	const excessBars = useMemo(
-		() => (hasBenchmark ? excessPoints(navBars, benchmarkBars) : []),
-		[hasBenchmark, navBars, benchmarkBars],
-	);
-	const drawdownBars = useMemo(() => drawdownPoints(navBars), [navBars]);
-	const bands = useMemo(() => drawdownBands(navBars), [navBars]);
-	const benchmarkGaps = useMemo(() => benchmarkGapCount(benchmarkBars), [benchmarkBars]);
-	const drawdownDeepest = useMemo(() => {
-		let deepest = 0;
-		for (const bar of drawdownBars) {
-			if (bar.close !== null && bar.close < deepest) deepest = bar.close;
-		}
-		return deepest;
-	}, [drawdownBars]);
+	const evidence = useMemo(() => {
+		const report = reportQuery.data;
+		const rows = navQuery.data ?? [];
+		const bars = normalizedNavPoints(rows);
+		const basis = reportPath(
+			rows,
+			report
+				? {
+						initialCash: report.initialCash,
+						finalNav: report.finalNav,
+						reportedDrawdownPct: report.alphaStats?.maxDrawdown ?? null,
+						currency: report.feeStatement?.currency ?? report.dividendStatement?.currency ?? null,
+						plannedSessions: report.coverage?.plannedSessions ?? null,
+						periodStart: report.periodStart,
+						periodEnd: report.periodEnd,
+					}
+				: undefined,
+		);
+		const benchmark = shouldFetchBenchmark ? benchmarkQuery.data : undefined;
+		const checked = benchmarkPath(rows, benchmark, report?.coverage?.plannedSessions);
+		const allow =
+			report?.benchmarkStatus !== "unavailable" &&
+			report?.benchmarkStatus !== "not_configured" &&
+			!report?.benchmarkGap &&
+			!benchmarkQuery.isError;
+		const aligned =
+			benchmark &&
+			allow &&
+			(checked.status === "matched" || checked.status === "series_only" || checked.status === "partial") &&
+			benchmark.dates[0] === rows[0]?.tradeDate
+				? alignedBenchmarkPoints(bars, benchmark)
+				: [];
+		const hasBenchmark = aligned.some((b) => b.close !== null);
+		const full = hasBenchmark && checked.status !== "partial";
+		return {
+			basis,
+			checked,
+			navBars: bars,
+			hasBenchmark,
+			hasExcess: full,
+			benchmarkBars: aligned,
+			excessBars: full ? excessPoints(bars, aligned) : [],
+			drawdownBars: drawdownPoints(bars, basis.initialPeak),
+			bands: drawdownBands(bars, basis.initialPeak),
+			benchmarkGaps: benchmarkGapCount(aligned),
+		};
+	}, [navQuery.data, reportQuery.data, benchmarkQuery.data, benchmarkQuery.isError, shouldFetchBenchmark]);
+	const {
+		basis,
+		checked,
+		navBars,
+		hasBenchmark,
+		hasExcess,
+		benchmarkBars,
+		excessBars,
+		drawdownBars,
+		bands,
+		benchmarkGaps,
+	} = evidence;
+	const benchmarkAvailable = hasBenchmark;
 
 	const tearsheet = reportQuery.data?.tearsheetAnalytics ?? null;
 	const rollingSharpeBars = useMemo(
@@ -260,12 +300,12 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 
 	const nav = navQuery.data ?? [];
 	const lastNav = nav.at(-1)?.nav;
-	const benchmark = benchmarkQuery.data;
+	const benchmark = shouldFetchBenchmark ? benchmarkQuery.data : undefined;
 	const report = reportQuery.data;
 	const archivedGap = report?.benchmarkGap;
 	const lastBenchmarkNav = hasBenchmark ? (benchmarkBars.at(-1)?.close ?? null) : null;
-	const lastBenchmarkRaw = benchmark?.navs.at(-1);
-	const benchmarkError = benchmarkQuery.error;
+	const reported = reportQuery.isSuccess ? (benchmark?.benchmarkReturn ?? runQuery.data?.benchmarkReturn) : null;
+	const benchmarkError = shouldFetchBenchmark ? benchmarkQuery.error : null;
 	const benchmarkErrorText = benchmarkError ? describeApiError(benchmarkError) : null;
 	const benchmarkUnconfigured = benchmarkError instanceof ApiError && benchmarkError.status === 404;
 
@@ -283,14 +323,15 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 						<div>
 							<h3 className="text-sm font-semibold text-(--color-foreground)">净值 vs 基准</h3>
 							<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-								策略净值与中性灰基准归一到首点 1.0 叠加；回撤区间以主图底色 + 水下曲线呈现，读数与 KPI 同口径。
+								{hasBenchmark ? "策略与基准首日归一为 1" : "策略以首个收盘点归一为 1"} · 回撤起点为
+								{basis.initialPeak == null ? "首个有效收盘点" : "执行前初始资金"}
 							</p>
 						</div>
 						<span className="font-data text-xs text-(--color-foreground-secondary) tabular-nums">
 							共 {nav.length} 个净值点
 						</span>
 					</div>
-					{nav.length > 0 ? (
+					{navBars.length > 0 ? (
 						<div className="mt-3" data-state={benchmarkGaps > 0 ? "benchmark-partial" : undefined}>
 							{benchmarkGaps > 0 && (
 								<p data-testid={`benchmark-gaps-${jobId}`} className="mb-2 text-xs text-(--color-foreground-secondary)">
@@ -327,7 +368,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 								]}
 								bands={bands}
 								subPanes={[
-									...(hasBenchmark
+									...(hasExcess
 										? [
 												{
 													id: "excess",
@@ -388,15 +429,37 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 							/>
 						</div>
 					) : (
-						<p className="mt-8 text-xs text-(--color-foreground-secondary)">运行尚未产出净值点。</p>
-					)}
-					{!benchmarkQuery.isLoading && !benchmarkErrorText && !benchmarkAvailable && nav.length > 0 && (
-						<p data-state="benchmark-unavailable" className="mt-3 text-xs text-(--color-foreground-secondary)">
-							{archivedGap
-								? archivedBenchmarkLabel(reportQuery.data)
-								: "基准已配置，但本地行情无覆盖（基准数据不可得）"}
+						<p className="mt-8 text-xs text-(--color-foreground-secondary)">
+							{nav.length ? "净值序列无效，无法绘图。" : "运行尚未产出净值点。"}
 						</p>
 					)}
+					{reportQuery.isError && (
+						<div role="alert" data-state="benchmark-unavailable" className="mt-3 text-sm text-(--color-led-danger)">
+							报告无法核对，暂停基准比较。{describeApiError(reportQuery.error)}
+							<Button size="sm" variant="outline" onClick={() => void reportQuery.refetch()}>
+								重读报告
+							</Button>
+						</div>
+					)}
+					{reportQuery.isSuccess &&
+						!benchmarkQuery.isLoading &&
+						!benchmarkErrorText &&
+						!benchmarkAvailable &&
+						nav.length > 0 && (
+							<p data-state="benchmark-unavailable" className="mt-3 text-xs text-(--color-foreground-secondary)">
+								{archivedGap
+									? archivedBenchmarkLabel(reportQuery.data)
+									: report?.benchmarkStatus === "not_configured"
+										? "本运行未配置基准（benchmark 未发布）"
+										: checked.status === "invalid"
+											? "基准日期或净值无效"
+											: checked.status === "conflict"
+												? "基准摘要与序列冲突，暂停叠加"
+												: checked.status === "partial"
+													? "起始日不同，无法叠加"
+													: "未找到冻结基准轨迹，无法复算"}
+							</p>
+						)}
 					{benchmarkQuery.isLoading && (
 						<p className="mt-3 text-xs text-(--color-foreground-secondary)">正在加载基准…</p>
 					)}
@@ -432,18 +495,22 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 							</dd>
 							<dt className="text-(--color-foreground-secondary)">基准收益</dt>
 							<dd className="font-data text-(--color-foreground) tabular-nums">
-								{benchmark?.benchmarkReturn === null || benchmark?.benchmarkReturn === undefined
-									? "未发布"
-									: `${benchmark.benchmarkReturn.toFixed(2)}%`}
+								{hasExcess && checked.periodPct != null
+									? `${checked.periodPct.toFixed(2)}% · 复算`
+									: reported != null
+										? `摘要 ${reported.toFixed(2)}% · 待核`
+										: "未发布"}
 							</dd>
 							<dt className="text-(--color-foreground-secondary)">基准点数</dt>
 							<dd className="font-data text-(--color-foreground) tabular-nums">{benchmark?.navs.length ?? "未发布"}</dd>
 							<dt className="text-(--color-foreground-secondary)">最深回撤（水下曲线）</dt>
 							<dd className="font-data text-(--color-foreground) tabular-nums">
-								{formatSignedPercent(drawdownDeepest)}
+								{basis.deepestPct !== null ? formatSignedPercent(basis.deepestPct / 100) : "—"}
 							</dd>
 							<dt className="text-(--color-foreground-secondary)">回撤区间</dt>
-							<dd className="font-data text-(--color-foreground) tabular-nums">{bands.length} 处</dd>
+							<dd className="font-data text-(--color-foreground) tabular-nums">
+								{basis.deepestPct !== null ? `${bands.length} 处` : "—"}
+							</dd>
 							{report?.alphaStats?.totalSlippage != null && (
 								<>
 									<dt className="text-(--color-foreground-secondary)">总滑点冲击</dt>
@@ -454,9 +521,32 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 							)}
 						</dl>
 						<p className="mt-3 text-xs leading-5 text-(--color-foreground-secondary)">
-							净值证据至 {nav.at(-1)?.tradeDate ?? "—"}；策略与基准均归一到首点 1.0，末档原始基准值{" "}
-							{lastBenchmarkRaw !== undefined ? lastBenchmarkRaw.toFixed(4) : "未发布"}。
+							<span data-testid="drawdown-evidence">
+								{drawdownMessages[basis.status]}
+								{basis.troughDay ? ` · ${basis.peakDay} → ${basis.troughDay}` : ""}
+							</span>
 						</p>
+						<details className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">
+							<summary>运行、成本与冻结来源</summary>
+							<p>
+								{jobId} · {report?.engineVersion ?? "版本未记"} · 归档 {formatRunTime(report?.artifactCreatedAt ?? "")}
+							</p>
+							<p>
+								日末账户净值 · {nav[0]?.tradeDate ?? "—"} 至 {nav.at(-1)?.tradeDate ?? "—"} · 调仓{" "}
+								{report?.rebalanceFreq || "未记"}
+							</p>
+							<p>
+								初始资金 {report?.initialCash ?? "—"}{" "}
+								{report?.feeStatement?.currency ?? report?.dividendStatement?.currency ?? "币种待核"} · 费用{" "}
+								{report?.alphaStats?.totalFees ?? "—"} · {report?.feeStatement?.policy ?? "费率待核"}
+							</p>
+							<p>
+								基准 {report?.benchmarkGap?.benchmarkTicker ?? report?.benchmarkInstrumentId ?? "标识未记"} · 请求{" "}
+								{report?.coverage?.requestedStart ?? "—"} 至 {report?.coverage?.requestedEnd ?? "—"} · 数据版本{" "}
+								{report?.coverage?.dataVersion ?? "未记"}
+							</p>
+							<p>冻结输入截止 {formatRunTime(report?.coverage?.cutoff ?? "")} · 归档时间不代表行情发布时间</p>
+						</details>
 					</div>
 
 					{/* Walk-Forward / Trial Count / DSR / CSCV PBO Overfitting Risk Lights */}

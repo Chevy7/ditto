@@ -1,4 +1,5 @@
-import type { BacktestRun } from "../types";
+import { BACKTEST_EXECUTION_STAGES } from "@/components/data";
+import { type BacktestRun, backtestReportNotice, isBacktestInProgress } from "../types";
 
 const KNOWN_STRATEGY_NAMES: Readonly<Record<string, string>> = {
 	seed_etf_trend_following: "ETF 趋势追踪",
@@ -68,10 +69,7 @@ export function formatRunWindow(run: BacktestRun): string {
 	if (run.startDate && run.endDate) {
 		return `${run.startDate.slice(2)} ~ ${run.endDate.slice(2)}`;
 	}
-	if (run.totalDays > 0) {
-		return `${run.completedDays}/${run.totalDays} 交易日`;
-	}
-	return run.startedAt ? run.startedAt.slice(0, 10) : "—";
+	return "区间未记录";
 }
 
 export function formatSignedRatePct(rate: number | null | undefined): string {
@@ -101,4 +99,51 @@ export function formatTurnoverCost(run: BacktestRun): string {
 		parts.push(`¥${Math.round(run.totalCost).toLocaleString("zh-CN")}`);
 	}
 	return parts.length > 0 ? parts.join(" / ") : "—";
+}
+
+const runTimeFormatter = new Intl.DateTimeFormat("sv-SE", {
+	timeZone: "Asia/Shanghai",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "2-digit",
+	minute: "2-digit",
+	hour12: false,
+});
+
+export function formatRunTime(raw: string): string {
+	if (!raw) return "未记录";
+	const stamp = Date.parse(raw);
+	if (!Number.isFinite(stamp)) return "时间待核";
+	return /(?:Z|[+-]\d\d:\d\d)$/i.test(raw)
+		? `${runTimeFormatter.format(stamp)} 上海`
+		: `${raw.replace("T", " ").slice(0, 16)} 时区未记`;
+}
+
+export function runProgress(run: BacktestRun) {
+	if (!isBacktestInProgress(run.status)) return null;
+	const { completedDays: done, totalDays: total, currentStep } = run;
+	const stage =
+		BACKTEST_EXECUTION_STAGES.find((s) => s.id === currentStep)?.label ||
+		currentStep ||
+		(run.status === "pending" ? "等待调度" : "阶段未记录");
+	if (
+		!Number.isSafeInteger(done) ||
+		!Number.isSafeInteger(total) ||
+		done < 0 ||
+		total < 0 ||
+		(total > 0 && done > total)
+	)
+		return { stage, detail: "进度待核", percent: null };
+	if (total === 0)
+		return { stage, detail: done > 0 ? `已处理 ${done} 个交易日 · 总数未定` : "等待进度回报", percent: null };
+	return { stage, detail: `${done} / ${total} 交易日`, percent: Math.floor((100 * done) / total) };
+}
+
+export function runOutcome(run: BacktestRun): string {
+	if (run.status !== "completed") return backtestStatusLabel(run.status);
+	const notice = backtestReportNotice(run);
+	if (notice) return notice;
+	if (run.reportAvailability === "ready" && run.reportState === "available") return "报告与净值已归档";
+	return run.reportState === "available" ? "报告可读 · 净值待核" : "产物待核";
 }

@@ -38,7 +38,7 @@ async def compare_backtest_divergence(
     variant_run_id: Annotated[str, Query(min_length=1)],
     service: Annotated[BacktestDivergenceQueryService, FromComponent()],
     significance_threshold_pp: Annotated[float, Query(ge=0.0, le=50.0)] = 0.15,
-    post_window_days: Annotated[int, Query(ge=1, le=30)] = 5,
+    post_window_days: Annotated[int, Query(ge=5, le=5)] = 5,
 ) -> APIResponse[BacktestDivergenceComparisonResponse]:
     """Compare two backtest runs for first divergence, post-5d & 4-item costs."""
     view = await asyncio.to_thread(
@@ -58,6 +58,10 @@ async def compare_backtest_divergence(
             variant_strategy_id=view.variant_strategy_id,
             analysis=BacktestDivergenceAnalysisResponse(
                 is_coincident=a.is_coincident,
+                comparison_status=a.comparison_status,
+                common_date_count=a.common_date_count,
+                post_window_observed_days=a.post_window_observed_days,
+                missing_trading_days=a.missing_trading_days,
                 summary_sentence=a.summary_sentence,
                 first_divergence_date=a.first_divergence_date,
                 same_day_return_diff_pp=a.same_day_return_diff_pp,
@@ -67,7 +71,10 @@ async def compare_backtest_divergence(
                     Post5dImpactContributorResponse.model_validate(c)
                     for c in a.post_5d_impact_contributors
                 ),
-                cost_breakdown=BacktestCostComparisonResponse(
+                cost_breakdown=None
+                if a.cost_breakdown is None
+                or a.comparison_status == "incomparable_no_overlap"
+                else BacktestCostComparisonResponse(
                     baseline=BacktestCostBreakdownResponse.model_validate(
                         a.cost_breakdown.baseline
                     ),

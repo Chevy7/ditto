@@ -13,17 +13,22 @@ import json
 import math
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 
 import polars as pl
 from apps.backend.tests.fixtures.fresh_runtime import create_fresh_runtime
 from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_analysis.workspace import ResearchStudyDraftRecord
+from ditto_apps.models.backtest import FeeBillResponse
 from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
 )
+from ditto_backtest.audit.collector import ExecutionAuditCollector
+from ditto_backtest.statistics.alpha import compute_alpha_statistics
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
@@ -39,9 +44,12 @@ from ditto_execution.paper.session import (
     PaperSessionStatus,
 )
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.order import OrderSide
 from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
@@ -53,6 +61,9 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
+from ditto_portfolio.accounting.account import AccountView
+from ditto_portfolio.accounting.cash import CashBook
+from ditto_portfolio.accounting.fills import FillEvent
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.specs.models import (
@@ -635,23 +646,58 @@ def _seed_backtest_runs(
         art_writer.init_schema()
 
         # Use last 40 trading days with deliberate first divergence on index 20
-        window_days = active_days[-40:]
         div_idx = 20
-        div_date = window_days[div_idx].isoformat()
 
-        for run_id, is_variant in (("n3-bt-base", False), ("n3-bt-var", True)):
+        for run_id in (
+            "n3-bt-base",
+            "n3-bt-var",
+            "n3-bt-matched",
+            "n3-bt-units",
+            "n3-bt-gap",
+            "n3-bt-history",
+        ):
+            window_days = (
+                [d for d in active_days if date(2026, 2, 16) <= d <= date(2026, 5, 6)]
+                if run_id == "n3-bt-history"
+                else active_days[-40:]
+            )
+            div_date = window_days[div_idx].isoformat()
+            is_variant = run_id == "n3-bt-var"
             run_dir = artifacts_root / "backtest-reports" / run_id
             run_dir.mkdir(parents=True, exist_ok=True)
             nav_rows: list[dict[str, object]] = []
-            nav = 1.0
+            principal = 1_000_000.0
+            audit = ExecutionAuditCollector()
+            unit_nav = 1.0
             for i, d in enumerate(window_days):
                 daily_ret = 0.0022 if i % 2 == 0 else -0.0008
                 if is_variant and i == div_idx:
                     daily_ret += 0.0065  # +0.65pp clear first-divergence day
                 elif is_variant and div_idx < i <= div_idx + 5:
                     daily_ret += 0.0025  # distinct post-5d impact
-                nav = round(nav * (1.0 + daily_ret), 6)
-                nav_rows.append({"trade_date": d.isoformat(), "nav": nav})
+                unit_nav = round(unit_nav * (1.0 + daily_ret), 6)
+                # Preserve the original per-unit path. The report and NAV file
+                # both use CNY, matching the execution engine's account NAV.
+                nav = round(unit_nav * principal, 2)
+                audit.record_account_view(
+                    d.isoformat(),
+                    AccountView(
+                        positions=MappingProxyType({}),
+                        cash=CashBook(available=nav, settled=nav, frozen=0.0),
+                        total_value=nav,
+                        nav=nav,
+                        exposure=0.0,
+                    ),
+                )
+                # One old per-unit export, one frozen index path, and an explicit
+                # missing index close. Keep the report on the same account basis.
+                row_nav: dict[str, object] = {
+                    "trade_date": d.isoformat(),
+                    "nav": unit_nav if run_id == "n3-bt-units" else nav,
+                }
+                if run_id == "n3-bt-matched":
+                    row_nav["benchmark_nav"] = 3000.0 + 2 * i
+                nav_rows.append(row_nav)
             pl.DataFrame(nav_rows).write_parquet(run_dir / "nav.parquet")
 
             fills = [
@@ -664,10 +710,11 @@ def _seed_backtest_runs(
                     "direction": "buy",
                     "quantity": 500,
                     "price": 60.0 if not is_variant else 59.4,
-                    "commission": 30.0 if not is_variant else 24.0,
-                    "stamp_duty": 50.0 if not is_variant else 42.0,
-                    "transfer_fee": 1.2 if not is_variant else 1.0,
-                    "total_fee": 81.2 if not is_variant else 67.0,
+                    "commission": 7.50 if not is_variant else 7.425,
+                    "stamp_duty": 0.0,
+                    "transfer_fee": 0.30 if not is_variant else 0.297,
+                    "total_fee": 7.80 if not is_variant else 7.722,
+                    "slippage": 0.0,
                     "schedule": {
                         "instrument_id": MAOTAI_ID,
                         "as_of_date": div_date,
@@ -687,10 +734,11 @@ def _seed_backtest_runs(
                     "direction": "sell",
                     "quantity": 300,
                     "price": 95.0,
-                    "commission": 18.0,
-                    "stamp_duty": 28.5,
-                    "transfer_fee": 0.6,
-                    "total_fee": 47.1,
+                    "commission": 7.125,
+                    "stamp_duty": 14.25,
+                    "transfer_fee": 0.285,
+                    "total_fee": 21.66,
+                    "slippage": 0.0,
                     "schedule": {
                         "instrument_id": SMIC_ID,
                         "as_of_date": window_days[div_idx + 2].isoformat(),
@@ -702,53 +750,71 @@ def _seed_backtest_runs(
                     },
                 },
             ]
+            for row in fills:
+                fill = FeeBillResponse.model_validate(row, strict=True)
+                audit.record_fill(
+                    FillEvent(
+                        fill_id=fill.fill_id,
+                        order_id=fill.order_id,
+                        instrument_id=InstrumentId(fill.instrument_id),
+                        direction=OrderSide(fill.direction),
+                        filled_quantity=fill.quantity,
+                        fill_price=fill.price,
+                        fee=fill.total_fee,
+                        slippage=0.0,
+                        event_time=datetime.fromisoformat(
+                            f"{fill.trade_date}T10:15:00+08:00"
+                        ),
+                        cumulative_quantity=fill.quantity,
+                        leaves_quantity=0,
+                    )
+                )
             report = {
                 "run_id": run_id,
                 "period": {
                     "start": window_days[0].isoformat(),
                     "end": window_days[-1].isoformat(),
                 },
-                "initial_cash": 1_000_000.0,
+                "engine_version": "n3-audit-fixture",
+                "initial_cash": principal,
                 "final_nav": nav,
                 "rebalance_freq": "weekly",
-                "alpha_stats": {
-                    "annualized_return": 16.5 if not is_variant else 22.4,
-                    "annualized_volatility": 11.2,
-                    "sharpe_ratio": 1.47 if not is_variant else 1.98,
-                    "sortino_ratio": 2.05,
-                    "max_drawdown": -6.8 if not is_variant else -4.9,
-                    "max_drawdown_duration_days": 12,
-                    "calmar_ratio": 2.42,
-                    "information_ratio": 0.85,
-                    "tracking_error": 5.2,
-                    "beta": 0.88,
-                    "alpha_annualized": 8.4,
-                    "total_turnover": 2.1,
-                    "avg_turnover_per_rebalance": 0.21,
-                    "total_fees": 150.0,
-                    "net_return_after_cost": 15.9 if not is_variant else 21.8,
-                    "cost_drag": 0.6,
-                },
+                "alpha_stats": asdict(
+                    compute_alpha_statistics(audit, initial_cash=principal)
+                ),
                 "fee_statement": {
                     "currency": "CNY",
                     "policy": "cn_a_share_2024_standard",
                     "rules_observed_at": D_END.isoformat(),
                     "source_ref": "n3-fixture-fee-schedule",
-                    "final_cash": round(1_000_000.0 * nav, 2),
+                    "final_cash": nav,
                     "fills": fills,
                 },
             }
+            if run_id == "n3-bt-gap":
+                report["benchmark_gap"] = {
+                    "benchmark_id": 3000001,
+                    "benchmark_ticker": "000300.SH",
+                    "reason": "missing_benchmark_close",
+                    "missing_dates": [window_days[13].isoformat()],
+                }
             (run_dir / "backtest_report.json").write_bytes(
                 json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode(
                     "utf-8"
                 )
             )
 
+            # User-facing strategy names can carry dotted release labels. The
+            # workstation's strategy revision is a separate integer.
+            revision, title = {
+                "n3-bt-base": (33, "动量质量 v3.3"),
+                "n3-bt-var": (34, "动量质量 v3.4"),
+            }.get(run_id, (21, "动量质量 v2.1"))
             run_writer.save(
                 StrategyRunRecord(
                     run_id=run_id,
                     strategy_id="strat-n3-alpha",
-                    strategy_version="1",
+                    strategy_version=str(revision),
                     mode="backtest",
                     status="completed",
                     started_at="2026-06-05T09:00:00+00:00",
@@ -756,6 +822,18 @@ def _seed_backtest_runs(
                     config_json=json.dumps(
                         {
                             "strategy_id": "strat-n3-alpha",
+                            "strategy_name": title,
+                            "currency": "CNY",
+                            **(
+                                {"benchmark_id": 3000001}
+                                if run_id
+                                in {"n3-bt-matched", "n3-bt-gap", "n3-bt-units"}
+                                else {}
+                            ),
+                            "planned_sessions": [d.isoformat() for d in window_days],
+                            "planned_trading_days": len(window_days),
+                            "start_date": window_days[0].isoformat(),
+                            "end_date": window_days[-1].isoformat(),
                             "rebalance_freq": "weekly",
                         },
                         ensure_ascii=False,
@@ -1152,6 +1230,25 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
     pool.close_all()
 
     now = datetime(2026, 6, 5, 9, 0, tzinfo=UTC)
+
+    # An archived veto without an execution plan, outside the current signal package.
+    # D_PREV 35.9719 -> D_END 35.00, 39.3% weight and the strategy's Paper costs.
+    SQLiteSignalVetoStore(trading_db).record_signal_veto(
+        SignalVetoInput(
+            veto_id="n3-veto-cmb",
+            signal_id="sig-n3-archived-cmb",
+            account_id="manual-n3-primary",
+            strategy_id="strat-n3-alpha",
+            signal_date=D_PREV,
+            instrument_id=100012,
+            ticker="600036.SH",
+            direction="buy",
+            signal_weight=0.393,
+            reference_price=35.9719,
+            veto_reason_code="PA_Resistance_Rejection",
+            note="前高受阻 · 取消追价",
+        )
+    )
 
     # 1. manual-n3-primary: exact 250,000 equity on D_END (700*60 + 208,000 cash)
     #    plus round-trip closed CATL trade for exited holding & review.

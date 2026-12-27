@@ -138,7 +138,7 @@ export function IntradayTcaCard({
 	const trades = activeTagFilter
 		? allTcaTrades.filter((tr) => {
 				const tags = tradeTagsById[tr.trade_id];
-				return !tags || tags.length === 0 || tags.includes(activeTagFilter);
+				return tags?.includes(activeTagFilter) === true;
 			})
 		: allTcaTrades;
 	const maxBucketAbsBps = Math.max(
@@ -187,7 +187,12 @@ export function IntradayTcaCard({
 							<button
 								type="button"
 								data-testid="tca-return-to-discipline-tag"
-								onClick={() => onReturnToTag(activeTagFilter, highlightedTradeId ?? trades[0]?.trade_id ?? null)}
+								onClick={() =>
+									onReturnToTag(
+										activeTagFilter,
+										trades.find((tr) => tr.trade_id === highlightedTradeId)?.trade_id ?? null,
+									)
+								}
 								className="font-medium text-(--brand-accent) hover:underline"
 							>
 								← 返回纪律标签原行

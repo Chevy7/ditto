@@ -224,6 +224,23 @@ describe("BacktestTrades", () => {
 });
 
 describe("BacktestOverview", () => {
+	it("does not fetch a benchmark or show excess returns if report identity failed", async () => {
+		let probes = 0;
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001/report", () =>
+				HttpResponse.json({ detail: "identity mismatch" }, { status: 400 }),
+			),
+			http.get("/api/v1/backtests/runs/bt-001/benchmark", () => {
+				probes++;
+			}),
+		);
+		render(<BacktestOverview jobId="bt-001" />, { wrapper: createWrapper() });
+		await screen.findByTestId("chart-cockpit-stub");
+		await screen.findByText(/报告无法核对，暂停基准比较/);
+		expect(probes).toBe(0);
+		expect(screen.queryByText(/% · 复算/)).not.toBeInTheDocument();
+		expect((cockpitProps.at(-1) as { series: { id: string }[] }).series.map((s) => s.id)).toEqual(["nav"]);
+	});
 	it("渲染净值 vs 基准叠加 + 超额与回撤副图", async () => {
 		render(<BacktestOverview jobId="bt-001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("净值 vs 基准")).resolves.toBeInTheDocument();
@@ -257,6 +274,11 @@ describe("BacktestOverview", () => {
 	});
 
 	it("基准缺失（404）时明确标注未配置并只渲染策略净值", async () => {
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-no-bench/report", () =>
+				HttpResponse.json({ data: { ...mockBacktestReport, run_id: "bt-no-bench", benchmark_status: null } }),
+			),
+		);
 		render(<BacktestOverview jobId="bt-no-bench" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("净值 vs 基准")).resolves.toBeInTheDocument();
 		expect(await screen.findByText("本运行未配置基准（benchmark 未发布）")).toHaveAttribute(
@@ -277,6 +299,7 @@ describe("BacktestOverview", () => {
 				HttpResponse.json({
 					data: {
 						...mockBacktestReport,
+						run_id: "bt-empty-bench",
 						benchmark_status: "unavailable",
 						benchmark_gap: {
 							benchmark_instrument_id: 2000001,
@@ -296,9 +319,14 @@ describe("BacktestOverview", () => {
 	});
 
 	it("基准已配置但行情无覆盖（200 空序列）时给出不可得状态", async () => {
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-empty-bench/report", () =>
+				HttpResponse.json({ data: { ...mockBacktestReport, run_id: "bt-empty-bench", benchmark_status: null } }),
+			),
+		);
 		render(<BacktestOverview jobId="bt-empty-bench" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("净值 vs 基准")).resolves.toBeInTheDocument();
-		expect(await screen.findByText("基准已配置，但本地行情无覆盖（基准数据不可得）")).toBeInTheDocument();
+		expect(await screen.findByText("未找到冻结基准轨迹，无法复算")).toBeInTheDocument();
 	});
 
 	it("不展示没有公共资源支撑的持仓", async () => {

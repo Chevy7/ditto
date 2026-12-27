@@ -57,7 +57,7 @@ describe("useBacktestRuns catalog polling", () => {
 
 		served = runDto("completed", 100);
 		// 不触发任何手动刷新：轮询把真实完成状态带进目录
-		await waitFor(() => expect(screen.getAllByText(/100%/).length).toBeGreaterThan(0), { timeout: 4500 });
+		await waitFor(() => expect(screen.getAllByText("已完成").length).toBeGreaterThan(0), { timeout: 4500 });
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("已完成");
 	});
 
@@ -73,7 +73,8 @@ describe("useBacktestRuns catalog polling", () => {
 			),
 		);
 		render(<BacktestListPage />, { wrapper });
-		await screen.findAllByText(/100%/);
+		await screen.findAllByText("已完成");
+		expect(screen.queryByText(/100%/)).toBeNull();
 		expect(fetches).toBe(1);
 	});
 });

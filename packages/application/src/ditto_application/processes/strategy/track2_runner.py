@@ -2079,6 +2079,7 @@ def run_strategy_track2(
         phase=request.phase,
     )
 
+    generation = lake_market.lake_query.latest_generation_id()
     causal = _build_causal_context(
         spec=spec,
         dual_speed=dual_speed,
@@ -2158,6 +2159,14 @@ def run_strategy_track2(
             "rebalance_freq": spec.allocation.rebalance_freq,
             "verified_spec_hash": spec.spec_hash,
             "rule_triggers": triggers.to_dict(),
+            "planned_sessions": list(env.window_dates),
+            "lake_generation_id": (
+                generation
+                if not request.replay_frozen_inputs
+                and not backtest_services.replay_frozen_inputs
+                and generation == lake_market.lake_query.latest_generation_id()
+                else None
+            ),
             "trial_count": trial_count,
             "dsr": dsr.deflated_sharpe_prob,
             "trial_incremented": incremented,

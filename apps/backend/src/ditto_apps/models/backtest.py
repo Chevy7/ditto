@@ -724,6 +724,8 @@ class BacktestReportResponse(BaseModel):
     skipped_sessions: list[str] | None = None
     benchmark_gap: BacktestBenchmarkGapResponse | None = None
     benchmark_status: Literal["complete", "unavailable", "not_configured"] | None = None
+    benchmark_instrument_id: int | None = Field(default=None, gt=0)
+    artifact_created_at: str | None = None
     delisting_valuation: DelistingValuationResponse | None = None
     paid_rights: list[PaidRightsDecisionResponse] | None = None
     dividend_statement: DividendStatementResponse | None = None

@@ -81,17 +81,17 @@ class BacktestDivergenceAnalysisResponse(BaseModel):
     post_5d_window_dates: tuple[str, ...]
     post_5d_cumulative_diff_pp: float | None
     post_5d_impact_contributors: tuple[Post5dImpactContributorResponse, ...]
-    cost_breakdown: BacktestCostComparisonResponse
+    cost_breakdown: BacktestCostComparisonResponse | None
     aligned_series: tuple[DivergencePointSeriesItemResponse, ...]
     comparison_status: Literal[
         "incomparable_no_overlap",
         "coincident",
         "divergent_short_window",
         "divergent",
-    ] = "coincident"
-    common_date_count: int = 0
-    post_window_observed_days: int = 0
-    missing_trading_days: tuple[str, ...] = ()
+    ]
+    common_date_count: int
+    post_window_observed_days: int
+    missing_trading_days: tuple[str, ...]
 
 
 class BacktestDivergenceComparisonResponse(BaseModel):

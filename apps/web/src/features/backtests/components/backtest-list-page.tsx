@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StageProgressBar } from "@/components/data";
@@ -16,10 +16,15 @@ import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-se
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
+import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
 import { backtestStatusLabel } from "../lib/run-display";
-import { backtestClassicRecipesQueryOptions, backtestRunStatusCountsQueryOptions } from "../queries/backtest-queries";
-import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
+import {
+	backtestClassicRecipesQueryOptions,
+	backtestRunDetailQueryOptions,
+	backtestRunStatusCountsQueryOptions,
+} from "../queries/backtest-queries";
+import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import { type BacktestRun, isBacktestInProgress } from "../types";
 import { BacktestFastScreenResult } from "./backtest-fast-screen-result";
 import { BacktestInlineCompare } from "./backtest-inline-compare";
@@ -40,13 +45,19 @@ export interface BacktestListPageProps {
 		| undefined;
 }
 
-export function BacktestListPage({
+export function BacktestListPage(props: BacktestListPageProps) {
+	const clock = useReportClock();
+	return <BacktestDirectory key={clock ?? "live"} {...props} clock={clock} />;
+}
+
+function BacktestDirectory({
+	clock,
 	createForm,
 	initialStatus = "all",
 	initialCompareRuns,
 	initialPinnedDate = null,
 	onCompareSearchChange,
-}: BacktestListPageProps) {
+}: BacktestListPageProps & { readonly clock: string | null }) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const queryClient = useQueryClient();
@@ -59,18 +70,36 @@ export function BacktestListPage({
 			task: "backtest-list-view",
 			accountId: "global",
 			objectId: "backtests",
-			clockKey: `${clockMode}:${clockAsOfDate ?? "live"}`,
+			clockKey: clock ?? "live:live",
 			version: 1,
 		}),
-		[clockAsOfDate, clockMode],
+		[clock],
 	);
-	const [search, setSearch] = useState(() => {
-		const saved = readScopedSessionDraft<{ search: string; selectedRunId: string | null }>(backtestListScope);
-		return saved.draft?.payload.search ?? "";
-	});
-	const [status, setStatus] = useState<string>(initialStatus);
-	const [pageOffset, setPageOffset] = useState(0);
 	const PAGE_SIZE = 20;
+	const [saved] = useState(
+		() =>
+			readScopedSessionDraft<{ search?: unknown; selectedRunId?: unknown; status?: unknown; pageOffset?: unknown }>(
+				backtestListScope,
+			).draft?.payload,
+	);
+	const [search, setSearch] = useState(typeof saved?.search === "string" ? saved.search : "");
+	const [status, setStatus] = useState(
+		initialStatus === "active"
+			? "active"
+			: typeof saved?.status === "string" &&
+					["all", "active", "completed", "failed", "cancelled", "running", "pending"].includes(saved.status)
+				? saved.status
+				: "all",
+	);
+	const [pageOffset, setPageOffset] = useState(
+		typeof saved?.pageOffset === "number" &&
+			Number.isSafeInteger(saved.pageOffset) &&
+			saved.pageOffset >= 0 &&
+			saved.pageOffset % PAGE_SIZE === 0 &&
+			(initialStatus !== "active" || saved.status === "active")
+			? saved.pageOffset
+			: 0,
+	);
 	const serverStatus = status !== "all" ? status : undefined;
 	const query = useBacktestRuns({
 		search: search.trim() || undefined,
@@ -81,15 +110,13 @@ export function BacktestListPage({
 	const recipesQuery = useQuery(backtestClassicRecipesQueryOptions());
 	const runs = query.data ?? [];
 	const statusCountsQuery = useQuery(backtestRunStatusCountsQueryOptions({ search: search.trim() || undefined }));
-	const runCacheRef = useRef<Map<string, BacktestRun>>(new Map());
-	for (const run of runs) {
-		runCacheRef.current.set(run.runId, run);
-	}
-	const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
-		const saved = readScopedSessionDraft<{ search: string; selectedRunId: string | null }>(backtestListScope);
-		return saved.draft?.payload.selectedRunId ?? null;
-	});
-	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
+	const [selectedRunId, setSelectedRunId] = useState<string | null>(
+		typeof saved?.selectedRunId === "string" ? saved.selectedRunId : null,
+	);
+	useEffect(() => {
+		writeScopedSessionDraft(backtestListScope, { search, selectedRunId, status, pageOffset }, "回测列表筛选与选中项");
+	}, [backtestListScope, search, selectedRunId, status, pageOffset]);
+	const [pinnedDate, setPinnedDate] = useState<string | null>(clock ? null : initialPinnedDate);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 	const [trackMode, setTrackMode] = useState<"track1" | "track2">("track1");
@@ -109,16 +136,16 @@ export function BacktestListPage({
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const fastAbortRef = useRef<AbortController | null>(null);
 
-	const { runIds: compareIds, error: compareError, setIncluded } = useBacktestComparison();
+	const { runIds: compareIds, error: compareError, setIncluded } = useReportComparison();
 	const hydratedUrlRunsRef = useRef(false);
 
 	useEffect(() => {
-		if (hydratedUrlRunsRef.current || !initialCompareRuns || initialCompareRuns.length === 0) return;
+		if (clock || hydratedUrlRunsRef.current || !initialCompareRuns || initialCompareRuns.length === 0) return;
 		hydratedUrlRunsRef.current = true;
 		for (const id of initialCompareRuns.slice(0, MAX_COMPARE_RUNS)) {
 			setIncluded(id, true);
 		}
-	}, [initialCompareRuns, setIncluded]);
+	}, [clock, initialCompareRuns, setIncluded]);
 
 	useEffect(() => {
 		if (!effectiveAsOf) return;
@@ -185,11 +212,18 @@ export function BacktestListPage({
 	}, [runs, status]);
 
 	const selected = filtered.find((run) => run.runId === selectedRunId) ?? filtered[0] ?? null;
-	const compareRuns = useMemo(() => {
-		const byId = new Map<string, BacktestRun>(runCacheRef.current);
-		for (const r of runs) byId.set(r.runId, r);
-		return compareIds.map((id) => byId.get(id)).filter((r): r is BacktestRun => r !== undefined);
-	}, [compareIds, runs]);
+	// Preserve the saved pair even if the page was restored in the middle of the catalog.
+	const pageRuns = new Map(runs.map((run) => [run.runId, run]));
+	const offPage = useQueries({
+		queries: compareIds.filter((id) => !pageRuns.has(id)).map((id) => backtestRunDetailQueryOptions(id)),
+	});
+	for (const item of offPage) if (item.data && !item.isError) pageRuns.set(item.data.runId, item.data);
+	const compareRuns: BacktestRun[] = [];
+	for (const id of compareIds) {
+		const run = pageRuns.get(id);
+		if (!run) break;
+		compareRuns.push(run);
+	}
 	const catalogCounts = statusCountsQuery.data;
 	const totalCatalogCount =
 		catalogCounts !== undefined ? Object.values(catalogCounts).reduce((acc, n) => acc + n, 0) : runs.length;
@@ -204,6 +238,11 @@ export function BacktestListPage({
 			: status === "active"
 				? activeCount
 				: (catalogCounts?.[status] ?? filtered.length);
+	useEffect(() => {
+		if (catalogCounts && !statusCountsQuery.isFetching && pageOffset > 0 && pageOffset >= filteredCatalogCount) {
+			setPageOffset(Math.max(0, Math.floor((filteredCatalogCount - 1) / PAGE_SIZE) * PAGE_SIZE));
+		}
+	}, [catalogCounts, statusCountsQuery.isFetching, filteredCatalogCount, pageOffset]);
 	const statuses = useMemo(
 		() => [...new Set([...(catalogCounts ? Object.keys(catalogCounts) : []), ...runs.map((r) => r.status)])].sort(),
 		[catalogCounts, runs],
@@ -218,17 +257,17 @@ export function BacktestListPage({
 					? compareIds
 					: [...compareIds, runId].slice(0, MAX_COMPARE_RUNS)
 				: compareIds.filter((id) => id !== runId);
-			onCompareSearchChange?.({ runs: nextRuns, pinnedDate });
+			if (!clock) onCompareSearchChange?.({ runs: nextRuns, pinnedDate });
 		},
-		[compareIds, onCompareSearchChange, pinnedDate, setIncluded],
+		[clock, compareIds, onCompareSearchChange, pinnedDate, setIncluded],
 	);
 
 	const handlePinnedDateChange = useCallback(
 		(nextDate: string | null) => {
 			setPinnedDate(nextDate);
-			onCompareSearchChange?.({ runs: compareIds, pinnedDate: nextDate });
+			if (!clock) onCompareSearchChange?.({ runs: compareIds, pinnedDate: nextDate });
 		},
-		[compareIds, onCompareSearchChange],
+		[clock, compareIds, onCompareSearchChange],
 	);
 
 	const handleDeleteRun = useCallback(
@@ -249,14 +288,16 @@ export function BacktestListPage({
 	const secondCompareId = compareIds[1];
 	const directCompareHref =
 		firstCompareId !== undefined && secondCompareId !== undefined
-			? buildBacktestCompareHref({
-					primaryRunId: firstCompareId,
-					tab: "compare",
-					runs: compareIds,
-					baseline: firstCompareId,
-					variant: secondCompareId,
-					pinnedDate,
-				})
+			? clock
+				? buildBacktestCompareHref({ primaryRunId: firstCompareId, tab: "compare" })
+				: buildBacktestCompareHref({
+						primaryRunId: firstCompareId,
+						tab: "compare",
+						runs: compareIds,
+						baseline: firstCompareId,
+						variant: secondCompareId,
+						pinnedDate,
+					})
 			: null;
 
 	return (
@@ -264,6 +305,9 @@ export function BacktestListPage({
 			<header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--border-subtle) px-4 py-2">
 				<div className="min-w-0">
 					<h1 className="text-base font-semibold text-(--text-primary)">回测记录与绩效对比</h1>
+					{effectiveAsOf && (
+						<p className="text-xs text-(--status-warn-fg)">独立报告目录 · 不计入 {effectiveAsOf} 当时可知信息</p>
+					)}
 					<p className="text-sm text-(--text-secondary)" data-testid="compare-selection-count">
 						{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
 					</p>
@@ -278,7 +322,6 @@ export function BacktestListPage({
 							const next = event.currentTarget.value;
 							setSearch(next);
 							setPageOffset(0);
-							writeScopedSessionDraft(backtestListScope, { search: next, selectedRunId }, "回测列表筛选与选中项");
 						}}
 						placeholder="搜索策略名、运行标识或状态…"
 						className="h-8 w-full rounded-(--radius-sm) border border-(--border-subtle) bg-(--surface-canvas) px-3 text-sm focus-visible:outline-2 focus-visible:outline-(--border-focus)"
@@ -308,9 +351,9 @@ export function BacktestListPage({
 								to="/research/backtests/$id"
 								params={{ id: compareIds[0] }}
 								search={{
-									runs: compareIds.join(","),
+									...(!clock ? { runs: compareIds.join(",") } : {}),
 									tab: "compare",
-									...(pinnedDate ? { pinnedDate } : {}),
+									...(!clock && pinnedDate ? { pinnedDate } : {}),
 								}}
 								data-testid="enter-compare-tab-link"
 								onClick={() => {
@@ -412,7 +455,7 @@ export function BacktestListPage({
 							<StageProgressBar
 								title="Track 1 向量化极速初筛运行中"
 								currentStage="simulating_days"
-								progressPct={60}
+								progressPct={null}
 								cancellable
 								onCancel={() => fastAbortRef.current?.abort()}
 								testId="track1-progress-bar"

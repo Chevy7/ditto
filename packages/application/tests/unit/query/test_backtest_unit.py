@@ -838,17 +838,15 @@ class TestBacktestQueryFacadeGetYearlyPerformance:
 
 
 # =====================================================================
-# get_benchmark_return — 从 alpha_stats 提取基准收益率
+# get_benchmark_return — 仅用冻结基准序列计算区间收益率
 # =====================================================================
 
 
 class TestBacktestQueryFacadeGetBenchmarkReturn:
-    """BacktestQueryFacade.get_benchmark_return — 从 alpha_stats 提取基准相关数据."""
+    """BacktestQueryFacade.get_benchmark_return — 区间收益不可用年化指标替代."""
 
-    def test_get_benchmark_return_extracts_from_alpha_stats(self) -> None:
-        """report 含基准数据时提取 benchmark annualized return."""
-        # alpha = R - beta * Rb  =>  Rb = (R - alpha) / beta
-        # R=15.0, alpha=5.0, beta=0.8  =>  Rb = (15.0 - 5.0) / 0.8 = 12.5
+    def test_annualized_regression_is_not_a_benchmark_period_return(self) -> None:
+        """Even a finite implied annualized return is not a saved period return."""
         report = {
             "alpha_stats": {
                 "annualized_return": 15.0,
@@ -863,8 +861,8 @@ class TestBacktestQueryFacadeGetBenchmarkReturn:
 
         result = facade.get_benchmark_return("run-001")
 
-        assert result is not None
-        assert result == pytest.approx(0.125)
+        assert result is None
+        assert facade.get_benchmark("run-001")[1] is None
 
     def test_get_benchmark_return_returns_none_when_no_benchmark(self) -> None:
         """report 无基准数据（beta=None）时返回 None."""
@@ -921,11 +919,35 @@ def _benchmark_bars_frame() -> pl.DataFrame:
 class TestBacktestQueryFacadeGetBenchmarkNavSeries:
     """BacktestQueryFacade.get_benchmark_nav_series — 基准 NAV 序列."""
 
+    def test_one_captured_level_has_no_return_window(self) -> None:
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [_make_artifact_record()]
+        reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_json.return_value = {
+            "run_id": "run-001",
+            "strategy_promotion": {"benchmark": 2000001},
+        }
+        model = MagicMock(spec=["get_run", "list_runs"])
+        model.get_run.return_value = _make_run_record()
+        reader.read_parquet.return_value = pl.DataFrame(
+            {"trade_date": ["2026-10-08"], "nav": [100.0], "benchmark_nav": [4000.0]}
+        )
+        facade = _make_facade(
+            run_model=model, artifact_service=service, artifact_reader=reader
+        )
+        assert facade.get_benchmark("run-001") == ([("2026-10-08", 1.0)], None)
+
     def test_captured_benchmark_survives_changed_market_data(self) -> None:
         artifact = _make_artifact_record()
         service = MagicMock(spec=["list_for_runs"])
         service.list_for_runs.return_value = [artifact]
         reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_json.return_value = {
+            "run_id": "run-001",
+            "strategy_promotion": {"benchmark": 2000001},
+        }
+        model = MagicMock(spec=["get_run", "list_runs"])
+        model.get_run.return_value = _make_run_record()
         reader.read_parquet.return_value = pl.DataFrame(
             {
                 "trade_date": ["2026-10-08", "2026-10-09"],
@@ -938,13 +960,49 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
             {"trade_date": ["2026-10-08", "2026-10-09"], "close": [1.0, 999999.0]}
         )
         facade = _inject_market(
-            _make_facade(artifact_service=service, artifact_reader=reader), market
+            _make_facade(
+                run_model=model, artifact_service=service, artifact_reader=reader
+            ),
+            market,
         )
         assert facade.get_benchmark_return("run-001") == pytest.approx(0.01)
         assert facade.get_benchmark_nav_series("run-001") == [
             ("2026-10-08", 1.0),
             ("2026-10-09", 1.01),
         ]
+        market.find_bars.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("dates", "levels"),
+        [
+            (["2026-10-08", "2026-10-08"], [9.0, 8.0]),
+            (["2026-10-09", "2026-10-08"], [9.0, 8.0]),
+            (["2026-10-07", "2026-10-08"], [0.0, 8.0]),
+            (["2026-10-07", "2026-10-08"], [9.0, None]),
+        ],
+    )
+    def test_corrupt_benchmark_is_not_a_return(
+        self, dates: list[str], levels: list[float | None]
+    ) -> None:
+        from ditto_application.exceptions import AppQueryError
+
+        service = MagicMock(spec=["list_for_runs"])
+        service.list_for_runs.return_value = [_make_artifact_record()]
+        reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_parquet.return_value = pl.DataFrame(
+            {"trade_date": dates, "nav": [100.0, 101.0], "benchmark_nav": levels}
+        )
+        facade = _make_facade(artifact_service=service, artifact_reader=reader)
+        with pytest.raises(AppQueryError):
+            facade.get_benchmark("run-001")
+
+    def test_unfrozen_market_cannot_supply_historical_performance(self) -> None:
+        run_model = MagicMock(spec=["list_runs", "get_run"])
+        run_model.get_run.return_value = _run_with_config(benchmark_id=2_000_001)
+        market = MagicMock(spec=["find_bars"])
+        market.find_bars.return_value = _benchmark_bars_frame()
+        facade = _inject_market(_make_facade(run_model=run_model), market)
+        assert facade.get_benchmark("run-001") == (None, None)
         market.find_bars.assert_not_called()
 
     def test_normalizes_configured_benchmark_close_to_unit_base(self) -> None:
@@ -1252,6 +1310,7 @@ def test_report_availability_covers_all_six_states(
     rm5.get_run.return_value = _make_run_record("r-tr")
     rd5 = MagicMock(spec=["read_json", "read_parquet", "exists"])
     rd5.exists.return_value = True
+    rd5.read_json.return_value = {}
     f5 = _make_facade(run_model=rm5, artifact_service=as5, artifact_reader=rd5)
 
     def _raise_os(_report: object) -> list[dict[str, object]]:
@@ -1273,6 +1332,7 @@ def test_report_availability_covers_all_six_states(
     rm6.get_run.return_value = _make_run_record("r-ok")
     rd6 = MagicMock(spec=["read_json", "read_parquet", "exists"])
     rd6.exists.return_value = True
+    rd6.read_json.return_value = {}
     rd6.read_parquet.return_value = pl.DataFrame(
         {"trade_date": ["2026-01-02"], "nav": [1.0]}
     )
@@ -1280,3 +1340,23 @@ def test_report_availability_covers_all_six_states(
     s6 = f6.get_run("r-ok")
     assert s6 is not None
     assert s6.report_availability == "ready"
+
+
+def test_unindexed_report_does_not_prove_the_series_is_present() -> None:
+    runs = MagicMock()
+    runs.get_run.return_value = _make_run_record()
+    artifacts = MagicMock()
+    artifacts.list_for_runs.return_value = [_make_artifact_record()]
+    reader = MagicMock()
+    reader.read_json.return_value = _sample_report_json()
+    facade = _make_facade(
+        run_model=runs, artifact_service=artifacts, artifact_reader=reader
+    )
+    reader.exists.side_effect = lambda name: name.endswith(".json")
+    summary = facade.get_run("run-001")
+    assert summary is not None
+    assert summary.missing_artifacts == ("nav.parquet",)
+    reader.exists.side_effect = lambda name: name.endswith(".parquet")
+    summary = facade.get_run("run-001")
+    assert summary is not None
+    assert summary.missing_artifacts == ("backtest_report.json",)

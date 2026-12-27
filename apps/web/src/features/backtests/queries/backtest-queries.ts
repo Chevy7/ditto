@@ -15,6 +15,7 @@ import {
 } from "../api/backtests";
 import { fetchClassicBacktestRecipes } from "../api/dual-speed";
 import { listResearchJudgments } from "../api/research-judgments";
+import { divergenceLabel } from "../lib/divergence-readings";
 import { isBacktestInProgress } from "../types";
 
 export const backtestKeys = {
@@ -232,6 +233,7 @@ export function backtestDivergenceHeadlineQueryOptions(baselineRunId: string, va
 		retry: false,
 		staleTime: 60_000,
 		select: (dto) => ({
+			reading: divergenceLabel(dto.analysis),
 			firstDivergenceDate: dto.analysis.first_divergence_date,
 			sameDayDiffPp: dto.analysis.same_day_return_diff_pp,
 			post5dDiffPp: dto.analysis.post_5d_cumulative_diff_pp,

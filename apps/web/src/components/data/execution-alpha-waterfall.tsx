@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { type Ref, useId, useMemo, useState } from "react";
 import { createLinearScale } from "./vis-primitives/scales";
 
 export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
@@ -47,6 +47,8 @@ export interface ExecutionAlphaWaterfallProps {
 	readonly vetoCoverageText?: string | undefined;
 	readonly selectedLegId?: ExecutionAlphaLegId | null | undefined;
 	readonly onSelectLeg?: ((legId: ExecutionAlphaLegId | null) => void) | undefined;
+	readonly trackRef?: Ref<HTMLDivElement>;
+	readonly enterEvidence?: () => boolean;
 	readonly activeStepId?: ExecutionAlphaStepId | null | undefined;
 	readonly onSelectStep?: ((stepId: ExecutionAlphaStepId) => void) | undefined;
 	readonly testId?: string | undefined;
@@ -57,7 +59,7 @@ const SHORT_AXIS_LABELS: Readonly<Record<string, string>> = {
 	friction: "摩擦",
 	paper: "Paper",
 	timing: "择时",
-	veto: "否决",
+	veto: "主动否决",
 	override_exit: "覆盖",
 	unexplained_residual: "残差",
 	manual: "Manual",
@@ -73,10 +75,10 @@ function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
 	);
 }
 
-function formatSignedPct(fraction: number): string {
+function formatSignedPct(fraction: number, unit: "%" | " 个百分点" = "%"): string {
 	const pct = fraction * 100;
 	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
-	return `${sign}${Math.abs(pct).toFixed(2)}%`;
+	return `${sign}${Math.abs(pct).toFixed(2)}${unit}`;
 }
 
 function formatSignedBps(fraction: number): string {
@@ -131,6 +133,8 @@ export function ExecutionAlphaWaterfall({
 	onSelectLeg,
 	activeStepId = null,
 	onSelectStep,
+	trackRef,
+	enterEvidence,
 	testId = "execution-alpha-waterfall",
 }: ExecutionAlphaWaterfallProps) {
 	const headingId = useId();
@@ -301,18 +305,15 @@ export function ExecutionAlphaWaterfall({
 	const reconciles = Math.abs(identityError) <= 1e-6;
 
 	return (
-		<section
-			aria-labelledby={headingId}
-			data-testid={testId}
-			className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
-		>
+		<section aria-labelledby={headingId} data-testid={testId} className="min-w-0">
 			<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div>
-					<h3 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
+					<h2 id={headingId} className="ditto-sec-title text-(--color-foreground)">
 						Model → Paper → Manual 8 步闭合执行 Alpha 瀑布
-					</h3>
+					</h2>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						点击任意归因柱联动筛选证据 · 恒等式 ΔManual−Model = {formatSignedPct(totalGap)}
+						实盘相对模型 {totalGap > 0 ? "+" : ""}
+						{(totalGap * 100).toFixed(2)} 个百分点
 					</p>
 					{modelBasis && (
 						<details className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
@@ -350,6 +351,7 @@ export function ExecutionAlphaWaterfall({
 			</div>
 
 			<div
+				ref={trackRef}
 				role="slider"
 				tabIndex={0}
 				data-testid={`${testId}-kbd-track`}
@@ -359,10 +361,14 @@ export function ExecutionAlphaWaterfall({
 				aria-valuenow={resolvedStepIndex}
 				aria-valuetext={
 					focusedBar
-						? `第 ${resolvedStepIndex + 1} / ${bridgeBars.length} 步：${focusedBar.fullLabel} ${formatSignedPct(focusedBar.displayValue)}`
+						? `第 ${resolvedStepIndex + 1} / ${bridgeBars.length} 步：${focusedBar.fullLabel} ${formatSignedPct(focusedBar.displayValue, focusedBar.interactiveLeg ? " 个百分点" : "%")}`
 						: "8 步归因瀑布"
 				}
 				onKeyDown={(event) => {
+					if (event.key === "Tab" && !event.shiftKey && enterEvidence?.()) {
+						event.preventDefault();
+						return;
+					}
 					if (event.key === "ArrowLeft") {
 						event.preventDefault();
 						event.stopPropagation();
@@ -384,6 +390,7 @@ export function ExecutionAlphaWaterfall({
 				onClick={(event) => {
 					const legId = (event.target as Element | null)?.closest?.("[data-leg-id]")?.getAttribute("data-leg-id");
 					if (legId && isInteractiveLegId(legId) && onSelectLeg) {
+						onSelectStep?.(legId);
 						onSelectLeg(selectedLegId === legId ? null : legId);
 					}
 				}}
@@ -550,6 +557,7 @@ export function ExecutionAlphaWaterfall({
 					const isSelected = selectedLegId === leg.legId;
 					const handleToggle = () => {
 						if (!onSelectLeg) return;
+						onSelectStep?.(leg.legId);
 						onSelectLeg(isSelected ? null : leg.legId);
 					};
 					return (

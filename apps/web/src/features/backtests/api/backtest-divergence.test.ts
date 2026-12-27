@@ -17,6 +17,10 @@ describe("backtest-divergence API adapter", () => {
 						variant_strategy_id: "strat-b",
 						analysis: {
 							is_coincident: false,
+							comparison_status: "divergent",
+							common_date_count: 7,
+							post_window_observed_days: 5,
+							missing_trading_days: [],
 							summary_sentence: "首个分歧日为 2026-06-12，当日收益差 +0.42 pp。",
 							first_divergence_date: "2026-06-12",
 							same_day_return_diff_pp: 0.42,
@@ -115,7 +119,7 @@ describe("backtest-divergence API adapter", () => {
 		expect(result.analysis.first_divergence_date).toBe("2026-06-12");
 		expect(result.analysis.same_day_return_diff_pp).toBe(0.42);
 		expect(result.analysis.post_5d_impact_contributors[0]?.includes_divergence_day).toBe(false);
-		expect(result.analysis.cost_breakdown.delta.total_cost).toBe(-508);
+		expect(result.analysis.cost_breakdown?.delta.total_cost).toBe(-508);
 
 		const defaultCall = await fetchBacktestCompareDivergence({
 			baselineRunId: "bt-001",
