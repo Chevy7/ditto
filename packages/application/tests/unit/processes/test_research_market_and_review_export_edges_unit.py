@@ -624,6 +624,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
     assert "暂未生成日内 TCA" in rendered.markdown
     assert "违纪标签整改" in rendered.markdown
     assert "资金恒等式核对" in rendered.markdown
+    assert "最新账本修订" in rendered.markdown
     assert "计划偏差复盘" in rendered.markdown
     assert "未关联计划核查" in rendered.markdown
     assert "跳过实盘-回测漂移对账" in rendered.markdown

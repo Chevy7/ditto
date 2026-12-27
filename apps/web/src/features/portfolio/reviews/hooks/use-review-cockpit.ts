@@ -48,6 +48,7 @@ export function useReviewCockpit({
 	const selectableStrategyOptions = strategyOptions.filter((opt) => !opt.archived);
 
 	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockPhase = useQueryClockStore((s) => s.phase);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
@@ -226,6 +227,7 @@ export function useReviewCockpit({
 			accountId: effectiveAccountId,
 			startDate,
 			endDate,
+			phase: clockMode === "historical" ? clockPhase : "POST_CLOSE",
 			asOfDate: clockMode === "historical" ? clockAsOfDate : null,
 			clockMode,
 		}),

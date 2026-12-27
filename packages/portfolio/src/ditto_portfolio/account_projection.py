@@ -70,6 +70,7 @@ __all__ = [
     "consolidate_cash_flow_decompositions",
     "consolidate_ledger_hash",
     "consolidate_portfolio_snapshots",
+    "dated_business_events",
     "decompose_cash_flow",
     "is_consolidated_manual_account_id",
     "resolve_control_state",
@@ -617,6 +618,29 @@ def account_streams_through(
         if event.trade_date <= end:
             accounts.setdefault(event.account_id, []).append(event)
     return accounts
+
+
+def dated_business_events(
+    events: Iterable[AccountEvent], *, through: str
+) -> tuple[tuple[str, AccountEvent], ...]:
+    """
+    Trade analytics ordered by the original slot of each visible fill.
+
+    A correction changes values when visible, without changing the journal
+    identity or moving a lot past its subsequent disposal. Sort after resolving
+    each account's control stream. Equal-day fills retain their journal order.
+    """
+    dated: list[tuple[str, AccountEvent]] = []
+    for stream in account_streams_through(events, through).values():
+        days = {event.event_id: event.trade_date for event in stream}
+        for event in resolve_effective_events(stream):
+            day = (
+                days[event.corrects_event_id]
+                if event.corrects_event_id
+                else event.trade_date
+            )
+            dated.append((day, event))
+    return tuple(sorted(dated, key=lambda pair: pair[0]))
 
 
 def resolve_effective_events(

@@ -715,11 +715,12 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:png-mock");
 		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+		const fillText = vi.fn();
 		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
 			fillStyle: "",
 			font: "",
 			fillRect: vi.fn(),
-			fillText: vi.fn(),
+			fillText,
 		} as unknown as CanvasRenderingContext2D);
 		vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => {
 			cb(new Blob(["png"], { type: "image/png" }));
@@ -788,6 +789,12 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 
 		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
 		fireEvent.click(await screen.findByTestId("review-export-png"));
+		expect(fillText).toHaveBeenCalledWith(
+			expect.stringContaining("最新账本修订"),
+			32,
+			expect.any(Number),
+			expect.any(Number),
+		);
 		expect(createUrlSpy).toHaveBeenCalledTimes(1);
 		expect(revokeUrlSpy).toHaveBeenCalledTimes(1);
 

@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { QueryClockPhase } from "@/entities/query-clock";
 import { fetchAccountReview } from "../../api/account-reviews";
 import {
 	exportReviewMarkdownReport,
@@ -164,6 +165,7 @@ export const reviewsQueries = {
 		readonly startDate: string;
 		readonly endDate: string;
 		readonly asOfDate: string | null;
+		readonly phase: QueryClockPhase;
 		readonly clockMode: string;
 	}) =>
 		queryOptions({
@@ -173,6 +175,7 @@ export const reviewsQueries = {
 					startDate: params.startDate,
 					endDate: params.endDate,
 					asOfDate: params.asOfDate,
+					phase: params.phase,
 				}),
 				params.clockMode,
 			] as const,
@@ -183,6 +186,7 @@ export const reviewsQueries = {
 						startDate: params.startDate,
 						endDate: params.endDate,
 						asOfDate: params.asOfDate,
+						phase: params.phase,
 					},
 					signal,
 				),

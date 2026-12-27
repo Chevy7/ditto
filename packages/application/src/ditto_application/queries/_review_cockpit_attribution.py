@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -156,6 +157,18 @@ class BrinsonAssemblyContext:
     start_date: date
     end_date: date
     benchmark_index_code: str
+
+    def movements_between(
+        self, previous: date, current: date
+    ) -> tuple[LedgerMovement, ...]:
+        # ledger_movements is sorted by date. Each attribution period consumes
+        # just its own (previous, current] entries, including same-day controls.
+        def day(movement: LedgerMovement) -> str:
+            return movement.on_date
+
+        first = bisect_right(self.movements, previous.isoformat(), key=day)
+        last = bisect_right(self.movements, current.isoformat(), lo=first, key=day)
+        return self.movements[first:last]
 
 
 @dataclass(frozen=True, slots=True)
@@ -535,21 +548,25 @@ def _instrument_flows(
             AccountEventType.OPENING_POSITION,
             AccountEventType.TRANSFER_IN,
         }:
-            value = float(ev.position_inflow_cost)
-            target = sell_proc if movement.removed else buy_cost
+            value = float(
+                -ev.net_cash
+                if eff is AccountEventType.BUY
+                else ev.security_transfer_value
+            )
+            target = buy_cost
         elif eff in (AccountEventType.SELL, AccountEventType.TRANSFER_OUT):
             value = float(
                 ev.net_cash
                 if eff is AccountEventType.SELL
                 else ev.security_transfer_value
             )
-            target = buy_cost if movement.removed else sell_proc
+            target = sell_proc
         elif eff is AccountEventType.DIVIDEND:
-            value = float(-ev.net_cash if movement.removed else ev.net_cash)
+            value = float(ev.net_cash)
             target = div_cash
         else:
             continue
-        target[iid] = target.get(iid, 0.0) + value
+        target[iid] = target.get(iid, 0.0) + (-value if movement.is_removed else value)
     return buy_cost, sell_proc, div_cash
 
 
@@ -583,7 +600,8 @@ def instrument_performance(
         result.append(
             InstrumentPerformance(
                 instrument_id=iid,
-                capital=invested or end_value,
+                capital=(opening.get(iid, 0.0) + max(0.0, cost.get(iid, 0.0)))
+                or end_value,
                 pnl=end_value
                 + proceeds.get(iid, 0.0)
                 + dividends.get(iid, 0.0)
@@ -803,11 +821,7 @@ def build_multi_period_brinson_inputs(
             as_of=curr_d.isoformat(),
             valuation_prices=_prices_on_day(raw_closes, acct_iids, curr_d),
         )
-        day_events = tuple(
-            e
-            for e in ctx.movements
-            if prev_d.isoformat() < e.on_date <= curr_d.isoformat()
-        )
+        day_events = ctx.movements_between(prev_d, curr_d)
         p_buckets = _build_day_portfolio_buckets(
             open_snap=open_snap,
             end_snap=end_snap,
@@ -1136,11 +1150,7 @@ def build_multi_period_style_attribution_inputs(
             as_of=curr_d.isoformat(),
             valuation_prices=_prices_on_day(raw_closes, acct_iids, curr_d),
         )
-        day_events = tuple(
-            e
-            for e in ctx.movements
-            if prev_d.isoformat() < e.on_date <= curr_d.isoformat()
-        )
+        day_events = ctx.movements_between(prev_d, curr_d)
         port_res = _portfolio_day_weights_and_return(
             open_snap=open_snap,
             end_snap=end_snap,

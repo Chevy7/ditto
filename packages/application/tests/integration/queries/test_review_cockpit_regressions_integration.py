@@ -299,6 +299,7 @@ def _make_ev(
     tags: tuple[str, ...] = (),
     rev: str | None = None,
     correct_buy: str | None = None,
+    corrected_type: AccountEventType = AccountEventType.BUY,
 ):
     src = (
         AccountEventSource.PAPER_ENGINE
@@ -327,7 +328,7 @@ def _make_ev(
             tags=tags,
             reverses_event_id=rev,
             corrects_event_id=correct_buy,
-            replacement_event_type=AccountEventType.BUY if correct_buy else None,
+            replacement_event_type=corrected_type if correct_buy else None,
         ),
     )
 
@@ -1469,6 +1470,142 @@ def test_review_fifo_follows_trade_days_for_late_entries(
             assert [item.net_pnl for item in view.trades if item.is_closed] == [
                 200 if same_day_correction else 100
             ]
+    finally:
+        journal.close()
+        meta_pool.close_all()
+
+
+@pytest.mark.parametrize("case", ["control", "net", "dividend", "transfer", "flat"])
+def test_review_movement_controls_keep_capital_and_trade_identity(
+    tmp_path: Path, case: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        acct = AccountDefinition(
+            account_id="flows", kind=AccountKind.MANUAL, name="Flows", opened_at=_NOW
+        )
+        journal.create_account(acct)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        journal.append(
+            _make_ev(acct, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000")
+        )
+        day = 2
+        if case == "dividend":
+            journal.append(
+                _make_ev(
+                    acct, "div", AccountEventType.DIVIDEND, d0, d0, iid=1, gross="10"
+                )
+            )
+        else:
+            buy = (
+                AccountEventType.TRANSFER_IN
+                if case == "transfer"
+                else AccountEventType.BUY
+            )
+            journal.append(
+                _make_ev(
+                    acct,
+                    "lot",
+                    buy,
+                    d0,
+                    d0,
+                    iid=1,
+                    qty="100",
+                    px="10",
+                    gross="1000",
+                    net="-1005" if case == "net" else None,
+                )
+            )
+            if case == "control":
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "sale",
+                        AccountEventType.SELL,
+                        d1,
+                        d1,
+                        iid=1,
+                        qty="100",
+                        px="13",
+                        gross="1300",
+                    )
+                )
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "repriced",
+                        AccountEventType.CORRECTION,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px="11",
+                        gross="1100",
+                        correct_buy="lot",
+                    )
+                )
+                day = 4
+            elif case == "transfer":
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "amend",
+                        AccountEventType.CORRECTION,
+                        d1,
+                        d1,
+                        iid=1,
+                        qty="100",
+                        px="10",
+                        gross="1000",
+                        correct_buy="lot",
+                        corrected_type=buy,
+                    )
+                )
+                day = 3
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        expected = {
+            "dividend": 10,
+            "control": 200,
+            "transfer": 150,
+            "net": -5,
+            "flat": 0,
+        }[case]
+        start, end = date(2026, 3, 2), date(2026, 3, day)
+        for scope in ("flows", "ALL_MANUAL"):
+            actual = service.get_cockpit(
+                account_id=scope, start_date=start, end_date=end
+            )
+            assert actual.cash_identity.net_pnl_after_fees == expected
+            if case == "control":
+                trades = service.list_trades(
+                    account_id=scope,
+                    start_date=start,
+                    end_date=end,
+                    include_overlays=False,
+                )
+                assert [
+                    (t.entry_date, t.exit_date, t.net_pnl, t.is_closed)
+                    for t in trades.trades
+                ] == [(start, date(2026, 3, 3), 200, True)]
+            assert [item.pnl_amount for item in actual.top_contributors] == [expected]
+            if case == "dividend":
+                assert actual.segment_returns == ()
+            elif case == "flat":
+                assert [s.compounded_return for s in actual.segment_returns] == [0, 0]
+            elif case == "transfer":
+                assert [
+                    s.compounded_return for s in actual.segment_returns
+                ] == pytest.approx([0.15, 0.15])
     finally:
         journal.close()
         meta_pool.close_all()

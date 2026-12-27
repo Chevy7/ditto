@@ -90,6 +90,7 @@ def _render_metadata(
         "",
         "| 字段 | 值 |",
         "|---|---|",
+        "| 账本版本 | 最新账本修订 · 按交易日列示 · 包含事后补录与更正 |",
         f"| 账户 ID | `{cockpit.account_id}` ({cockpit.account_kind}) |",
         (
             f"| 复盘区间 | `{cockpit.start_date.isoformat()}` ~ "

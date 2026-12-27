@@ -86,19 +86,27 @@ export function ReviewTcaTab({
 	const leftPane = (
 		<div className="min-h-full bg-(--surface-panel-base) p-4">
 			{tca ? (
-				<Suspense
-					fallback={<div className="p-4 text-xs text-(--text-tertiary)">正在加载日内微观执行归因（T+1 实盘 TCA）…</div>}
-				>
-					<LazyIntradayTcaSection
-						tca={tca}
-						activeTagFilter={activeDisciplineTag}
-						highlightedTradeId={lastReadTcaTradeId}
-						tradeTagsById={tradeTagsById}
-						onClearTagFilter={onClearTagFilter}
-						onReturnToTag={onReturnToTag}
-						onSelectTrade={onSelectTrade5m}
-					/>
-				</Suspense>
+				<>
+					<p className="mb-2 text-xs text-(--text-secondary)">
+						{tca.as_of_date ? `成交按历史时点筛选，交易日截至 ${tca.as_of_date}。` : "成交按最新账本修订列示。"}
+						分时行情取自现有缓存，可能包含后续修订。
+					</p>
+					<Suspense
+						fallback={
+							<div className="p-4 text-xs text-(--text-tertiary)">正在加载日内微观执行归因（T+1 实盘 TCA）…</div>
+						}
+					>
+						<LazyIntradayTcaSection
+							tca={tca}
+							activeTagFilter={activeDisciplineTag}
+							highlightedTradeId={lastReadTcaTradeId}
+							tradeTagsById={tradeTagsById}
+							onClearTagFilter={onClearTagFilter}
+							onReturnToTag={onReturnToTag}
+							onSelectTrade={onSelectTrade5m}
+						/>
+					</Suspense>
+				</>
 			) : (
 				<p className="py-6 text-xs text-(--text-tertiary)">当前复盘区间暂无带时刻标签的日内微观 TCA 成交样本。</p>
 			)}

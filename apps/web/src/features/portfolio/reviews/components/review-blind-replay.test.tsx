@@ -117,6 +117,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 		await user.click(firstTagBtn);
 		expect(await screen.findByTestId("intraday-tca-active-tag-pill")).toHaveTextContent(tagName);
+		expect(screen.getByText(/分时行情取自现有缓存/)).toBeInTheDocument();
 
 		// The expense feed has no tag record for trade-600519-1.
 		expect(screen.queryByTestId("tca-trade-row-trade-600519-1")).not.toBeInTheDocument();

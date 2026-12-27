@@ -129,6 +129,8 @@ export function buildReviewConclusionHeadline(cockpit: ReviewCockpitResponse | u
 	};
 }
 
+export const reviewLedgerBasis = "按交易日复盘，包含事后补录与更正（最新账本修订）";
+
 export function buildReviewMarkdown(params: {
 	readonly accountId: string;
 	readonly startDate: string;
@@ -143,7 +145,7 @@ export function buildReviewMarkdown(params: {
 	const lines = [
 		`# Ditto 深度复盘备忘录（${accountId} · ${startDate} ~ ${endDate}）`,
 		"",
-		`- PIT 口径：账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
+		`- ${reviewLedgerBasis} · 账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
 		`- 资金恒等式：期初 ${fmtReviewMoney(ci.opening_equity)} + 净入金 ${fmtReviewSignedMoney(ci.net_external_inflow)} + 扣费后损益 ${fmtReviewSignedMoney(ci.net_pnl_after_fees)} = 期末 ${fmtReviewMoney(ci.ending_equity)}（总变化 ${fmtReviewSignedMoney(ci.total_change)} 元）`,
 		wf
 			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% 至 Paper ${(wf.paper_return * 100).toFixed(2)}% 至 Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${fmtReviewSignedPp(wf.delta_friction)} / 择时 ${fmtReviewSignedPp(wf.delta_timing)} / 否决 ${fmtReviewSignedPp(wf.delta_veto)} / 覆盖与离场 ${fmtReviewSignedPp(wf.delta_override_exit)} / 未解释残差 ${fmtReviewSignedPp(wf.delta_unexplained_residual)}）`
@@ -168,7 +170,7 @@ export function buildTradesCsv(
 	trades: readonly TradeReplayMetricsResponse[],
 ): string {
 	const header = [
-		`# PIT_ACCOUNT=${accountId},PERIOD=${startDate}..${endDate}`,
+		`# LEDGER=latest_available,ACCOUNT=${accountId},PERIOD=${startDate}..${endDate}`,
 		"trade_id,ticker,name,entry_date,exit_date,entry_price,exit_price,quantity,net_pnl,return_rate,mae_rate,mfe_rate,risk_1r,realized_r,tags",
 	];
 	const rows = trades.map((t) =>

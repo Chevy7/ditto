@@ -127,26 +127,41 @@ function sameOptional(
 }
 /** Compare one form's canonical values without changing the stored wire payload. */
 export function sameManualPosting(left: ManualEventRequest, right: ManualEventRequest) {
+	// The exact wire request remains retryable even if validation will reject it.
+	if (JSON.stringify(left) === JSON.stringify(right)) return true;
 	const signature = (body: ManualEventRequest) => {
-		const { price, quantity, gross_amount, fees, tax, ...rest } = body;
-		const amounts = [units(price, 4), units(quantity, 4), units(gross_amount, 2), units(fees, 2), units(tax, 2)];
-		if (amounts.includes(null)) return null;
-		return JSON.stringify([rest, amounts.map(String)]);
+		const amounts = postingAmounts(body);
+		if (!amounts) return null;
+		return JSON.stringify({
+			...body,
+			price: String(amounts.price),
+			quantity: String(amounts.quantity),
+			gross_amount: String(amounts.gross),
+			fees: String(amounts.fees),
+			tax: String(amounts.tax),
+		});
 	};
 	const prior = signature(left);
 	return prior !== null && prior === signature(right);
 }
 
 type PostingPayload = Omit<ManualEventRequest, "event_type"> & { event_type: ManualBusinessEventType | "reversal" };
-function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
+function postingAmounts(body: PostingPayload) {
 	const quantity = units(body.quantity, 4),
 		price = units(body.price, 4);
 	const fees = units(body.fees, 2),
 		tax = units(body.tax, 2);
 	let gross = units(body.gross_amount, 2);
-	if (quantity === null || price === null || gross === null || fees === null || tax === null) return false;
+	if (quantity === null || price === null || gross === null || fees === null || tax === null) return null;
 	if (gross === 0n && (body.event_type === "buy" || body.event_type === "sell") && quantity > 0n && price > 0n)
 		gross = roundMagnitude(quantity * price, 1000000n);
+	return { quantity, price, fees, tax, gross };
+}
+
+function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
+	const amounts = postingAmounts(body);
+	if (!amounts) return false;
+	const { quantity, price, fees, tax, gross } = amounts;
 	let cash: bigint | null = 0n;
 	if (body.net_cash != null) cash = units(body.net_cash, 2);
 	else if (["opening_cash", "deposit", "interest", "dividend", "sell"].includes(body.event_type))

@@ -496,7 +496,13 @@ export function ManualAccountEventComposer({
 		const dir = toManualDraftDirection(next.eventType);
 		if (dir) {
 			if (confirmed && matchesPostingForm(confirmed, next)) {
-				clearStoredDraft(draftAccountKey, dir, asOf);
+				const saved = getScopedDraft(draftAccountKey, dir, asOf).draft;
+				if (
+					saved &&
+					(matchesPostingForm(confirmed, saved) || sameManualPosting(toBody(saved, draftKey), toBody(form, draftKey)))
+				) {
+					clearStoredDraft(draftAccountKey, dir, asOf);
+				}
 				return;
 			}
 			setStoredDraft(draftAccountKey, dir, next, asOf);

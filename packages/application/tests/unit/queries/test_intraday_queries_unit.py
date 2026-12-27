@@ -678,6 +678,36 @@ def test_intraday_tca_query_preserves_missing_executed_at_without_imputation(
     assert no_ts_row.executed_at is None
     assert no_ts_row.session_bucket == "missing_timestamp"
     assert no_ts_row.t0_lockin_mae_pct is None
+    # Future trade-date controls cannot suppress an earlier visible fill.
+    for original, trade in (("ev-buy-ts", "2026-12-14"), ("ev-buy-nots", "2026-12-11")):
+        journal.append(
+            create_account_event(
+                account=acct,
+                draft=AccountEventDraft(
+                    event_id=f"cancel-{original}",
+                    event_type=AccountEventType.REVERSAL,
+                    reverses_event_id=original,
+                    trade_date=trade,
+                    settlement_date=trade,
+                    recorded_at=datetime(2026, 12, 14, 4, 0, tzinfo=UTC),
+                    idempotency_key=f"undo-{original}",
+                    actor="trader",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                ),
+            )
+        )
+    for as_of, expected in [
+        (date(2026, 12, 11), 2),
+        (None, 1),
+        (date(2026, 12, 14), 0),
+    ]:
+        historical = tca_svc.get_period_tca(
+            account_id="manual-1",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31) if as_of else date(2026, 12, 11),
+            as_of_date=as_of,
+        )
+        assert historical.report.total_trades == expected
     journal.close()
 
 

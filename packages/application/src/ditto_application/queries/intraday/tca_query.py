@@ -25,7 +25,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountEventType,
 )
-from ditto_portfolio.account_projection import resolve_effective_events
+from ditto_portfolio.account_projection import dated_business_events
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday.session import (
@@ -189,6 +189,8 @@ class IntradayTcaQueryService:
         account_id: str,
         start_date: date,
         effective_end: date,
+        as_of_date: date | None,
+        recorded_through: datetime | None,
     ) -> tuple[
         list[tuple[AccountEvent, int, Literal["buy", "sell"], date]],
         dict[str, tuple[float | None, bool | None]],
@@ -203,15 +205,25 @@ class IntradayTcaQueryService:
         buy_risk_1r: dict[str, float | None] = {}
         outcomes: dict[str, tuple[float | None, bool | None]] = {}
 
-        for ev in resolve_effective_events(raw_events):
+        visible = (
+            event
+            for event in raw_events
+            if (
+                event.recorded_at <= recorded_through
+                if recorded_through is not None
+                else as_of_date is None
+                or to_cst(event.recorded_at).date() <= as_of_date
+            )
+        )
+        for day, ev in dated_business_events(
+            visible, through=effective_end.isoformat()
+        ):
             eff_type = _effective_business_type(ev)
             if eff_type not in (AccountEventType.BUY, AccountEventType.SELL):
                 continue
             if ev.instrument_id is None or ev.quantity <= 0 or ev.price <= 0:
                 continue
-            td = date.fromisoformat(ev.trade_date)
-            if td > effective_end:
-                continue
+            td = date.fromisoformat(day)
             iid = int(ev.instrument_id)
             qty = float(ev.quantity)
             px = float(ev.price)
@@ -270,6 +282,7 @@ class IntradayTcaQueryService:
         start_date: date,
         end_date: date,
         as_of_date: date | None = None,
+        recorded_through: datetime | None = None,
         bootstrap_iters: int = 1000,
         seed: int = 42,
     ) -> IntradayTcaView:
@@ -294,6 +307,8 @@ class IntradayTcaQueryService:
             account_id=account_id,
             start_date=start_date,
             effective_end=effective_end,
+            as_of_date=as_of_date,
+            recorded_through=recorded_through,
         )
 
         meta_cache: dict[int, InstrumentMasterRow | None] = {}

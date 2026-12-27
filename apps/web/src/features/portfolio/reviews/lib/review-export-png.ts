@@ -1,7 +1,7 @@
 import { resolveChartTheme } from "@/components/chart/cockpit/chart-theme";
 import { triggerBlobDownload } from "../../accounts/lib/download";
 import type { ReviewCockpitResponse } from "../../api/review-cockpit";
-import { fmtReviewMoney, fmtReviewSignedMoney } from "../model/review-view-model";
+import { fmtReviewMoney, fmtReviewSignedMoney, reviewLedgerBasis } from "../model/review-view-model";
 
 export function exportReviewSummaryPng(params: {
 	readonly accountId: string;
@@ -46,10 +46,12 @@ export function exportReviewSummaryPng(params: {
 	);
 	ctx.fillStyle = sub;
 	ctx.font = "400 14px monospace";
+	ctx.fillText(reviewLedgerBasis, 32, 348, 896);
 	ctx.fillText(
-		`PIT 口径: 账户 ${params.accountId} | 区间 ${params.startDate}..${params.endDate} | 交易 ${params.cockpit.trade_count} 笔 | 1R样本 ${params.cockpit.r_sample_count} 笔`,
+		`账户 ${params.accountId} | 区间 ${params.startDate}..${params.endDate} | 交易 ${params.cockpit.trade_count} 笔 | 1R样本 ${params.cockpit.r_sample_count} 笔`,
 		32,
 		376,
+		896,
 	);
 	canvas.toBlob((blob) => {
 		if (blob) triggerBlobDownload(`ditto-review-${params.accountId}-${params.startDate}-${params.endDate}.png`, blob);

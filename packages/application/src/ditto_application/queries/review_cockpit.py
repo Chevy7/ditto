@@ -78,6 +78,7 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
     consolidate_portfolio_snapshots,
+    dated_business_events,
     is_consolidated_manual_account_id,
     resolve_effective_events,
 )
@@ -203,6 +204,7 @@ class _OpenLot:
     """Mutable FIFO lot tracking remaining shares and original basis."""
 
     event: AccountEvent
+    entry_day: date
     remaining_qty: Decimal
     original_qty: Decimal
 
@@ -418,13 +420,11 @@ class ReviewCockpitQueryService:
         )
         # PIT invariant: strictly truncate control events at trade_date <= end_date!
         visible_events = _events_up_to(all_events, end_date)
-        effective_visible = self._resolve_effective_for_stream(
-            visible_events=visible_events,
+        effective_visible = dated_business_events(
+            visible_events, through=end_date.isoformat()
         )
         period_events = tuple(
-            e
-            for e in effective_visible
-            if start_date.isoformat() <= e.trade_date <= end_date.isoformat()
+            event for day, event in effective_visible if start_date.isoformat() <= day
         )
 
         movements = ledger_movements(
@@ -670,8 +670,8 @@ class ReviewCockpitQueryService:
     ) -> ReviewTradesView:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
-        effective_visible = self._resolve_effective_for_stream(
-            visible_events=_events_up_to(all_events, end_date),
+        effective_visible = dated_business_events(
+            all_events, through=end_date.isoformat()
         )
         end_prices = load_close_prices_on(
             self._lake_query, QueryClock.post_close(end_date)
@@ -773,8 +773,8 @@ class ReviewCockpitQueryService:
     ) -> tuple[CalendarDayCell, ...]:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
-        effective_visible = self._resolve_effective_for_stream(
-            visible_events=_events_up_to(all_events, end_date),
+        effective_visible = dated_business_events(
+            all_events, through=end_date.isoformat()
         )
         end_prices = load_close_prices_on(
             self._lake_query, QueryClock.post_close(end_date)
@@ -889,23 +889,6 @@ class ReviewCockpitQueryService:
             )
         account = self._require_account(account_id)
         return account, tuple(self._journal.list_events(account_id)), self._rebuilder
-
-    @staticmethod
-    def _resolve_effective_for_stream(
-        *,
-        visible_events: tuple[AccountEvent, ...],
-    ) -> tuple[AccountEvent, ...]:
-        by_acct: dict[str, list[AccountEvent]] = {}
-        for ev in visible_events:
-            by_acct.setdefault(ev.account_id, []).append(ev)
-        # Resolve controls in original append order per journal. Stable trade-date
-        # sorting then preserves the replaced lot's position within each day.
-        effective = (
-            ev
-            for acct_id in sorted(by_acct)
-            for ev in resolve_effective_events(by_acct[acct_id])
-        )
-        return tuple(sorted(effective, key=lambda ev: ev.trade_date))
 
     def _require_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
@@ -1250,7 +1233,6 @@ class ReviewCockpitQueryService:
             iid = item.instrument_id
             capital_basis = item.capital
             period_pnl = item.pnl
-            pos_ret = (period_pnl / capital_basis) if capital_basis > _EPS else 0.0
 
             ind = ind_map.get(iid, "Unclassified")
             meta = inst_meta.get(iid)
@@ -1264,6 +1246,11 @@ class ReviewCockpitQueryService:
                     contribution_return=period_pnl / denom,
                 )
             )
+            if capital_basis <= _EPS:
+                # Cash dividends may arrive after disposal. The cash amount
+                # contributes, but there was no investment to divide it by.
+                continue
+            pos_ret = period_pnl / capital_basis
             cap_cny = mv_map.get(iid)
             cap_label = (
                 classify_market_cap_cny(cap_cny)
@@ -1404,7 +1391,7 @@ class ReviewCockpitQueryService:
             instrument_id=iid,
             ticker=meta.vendor_code if meta is not None else f"{iid:06d}",
             name=meta.name if meta is not None else f"Instrument-{iid}",
-            entry_date=date.fromisoformat(entry_ev.trade_date),
+            entry_date=lot.entry_day,
             entry_price=float(entry_ev.price),
             exit_date=exit_date,
             exit_price=float(exit_ev.price),
@@ -1543,7 +1530,7 @@ class ReviewCockpitQueryService:
             for lot in lots:
                 if lot.remaining_qty <= Decimal("0"):
                     continue
-                ent_d = date.fromisoformat(lot.event.trade_date)
+                ent_d = lot.entry_day
                 if not (start_date <= ent_d <= end_date):
                     continue
                 mtm = float(end_prices.get(InstrumentId(iid), lot.event.price))
@@ -1561,7 +1548,7 @@ class ReviewCockpitQueryService:
     def _extract_trade_metrics(
         self,
         *,
-        effective_events: tuple[AccountEvent, ...],
+        effective_events: tuple[tuple[str, AccountEvent], ...],
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
@@ -1574,10 +1561,10 @@ class ReviewCockpitQueryService:
         open_lots: dict[tuple[str, int], list[_OpenLot]] = {}
         replay_inputs: list[TradeReplayInput] = []
 
-        for ev in effective_events:
+        for day, ev in effective_events:
             if ev.instrument_id is None:
                 continue
-            ev_date = date.fromisoformat(ev.trade_date)
+            ev_date = date.fromisoformat(day)
             if ev_date > end_date:
                 continue
             iid = int(ev.instrument_id)
@@ -1592,6 +1579,7 @@ class ReviewCockpitQueryService:
                     open_lots.setdefault(lot_key, []).append(
                         _OpenLot(
                             event=ev,
+                            entry_day=ev_date,
                             remaining_qty=ev.quantity,
                             original_qty=ev.quantity,
                         )

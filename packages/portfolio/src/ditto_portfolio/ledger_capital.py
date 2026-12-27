@@ -84,7 +84,7 @@ class LedgerMovement:
 
     on_date: str
     event: AccountEvent
-    removed: bool
+    is_removed: bool
     capital: CapitalChange | None
 
 
@@ -120,7 +120,9 @@ def ledger_movements(
             cash_only=first_non_cash is None or day < first_non_cash,
         )
         movements.append(
-            LedgerMovement(on_date=day, event=event, removed=removed, capital=capital)
+            LedgerMovement(
+                on_date=day, event=event, is_removed=removed, capital=capital
+            )
         )
 
     for stream in accounts.values():

@@ -413,7 +413,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await drawer.getByRole("button", { name: "关闭回放" }).click();
 		await expect(drawer).toHaveCount(0);
 
-		// Exports: Markdown, CSV (both carrying PIT metadata header), and PNG via consolidated V15 Export Menu
+		// Downloads retain ledger revision semantics independently from the response envelope.
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [mdDownload] = await Promise.all([
 			page.waitForEvent("download"),
@@ -424,6 +424,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const mdContent = await readFile(mdPath!, "utf8");
 		expect(mdContent).toContain("240,000");
 		expect(mdContent).toContain("248,000");
+        expect(mdContent).toContain("最新账本修订");
+        expect(mdContent).not.toContain("PIT 口径");
 
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [csvDownload] = await Promise.all([
@@ -433,7 +435,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const csvPath = await csvDownload.path();
 		expect(csvPath).toBeTruthy();
 		const csvContent = await readFile(csvPath!, "utf8");
-		expect(csvContent).toContain("# PIT_ACCOUNT=manual-review,PERIOD=2026-06-01..2026-06-05");
+		expect(csvContent).toContain("# LEDGER=latest_available,ACCOUNT=manual-review,PERIOD=2026-06-01..2026-06-05");
 
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [pngDownload] = await Promise.all([
