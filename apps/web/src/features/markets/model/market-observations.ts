@@ -5,6 +5,28 @@ import type { ETFRotationResponse, IndustryHeatmapResponse, MacroQuadrantsRespon
 
 type ErpBand = MacroQuadrantsResponse["q1_erp_bands"];
 
+// The fallback can affect ERP only when the daily curve has no visible point.
+// Treat an absent or malformed observation as a dependency, even on re-entry.
+export function observesMacroDataset(dataset: string, evidence: unknown) {
+	return dataset !== "macro_cn_indicator_vintages" || !hasDailyYield(evidence);
+}
+function hasDailyYield(data: unknown): boolean {
+	if (typeof data !== "object" || !data || !("q1_erp_bands" in data)) return false;
+	const band = data.q1_erp_bands;
+	if (typeof band !== "object" || !band || !("cn_yield" in band)) return false;
+	const evidence = band.cn_yield;
+	return (
+		typeof evidence === "object" &&
+		evidence !== null &&
+		"source" in evidence &&
+		evidence.source === "rate_cn_yield_daily" &&
+		"observation_count" in evidence &&
+		typeof evidence.observation_count === "number" &&
+		Number.isSafeInteger(evidence.observation_count) &&
+		evidence.observation_count > 0
+	);
+}
+
 export function assessedRegime(context: MarketContext | undefined) {
 	if (!context || context.status === "blocked") return null;
 	if (

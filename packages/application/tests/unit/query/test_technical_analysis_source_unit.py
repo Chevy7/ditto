@@ -24,16 +24,20 @@ from packages.application.tests.lake_v2_test_support import (
 )
 
 
-def _pit_context(cutoff: datetime) -> PITQueryContext:
+def _pit_context(
+    cutoff: datetime,
+    dataset: str = "eq_bar_daily",
+    version: str = "lake:eq_bar_daily:gen-1",
+) -> PITQueryContext:
     return PITQueryContext(
         as_of=cutoff,
         knowledge_cutoff=cutoff,
         publication_cutoff=cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="eq_bar_daily",
+                dataset_id=dataset,
                 dataset_version="lake",
-                source_snapshot_ids=("lake:eq_bar_daily:gen-1",),
+                source_snapshot_ids=(version,),
                 created_at=cutoff,
             ),
         ),
@@ -107,13 +111,18 @@ def test_source_routes_etf_instruments_and_respects_pre_open_cutoff(
     # 09:00 Asia/Shanghai on 2026-09-02 == 01:00 UTC -> PRE_OPEN(2026-09-02):
     # only 2026-09-01 is visible; 2026-09-02 close is excluded!
     bars = source.load(
-        _pit_context(datetime(2026, 9, 2, 1, 0, tzinfo=UTC)),
+        _pit_context(
+            datetime(2026, 9, 2, 1, 0, tzinfo=UTC),
+            "etf_bar_daily",
+            fx.lake_market.version_id("etf_bar_daily"),
+        ),
         instrument_id=InstrumentId(2_000_001),
         instrument_code="510300.SH",
     )
 
     assert len(bars) == 1
     assert bars[0].close == pytest.approx(4.10)
+    assert bars[0].source_snapshot_id == fx.lake_market.version_id("etf_bar_daily")
     assert bars[0].adjustment_factor == pytest.approx(1.25)
 
 

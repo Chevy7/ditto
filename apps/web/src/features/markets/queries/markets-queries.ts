@@ -12,6 +12,7 @@ import {
 import { fetchNextDayPlan, listNextDayPlans } from "../api/next-day-plans";
 import { fetchWatchlistQuotes, type WatchlistQuotesMode } from "../api/watchlist-quotes";
 import type { WatchlistEntryFn, WatchlistSearchFn } from "../components/market-view-contracts";
+import { observesMacroDataset } from "../model/market-observations";
 import { liveOverviewKeys } from "./live-overview";
 
 export const marketsKeys = {
@@ -55,11 +56,19 @@ function selectedBoundary(clock: QueryClockKey) {
 	return { asOfDate: clock.asOfDate, phase: clock.phase };
 }
 
+function publicationPolicy(
+	clock: QueryClockKey,
+	observesDataset: (dataset: string, evidence: unknown) => boolean = () => true,
+) {
+	return { meta: { observesDataset }, refetchOnReconnect: clock.mode !== "historical" };
+}
+
 export const marketsQueries = {
 	macroOverview: (lookbackYears: number, clock: QueryClockKey) =>
 		queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock, "overview"),
 			queryFn: ({ signal }) => fetchMacroOverview({ lookbackYears, ...selectedBoundary(clock) }, signal),
+			...publicationPolicy(clock, observesMacroDataset),
 			enabled: !!clock.asOfDate,
 			staleTime: 60_000,
 		}),
@@ -67,6 +76,7 @@ export const marketsQueries = {
 		return queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock),
 			queryFn: ({ signal }) => fetchMacroQuadrants({ lookbackYears, ...selectedBoundary(clock) }, signal),
+			...publicationPolicy(clock, observesMacroDataset),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});
@@ -75,6 +85,7 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: marketsKeys.industry(clock),
 			queryFn: () => fetchIndustryHeatmap(selectedBoundary(clock)),
+			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		}),
@@ -82,6 +93,7 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: marketsKeys.etf(clock),
 			queryFn: () => fetchEtfRotation(selectedBoundary(clock)),
+			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		}),
@@ -89,6 +101,7 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: currentMarketContextKeys.current(asOf, clock),
 			queryFn: () => fetchCurrentMarketContext(asOf, clock.asOfDate ? selectedBoundary(clock) : undefined),
+			...publicationPolicy(clock),
 			enabled: !!clock.asOfDate || !!asOf,
 			staleTime: 60_000,
 		}),

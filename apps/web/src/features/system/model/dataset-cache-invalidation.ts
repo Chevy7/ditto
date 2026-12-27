@@ -188,24 +188,15 @@ function isHistorical(query: Query): boolean {
 	);
 }
 
-// A positive primary-source observation count rules out the macro fallback.
-// Missing, failed or still-changing evidence must be rechecked.
-function hasDailyYield(query: Query): boolean {
+function usesChangedSource(query: Query, changedDatasets: readonly string[], historical: boolean): boolean {
+	const observes = query.meta?.observesDataset;
+	if (!observes) return !historical;
 	const { status, fetchStatus, isInvalidated, data } = query.state;
-	if (status !== "success" || fetchStatus !== "idle" || isInvalidated) return false;
-	if (typeof data !== "object" || !data || !("q1_erp_bands" in data)) return false;
-	const band = data.q1_erp_bands;
-	if (typeof band !== "object" || !band || !("cn_yield" in band)) return false;
-	const evidence = band.cn_yield;
-	return (
-		typeof evidence === "object" &&
-		evidence !== null &&
-		"source" in evidence &&
-		evidence.source === "rate_cn_yield_daily" &&
-		"observation_count" in evidence &&
-		typeof evidence.observation_count === "number" &&
-		Number.isSafeInteger(evidence.observation_count) &&
-		evidence.observation_count > 0
+	const evidence = status === "success" && fetchStatus === "idle" && !isInvalidated ? data : undefined;
+	return changedDatasets.some(
+		(dataset) =>
+			DATASET_QUERY_PREFIX_MAP[dataset]?.some((prefix) => queryKeyMatchesPrefix(query.queryKey, prefix)) &&
+			observes(dataset, evidence),
 	);
 }
 
@@ -230,29 +221,11 @@ function invalidateChangedSources(
 ): Query[] {
 	const prefixes = resolveAffectedQueryPrefixes(changedDatasets);
 	if (prefixes.length === 0) return [];
-	// The overview and full macro response both select the primary Chinese
-	// yield before trying vintages. A simultaneous change to another input
-	// of either view must still refresh that view.
-	const independentOfFallback = changedDatasets.includes("macro_cn_indicator_vintages")
-		? resolveAffectedQueryPrefixes(changedDatasets.filter((key) => key !== "macro_cn_indicator_vintages"))
-		: prefixes;
 	const refresh: Query[] = [];
 	for (const query of queryClient.getQueryCache().getAll()) {
-		const prefix = prefixes.find((candidate) => queryKeyMatchesPrefix(query.queryKey, candidate));
-		if (!prefix) continue;
+		if (!prefixes.some((prefix) => queryKeyMatchesPrefix(query.queryKey, prefix))) continue;
 		const historyKey = isHistorical(query);
-		// A snapshot-pinned request has no moving sources. Unpinned historical
-		// reads stay visible and are re-evaluated only on a subsequent opening.
-		const observed = query.meta?.["observedDatasets"];
-		if (Array.isArray(observed)) {
-			if (!changedDatasets.some((name) => observed.includes(name))) continue;
-		} else if (historyKey) continue;
-		if (
-			(prefix === MACRO_OVERVIEW_PREFIX || prefix === MARKETS_MACRO_PREFIX) &&
-			!independentOfFallback.includes(prefix) &&
-			hasDailyYield(query)
-		)
-			continue;
+		if (!usesChangedSource(query, changedDatasets, historyKey)) continue;
 		const active = query.isActive();
 		if (active && (historical || historyKey)) {
 			retireHistoricalRead(query);

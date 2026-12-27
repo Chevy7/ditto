@@ -24,6 +24,7 @@ from ditto_platform.foundation import logger
 
 from ditto_data.errors.network import (
     DataSourceError,
+    NetworkError,
     SourceAuthenticationError,
     SourceFetchError,
     SourceRateLimitError,
@@ -287,7 +288,11 @@ def is_permission_denied_error(exc: Exception) -> bool:
     authentication failures (HTTP 401, ``code=40101``, expired/invalid tokens)
     return ``False`` so they fail closed instead of degrading to ``optional_skip``.
     """
-    if isinstance(exc, SourceRateLimitError):
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == _HTTP_FORBIDDEN
+    # A failed proxy tunnel or socket has no endpoint response. In particular
+    # a CONNECT rejection can contain the text "403 Forbidden".
+    if isinstance(exc, httpx.HTTPError | NetworkError | SourceRateLimitError):
         return False
     if isinstance(exc, DataSourceError) and "failure_code" in exc.details:
         failure_code = exc.details["failure_code"]

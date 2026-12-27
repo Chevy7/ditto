@@ -953,46 +953,100 @@ it("refreshes overview ERP when only the China macro fallback is repaired", asyn
 	expect(load).toHaveBeenCalledTimes(2);
 });
 
-it.each([
-	{ observations: 0, dailyChanges: false, expected: 2 },
-	{ observations: 2, dailyChanges: false, expected: 1 },
-	{ observations: 2, dailyChanges: true, expected: 2 },
-])(
-	"only reloads macro views that use the repaired source ($observations, $dailyChanges)",
-	async ({ observations, dailyChanges, expected }) => {
+it.each(
+	(["live", "history-open", "history-away"] as const).flatMap((visit) => [
+		{ visit, observations: 0, dailyChanges: false, expected: 2 },
+		{ visit, observations: 2, dailyChanges: false, expected: 1 },
+		{ visit, observations: 2, dailyChanges: true, expected: 2 },
+	]),
+)(
+	"uses the original clock for $visit after a source repair ($observations, $dailyChanges)",
+	async ({ visit, observations, dailyChanges, expected }) => {
 		const { client, feed, refresh } = setupRateHealth(
 			"macro_cn_indicator_vintages",
 			...(dailyChanges ? ["rate_cn_yield_daily"] : []),
 		);
-		const clock = { mode: "live", asOfDate: "2026-12-26", phase: "PRE_OPEN" } as const;
-		const result = () =>
-			Promise.resolve({
-				q1_erp_bands: { cn_yield: { source: "rate_cn_yield_daily", observation_count: observations } },
-			});
-		const loadOverview = vi.fn(result);
-		const loadFull = vi.fn(result);
-		function Probe() {
-			useSystemDataHealth();
-			useQuery({ queryKey: marketsQueries.macroOverview(10, clock).queryKey, queryFn: loadOverview });
-			useQuery({ queryKey: marketsQueries.macro(10, clock).queryKey, queryFn: loadFull });
-			const context = useQuery({
-				queryKey: marketsQueries.currentContext(undefined, clock).queryKey,
-				queryFn: async () => feed.generation,
-			});
-			return <p>{context.data}</p>;
-		}
-		render(
-			<QueryClientProvider client={client}>
-				<Probe />
-			</QueryClientProvider>,
+		const current = useQueryClockStore.getState();
+		current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+		const clock =
+			visit === "live"
+				? ({ mode: "live", asOfDate: "2026-12-26", phase: "PRE_OPEN" } as const)
+				: ({ mode: "historical", asOfDate: "2026-12-25", phase: "POST_CLOSE" } as const);
+		if (visit !== "live") current.enterHistorical("2026-12-25", "POST_CLOSE");
+		const calls: URLSearchParams[] = [];
+		const getParams = (request: Request) => {
+			const params = new URL(request.url).searchParams;
+			calls.push(params);
+			return params;
+		};
+		server.use(
+			http.get("/api/v1/markets/macro-quadrants", ({ request }) => {
+				const projection = getParams(request).get("projection");
+				return HttpResponse.json({
+					data: {
+						projection,
+						lake_generation_id: feed.generation,
+						q1_erp_bands: { cn_yield: { source: "rate_cn_yield_daily", observation_count: observations } },
+						...(projection === "overview" ? { price_points: [] } : { q2_cn_us_spread: null }),
+					},
+				});
+			}),
+			http.get("/api/v1/markets/context", ({ request }) => {
+				getParams(request);
+				return HttpResponse.json({ data: { source_snapshot_ids: [`context-${feed.generation}`] } });
+			}),
 		);
+		function Views() {
+			const overview = useQuery(marketsQueries.macroOverview(10, clock));
+			const full = useQuery(marketsQueries.macro(10, clock));
+			const context = useQuery(marketsQueries.currentContext(undefined, clock));
+			return (
+				<p>
+					{overview.data?.lake_generation_id}/{full.data?.lake_generation_id}/{context.data?.source_snapshot_ids[0]}
+				</p>
+			);
+		}
+		function Page({ open }: { open: boolean }) {
+			const health = useSystemDataHealth();
+			return (
+				<>
+					<span>{health.data?.datasets[0]?.lake_generation_id}</span>
+					{open && <Views />}
+				</>
+			);
+		}
+		const page = (open: boolean) => (
+			<QueryClientProvider client={client}>
+				<Page open={open} />
+			</QueryClientProvider>
+		);
+		const view = render(page(true));
+		await screen.findByText("41/41/context-41");
 		await screen.findByText("41");
-		await waitFor(() => expect(client.getQueryState(systemDataHealthKeys.all)?.status).toBe("success"));
+		if (visit === "history-away") {
+			view.rerender(page(false));
+			act(() => current.returnToLive());
+		}
 		feed.generation = 42;
 		await refresh();
 		await screen.findByText("42");
-		expect(loadOverview).toHaveBeenCalledTimes(expected);
-		expect(loadFull).toHaveBeenCalledTimes(expected);
+		if (visit !== "live") {
+			if (visit === "history-open") {
+				expect(screen.getByText("41/41/context-41")).toBeVisible();
+				view.rerender(page(false));
+			} else act(() => current.enterHistorical("2026-12-25", "POST_CLOSE"));
+			expect(calls).toHaveLength(3);
+			view.rerender(page(true));
+		}
+		await screen.findByText(expected === 2 ? "42/42/context-42" : "41/41/context-42");
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		expect(calls.filter((p) => p.get("projection") === "overview")).toHaveLength(expected);
+		expect(calls.filter((p) => p.get("projection") === "full")).toHaveLength(expected);
+		expect(calls.filter((p) => !p.has("projection"))).toHaveLength(2);
+		for (const params of calls) {
+			expect(params.get("as_of_date")).toBe(clock.asOfDate);
+			expect(params.get("phase")).toBe(clock.phase);
+		}
 	},
 );
 

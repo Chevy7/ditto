@@ -206,10 +206,11 @@ export const instrumentQueries = {
 			] as const,
 			// Unpinned evidence is resolved against the current bar publication at read time.
 			meta: {
-				observedDatasets: params.body?.source_snapshot_ids?.length
-					? []
-					: [params.assetClass === "etf" ? "etf_bar_daily" : "eq_bar_daily"],
+				observesDataset: (dataset) =>
+					!params.body?.source_snapshot_ids?.length &&
+					dataset === (params.assetClass === "etf" ? "etf_bar_daily" : "eq_bar_daily"),
 			},
+			refetchOnReconnect: params.mode !== "historical",
 			queryFn: ({ signal }) => {
 				if (!params.body || params.instrumentId === null) {
 					throw new Error("technical analysis requires an explicit observation date context");

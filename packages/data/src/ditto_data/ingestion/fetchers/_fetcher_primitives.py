@@ -732,17 +732,11 @@ def _record_auxiliary_denial(
         if first_day is None
         else {"start_date": first_day.isoformat(), "end_date": last_day.isoformat()}
     )
-    logger.warning(
-        "Auxiliary endpoint permission denied; L3 degradation recorded",
-        event="ingestion_auxiliary_permission_denied",
-        api_name=api_name,
-        error=detail,
-        **window,
-    )
+    dataset = options.dataset_key or api_name
     if options.catalog_store is not None:
         options.catalog_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key=options.dataset_key or api_name,
+                dataset_key=dataset,
                 trade_date=last_day,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="AUXILIARY_PERMISSION_DEGRADED",
@@ -750,6 +744,15 @@ def _record_auxiliary_denial(
                 disposition="open",
             )
         )
+    logger.warning(
+        "Auxiliary endpoint permission denied",
+        event="ingestion_auxiliary_permission_denied",
+        dataset_key=dataset,
+        api_name=api_name,
+        anomaly_recorded=options.catalog_store is not None,
+        error=detail,
+        **window,
+    )
     return True
 
 

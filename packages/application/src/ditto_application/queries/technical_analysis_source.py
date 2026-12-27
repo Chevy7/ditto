@@ -21,6 +21,7 @@ __all__ = [
     "AdjustmentFactor",
     "PublishedTechnicalAnalysisSource",
     "SuspensionEvidence",
+    "technical_bar_dataset",
 ]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -52,6 +53,22 @@ def _finite_non_negative(value: object, default: float = 0.0) -> float | None:
     return parsed
 
 
+def technical_bar_dataset(
+    lake_market: LakeMarketReader,
+    instrument_id: int,
+) -> Literal["eq_bar_daily", "etf_bar_daily"]:
+    """Use the same instrument identity for the publication and the prices."""
+    master = lake_market.reference_store.get_instrument(instrument_id)
+    if master is not None:
+        asset_class = master.asset_class
+    else:
+        try:
+            asset_class = InstrumentIdRange.detect_asset_class([instrument_id])
+        except ValueError:
+            asset_class = "stock"
+    return "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
+
+
 class PublishedTechnicalAnalysisSource:
     """Load PIT-visible equity/ETF daily bars via ``LakeMarketReader``."""
 
@@ -69,8 +86,8 @@ class PublishedTechnicalAnalysisSource:
         """Return PIT-visible OHLCV bars for ``instrument_id`` at ``context``."""
         del instrument_code
         iid = int(instrument_id)
-        asset_class = self._resolve_asset_class(iid)
-        dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
+        dataset_key = technical_bar_dataset(self._lake_market, iid)
+        snapshot = context.snapshot_for(dataset_key)
         clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
         start_date = window[0] if window is not None else None
         end_date = (
@@ -79,7 +96,7 @@ class PublishedTechnicalAnalysisSource:
 
         try:
             frame = self._lake_market.bars(
-                asset_class=asset_class,
+                asset_class="etf" if dataset_key == "etf_bar_daily" else "stock",
                 clock=clock,
                 start=start_date,
                 end=end_date,
@@ -89,14 +106,13 @@ class PublishedTechnicalAnalysisSource:
         except (OSError, ValueError, LookupError, pl.exceptions.PolarsError) as exc:
             raise AppQueryError(f"technical analysis lake query failed: {exc}") from exc
 
+        # An empty result must carry the same evidence as a populated one.
+        snapshot_id = self._lake_market.version_id(dataset_key)
+        if snapshot.source_snapshot_ids != (snapshot_id,):
+            raise AppQueryError("行情版本已变化。请按原业务时间重新读取")
         if frame.is_empty():
             return ()
 
-        snapshot_id = (
-            context.source_snapshot_ids[0]
-            if context.source_snapshot_ids
-            else self._lake_market.version_id(dataset_key)
-        )
         adj_col = "adj_factor"
         bars: list[TechnicalBar] = []
         for row in frame.iter_rows(named=True):
@@ -155,13 +171,3 @@ class PublishedTechnicalAnalysisSource:
                 )
             )
         return tuple(bars)
-
-    def _resolve_asset_class(self, instrument_id: int) -> Literal["stock", "etf"]:
-        master = self._lake_market.reference_store.get_instrument(instrument_id)
-        if master is not None:
-            return "etf" if master.asset_class == "etf" else "stock"
-        try:
-            detected = InstrumentIdRange.detect_asset_class([instrument_id])
-            return "etf" if detected == "etf" else "stock"
-        except ValueError:
-            return "stock"

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.technical_analysis import (
@@ -15,14 +17,23 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisSourcePort,
     TechnicalAnalysisSpecDraft,
 )
+from ditto_application.queries.technical_analysis_source import (
+    PublishedTechnicalAnalysisSource,
+)
 from ditto_data.query.contracts import PITQueryContext
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId
+from packages.application.tests.lake_v2_test_support import (
+    build_lake_fixture,
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
+)
 
 _AS_OF = datetime(2026, 8, 31, 7, tzinfo=UTC)
-_SNAP = "lake:equity_daily:gen-1"
+_SNAP = "lake:eq_bar_daily:gen-1"
 
 
 def _bar(day: int, close: float) -> TechnicalBar:
@@ -145,3 +156,90 @@ def test_facade_fails_closed_for_duplicate_or_invalid_inputs() -> None:
         facade.get_snapshot(replace(_request(), source_snapshot_ids=(_SNAP, _SNAP)))
     with pytest.raises(AppQueryError, match="instrument code"):
         facade.get_snapshot(replace(_request(), instrument_code=" 600519.SH "))
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "case", ["stale_pin", "cross_dataset", "two_pins", "mid_read", "mid_read_pinned"]
+)
+def test_technical_read_never_labels_current_prices_with_another_publication(
+    tmp_path: Path,
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    market = fx.lake_market
+    iid = 1_000_001
+    seed_instruments(fx.reference_store, [iid], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 21), date(2026, 8, 31))
+
+    def publish(price: float) -> None:
+        write_equity_bars(
+            fx.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [iid] * 6,
+                    "trade_date": [date(2026, 8, d) for d in (21, 24, 25, 26, 27, 28)],
+                    "close": [10.0, 11.0, 12.0, 13.0, 14.0, price],
+                }
+            ),
+        )
+
+    def facade() -> TechnicalAnalysisFacade:
+        return TechnicalAnalysisFacade(
+            lake_market=market,
+            query=TechnicalAnalysisQueryService(
+                PublishedTechnicalAnalysisSource(market), TechnicalAnalysisService()
+            ),
+        )
+
+    publish(15.0)
+    original = market.version_id("eq_bar_daily")
+    monday_pre_open = datetime(2026, 8, 31, 1, tzinfo=UTC)
+    request = replace(
+        _request(),
+        instrument_id=InstrumentId(iid),
+        source_snapshot_ids=(),
+        as_of=monday_pre_open,
+        knowledge_cutoff=monday_pre_open,
+        publication_cutoff=monday_pre_open,
+    )
+    pinned = replace(request, source_snapshot_ids=(original,))
+    first = facade().get_snapshot(request)
+    assert first.source_snapshot_ids == (original,)
+    assert first.last_visible_bar_at == datetime(2026, 8, 28, 7, tzinfo=UTC)
+    assert facade().get_snapshot(pinned).input_hash == first.input_hash
+
+    if case.startswith("mid_read"):
+        resolve = market.version_id
+
+        def resolve_then_revise(dataset: str = "eq_bar_daily") -> str:
+            publication = resolve(dataset)
+            if publication == original:
+                publish(18.0)
+            return publication
+
+        with monkeypatch.context() as patch:
+            patch.setattr(market, "version_id", resolve_then_revise)
+            with pytest.raises(AppQueryError, match="行情版本"):
+                facade().get_snapshot(request if case == "mid_read" else pinned)
+    else:
+        other = original.replace("eq_bar_daily", "etf_bar_daily")
+        rejected = pinned
+        if case == "stale_pin":
+            publish(18.0)
+        elif case == "cross_dataset":
+            rejected = replace(request, source_snapshot_ids=(other,))
+        else:
+            rejected = replace(request, source_snapshot_ids=(original, other))
+        with pytest.raises(AppQueryError, match="行情版本"):
+            facade().get_snapshot(rejected)
+        if case != "stale_pin":
+            publish(18.0)
+
+    latest = facade().get_snapshot(request)
+    assert latest.source_snapshot_ids == (market.version_id("eq_bar_daily"),)
+    assert latest.source_snapshot_ids != first.source_snapshot_ids
+    assert latest.input_hash != first.input_hash
+    assert latest.readings != first.readings
+    assert latest.last_visible_bar_at == first.last_visible_bar_at

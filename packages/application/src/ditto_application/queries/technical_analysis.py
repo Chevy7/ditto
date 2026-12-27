@@ -19,6 +19,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.technical_analysis_source import technical_bar_dataset
 
 __all__ = [
     "TechnicalAnalysisEvaluator",
@@ -223,24 +224,20 @@ class TechnicalAnalysisFacade:
             request.instrument_code
         ):
             raise AppQueryError("technical analysis instrument code is invalid")
-        master = self._lake_market.reference_store.get_instrument(
-            int(request.instrument_id)
+        dataset_key = technical_bar_dataset(
+            self._lake_market, int(request.instrument_id)
         )
-        dataset_key = (
-            "etf_bar_daily"
-            if master is not None and master.asset_class == "etf"
-            else "eq_bar_daily"
-        )
-        if request.source_snapshot_ids:
-            if len(set(request.source_snapshot_ids)) != len(
-                request.source_snapshot_ids
-            ):
-                raise AppQueryError(
-                    "technical analysis requires unique explicit source snapshot IDs"
-                )
-            snapshot_ids = request.source_snapshot_ids
-        else:
-            snapshot_ids = (self._lake_market.version_id(dataset_key),)
+        requested = request.source_snapshot_ids
+        if len(set(requested)) != len(requested):
+            raise AppQueryError(
+                "technical analysis requires unique explicit source snapshot IDs"
+            )
+        # The lake retains the latest revision. Explicit IDs constrain that read;
+        # they cannot stand in for a historical copy of the underlying prices.
+        snapshot_ids = (self._lake_market.version_id(dataset_key),)
+        if requested and requested != snapshot_ids:
+            raise AppQueryError("指定的行情版本已不可用。请重新核对来源")
+        if not requested:
             request = replace(request, source_snapshot_ids=snapshot_ids)
 
         try:
