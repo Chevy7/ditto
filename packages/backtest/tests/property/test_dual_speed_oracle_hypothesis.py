@@ -56,7 +56,7 @@ from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 _EMPTY_PARAM_HASH = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -250,10 +250,16 @@ class _ExecPriceLotPlanner:
             iid: resolve_execution_price(bar, self._price_mode)
             for iid, bar in bars.items()
         }
-        equity = account_view.cash.available + account_view.cash.frozen
-        for iid, pos in account_view.positions.items():
-            px = exec_prices.get(iid, 0.0)
-            equity += pos.quantity * px
+        # This oracle generates cent prices, integer shares, equal weights and
+        # zero costs. Use exact cents independently of the vectorized engine.
+        equity_cents = round(
+            100 * (account_view.cash.available + account_view.cash.frozen)
+        )
+        equity_cents += sum(
+            pos.quantity * round(100 * exec_prices.get(iid, 0.0))
+            for iid, pos in account_view.positions.items()
+        )
+        count = len(target.positions)
 
         all_iids = sorted(set(target.positions) | set(account_view.positions))
         sells: list[Order] = []
@@ -262,8 +268,11 @@ class _ExecPriceLotPlanner:
             px = exec_prices.get(iid, 0.0)
             if px <= _ZERO_TOL:
                 continue
-            w = max(0.0, float(target.positions.get(iid, 0.0)))
-            target_qty = int((w * equity) // (px * self._lot_size)) * self._lot_size
+            target_qty = 0
+            if iid in target.positions:
+                assert target.positions[iid] == 1.0 / count
+                lot_cost_cents = round(100 * px) * self._lot_size
+                target_qty = (equity_cents // (count * lot_cost_cents)) * self._lot_size
             pos = account_view.positions.get(iid)
             curr_qty = pos.quantity if pos is not None else 0
             diff = target_qty - curr_qty
@@ -493,6 +502,46 @@ def _run_track2(
 
 
 @settings(max_examples=24, deadline=None)
+@example(
+    t_len=11,
+    n_len=4,
+    seed=1116,
+    price_mode="next_vwap",
+    rebalance_freq="daily",
+    top_k=4,
+)
+@example(
+    t_len=11,
+    n_len=4,
+    seed=2263,
+    price_mode="next_vwap",
+    rebalance_freq="daily",
+    top_k=4,
+)
+@example(
+    t_len=11,
+    n_len=4,
+    seed=3366,
+    price_mode="next_vwap",
+    rebalance_freq="daily",
+    top_k=4,
+)
+@example(
+    t_len=11,
+    n_len=4,
+    seed=4,
+    price_mode="next_vwap",
+    rebalance_freq="daily",
+    top_k=4,
+)
+@example(
+    t_len=11,
+    n_len=4,
+    seed=967,
+    price_mode="next_vwap",
+    rebalance_freq="daily",
+    top_k=4,
+)
 @given(
     t_len=st.integers(min_value=8, max_value=28),
     n_len=st.integers(min_value=2, max_value=5),
