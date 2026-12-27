@@ -33,11 +33,12 @@ function marketBoundary(scope: MarketContextScope) {
 	return { as_of_date: local.slice(0, 10), phase };
 }
 
-export function fetchMarketContext(scope: MarketContextScope): Promise<MarketContext> {
+export function fetchMarketContext(scope: MarketContextScope, signal?: AbortSignal): Promise<MarketContext> {
 	assertMarketContextScope(scope);
 	const boundary = marketBoundary(scope);
 	// openapi-fetch 跳过空数组参数，因此空快照集不会发出 source_snapshot_id 查询参数。
 	return apiClient.get("/api/v1/markets/context", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				...boundary,

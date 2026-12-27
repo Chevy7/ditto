@@ -26,7 +26,7 @@ import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
 import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } from "./instrument-page-overlays";
-import { InstrumentTechnicalView } from "./instrument-technical-view";
+import { InstrumentTechnicalView, type TechnicalResearchEvidence } from "./instrument-technical-view";
 
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
 	if (raw === "fundamentals" || raw === "capital" || raw === "technical") return raw;
@@ -63,7 +63,7 @@ export function InstrumentHubPage({
 	const [localTab, setLocalTab] = useState<InstrumentHubTab>(() => normalizeTab(search.tab));
 	const [activeOverlay, setActiveOverlay] = useState<InstrumentOverlayId | null>(null);
 	const [feedback, setFeedback] = useState<string | null>(null);
-	const [technicalSnapshotId, setTechnicalSnapshotId] = useState<string | null>(null);
+	const [technicalEvidence, setTechnicalEvidence] = useState<TechnicalResearchEvidence | null>(null);
 
 	// Bidirectional sync when search.tab changes via URL navigation or back/forward.
 	const resolvedSearchTab = normalizeTab(search.tab);
@@ -72,6 +72,9 @@ export function InstrumentHubPage({
 	}, [resolvedSearchTab]);
 
 	const activeTab: InstrumentHubTab = onTabChange ? resolvedSearchTab : localTab;
+
+	const research =
+		activeTab === "technical" && technicalEvidence?.instrumentId === instrumentId ? technicalEvidence : null;
 
 	const handleTabChange = (nextValue: string) => {
 		const nextTab = normalizeTab(nextValue as InstrumentHubSearch["tab"]);
@@ -317,7 +320,7 @@ export function InstrumentHubPage({
 										<InstrumentTechnicalView
 											id={instrumentId}
 											observeDate={search.observeDate}
-											onSnapshotIdentity={setTechnicalSnapshotId}
+											onSnapshotIdentity={setTechnicalEvidence}
 										/>
 									</div>
 								</TabsContent>
@@ -339,10 +342,10 @@ export function InstrumentHubPage({
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}
-				observeDate={search.observeDate}
+				observeDate={activeOverlay === "send-research" ? research?.observeDate : search.observeDate}
 				onAddWatchlist={addWatchlist}
 				onClose={() => setActiveOverlay(null)}
-				technicalSnapshotId={technicalSnapshotId}
+				technicalSnapshotId={research?.snapshotId ?? null}
 			/>
 		</>
 	);

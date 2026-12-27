@@ -43,12 +43,16 @@ export const NEXT_DAY_PLANS_KEY = ["next-day-plans"] as const;
 export async function fetchCurrentMarketContext(
 	asOf?: string,
 	clock?: { readonly asOfDate: string; readonly phase: QueryClockPhase },
+	signal?: AbortSignal,
 ): Promise<MarketContext> {
-	return fetchMarketContext({
-		...(asOf ? { asOf } : {}),
-		sourceSnapshotIds: [],
-		...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
-	});
+	return fetchMarketContext(
+		{
+			...(asOf ? { asOf } : {}),
+			sourceSnapshotIds: [],
+			...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
+		},
+		signal,
+	);
 }
 
 function selectedBoundary(clock: QueryClockKey) {
@@ -84,7 +88,7 @@ export const marketsQueries = {
 	industry: (clock: QueryClockKey, enabled = true) =>
 		queryOptions({
 			queryKey: marketsKeys.industry(clock),
-			queryFn: () => fetchIndustryHeatmap(selectedBoundary(clock)),
+			queryFn: ({ signal }) => fetchIndustryHeatmap(selectedBoundary(clock), signal),
 			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
@@ -92,7 +96,7 @@ export const marketsQueries = {
 	etf: (clock: QueryClockKey, enabled = true) =>
 		queryOptions({
 			queryKey: marketsKeys.etf(clock),
-			queryFn: () => fetchEtfRotation(selectedBoundary(clock)),
+			queryFn: ({ signal }) => fetchEtfRotation(selectedBoundary(clock), signal),
 			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
@@ -100,7 +104,8 @@ export const marketsQueries = {
 	currentContext: (asOf: string | undefined, clock: QueryClockKey) =>
 		queryOptions({
 			queryKey: currentMarketContextKeys.current(asOf, clock),
-			queryFn: () => fetchCurrentMarketContext(asOf, clock.asOfDate ? selectedBoundary(clock) : undefined),
+			queryFn: ({ signal }) =>
+				fetchCurrentMarketContext(asOf, clock.asOfDate ? selectedBoundary(clock) : undefined, signal),
 			...publicationPolicy(clock),
 			enabled: !!clock.asOfDate || !!asOf,
 			staleTime: 60_000,

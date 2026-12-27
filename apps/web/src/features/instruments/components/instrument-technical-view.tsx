@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useLayoutEffect } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
@@ -50,6 +50,12 @@ function ReadingValue({ reading }: { readonly reading: Reading }) {
 	return <span>{reading.value.toLocaleString("zh-CN", { maximumFractionDigits: 4 })}</span>;
 }
 
+export type TechnicalResearchEvidence = {
+	readonly instrumentId: string;
+	readonly observeDate: string;
+	readonly snapshotId: string;
+};
+
 export function InstrumentTechnicalView({
 	id,
 	observeDate,
@@ -57,13 +63,26 @@ export function InstrumentTechnicalView({
 }: {
 	readonly id: string;
 	readonly observeDate?: string | undefined;
-	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
+	readonly onSnapshotIdentity?: (evidence: TechnicalResearchEvidence | null) => void;
 }) {
 	const { analysis, effectiveDate, effectivePhase, identity } = useInstrumentTechnicalAnalysis(id, observeDate);
 
-	useEffect(() => {
-		onSnapshotIdentity?.(analysis.data?.snapshot_id ?? null);
-	}, [analysis.data?.snapshot_id, onSnapshotIdentity]);
+	const snapshotId =
+		identity.isSuccess &&
+		analysis.isSuccess &&
+		analysis.fetchStatus === "idle" &&
+		analysis.data.instrument_id === Number(id) &&
+		analysis.data.status !== "blocked"
+			? analysis.data.snapshot_id
+			: null;
+	// The action belongs to the visible reading. A failed refresh can retain
+	// the previous data in the query cache, even after the tab was closed.
+	useLayoutEffect(() => {
+		onSnapshotIdentity?.(
+			snapshotId && effectiveDate ? { instrumentId: id, observeDate: effectiveDate, snapshotId } : null,
+		);
+		return () => onSnapshotIdentity?.(null);
+	}, [id, effectiveDate, snapshotId, onSnapshotIdentity]);
 
 	if (!effectiveDate) {
 		return (

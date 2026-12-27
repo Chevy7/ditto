@@ -1157,3 +1157,74 @@ it.each(["pending", "cached", "pinned"])(
 			});
 	},
 );
+
+it("does not join obsolete market reads when reopening the same historical clock mid-flight", async () => {
+	const { client, feed, refresh } = setupRateHealth("eq_bar_daily", "etf_bar_daily");
+	const clock = { mode: "historical", asOfDate: "2026-12-25", phase: "POST_CLOSE" } as const;
+	useQueryClockStore.getState().enterHistorical(clock.asOfDate, clock.phase);
+	const { read, release } = pendingSnapshot();
+	const calls: URL[] = [];
+	const paths = ["industry-heatmap", "etf-rotation", "context"];
+	server.use(
+		...paths.map((name) =>
+			http.get(`/api/v1/markets/${name}`, async ({ request }) => {
+				const generation = feed.generation;
+				const url = new URL(request.url);
+				calls.push(url);
+				if (generation === 41) await read();
+				return HttpResponse.json({
+					data: {
+						projection: url.searchParams.get("projection") ?? "full",
+						lake_generation_id: generation,
+						source_snapshot_ids: [`context-${generation}`],
+					},
+				});
+			}),
+		),
+	);
+	function Views() {
+		const industry = useQuery(marketsQueries.industry(clock));
+		const etf = useQuery(marketsQueries.etf(clock));
+		const context = useQuery(marketsQueries.currentContext(undefined, clock));
+		return (
+			<p>
+				{industry.data?.lake_generation_id}/{etf.data?.lake_generation_id}/{context.data?.source_snapshot_ids[0]}
+			</p>
+		);
+	}
+	function Page({ open }: { open: boolean }) {
+		const health = useSystemDataHealth();
+		return (
+			<>
+				<span>{health.data?.datasets[0]?.lake_generation_id}</span>
+				{open && <Views />}
+			</>
+		);
+	}
+	const page = (open: boolean) => (
+		<QueryClientProvider client={client}>
+			<Page open={open} />
+		</QueryClientProvider>
+	);
+	const view = render(page(true));
+	try {
+		await screen.findByText("41");
+		await waitFor(() => expect(calls).toHaveLength(3));
+		feed.generation = 42;
+		await refresh();
+		await screen.findByText("42");
+		expect(calls).toHaveLength(3);
+		view.rerender(page(false));
+		view.rerender(page(true));
+		await screen.findByText("42/42/context-42");
+	} finally {
+		release();
+	}
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.getByText("42/42/context-42")).toBeVisible();
+	for (const name of paths) expect(calls.filter((url) => url.pathname.endsWith(`/${name}`))).toHaveLength(2);
+	for (const { searchParams } of calls) {
+		expect(searchParams.get("as_of_date")).toBe(clock.asOfDate);
+		expect(searchParams.get("phase")).toBe(clock.phase);
+	}
+});

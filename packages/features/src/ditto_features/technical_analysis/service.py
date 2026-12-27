@@ -123,7 +123,8 @@ def _frame(bars: tuple[TechnicalBar, ...]) -> pl.DataFrame:
             "benchmark_close": [item.benchmark_close for item in bars],
             "industry_close": [item.industry_close for item in bars],
             "suspended": [item.suspended for item in bars],
-        }
+        },
+        schema_overrides={"suspended": pl.Boolean},
     ).sort("occurred_at")
 
 

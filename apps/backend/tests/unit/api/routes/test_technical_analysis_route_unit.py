@@ -94,6 +94,7 @@ async def _inline(function: Callable[..., object], /, *args, **kwargs):
 
 def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.reference_store.get_instrument.return_value.asset_class = "stock"
     lake_market.version_id.return_value = "lake:eq_bar_daily:gen-1"
     facade = TechnicalAnalysisFacade(
         lake_market=lake_market,

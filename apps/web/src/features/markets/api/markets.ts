@@ -91,22 +91,30 @@ export async function fetchMacroOverview(
 	return data;
 }
 
-export async function fetchIndustryHeatmap(request: MarketsClockRequest = {}): Promise<IndustryHeatmapResponse> {
+export async function fetchIndustryHeatmap(
+	request: MarketsClockRequest = {},
+	signal?: AbortSignal,
+): Promise<IndustryHeatmapResponse> {
 	const clockQuery = assertQueryClockPair({
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
 	return apiClient.get("/api/v1/markets/industry-heatmap", {
+		...(signal ? { signal } : {}),
 		params: { query: clockQuery },
 	});
 }
 
-export async function fetchEtfRotation(request: MarketsClockRequest = {}): Promise<ETFRotationResponse> {
+export async function fetchEtfRotation(
+	request: MarketsClockRequest = {},
+	signal?: AbortSignal,
+): Promise<ETFRotationResponse> {
 	const clockQuery = assertQueryClockPair({
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
 	return apiClient.get("/api/v1/markets/etf-rotation", {
+		...(signal ? { signal } : {}),
 		params: { query: clockQuery },
 	});
 }

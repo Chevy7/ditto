@@ -749,7 +749,7 @@ def _record_auxiliary_denial(
         event="ingestion_auxiliary_permission_denied",
         dataset_key=dataset,
         api_name=api_name,
-        anomaly_recorded=options.catalog_store is not None,
+        is_anomaly_recorded=options.catalog_store is not None,
         error=detail,
         **window,
     )

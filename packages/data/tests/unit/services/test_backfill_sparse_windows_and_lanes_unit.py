@@ -266,7 +266,7 @@ def test_permission_anomaly_keeps_actionable_reason_without_remote_query(
     assert "fixture-only-value" not in anomaly.reason + str(event)
     assert event["dataset_key"] == anomaly.dataset_key
     assert event["api_name"] == "stock_st"
-    assert event["anomaly_recorded"] is True
+    assert event["is_anomaly_recorded"] is True
     assert event["error"]
     assert str(event["error"]) in anomaly.reason
     if days == 1:
@@ -309,7 +309,7 @@ def test_denial_with_no_catalog_or_write_failure_never_claims_recorded(
     denial_log: list[dict[str, object]],
 ) -> None:
     assert _collect_auxiliary(_denied_client(), 1, None).is_empty()
-    assert denial_log[0]["anomaly_recorded"] is False
+    assert denial_log[0]["is_anomaly_recorded"] is False
     catalog = LakeCatalogStore(tmp_path)
 
     def fail(_record: object) -> None:

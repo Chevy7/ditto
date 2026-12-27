@@ -19,7 +19,10 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries.technical_analysis_source import technical_bar_dataset
+from ditto_application.queries.technical_analysis_source import (
+    technical_bar_source,
+    technical_bar_version,
+)
 
 __all__ = [
     "TechnicalAnalysisEvaluator",
@@ -224,7 +227,7 @@ class TechnicalAnalysisFacade:
             request.instrument_code
         ):
             raise AppQueryError("technical analysis instrument code is invalid")
-        dataset_key = technical_bar_dataset(
+        _, dataset_key = technical_bar_source(
             self._lake_market, int(request.instrument_id)
         )
         requested = request.source_snapshot_ids
@@ -234,7 +237,7 @@ class TechnicalAnalysisFacade:
             )
         # The lake retains the latest revision. Explicit IDs constrain that read;
         # they cannot stand in for a historical copy of the underlying prices.
-        snapshot_ids = (self._lake_market.version_id(dataset_key),)
+        snapshot_ids = (technical_bar_version(self._lake_market, dataset_key),)
         if requested and requested != snapshot_ids:
             raise AppQueryError("指定的行情版本已不可用。请重新核对来源")
         if not requested:

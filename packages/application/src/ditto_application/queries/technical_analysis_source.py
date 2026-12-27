@@ -10,7 +10,11 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.models import InstrumentIdRange
 from ditto_data.query.contracts import PITQueryContext
-from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    clock_from_cutoff,
+    parse_lake_version_id,
+)
 from ditto_data.services.market_types import AdjType
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
@@ -21,7 +25,8 @@ __all__ = [
     "AdjustmentFactor",
     "PublishedTechnicalAnalysisSource",
     "SuspensionEvidence",
-    "technical_bar_dataset",
+    "technical_bar_source",
+    "technical_bar_version",
 ]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -53,10 +58,10 @@ def _finite_non_negative(value: object, default: float = 0.0) -> float | None:
     return parsed
 
 
-def technical_bar_dataset(
+def technical_bar_source(
     lake_market: LakeMarketReader,
     instrument_id: int,
-) -> Literal["eq_bar_daily", "etf_bar_daily"]:
+) -> tuple[Literal["stock", "etf"], str]:
     """Use the same instrument identity for the publication and the prices."""
     master = lake_market.reference_store.get_instrument(instrument_id)
     if master is not None:
@@ -64,9 +69,22 @@ def technical_bar_dataset(
     else:
         try:
             asset_class = InstrumentIdRange.detect_asset_class([instrument_id])
-        except ValueError:
-            asset_class = "stock"
-    return "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
+        except ValueError as exc:
+            raise AppQueryError("无法确认技术分析标的类别") from exc
+    if asset_class == "stock":
+        return "stock", "eq_bar_daily"
+    if asset_class == "etf":
+        return "etf", "etf_bar_daily"
+    raise AppQueryError("技术分析标的仅支持股票与 ETF")
+
+
+def technical_bar_version(lake_market: LakeMarketReader, dataset_key: str) -> str:
+    """The reader reports generation zero when the catalog has no publication."""
+    version = lake_market.version_id(dataset_key)
+    parsed = parse_lake_version_id(version)
+    if parsed is None or parsed[0] != dataset_key or parsed[1] <= 0:
+        raise AppQueryError("行情版本尚未发布。无法确认技术分析依据")
+    return version
 
 
 class PublishedTechnicalAnalysisSource:
@@ -86,7 +104,7 @@ class PublishedTechnicalAnalysisSource:
         """Return PIT-visible OHLCV bars for ``instrument_id`` at ``context``."""
         del instrument_code
         iid = int(instrument_id)
-        dataset_key = technical_bar_dataset(self._lake_market, iid)
+        asset_class, dataset_key = technical_bar_source(self._lake_market, iid)
         snapshot = context.snapshot_for(dataset_key)
         clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
         start_date = window[0] if window is not None else None
@@ -96,7 +114,7 @@ class PublishedTechnicalAnalysisSource:
 
         try:
             frame = self._lake_market.bars(
-                asset_class="etf" if dataset_key == "etf_bar_daily" else "stock",
+                asset_class=asset_class,
                 clock=clock,
                 start=start_date,
                 end=end_date,
@@ -107,7 +125,7 @@ class PublishedTechnicalAnalysisSource:
             raise AppQueryError(f"technical analysis lake query failed: {exc}") from exc
 
         # An empty result must carry the same evidence as a populated one.
-        snapshot_id = self._lake_market.version_id(dataset_key)
+        snapshot_id = technical_bar_version(self._lake_market, dataset_key)
         if snapshot.source_snapshot_ids != (snapshot_id,):
             raise AppQueryError("行情版本已变化。请按原业务时间重新读取")
         if frame.is_empty():

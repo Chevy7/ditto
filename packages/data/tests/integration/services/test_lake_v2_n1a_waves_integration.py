@@ -1018,7 +1018,9 @@ def test_share_unlock_failure_is_optional_only_for_permission_errors(
         validate_tushare_response(
             {
                 "code": 50101,
-                "msg": "参数错误" if day == parameter_day else "没有接口访问权限",
+                "msg": "参数错误"
+                if day == parameter_day
+                else "没有接口访问权限 https://example.invalid/data?key=fixture-only-value",
                 "data": None,
             }
         )
@@ -1038,6 +1040,7 @@ def test_share_unlock_failure_is_optional_only_for_permission_errors(
         assert batch.optional_skip
         assert batch.degraded_reason is not None
         assert "tushare_permission_denied" in batch.degraded_reason
+        assert "fixture-only-value" not in batch.degraded_reason
     else:
         with pytest.raises(SourceFetchError) as error:
             fetch(target)
@@ -1920,7 +1923,13 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
             )
         if api_name != endpoint or code == 0:
             return pl.DataFrame()
-        validate_tushare_response({"code": code, "msg": message, "data": None})
+        validate_tushare_response(
+            {
+                "code": code,
+                "msg": message + " https://example.invalid/data?key=fixture-only-value",
+                "data": None,
+            }
+        )
         raise AssertionError("invalid envelope accepted")
 
     monkeypatch.setattr(
@@ -1961,8 +1970,15 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
         assert calls.count(endpoint) == 1
     else:
         assert endpoint in calls
+    cat = LakeCatalogStore(tmp_path / "state")
     (saved,) = cat.list_ingestion_runs(dataset_key=dataset, limit=5)
     assert saved.status == expected
+    assert "fixture-only-value" not in (saved.error_message or "")
+    assert "fixture-only-value" not in (outcome.error_message or "")
+    assert all(
+        "fixture-only-value" not in row.reason
+        for row in cat.list_dq_anomalies(dataset_key=dataset)
+    )
     wm = cat.get_watermark(dataset)
     assert wm is not None
     assert wm.optional_skip is (expected == "skipped")

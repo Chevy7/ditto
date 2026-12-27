@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion._bar_context import (
@@ -284,7 +284,7 @@ class DataLakeBootstrap:
                 year=year,
                 quarter=quarter,
                 path=str(stage_file),
-                error=str(exc)[:160],
+                error=failure_detail(exc, limit=160),
             )
             stage_file.unlink(missing_ok=True)
             return None
@@ -444,7 +444,7 @@ class DataLakeBootstrap:
             logger.warning(
                 "Bootstrap progress callback raised an error",
                 event="bootstrap_progress_callback_error",
-                error=str(exc),
+                error=failure_detail(exc),
             )
 
     def _execute_single_partition(
@@ -488,7 +488,7 @@ class DataLakeBootstrap:
     ) -> tuple[Literal["degraded", "deferred"], str]:
         spec = LAKE_DATASET_SPECS[dataset_key]
         if spec.auxiliary_permission_degradable and is_permission_denied_error(exc):
-            detail = f"permission_denied: {exc}"
+            detail = f"permission_denied: {failure_detail(exc)}"
             state.degraded_datasets.add(dataset_key)
             self._emit_progress(
                 state.on_progress,
@@ -513,7 +513,7 @@ class DataLakeBootstrap:
                     year=year,
                     status="failed",
                     rows_written=rows_so_far,
-                    detail=str(exc),
+                    detail=failure_detail(exc),
                 ),
             )
             raise exc
@@ -522,7 +522,7 @@ class DataLakeBootstrap:
             BootstrapFailedPartition(
                 dataset_key=dataset_key,
                 year=year,
-                error=str(exc),
+                error=failure_detail(exc),
             )
         )
         logger.warning(
@@ -531,9 +531,9 @@ class DataLakeBootstrap:
             dataset_key=dataset_key,
             year=year,
             tier=spec.criticality_tier,
-            error=str(exc)[:200],
+            error=failure_detail(exc, limit=200),
         )
-        return "deferred", f"deferred_to_heal_pass: {exc}"
+        return "deferred", f"deferred_to_heal_pass: {failure_detail(exc)}"
 
     def _backfill_single_file_dataset(
         self,
@@ -774,7 +774,7 @@ class DataLakeBootstrap:
                         BootstrapFailedPartition(
                             dataset_key=dataset_key,
                             year=year,
-                            error=str(exc),
+                            error=failure_detail(exc),
                         )
                     )
                     self._emit_progress(
@@ -784,7 +784,7 @@ class DataLakeBootstrap:
                             dataset_key=dataset_key,
                             year=year,
                             status="failed",
-                            detail=str(exc),
+                            detail=failure_detail(exc),
                         ),
                     )
         return healed, unresolved

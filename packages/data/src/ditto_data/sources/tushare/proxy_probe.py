@@ -312,8 +312,20 @@ def is_permission_denied_error(exc: Exception) -> bool:
             return status_code == _HTTP_FORBIDDEN
         if exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE:
             return True
-    text = str(exc)
-    return bool(_HTTP_403_PATTERN.search(text)) or has_endpoint_denial(text)
+    # Some legacy adapters signal an HTTP status or a provider-specific
+    # refusal via RuntimeError. Filesystem and storage failures may also say
+    # "permission denied", but are never evidence about endpoint access.
+    if isinstance(exc, SourceFetchError):
+        text = str(exc)
+        return bool(_HTTP_403_PATTERN.search(text)) or has_endpoint_denial(text)
+    if isinstance(exc, RuntimeError):
+        return str(exc).strip().casefold() in (
+            "http 403 forbidden",
+            "http 403",
+            "403 forbidden",
+            "没有接口访问权限",
+        )
+    return False
 
 
 def _is_forbidden_error(exc: Exception) -> bool:

@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_platform.foundation import failure_detail
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
@@ -375,7 +376,7 @@ def _run_tushare_wave_batch(
                 frame=empty_lake_frame(dataset_key),
                 partition_key=partition_key,
                 source=source,
-                degraded_reason=f"tushare_permission_denied: {exc}",
+                degraded_reason=f"tushare_permission_denied: {failure_detail(exc)}",
                 optional_skip=True,
             )
         raise

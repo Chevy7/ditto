@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -105,7 +106,7 @@ class _Source:
 def _mock_lake_market() -> MagicMock:
     lake_market = MagicMock(spec=LakeMarketReader)
     lake_market.reference_store = MagicMock()
-    lake_market.reference_store.get_instrument.return_value = None
+    lake_market.reference_store.get_instrument.return_value.asset_class = "stock"
     lake_market.version_id.return_value = _SNAP
     return lake_market
 
@@ -243,3 +244,77 @@ def test_technical_read_never_labels_current_prices_with_another_publication(
     assert latest.input_hash != first.input_hash
     assert latest.readings != first.readings
     assert latest.last_visible_bar_at == first.last_visible_bar_at
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "case", ["pinned_zero", "orphan_rows", "index", "unresolved", "empty_window"]
+)
+def test_technical_analysis_requires_a_published_stock_or_etf(
+    tmp_path: Path,
+    case: str,
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    iid = {"index": 3_000_001, "unresolved": 99}.get(case, 1_000_001)
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 21), date(2026, 8, 31))
+    if case != "unresolved":
+        seed_instruments(
+            fx.reference_store,
+            [iid],
+            asset_class="index" if case == "index" else "stock",
+        )
+    if case == "empty_window":
+        seed_instruments(fx.reference_store, [1_000_002], asset_class="stock")
+        write_equity_bars(
+            fx.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [1_000_002],
+                    "trade_date": [date(2026, 8, 28)],
+                    "close": [16.0],
+                }
+            ),
+        )
+    if case == "orphan_rows":
+        source = build_lake_fixture(tmp_path, "source")
+        write_equity_bars(
+            source.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [iid] * 6,
+                    "trade_date": [date(2026, 8, d) for d in (21, 24, 25, 26, 27, 28)],
+                    "close": [10.0, 11.0, 12.0, 13.0, 14.0, 15.0],
+                }
+            ),
+        )
+        shutil.copytree(source.lake_root, fx.lake_root, dirs_exist_ok=True)
+        assert fx.reader.read_partition("eq_bar_daily", "2026").height == 6
+    facade = TechnicalAnalysisFacade(
+        lake_market=fx.lake_market,
+        query=TechnicalAnalysisQueryService(
+            PublishedTechnicalAnalysisSource(fx.lake_market), TechnicalAnalysisService()
+        ),
+    )
+    cutoff = datetime(2026, 8, 31, 1, tzinfo=UTC)
+    request = replace(
+        _request(),
+        instrument_id=InstrumentId(iid),
+        as_of=cutoff,
+        knowledge_cutoff=cutoff,
+        publication_cutoff=cutoff,
+        source_snapshot_ids=("lake:eq_bar_daily:gen-0",)
+        if case == "pinned_zero"
+        else (),
+    )
+    if case == "empty_window":
+        empty = facade.get_snapshot(request)
+        assert empty.last_visible_bar_at is None
+        assert empty.status == "blocked"
+        assert empty.missing_inputs
+        assert empty.source_snapshot_ids == (fx.lake_market.version_id("eq_bar_daily"),)
+        return
+    assert fx.catalog_store.get_watermark("eq_bar_daily") is None
+    with pytest.raises(
+        AppQueryError, match="标的" if case in ("index", "unresolved") else "行情版本"
+    ):
+        facade.get_snapshot(request)

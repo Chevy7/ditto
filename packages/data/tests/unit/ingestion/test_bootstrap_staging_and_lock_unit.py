@@ -677,7 +677,12 @@ def test_gateway_partition_outcome_respects_dataset_and_parsed_error(
 
     def fetch(_dataset: str, year: int) -> pl.DataFrame:
         attempts.append(year)
-        validate_tushare_response({"code": code, "msg": message})
+        validate_tushare_response(
+            {
+                "code": code,
+                "msg": message + " https://example.invalid/data?key=fixture-only-value",
+            }
+        )
         raise AssertionError("invalid envelope was accepted")
 
     bootstrap = DataLakeBootstrap(
@@ -701,6 +706,7 @@ def test_gateway_partition_outcome_respects_dataset_and_parsed_error(
     else:
         with pytest.raises(SourceFetchError, match=message):
             bootstrap.run(start_year=2026, end_year=2026, on_progress=events.append)
+    assert all("fixture-only-value" not in (event.detail or "") for event in events)
     assert attempts == [2026]
     assert cat_store.get_watermark(dataset) is None
     assert not cat_store.load_bootstrap_checkpoint()
@@ -709,3 +715,53 @@ def test_gateway_partition_outcome_respects_dataset_and_parsed_error(
     ]
     assert ("degraded" if degraded else "failed") in statuses
     assert ("failed" if degraded else "degraded") not in statuses
+
+
+@pytest.mark.parametrize("heal", [False, True])
+def test_local_write_denial_cannot_skip_an_optional_dataset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, heal: bool
+) -> None:
+    ref, cat, writer, doctor = _make_stores(tmp_path)
+    dataset = "eq_moneyflow_daily"
+    attempts: list[int] = []
+    events: list[BootstrapProgressEvent] = []
+
+    def fetch(key: str, year: int) -> pl.DataFrame:
+        assert key == dataset
+        attempts.append(year)
+        return _moneyflow_frame(year)
+
+    def write_denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", "moneyflow.parquet")
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref,
+        catalog_store=cat,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=fetch,
+            dataset_keys=(dataset,),
+        ),
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "write_yearly_frame", write_denied)
+        error = DataError if heal else PermissionError
+        with pytest.raises(error, match="Permission denied"):
+            bootstrap.run(
+                start_year=2026,
+                end_year=2026,
+                continue_on_error=heal,
+                on_progress=events.append,
+            )
+    assert "failed" in [e.status for e in events if e.dataset_key == dataset]
+    assert all(e.status != "degraded" for e in events)
+    assert cat.get_watermark(dataset) is None
+    assert not cat.load_bootstrap_checkpoint()
+    report = bootstrap.run(start_year=2026, end_year=2026)
+    assert not report.failed_partitions
+    assert not report.degraded_datasets
+    assert attempts == [2026] * (3 if heal else 2)
+    assert LakeCatalogStore(tmp_path).get_watermark(dataset) is not None
