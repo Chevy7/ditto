@@ -74,6 +74,7 @@ const manualEventBody: ManualEventRequest = {
 };
 
 const reverseManualEventBody: ReverseManualEventRequest = {
+	expected_ledger_hash: "revision-1",
 	actor: "local-user",
 	idempotency_key: "manual-reversal-1",
 	note: "reverse",
@@ -113,14 +114,32 @@ describe("manual account typed API boundary", () => {
 			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04&recorded_through=2026-09-04T15%3A00%3A00%2B08%3A00",
 		);
 
-		const evtFetch = respondWith({ status: "created" }, 201);
+		const evtFetch = respondWith(
+			{
+				status: "created",
+				account: { account_id: "manual-a" },
+				event: {
+					account_id: "manual-a",
+					account_kind: "manual",
+					event_type: "buy",
+					event_hash: "hash",
+					event_id: "event",
+					idempotency_key: manualEventBody.idempotency_key,
+				},
+			},
+			201,
+		);
 		vi.stubGlobal("fetch", evtFetch);
 		await recordManualAccountEvent("manual-a", manualEventBody);
 		expect(requestPath(capturedRequest(evtFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/events");
 
 		const corrFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", corrFetch);
-		await correctManualAccountEvent("manual-a", { corrects_event_id: "event-0", replacement: manualEventBody });
+		await correctManualAccountEvent("manual-a", {
+			expected_ledger_hash: "revision-1",
+			corrects_event_id: "event-0",
+			replacement: manualEventBody,
+		});
 		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/corrections");
 
 		const revFetch = respondWith({ status: "created" }, 201);

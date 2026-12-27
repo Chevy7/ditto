@@ -529,6 +529,7 @@ def _assert_all_manual_writes_rejected(
             "POST",
             "/api/v1/portfolio/accounts/ALL_MANUAL/corrections",
             {
+                "expected_ledger_hash": "unavailable",
                 "corrects_event_id": "fake-id",
                 "replacement": {
                     "event_type": "deposit",
@@ -544,6 +545,7 @@ def _assert_all_manual_writes_rejected(
             "POST",
             "/api/v1/portfolio/accounts/ALL_MANUAL/reversals",
             {
+                "expected_ledger_hash": "unavailable",
                 "reverses_event_id": "fake-id",
                 "trade_date": d_asof,
                 "settlement_date": d_asof,

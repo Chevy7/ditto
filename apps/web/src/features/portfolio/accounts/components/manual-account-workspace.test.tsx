@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import type {
@@ -196,7 +196,32 @@ async function pickInstrument42(user: ReturnType<typeof userEvent.setup>) {
 	await user.keyboard("{Enter}");
 }
 
+function previewFor(source: Ledger) {
+	return http.post("/api/v1/portfolio/accounts/manual-a/reversals/preview", async ({ request }) => {
+		const body = (await request.json()) as { reverses_event_id: string; as_of_date: string };
+		return HttpResponse.json({
+			data: {
+				account_id: "manual-a",
+				reverses_event_id: body.reverses_event_id,
+				as_of: body.as_of_date,
+				ledger_hash: source.ledger_revision.ledger_hash,
+				can_reverse: true,
+				reason: null,
+				before_cash_available: "80885.00",
+				after_cash_available: "100000.00",
+				cash_delta: "19115.00",
+				position_deltas: [],
+			},
+		});
+	});
+}
+
 describe("ManualAccountWorkspace", () => {
+	beforeEach(() => {
+		window.sessionStorage.clear();
+		useManualDraftsStore.getState().resetAll();
+		server.use(previewFor(ledger));
+	});
 	it("shows the immutable identity, rebuilt balances, positions, and integrity evidence", async () => {
 		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
 
@@ -225,7 +250,10 @@ describe("ManualAccountWorkspace", () => {
 					{
 						data: {
 							account: ledger.account,
-							event: responseEvent({ event_type: body.event_type, idempotency_key: body.idempotency_key }),
+							event: responseEvent({
+								event_type: body.event_type,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
+							}),
 							status: "created",
 						},
 					},
@@ -276,7 +304,10 @@ describe("ManualAccountWorkspace", () => {
 					{
 						data: {
 							account: ledger.account,
-							event: responseEvent({ event_type: body.event_type, idempotency_key: body.idempotency_key }),
+							event: responseEvent({
+								event_type: body.event_type,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
+							}),
 							status: attempts > 1 ? "replayed" : "created",
 						},
 					},
@@ -524,7 +555,11 @@ describe("ManualAccountWorkspace", () => {
 
 		await waitFor(() =>
 			expect(reverseRequest).toHaveBeenCalledWith(
-				expect.objectContaining({ reverses_event_id: "event-001", note: "期初金额录入错误" }),
+				expect.objectContaining({
+					expected_ledger_hash: ledger.ledger_revision.ledger_hash,
+					reverses_event_id: "event-001",
+					note: "期初金额录入错误",
+				}),
 			),
 		);
 	});
@@ -544,7 +579,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								corrects_event_id: body.corrects_event_id,
 								event_type: "correction",
-								idempotency_key: body.replacement.idempotency_key,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1023,7 +1058,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								corrects_event_id: "event-001",
 								event_type: "correction",
-								idempotency_key: body.replacement.idempotency_key,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1096,7 +1131,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								corrects_event_id: "event-001",
 								event_type: "correction",
-								idempotency_key: body.replacement.idempotency_key,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1174,7 +1209,7 @@ describe("ManualAccountWorkspace", () => {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: "reversal",
-								idempotency_key: body.idempotency_key,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 								reverses_event_id: body.reverses_event_id,
 							}),
 							status: "created",
@@ -1266,6 +1301,7 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();
 		server.use(
+			previewFor(correctedLedger),
 			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
 			http.post("/api/v1/portfolio/accounts/manual-a/reversals", async ({ request }) => {
 				const body = (await request.json()) as ReverseManualEventRequest;
@@ -1344,7 +1380,7 @@ describe("ManualAccountWorkspace", () => {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: postedEvent.event_type,
-								idempotency_key: postedEvent.idempotency_key,
+								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 							}),
 							status: "created",
 						},
@@ -1527,5 +1563,260 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getByLabelText("备注")).toHaveValue("live-buy-draft");
 		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-12-26");
 		expect(screen.queryByTestId("manual-composer-historical-lock")).not.toBeInTheDocument();
+	});
+});
+
+describe("Manual preview and posting recovery", () => {
+	beforeEach(() => {
+		window.sessionStorage.clear();
+		useManualDraftsStore.getState().resetAll();
+		useQueryClockStore.getState().returnToLive();
+	});
+	const account = <ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />;
+	async function enterDeposit() {
+		fireEvent.click(await screen.findByTestId("manual-draft-tab-deposit"));
+		fireEvent.change(screen.getByLabelText("总额"), { target: { value: "800" } });
+		fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+	}
+	function deposit(key: string) {
+		return responseEvent({
+			event_type: "deposit",
+			event_id: "evt-deposit",
+			trade_date: "2026-08-31",
+			settlement_date: "2026-08-31",
+			gross_amount: "800.00",
+			net_cash: "800.00",
+			idempotency_key: key,
+		});
+	}
+	it.each(["before", "after", "wrong receipt", "different amount"])(
+		"retains a single deposit through %s delivery, tab change, account switch and reload",
+		async (failure) => {
+			const writes: { key: string; body: string }[] = [];
+			const committed = new Set<string>();
+			server.use(
+				http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) =>
+					HttpResponse.json({ data: { ...ledger, account: receiptAccount(String(params["accountId"])) } }),
+				),
+				http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+					const key = request.headers.get("Idempotency-Key") ?? "";
+					writes.push({ key, body: await request.text() });
+					if (writes.length === 1 && failure === "before") return HttpResponse.error();
+					const status = committed.has(key) ? "replayed" : "created";
+					committed.add(key);
+					if (writes.length === 1 && failure === "after") return HttpResponse.error();
+					return HttpResponse.json(
+						{
+							data: {
+								account: ledger.account,
+								event:
+									failure === "different amount" && writes.length === 1
+										? { ...deposit(key), gross_amount: "801.00" }
+										: deposit(failure === "wrong receipt" && writes.length === 1 ? "mismatch" : key),
+								status,
+							},
+						},
+						{ status: 201 },
+					);
+				}),
+			);
+			const view = render(account, { wrapper: createWrapper() });
+			await enterDeposit();
+			await screen.findByText(/回执待核对/);
+			await waitFor(() => expect(screen.getByTestId("manual-event-submit-btn")).toBeEnabled());
+			fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
+			fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));
+			expect(screen.getByLabelText("总额")).toHaveValue("800");
+			view.rerender(<ManualAccountWorkspace accountId="manual-b" asOf="2026-08-31" />);
+			await screen.findByTestId("manual-draft-tab-deposit");
+			expect(screen.queryByText(/回执待核对/)).toBeNull();
+			view.unmount();
+			useManualDraftsStore.getState().resetAll();
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			render(account, { wrapper: createWrapper() });
+			await screen.findByTestId("manual-composer-historical-lock");
+			expect(screen.queryByText(/回执待核对/)).toBeNull();
+			act(() => useQueryClockStore.getState().returnToLive());
+			await screen.findByText(/回执待核对/);
+			expect(screen.getByLabelText("总额")).toHaveValue("800");
+			expect(writes).toHaveLength(1);
+			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+			await screen.findByText(/evt-deposit/);
+			await waitFor(() => expect(screen.queryByText(/回执待核对/)).toBeNull());
+			expect(writes).toHaveLength(2);
+			expect(writes[0]?.key).toMatch(/^manual-event:/);
+			expect(writes[0]).toEqual(writes[1]);
+			expect(committed.size).toBe(1);
+			fireEvent.click(screen.getByRole("button", { name: "另录同额" }));
+			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+			await waitFor(() => expect(committed.size).toBe(2));
+		},
+	);
+	it("warns without session storage, blocks a second intent and allows reconciliation against the returned ledger", async () => {
+		const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("storage denied");
+		});
+		let key: string | undefined;
+		let writes = 0;
+		try {
+			server.use(
+				http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+					HttpResponse.json({ data: key ? { ...ledger, events: [...ledger.events, deposit(key)] } : ledger }),
+				),
+				http.post("/api/v1/portfolio/accounts/manual-a/events", ({ request }) => {
+					writes++;
+					key = request.headers.get("Idempotency-Key") ?? "";
+					return HttpResponse.error();
+				}),
+			);
+			render(account, { wrapper: createWrapper() });
+			await enterDeposit();
+			await screen.findByText(/回执待核对/);
+			expect(screen.getByTestId("manual-composer-storage-unprotected")).toBeVisible();
+			fireEvent.change(screen.getByLabelText("总额"), { target: { value: "801" } });
+			expect(screen.getByTestId("manual-event-submit-btn")).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
+			expect(screen.getByLabelText("总额")).toHaveValue("800");
+			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+			await screen.findByText(/事件已重放/);
+			expect(writes).toBe(1);
+			expect(
+				useManualDraftsStore.getState().getScopedDraft("manual-a", "deposit", "2026-08-31").draft?.grossAmount,
+			).toBe("801");
+		} finally {
+			blocked.mockRestore();
+		}
+	});
+	it("keeps the earlier phase when the POST_CLOSE ledger finishes last", async () => {
+		let release: () => void = () => {};
+		const late = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		let after = false;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", async ({ request }) => {
+				const post = new URL(request.url).searchParams.get("phase") === "POST_CLOSE";
+				if (post) {
+					after = true;
+					await late;
+				}
+				return HttpResponse.json({
+					data: {
+						...ledger,
+						account: { ...ledger.account, name: post ? "盘后版本" : "盘前版本" },
+						snapshot: {
+							...ledger.snapshot,
+							cash: { ...ledger.snapshot.cash, available: post ? "1800.00" : "1000.00" },
+						},
+					},
+				});
+			}),
+		);
+		try {
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			render(<QueryClientProvider client={client}>{account}</QueryClientProvider>);
+			await waitFor(() => expect(after).toBe(true));
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "PRE_OPEN"));
+			await screen.findByText("盘前版本");
+			release();
+			await waitFor(() => expect(client.isFetching()).toBe(0));
+			expect(screen.getByText("1,000.00")).toBeVisible();
+			expect(screen.queryByText("盘后版本")).toBeNull();
+		} finally {
+			release();
+			act(() => useQueryClockStore.getState().reset());
+		}
+	});
+	it("retains a rejected deposit and its input without claiming an uncertain write", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () =>
+				HttpResponse.json({ detail: "金额超出限制" }, { status: 422 }),
+			),
+		);
+		render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/金额超出限制/);
+		await waitFor(() => expect(screen.getByTestId("manual-event-submit-btn")).toBeEnabled());
+		expect(screen.queryByText(/回执待核对/)).toBeNull();
+		expect(useManualDraftsStore.getState().getScopedDraft("manual-a", "deposit", "2026-08-31").draft?.grossAmount).toBe(
+			"800",
+		);
+	});
+	it("keeps the successful receipt when a ledger refresh fails and retries only the read", async () => {
+		let ledgerReads = 0;
+		let writes = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				++ledgerReads === 2
+					? HttpResponse.json({ detail: "账本暂不可读" }, { status: 503 })
+					: HttpResponse.json({ data: ledger }),
+			),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", ({ request }) => {
+				writes++;
+				return HttpResponse.json(
+					{
+						data: {
+							account: ledger.account,
+							event: deposit(request.headers.get("Idempotency-Key") ?? ""),
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
+			}),
+		);
+		render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/账本暂不可读/);
+		expect(screen.getByText(/evt-deposit/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await screen.findByTestId("manual-draft-tab-deposit");
+		expect(screen.getByText(/evt-deposit/)).toBeInTheDocument();
+		expect(writes).toBe(1);
+		expect(ledgerReads).toBe(3);
+	});
+
+	it("blocks a reversal on a failed preview and retries only the original read", async () => {
+		let reads = 0;
+		let writes = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals/preview", () =>
+				++reads === 1
+					? new HttpResponse(null, { status: 503 })
+					: HttpResponse.json({
+							data: {
+								account_id: "manual-a",
+								reverses_event_id: "event-001",
+								as_of: "2026-08-31",
+								ledger_hash: ledger.ledger_revision.ledger_hash,
+								can_reverse: true,
+								reason: null,
+								before_cash_available: "1000.00",
+								after_cash_available: "200.00",
+								cash_delta: "-800.00",
+								position_deltas: [],
+							},
+						}),
+			),
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals", () => {
+				writes++;
+				return new HttpResponse(null, { status: 409 });
+			}),
+		);
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByRole("button", { name: "冲正 event-001" }));
+		fireEvent.change(screen.getByLabelText("冲正原因"), { target: { value: "重复登记" } });
+		await waitFor(() => expect(reads).toBe(1));
+		const submit = screen.getByRole("button", { name: "确认追加冲正" });
+		expect(submit).toBeDisabled();
+		fireEvent.click(submit);
+		expect(writes).toBe(0);
+		fireEvent.click(await screen.findByRole("button", { name: "重新预览冲正" }));
+		await waitFor(() => expect(submit).toBeEnabled());
+		expect(reads).toBe(2);
+		expect(writes).toBe(0);
 	});
 });

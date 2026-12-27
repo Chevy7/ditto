@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3f2d04de12ead497535fd60171e2992b0398dd83cd08700c3b3cc9d3effb60ad
+ * Schema SHA-256: 762859d1ffa66d9881438ea94872f15f6a22aa0d7efe0755bba0ef3cf893e00a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6620,6 +6620,8 @@ export interface components {
             cash_delta: string;
             /** Ditto Cash Total */
             ditto_cash_total: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Matched Count */
             matched_count: number;
             /** Mismatch Count */
@@ -9504,6 +9506,8 @@ export interface components {
         CorrectManualEventRequest: {
             /** Corrects Event Id */
             corrects_event_id: string;
+            /** Expected Ledger Hash */
+            expected_ledger_hash: string;
             replacement: components["schemas"]["ManualEventRequest"];
         };
         /**
@@ -13237,6 +13241,8 @@ export interface components {
             content_base64?: string | null;
             /** Csv Text */
             csv_text?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /**
              * Merge Same Order
              * @default true
@@ -14978,6 +14984,8 @@ export interface components {
             event_type: components["schemas"]["ManualBusinessEventType"];
             /** Executed At */
             executed_at?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /** External Reference */
             external_reference?: string | null;
             /**
@@ -17534,6 +17542,8 @@ export interface components {
             instrument_id: number;
             /** Instrument Name */
             instrument_name: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /**
              * Suggested Event Type
              * @enum {string}
@@ -19253,6 +19263,8 @@ export interface components {
             can_reverse: boolean;
             /** Cash Delta */
             cash_delta: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Position Deltas */
             position_deltas: components["schemas"]["ReversalPositionDeltaResponse"][];
             /** Reason */
@@ -19267,6 +19279,8 @@ export interface components {
         ReverseManualEventRequest: {
             /** Actor */
             actor: string;
+            /** Expected Ledger Hash */
+            expected_ledger_hash: string;
             /**
              * Note
              * @default
@@ -20875,6 +20889,8 @@ export interface components {
             failed_count: number;
             /** Items */
             items: components["schemas"]["StatementPreviewRowResponse"][];
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Merged Order Groups */
             merged_order_groups: number;
             /** New Count */

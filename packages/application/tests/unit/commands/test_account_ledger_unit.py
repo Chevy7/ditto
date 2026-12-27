@@ -55,6 +55,13 @@ class _MemoryJournal:
         self.events[event.account_id].append(event)
         return event
 
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        if ledger_hash(self.list_events(events[0].account_id)) != expected_ledger_hash:
+            raise AccountLedgerRevisionConflict("stale ledger revision")
+        self.events[events[0].account_id].extend(events)
+
     def append_if_revision(
         self,
         event: AccountEvent,

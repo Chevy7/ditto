@@ -441,14 +441,14 @@ export function UnifiedAccountsPage({
 
 	const headerEquity =
 		currentTab === "manual"
-			? formatCnyFigure(manualSummaryLedger.data?.snapshot.total_value)
+			? formatCnyFigure(manualSummaryLedger.isError ? undefined : manualSummaryLedger.data?.snapshot.total_value)
 			: currentTab === "paper"
 				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
 				: `${realManualAccounts.length + paperAccounts.length} 账户`;
 
 	const headerSubtext =
 		currentTab === "manual"
-			? manualSummaryLedger.data
+			? !manualSummaryLedger.isError && manualSummaryLedger.data
 				? `${manualSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(manualSummaryLedger.data.snapshot.cash.available)}`
 				: `已建 ${realManualAccounts.length} 个实盘账本`
 			: currentTab === "paper"
@@ -534,7 +534,21 @@ export function UnifiedAccountsPage({
 				</div>
 			</header>
 
-			<AccountPerformanceStrip summary={performanceSummaryQuery.data} />
+			{performanceSummaryQuery.isError ? (
+				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
+					业绩汇总未更新 · {describeApiError(performanceSummaryQuery.error)}
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={performanceSummaryQuery.isFetching}
+						onClick={() => void performanceSummaryQuery.refetch()}
+					>
+						重试业绩汇总
+					</Button>
+				</div>
+			) : (
+				<AccountPerformanceStrip summary={performanceSummaryQuery.data} />
+			)}
 
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`} className="min-h-0 flex-1 overflow-y-auto">
 				<Suspense fallback={<div className="p-6 text-center text-xs text-(--text-secondary)">正在加载账户工作区…</div>}>
@@ -567,11 +581,26 @@ export function UnifiedAccountsPage({
 					{currentTab === "manual" && (
 						<div className="flex h-full min-h-0 flex-col">
 							{clockMode !== "historical" && !isConsolidatedManualAccountId(activeManualId) && (
-								<PendingCorporateActionsCard
-									key={`${activeManualId}:${effectiveAsOf}`}
-									items={pendingCorporateActionsQuery.data ?? []}
-									asOfDate={effectiveAsOf}
-								/>
+								<>
+									{pendingCorporateActionsQuery.isError && (
+										<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
+											公司行动未更新 · {describeApiError(pendingCorporateActionsQuery.error)}
+											<Button
+												size="xs"
+												variant="outline"
+												disabled={pendingCorporateActionsQuery.isFetching}
+												onClick={() => void pendingCorporateActionsQuery.refetch()}
+											>
+												重试公司行动
+											</Button>
+										</div>
+									)}
+									<PendingCorporateActionsCard
+										key={`${activeManualId}:${effectiveAsOf}`}
+										items={pendingCorporateActionsQuery.isError ? [] : (pendingCorporateActionsQuery.data ?? [])}
+										asOfDate={effectiveAsOf}
+									/>
+								</>
 							)}
 							<LazyManualAccountWorkspace
 								accountId={selectedManualAccountId}

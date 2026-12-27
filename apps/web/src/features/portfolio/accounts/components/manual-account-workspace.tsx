@@ -6,7 +6,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useSignalPlansProgress } from "@/entities/account";
+import { refreshManualAccount, useSignalPlansProgress } from "@/entities/account";
 import { useInstrumentLabels, useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
@@ -17,6 +17,8 @@ import {
 	type ManualAccountEvent,
 	type ManualAccountLedger,
 	type ManualEventRequest,
+	matchesEvent,
+	postedEvent,
 	recordManualAccountEvent,
 	renameManualAccount,
 	reverseManualAccountEvent,
@@ -30,7 +32,7 @@ import {
 import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEntry } from "./manual-account-entry";
-import { ManualAccountEventComposer } from "./manual-account-event-composer";
+import { ManualAccountEventComposer, type ManualPostingOutcome } from "./manual-account-event-composer";
 import {
 	buildLedgerChangeExplanation,
 	type LedgerChangeExplanation,
@@ -49,6 +51,7 @@ const INPUT_CLASS =
 interface ReversalDraft {
 	readonly target: ManualAccountEvent;
 	readonly reason: string;
+	readonly revision: string;
 	readonly key: string;
 }
 
@@ -72,19 +75,7 @@ function newReversalIdempotencyKey(): string {
 	return `manual-reversal:${crypto.randomUUID()}`;
 }
 
-export function ManualAccountWorkspace({
-	accountId,
-	asOf,
-	initialOnboarding,
-	onAccountSelected,
-	onSwitchAccount,
-	instrumentOptions = [],
-	isSearchingInstruments = false,
-	onInstrumentSearchChange,
-	availableDataVersionIds = [],
-	incomingPlanDraft,
-	onConsumeIncomingDraft,
-}: {
+interface WorkspaceProps {
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
 	readonly initialOnboarding?: boolean | undefined;
@@ -96,22 +87,57 @@ export function ManualAccountWorkspace({
 	readonly availableDataVersionIds?: readonly string[] | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
-}) {
+}
+
+export function ManualAccountWorkspace(props: WorkspaceProps) {
+	const mode = useQueryClockStore((state) => state.mode);
+	const phase = useQueryClockStore((state) => state.phase);
+	const [openImportFor, setOpenImportFor] = useState<string>();
+	return (
+		<AccountSession
+			key={JSON.stringify([props.accountId, props.asOf, mode, phase])}
+			{...props}
+			initialImport={Boolean(props.accountId && props.accountId === openImportFor)}
+			onOpenImport={setOpenImportFor}
+		/>
+	);
+}
+
+function AccountSession({
+	initialImport,
+	onOpenImport,
+	accountId,
+	asOf,
+	initialOnboarding,
+	onAccountSelected,
+	onSwitchAccount,
+	instrumentOptions = [],
+	isSearchingInstruments = false,
+	onInstrumentSearchChange,
+	availableDataVersionIds = [],
+	incomingPlanDraft,
+	onConsumeIncomingDraft,
+}: WorkspaceProps & { readonly initialImport: boolean; readonly onOpenImport: (id?: string) => void }) {
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
+	const [postedId, setPostedId] = useState<string>();
 	const [message, setMessage] = useState<string | null>(null);
 	const [renamingAccount, setRenamingAccount] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
 	const [explanation, setExplanation] = useState<ExplanationState>();
-	const [correctionTarget, setCorrectionTarget] = useState<ManualAccountEvent>();
+	const [correctionTarget, setCorrectionTarget] = useState<{ target: ManualAccountEvent; revision: string }>();
 	const [reversalDraft, setReversalDraft] = useState<ReversalDraft>();
-	const [importDrawerOpen, setImportDrawerOpen] = useState(false);
+	const [importDrawerOpen, setImportDrawerOpen] = useState(initialImport);
+	useEffect(() => {
+		if (initialImport) onOpenImport();
+	}, [initialImport, onOpenImport]);
 	const [reconcileDrawerOpen, setReconcileDrawerOpen] = useState(false);
 
 	const activeExplanation = explanation?.accountId === accountId ? explanation?.value : undefined;
-	const activeCorrectionTarget = correctionTarget?.account_id === accountId ? correctionTarget : undefined;
+	const activeCorrectionTarget =
+		correctionTarget?.target.account_id === accountId ? correctionTarget?.target : undefined;
 	const activeReversalDraft = reversalDraft?.target.account_id === accountId ? reversalDraft : undefined;
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
@@ -131,7 +157,7 @@ export function ManualAccountWorkspace({
 		manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated, { phase: clockPhase }),
 	);
 	const consolidatedRiskQuery = useQuery(
-		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated),
+		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated, clockPhase),
 	);
 
 	const positionInstrumentIds = useMemo(
@@ -152,11 +178,26 @@ export function ManualAccountWorkspace({
 	const reversalPreviewQuery = useQuery(
 		manualReversalPreviewQueryOptions({
 			accountId,
+			phase: clockPhase,
+			revision: activeReversalDraft?.revision,
 			reversesEventId: readOnly ? undefined : activeReversalDraft?.target.event_id,
 			asOf: effectiveAsOf,
 			isConsolidated,
 		}),
 	);
+
+	const preview = reversalPreviewQuery.data;
+	const verifiedPreview =
+		activeReversalDraft &&
+		reversalPreviewQuery.isSuccess &&
+		!reversalPreviewQuery.isFetching &&
+		preview?.account_id === accountId &&
+		preview?.reverses_event_id === activeReversalDraft.target.event_id &&
+		preview.as_of === effectiveAsOf &&
+		preview.ledger_hash === activeReversalDraft.revision &&
+		preview.ledger_hash === ledgerQuery.data?.ledger_revision.ledger_hash
+			? preview
+			: null;
 
 	const labelIds = useMemo(
 		() => [
@@ -164,37 +205,52 @@ export function ManualAccountWorkspace({
 			...(ledgerQuery.data?.events ?? []).flatMap((event) =>
 				event.instrument_id == null ? [] : [event.instrument_id],
 			),
-			...(reversalPreviewQuery.data?.position_deltas ?? []).map((delta) => delta.instrument_id),
+			...(verifiedPreview?.position_deltas ?? []).map((delta) => delta.instrument_id),
 		],
-		[positionInstrumentIds, ledgerQuery.data?.events, reversalPreviewQuery.data?.position_deltas],
+		[positionInstrumentIds, ledgerQuery.data?.events, verifiedPreview?.position_deltas],
 	);
 	const labels = useInstrumentLabels(labelIds);
 
 	const refresh = async () => {
 		if (accountId) {
-			await queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf) });
+			await refreshManualAccount(queryClient, accountId);
 		}
 	};
 	const recordMutation = useMutation({
 		mutationFn: (body: ManualEventRequest) => recordManualAccountEvent(accountId ?? "", body),
 	});
 	const correctionMutation = useMutation({
-		mutationFn: ({ targetId, body }: { readonly targetId: string; readonly body: ManualEventRequest }) =>
-			correctManualAccountEvent(accountId ?? "", { corrects_event_id: targetId, replacement: body }),
+		mutationFn: ({
+			targetId,
+			body,
+			revision,
+		}: {
+			readonly targetId: string;
+			readonly body: ManualEventRequest;
+			readonly revision: string;
+		}) =>
+			correctManualAccountEvent(accountId ?? "", {
+				corrects_event_id: targetId,
+				replacement: body,
+				expected_ledger_hash: revision,
+			}),
 	});
 	const reversalMutation = useMutation({
 		mutationFn: ({
 			targetId,
 			reason,
+			revision,
 			key,
 		}: {
 			readonly targetId: string;
 			readonly reason: string;
+			readonly revision: string;
 			readonly key: string;
 		}) =>
 			reverseManualAccountEvent(accountId ?? "", {
 				actor: "local-user",
 				idempotency_key: key,
+				expected_ledger_hash: revision,
 				note: reason,
 				reverses_event_id: targetId,
 				settlement_date: effectiveAsOf,
@@ -203,6 +259,12 @@ export function ManualAccountWorkspace({
 	});
 	const busy = recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
 
+	const feedback = !isConsolidated && message && (
+		<div role="status" className="border-l-2 border-(--brand-accent) bg-(--surface-canvas) px-3 py-2 text-xs">
+			<span>{message}</span>
+			{postedId && <span className="ml-2 break-all">入账凭证 · {postedId}</span>}
+		</div>
+	);
 	if (!accountId)
 		return (
 			<ManualAccountEntry
@@ -211,7 +273,7 @@ export function ManualAccountWorkspace({
 				initialOnboarding={initialOnboarding}
 				onAccountSelected={(createdId, openStatementImport) => {
 					if (openStatementImport) {
-						setImportDrawerOpen(true);
+						onOpenImport(createdId);
 					}
 					onAccountSelected?.(createdId);
 				}}
@@ -228,6 +290,7 @@ export function ManualAccountWorkspace({
 		return (
 			<div className="min-h-full bg-(--surface-panel-base)">
 				<AccountIdentityStrip kind="manual" accountId={accountId} />
+				{feedback}
 				<div
 					role="alert"
 					className="m-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-(--status-danger-fg) pl-3 py-2 text-xs"
@@ -260,25 +323,32 @@ export function ManualAccountWorkspace({
 			setExplanation(undefined);
 			return;
 		}
-		const after = queryClient.getQueryData<ManualAccountLedger>(tradingKeys.manualLedger(accountId, effectiveAsOf));
+		const fresh = queryClient.getQueryState<ManualAccountLedger>(tradingKeys.manualLedger(accountId, effectiveAsOf));
+		const after = fresh?.status === "success" ? fresh.data : undefined;
 		setExplanation(
 			after ? { accountId, value: buildLedgerChangeExplanation(action, targetEventId, before, after) } : undefined,
 		);
 	}
 
-	async function submitEvent(body: ManualEventRequest): Promise<void> {
-		if (readOnly) return;
-		let before = ledgerQuery.data;
+	async function submitEvent(body: ManualEventRequest): Promise<ManualPostingOutcome> {
+		if (readOnly || !accountId || busy || useQueryClockStore.getState().mode === "historical") return "rejected";
+		const before = ledgerQuery.data;
 		const correction = activeCorrectionTarget;
-		if (correction && accountId) {
-			before = await queryClient.fetchQuery(
-				manualLedgerQueryOptions(accountId, effectiveAsOf, false, { staleTime: 0 }),
-			);
-		}
 		try {
-			if (useQueryClockStore.getState().mode === "historical") return;
-			if (correction) {
-				const receipt = await correctionMutation.mutateAsync({ targetId: correction.event_id, body });
+			if (correction && correctionTarget) {
+				const receipt = await correctionMutation.mutateAsync({
+					targetId: correction.event_id,
+					body,
+					revision: correctionTarget.revision,
+				});
+				const event = postedEvent(accountId, receipt, body.idempotency_key);
+				if (
+					event.event_type !== "correction" ||
+					event.corrects_event_id !== correction.event_id ||
+					event.replacement_event_type !== body.event_type
+				)
+					throw new Error("更正回执与原请求不符");
+				setPostedId(event.event_id);
 				setCorrectionTarget(undefined);
 				setMessage(
 					receipt.status === "replayed"
@@ -288,36 +358,46 @@ export function ManualAccountWorkspace({
 				await refresh();
 				recordExplanation("correction", correction.event_id, before, receipt.status);
 			} else {
-				const receipt = await recordMutation.mutateAsync(body);
+				const existing = before?.events.find((e) => matchesEvent(accountId, e, body));
+				const receipt = existing
+					? { account, event: existing, status: "replayed" as const }
+					: await recordMutation.mutateAsync(body);
+				const event = postedEvent(accountId, receipt, body.idempotency_key);
+
+				setPostedId(event.event_id);
 				setMessage(
 					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
 				);
 				await refresh();
 				setExplanation(undefined);
 			}
+			return "confirmed";
 		} catch (error) {
 			setMessage(errorMessage(error));
 			await refresh();
+			return error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)
+				? "rejected"
+				: "unknown";
 		}
 	}
 
 	async function reverse(): Promise<void> {
-		if (readOnly) return;
+		if (!accountId || readOnly) return;
 		const draft = activeReversalDraft;
-		if (!draft) return;
-		let before = ledgerQuery.data;
-		if (accountId) {
-			before = await queryClient.fetchQuery(
-				manualLedgerQueryOptions(accountId, effectiveAsOf, false, { staleTime: 0 }),
-			);
-		}
+		if (!draft?.reason.trim() || !verifiedPreview?.can_reverse || busy) return;
+		const before = ledgerQuery.data;
 		try {
 			if (useQueryClockStore.getState().mode === "historical") return;
 			const receipt = await reversalMutation.mutateAsync({
 				targetId: draft.target.event_id,
+				revision: verifiedPreview.ledger_hash,
 				reason: draft.reason.trim(),
 				key: draft.key,
 			});
+			const event = postedEvent(accountId, receipt, draft.key);
+			if (event.event_type !== "reversal" || event.reverses_event_id !== draft.target.event_id)
+				throw new Error("冲正回执与原请求不符");
+			setPostedId(event.event_id);
 			setReversalDraft(undefined);
 			setMessage(
 				receipt.status === "replayed"
@@ -477,11 +557,7 @@ export function ManualAccountWorkspace({
 				<ConsolidatedIndustryExposure risk={consolidatedRiskQuery.data} />
 			)}
 
-			{!isConsolidated && message && (
-				<div role="status" className="border-l-2 border-(--brand-accent) bg-(--surface-canvas) px-3 py-2 text-xs">
-					{message}
-				</div>
-			)}
+			{feedback}
 			{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 
 			<PositionsTable
@@ -494,6 +570,13 @@ export function ManualAccountWorkspace({
 			/>
 
 			<ManualHistoryPanel
+				key={JSON.stringify([
+					account.account_id,
+					effectiveAsOf,
+					clockPhase,
+					ledgerQuery.data.ledger_revision.ledger_hash,
+				])}
+				phase={clockPhase}
 				accountId={account.account_id}
 				asOf={effectiveAsOf}
 				ledgerRevision={ledgerQuery.data.ledger_revision}
@@ -518,19 +601,36 @@ export function ManualAccountWorkspace({
 				historical={clockMode === "historical"}
 				reversalTarget={readOnly ? undefined : activeReversalDraft?.target}
 				reversalReason={activeReversalDraft?.reason ?? ""}
-				reversalPreview={readOnly ? null : (reversalPreviewQuery.data ?? null)}
-				reversalPreviewLoading={readOnly ? false : reversalPreviewQuery.isLoading}
+				reversalPreview={readOnly ? null : verifiedPreview}
+				onRetryPreview={() =>
+					void ledgerQuery.refetch().then((result) => {
+						if (!result.isSuccess || !activeReversalDraft) return;
+						const revision = result.data.ledger_revision.ledger_hash;
+						if (revision !== activeReversalDraft.revision) {
+							setReversalDraft(undefined);
+							setMessage("账本已更新，请重新选择要冲正的流水");
+						} else void reversalPreviewQuery.refetch();
+					})
+				}
+				reversalPreviewLoading={readOnly ? false : reversalPreviewQuery.isFetching}
 				onConfirmReversal={reverse}
 				onReversalReasonChange={(value) =>
 					setReversalDraft((current) =>
 						current ? { ...current, reason: value, key: newReversalIdempotencyKey() } : current,
 					)
 				}
-				onStartReversal={(event) => setReversalDraft({ target: event, reason: "", key: newReversalIdempotencyKey() })}
+				onStartReversal={(event) =>
+					setReversalDraft({
+						target: event,
+						revision: ledgerQuery.data.ledger_revision.ledger_hash,
+						reason: "",
+						key: newReversalIdempotencyKey(),
+					})
+				}
 				onCancelReversal={() => setReversalDraft(undefined)}
 				onStartCorrection={(event) => {
 					setReversalDraft(undefined);
-					setCorrectionTarget(event);
+					setCorrectionTarget({ target: event, revision: ledgerQuery.data.ledger_revision.ledger_hash });
 				}}
 			/>
 		</div>

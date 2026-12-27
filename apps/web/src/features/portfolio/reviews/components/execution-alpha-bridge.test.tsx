@@ -121,6 +121,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 					data: {
 						account_id: "manual-a",
 						as_of: "2026-08-31",
+						ledger_hash: "revision-456",
 						reconciled: false,
 						ditto_cash_total: "80885.00",
 						broker_cash: "80950.00",
@@ -166,7 +167,23 @@ describe("Stage A3A Execution Bridge UI", () => {
 			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as Record<string, unknown>;
 				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
-				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: "manual-a" },
+							event: {
+								account_kind: "manual",
+								account_id: "manual-a",
+								event_hash: "digest",
+								event_id: "posted",
+								event_type: body["event_type"],
+								idempotency_key: request.headers.get("Idempotency-Key"),
+							},
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
 			}),
 		);
 
@@ -198,9 +215,13 @@ describe("Stage A3A Execution Bridge UI", () => {
 		expect(report).toHaveTextContent("600519.SH");
 		expect(report).toHaveTextContent("示例告警");
 
-		await user.click(screen.getByTestId("reconcile-commit-draft-cash-dividend-or-interest"));
+		await user.type(screen.getByTestId("reconcile-snapshot-textarea"), " ");
+		expect(screen.queryByTestId("reconcile-commit-draft-cash-dividend-or-interest")).toBeNull();
+		await user.click(screen.getByTestId("reconcile-run-btn"));
+		await user.click(await screen.findByTestId("reconcile-commit-draft-cash-dividend-or-interest"));
 		await waitFor(() => expect(postedEvents).toHaveLength(1));
 		expect(postedEvents[0]).toMatchObject({
+			expected_ledger_hash: "revision-456",
 			event_type: "interest",
 			gross_amount: "65.00",
 			idempotency_key: "reconcile:2026-08-31:cash-in:abc",
@@ -422,6 +443,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 					data: {
 						account_id: "manual-a",
 						as_of: "2026-08-31",
+						ledger_hash: "revision-456",
 						reconciled: false,
 						ditto_cash_total: "80000.00",
 						broker_cash: "80100.00",
@@ -471,7 +493,23 @@ describe("Stage A3A Execution Bridge UI", () => {
 			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as Record<string, unknown>;
 				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
-				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
+				return HttpResponse.json(
+					{
+						data: {
+							account: { account_id: "manual-a" },
+							event: {
+								account_kind: "manual",
+								account_id: "manual-a",
+								event_hash: "digest",
+								event_id: "posted",
+								event_type: body["event_type"],
+								idempotency_key: request.headers.get("Idempotency-Key"),
+							},
+							status: "created",
+						},
+					},
+					{ status: 201 },
+				);
 			}),
 		);
 

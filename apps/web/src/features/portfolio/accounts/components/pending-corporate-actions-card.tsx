@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+	bookManualCorporateAction,
+	type PendingCorporateActionViewModel,
+	refreshManualAccount,
+} from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
-import { CONSOLIDATED_MANUAL_ACCOUNT_ID, recordManualAccountEvent } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
-import type { PendingCorporateActionViewModel } from "../model/account-trust-view-model";
 import { formatMoney, formatQuantity } from "./manual-account-positions-table";
 
 const KIND_LABEL: Readonly<Record<PendingCorporateActionViewModel["actionKind"], string>> = {
@@ -34,7 +36,6 @@ function pendingAmount(item: PendingCorporateActionViewModel) {
  */
 export function PendingCorporateActionsCard({
 	items,
-	asOfDate,
 	compact = false,
 	onBooked,
 }: {
@@ -58,33 +59,11 @@ export function PendingCorporateActionsCard({
 		}) => {
 			setBusyId(item.actionId);
 			setErrorText(null);
-			const receipt = await recordManualAccountEvent(item.accountId, {
-				actor: "local-user",
-				attachment_refs: [],
-				event_type: item.suggestedEventType,
-				trade_date: item.eventDate,
-				settlement_date: item.eventDate,
-				idempotency_key: item.idempotencyKey,
-				instrument_id: item.instrumentId,
-				quantity: item.suggestedQuantity,
-				price: "0.0000",
-				gross_amount: overrideGrossAmount ?? item.suggestedGrossAmount,
-				fees: "0.00",
-				tax: "0.00",
-				note: overrideGrossAmount === "0.00" ? `${item.explanation}（人工确认实扣 0.00 元核销）` : item.explanation,
-			});
+			const receipt = await bookManualCorporateAction(item, overrideGrossAmount);
 			return { item, receipt };
 		},
 		onSuccess: async ({ item }) => {
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: ["pending-corporate-actions"] }),
-				queryClient.invalidateQueries({ queryKey: ["account-performance-summary"] }),
-				queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(item.accountId, asOfDate) }),
-				queryClient.invalidateQueries({
-					queryKey: tradingKeys.manualLedger(CONSOLIDATED_MANUAL_ACCOUNT_ID, asOfDate),
-				}),
-				queryClient.invalidateQueries({ queryKey: ["today", "summary"] }),
-			]);
+			await refreshManualAccount(queryClient, item.accountId);
 			onBooked?.();
 		},
 		onError: (err) => {

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -13,7 +13,6 @@ from ditto_execution.statements import CB_CONVERSION_TAG, ParsedStatementItem
 from ditto_kernel.reference import CBProfileRow
 from ditto_portfolio.account_ledger import (
     AccountEvent,
-    AccountEventJournalPort,
     AccountEventType,
 )
 from ditto_portfolio.account_projection import resolve_effective_events
@@ -389,16 +388,14 @@ def _partition_date_batch_items(
     ctx: _CbPairContext,
     *,
     positions: Sequence[int],
-    journal: AccountEventJournalPort,
+    committed: Mapping[str, AccountEvent],
 ) -> tuple[list[int], list[int], list[int]]:
     out_new: list[int] = []
     in_new: list[int] = []
     regular_new: list[int] = []
     for pos in positions:
         item = ctx.resolved[pos]
-        existing = journal.find_by_idempotency_key(
-            ctx.account_id, item.event.idempotency_key
-        )
+        existing = committed.get(item.event.idempotency_key)
         if _is_cb_conv_item(item):
             if existing is not None:
                 ctx.resolved[pos] = _align_existing_leg(item, existing)
@@ -415,7 +412,7 @@ def resolve_cb_conversion_items(
     *,
     account_id: str,
     items: Sequence[ParsedStatementItem],
-    journal: AccountEventJournalPort,
+    committed: Mapping[str, AccountEvent],
     cb_profile_lookup: Callable[[int], CBProfileRow | None] | None,
 ) -> tuple[tuple[ParsedStatementItem, ...], list[tuple[int, str]]]:
     """
@@ -429,7 +426,7 @@ def resolve_cb_conversion_items(
         return tuple(items), []
 
     effective_committed = sorted(
-        resolve_effective_events(journal.list_events(account_id)),
+        resolve_effective_events(committed.values()),
         key=lambda ev: (
             ev.trade_date,
             ev.executed_at or "",
@@ -467,7 +464,7 @@ def resolve_cb_conversion_items(
             j_cursor += 1
 
         out_new, in_new, regular_new = _partition_date_batch_items(
-            ctx, positions=indices_by_date[cur_date], journal=journal
+            ctx, positions=indices_by_date[cur_date], committed=committed
         )
         matched_pairs = (
             _match_same_day_cb_pairs(

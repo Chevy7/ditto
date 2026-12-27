@@ -104,13 +104,25 @@ export function manualLedgerQueryOptions(
 export function manualReversalPreviewQueryOptions(params: {
 	readonly accountId: string | undefined;
 	readonly reversesEventId: string | undefined;
+	readonly phase: "PRE_OPEN" | "POST_CLOSE";
+	readonly revision: string | undefined;
 	readonly asOf: string;
 	readonly isConsolidated: boolean;
 }) {
 	return queryOptions({
-		queryKey: ["manual-reversal-preview", params.accountId, params.reversesEventId, params.asOf] as const,
-		queryFn: () => previewManualReversal(params.accountId ?? "", params.reversesEventId ?? "", params.asOf),
-		enabled: !params.isConsolidated && Boolean(params.accountId && params.reversesEventId),
+		queryKey: [
+			"manual-reversal-preview",
+			params.accountId,
+			params.reversesEventId,
+			params.asOf,
+			params.phase,
+			params.revision,
+		] as const,
+		queryFn: () =>
+			previewManualReversal(params.accountId ?? "", params.reversesEventId ?? "", params.asOf, params.phase),
+		enabled: !params.isConsolidated && Boolean(params.accountId && params.reversesEventId && params.revision),
+		staleTime: 0,
+		refetchOnMount: "always",
 		retry: false,
 	});
 }
@@ -241,12 +253,18 @@ export function portfolioComparisonQueryOptions(identity: PortfolioComparisonIde
 	});
 }
 
-export function consolidatedManualRiskQueryOptions(asOf: string, accountId: string, enabled: boolean) {
+export function consolidatedManualRiskQueryOptions(
+	asOf: string,
+	accountId: string,
+	enabled: boolean,
+	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
+) {
 	return queryOptions({
-		queryKey: riskKeys.overview(asOf, accountId, true),
+		queryKey: [...riskKeys.overview(asOf, accountId, true), phase],
 		queryFn: () =>
 			fetchPortfolioRiskOverview({
 				asOfDate: asOf,
+				phase,
 				accountId,
 				consolidatedManual: true,
 			}),

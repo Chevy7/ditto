@@ -35,7 +35,7 @@ describe("Accounts Stage N3A — 4 Independent Direction Drafts, Overwrite Guard
 				busy={false}
 				positions={[]}
 				instrumentOptions={INSTRUMENTS}
-				onSubmit={() => {}}
+				onSubmit={async () => "rejected"}
 			/>,
 		);
 
@@ -89,7 +89,7 @@ describe("Accounts Stage N3A — 4 Independent Direction Drafts, Overwrite Guard
 				busy={false}
 				positions={[]}
 				instrumentOptions={INSTRUMENTS}
-				onSubmit={() => {}}
+				onSubmit={async () => "rejected"}
 			/>,
 		);
 
@@ -116,7 +116,7 @@ describe("Accounts Stage N3A — 4 Independent Direction Drafts, Overwrite Guard
 					target: 250.0,
 					quantity: 200,
 				}}
-				onSubmit={() => {}}
+				onSubmit={async () => "rejected"}
 			/>,
 		);
 
@@ -152,7 +152,7 @@ describe("Accounts Stage N3A — 4 Independent Direction Drafts, Overwrite Guard
 					quantity: 200,
 					note: "来自K线计划草稿",
 				}}
-				onSubmit={() => {}}
+				onSubmit={async () => "rejected"}
 			/>,
 		);
 		const guard2 = await screen.findByTestId("manual-draft-overwrite-guard");

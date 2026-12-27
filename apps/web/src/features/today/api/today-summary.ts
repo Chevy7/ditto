@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { mapPendingCorporateActionDtoToViewModel, type PendingCorporateActionViewModel } from "@/entities/account";
 import type { QueryClockPhase } from "@/features/shell";
 import { assertQueryClockPair } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
@@ -15,67 +16,11 @@ export type TodayPendingCorporateActionResponse = components["schemas"]["Pending
 export type TodayPreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
 export type TodayPreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
 
-export interface TodayPendingCorporateActionViewModel {
-	readonly actionId: string;
-	readonly accountId: string;
-	readonly accountName: string;
-	readonly actionKind:
-		| "cash_dividend"
-		| "stock_distribution"
-		| "dividend_tax_withholding"
-		| "dividend_tax_manual_verify";
-	readonly instrumentId: number;
-	readonly ticker: string;
-	readonly instrumentName: string;
-	readonly eventDate: string;
-	readonly suggestedEventType: "dividend" | "split" | "tax";
-	readonly suggestedQuantity: string;
-	readonly suggestedGrossAmount: string;
-	readonly idempotencyKey: string;
-	readonly explanation: string;
-}
-
+export type TodayPendingCorporateActionViewModel = PendingCorporateActionViewModel;
 export function adaptTodayPendingCorporateActions(
 	raw: readonly TodayPendingCorporateActionResponse[] | null | undefined,
-): readonly TodayPendingCorporateActionViewModel[] {
-	return (raw ?? []).map((item) => ({
-		actionId: item.action_id,
-		accountId: item.account_id,
-		accountName: item.account_name,
-		actionKind: item.action_kind,
-		instrumentId: item.instrument_id,
-		ticker: item.ticker,
-		instrumentName: item.instrument_name,
-		eventDate: item.event_date,
-		suggestedEventType: item.suggested_event_type,
-		suggestedQuantity: String(item.suggested_quantity),
-		suggestedGrossAmount: String(item.suggested_gross_amount),
-		idempotencyKey: item.idempotency_key,
-		explanation: item.explanation,
-	}));
-}
-
-export async function bookTodayPendingCorporateAction(item: TodayPendingCorporateActionViewModel): Promise<void> {
-	await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
-		body: {
-			actor: "local-user",
-			attachment_refs: [],
-			event_type: item.suggestedEventType,
-			trade_date: item.eventDate,
-			settlement_date: item.eventDate,
-			instrument_id: item.instrumentId,
-			quantity: item.suggestedQuantity,
-			price: "0.0000",
-			gross_amount: item.suggestedGrossAmount,
-			fees: "0.00",
-			tax: "0.00",
-			note: item.explanation,
-		},
-		params: {
-			path: { account_id: item.accountId },
-			header: { "Idempotency-Key": item.idempotencyKey },
-		},
-	});
+) {
+	return (raw ?? []).map(mapPendingCorporateActionDtoToViewModel);
 }
 
 export interface HomeAccountOption {

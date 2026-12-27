@@ -27,6 +27,7 @@ export interface CreateManualAccountRequest {
 }
 
 export interface ManualEventRequest {
+	expected_ledger_hash?: string;
 	actor: string;
 	attachment_refs: string[];
 	event_type: ManualBusinessEventType;
@@ -53,11 +54,13 @@ export interface ManualEventRequest {
 }
 
 export interface CorrectManualEventRequest {
+	expected_ledger_hash: string;
 	corrects_event_id: string;
 	replacement: ManualEventRequest;
 }
 
 export interface ReverseManualEventRequest {
+	expected_ledger_hash: string;
 	actor: string;
 	idempotency_key: string;
 	note: string;
@@ -704,8 +707,4 @@ export interface PaperSignalSuggestions {
 	readonly suggestions: readonly PaperSignalSuggestion[];
 }
 
-export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
-
-export function isConsolidatedManualAccountId(accountId: string | null | undefined): boolean {
-	return typeof accountId === "string" && accountId.trim() === CONSOLIDATED_MANUAL_ACCOUNT_ID;
-}
+export { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "@/entities/account";

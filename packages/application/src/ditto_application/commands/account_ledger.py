@@ -9,7 +9,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, Literal, Protocol, cast, runtime_checkable
+from typing import Final, Literal, Protocol, runtime_checkable
 from zoneinfo import ZoneInfo
 
 from ditto_execution.statements import (
@@ -34,11 +34,14 @@ from ditto_portfolio.account_ledger import (
     AccountEventType,
     AccountKind,
     AccountLedgerError,
+    AccountLedgerRevisionConflict,
     FlowPosition,
     create_account_event,
+    ledger_hash,
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
+    PortfolioSnapshot,
     is_consolidated_manual_account_id,
     resolve_control_state,
 )
@@ -309,6 +312,7 @@ class RecordManualEventCommand:
 
     account_id: str
     event: ManualEventInput
+    expected_ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -318,6 +322,7 @@ class CorrectManualEventCommand:
     account_id: str
     corrects_event_id: str
     replacement: ManualEventInput
+    expected_ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -331,6 +336,7 @@ class ReverseManualEventCommand:
     idempotency_key: str
     actor: str
     note: str = ""
+    expected_ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -399,6 +405,7 @@ class StatementImportPreviewResult:
     """Dry-run diff preview before committing a broker statement import."""
 
     account_id: str
+    ledger_hash: str
     parser_format_used: StatementFormat
     detected_encoding: str
     delimiter: str
@@ -417,6 +424,15 @@ class StatementImportPreviewResult:
     warnings: tuple[str, ...]
     broker_template: BrokerTemplate = "ditto_csv"
     ambiguous_count: int = 0
+
+
+def _checked_revision(events: tuple[AccountEvent, ...], expected: str | None) -> str:
+    revision = ledger_hash(events)
+    if expected is not None and expected != revision:
+        raise AppConflictError(
+            "账本已更新。请重新核对后再提交", code="LEDGER_REVISION_CONFLICT"
+        )
+    return revision
 
 
 def _reject_consolidated_write(account_id: str) -> None:
@@ -523,14 +539,15 @@ class ManualAccountCommandHandler:
     ) -> AccountSnapshotReconciliationResult:
         """Compare broker holdings & cash snapshot against rebuilt ledger at as_of."""
         account = self._manual_account(account_id)
-        existing_events = tuple(self._journal.list_events(account_id))
+        stream = self._journal.list_events(account_id)
         snap = self._rebuilder.rebuild(
             account=account,
-            events=existing_events,
+            events=stream,
             as_of=as_of,
         )
         return reconcile_account_snapshot(
             snapshot=snap,
+            journal_revision=ledger_hash(stream),
             as_of=as_of,
             broker_cash=broker_cash,
             broker_positions=broker_positions,
@@ -1020,6 +1037,7 @@ class ManualAccountCommandHandler:
         account = self._manual_account(command.account_id)
         return self._append(
             account=account,
+            expected_ledger_hash=command.expected_ledger_hash,
             input_=command.event,
             event_type=command.event.event_type,
         )
@@ -1038,22 +1056,9 @@ class ManualAccountCommandHandler:
             AccountEventType.REVERSAL,
         }:
             raise AppConflictError("correction target must be a business event")
-        suppressed, _replaced = self._control_state(command.account_id)
-        if (
-            target.event_id in suppressed
-            and self._journal.find_by_idempotency_key(
-                command.account_id,
-                command.replacement.idempotency_key,
-            )
-            is None
-        ):
-            # A retry of an already-recorded control replays below; only a
-            # fresh control on a suppressed target fails loudly.
-            raise AppConflictError(
-                f"correction target is already corrected or reversed: {target.event_id}"
-            )
         return self._append(
             account=account,
+            expected_ledger_hash=command.expected_ledger_hash,
             input_=command.replacement,
             event_type=AccountEventType.CORRECTION,
             corrects_event_id=target.event_id,
@@ -1069,22 +1074,6 @@ class ManualAccountCommandHandler:
         )
         if target is None:
             raise AppNotFoundError(f"event not found: {command.reverses_event_id}")
-        suppressed, replaced = self._control_state(command.account_id)
-        if (
-            target.event_id in suppressed
-            and target.event_id not in replaced
-            and self._journal.find_by_idempotency_key(
-                command.account_id,
-                command.idempotency_key,
-            )
-            is None
-        ):
-            # A corrected target is still reversible (kills its whole chain);
-            # an already-reversed target is dead and must fail loudly, while
-            # a retry of a recorded reversal replays below.
-            raise AppConflictError(
-                f"reversal target is already reversed: {target.event_id}"
-            )
         if command.trade_date < target.trade_date:
             raise AppCommandError(
                 f"reversal trade_date {command.trade_date} cannot precede "
@@ -1100,6 +1089,7 @@ class ManualAccountCommandHandler:
         )
         return self._append(
             account=account,
+            expected_ledger_hash=command.expected_ledger_hash,
             input_=input_,
             event_type=AccountEventType.REVERSAL,
             reverses_event_id=target.event_id,
@@ -1228,7 +1218,8 @@ class ManualAccountCommandHandler:
         account: AccountDefinition,
         item: ParsedStatementItem,
         now: datetime,
-        active_events: Sequence[AccountEvent] = (),
+        existing: AccountEvent | None,
+        active_events: Sequence[AccountEvent],
     ) -> tuple[
         StatementPreviewRow | None,
         AccountEvent | None,
@@ -1237,9 +1228,6 @@ class ManualAccountCommandHandler:
         str | None,
     ]:
         manual_inp = _parsed_to_manual_input(item.event)
-        existing = self._journal.find_by_idempotency_key(
-            account.account_id, manual_inp.idempotency_key
-        )
         recorded_at = existing.recorded_at if existing is not None else now
         event_id = (
             existing.event_id
@@ -1355,13 +1343,14 @@ class ManualAccountCommandHandler:
         except StatementParseValidationError as exc:
             raise AppCommandError(str(exc)) from exc
 
+        existing_events = self._journal.list_events(account_id)
+        committed = {event.idempotency_key: event for event in existing_events}
         resolved_items, cb_errors = resolve_cb_conversion_items(
             account_id=account.account_id,
             items=parsed.items,
-            journal=self._journal,
+            committed=committed,
             cb_profile_lookup=self._cb_profile_lookup,
         )
-        existing_events = tuple(self._journal.list_events(account_id))
         now = self._clock()
         base_as_of = (
             max(ev.trade_date for ev in existing_events)
@@ -1399,6 +1388,7 @@ class ManualAccountCommandHandler:
                 self._evaluate_preview_item(
                     account=account,
                     item=item,
+                    existing=committed.get(item.event.idempotency_key),
                     now=now,
                     active_events=active_events,
                 )
@@ -1417,12 +1407,9 @@ class ManualAccountCommandHandler:
         after_cash = before_snap.cash.available
         rebuild_ok = True
         if candidate_new_events:
-            all_events = (*existing_events, *candidate_new_events)
             try:
-                after_snap = self._rebuilder.rebuild(
-                    account=account,
-                    events=all_events,
-                    as_of=max(ev.trade_date for ev in all_events),
+                after_snap = self._validate_append(
+                    account, existing_events, tuple(candidate_new_events)
                 )
                 after_cash = after_snap.cash.available
             except AccountLedgerError as exc:
@@ -1436,6 +1423,7 @@ class ManualAccountCommandHandler:
             and len(errors) == 0
         )
         return StatementImportPreviewResult(
+            ledger_hash=ledger_hash(existing_events),
             account_id=account_id,
             parser_format_used=parsed.parser_name,
             broker_template=parsed.broker_template,
@@ -1467,6 +1455,7 @@ class ManualAccountCommandHandler:
         parser_format: StatementParserFormat = "auto",
         merge_same_order: bool = True,
         raw_bytes: bytes | None = None,
+        expected_ledger_hash: str | None = None,
     ) -> CsvImportResult:
         """Import broker statement CSV/TSV rows into the MANUAL journal idempotently."""
         account = self._manual_account(account_id)
@@ -1489,8 +1478,10 @@ class ManualAccountCommandHandler:
             raise AppCommandError(str(exc)) from exc
         # Validate the entire chronologically sorted batch before committing any row
         # so reverse-ordered or partially invalid files never leave partial writes.
+        existing_events = self._journal.list_events(account_id)
         candidate_new_events, replayed_event_ids, errors = self._validate_import_batch(
             account=account,
+            existing_events=existing_events,
             parsed=parsed,
         )
         if errors:
@@ -1508,10 +1499,21 @@ class ManualAccountCommandHandler:
                 warnings=parsed.warnings,
             )
 
-        committed_ids = self._commit_import_batch(
-            candidate_new_events=candidate_new_events,
-            replayed_event_ids=replayed_event_ids,
-        )
+        if candidate_new_events:
+            revision = _checked_revision(existing_events, expected_ledger_hash)
+            try:
+                self._journal.append_manual_if_revision(
+                    tuple(candidate_new_events),
+                    expected_ledger_hash=revision,
+                )
+            except AccountLedgerRevisionConflict as exc:
+                raise AppConflictError(
+                    "account ledger changed, preview the statement again"
+                ) from exc
+        committed_ids = [
+            *replayed_event_ids,
+            *(event.event_id for event in candidate_new_events),
+        ]
         return CsvImportResult(
             account_id=account_id,
             imported_count=len(candidate_new_events),
@@ -1549,39 +1551,19 @@ class ManualAccountCommandHandler:
         )
         return raw_input, resolved_batch_key
 
-    def _check_batch_ledger_replay(
-        self,
-        *,
-        account: AccountDefinition,
-        candidate_new_events: list[AccountEvent],
-        parsed: StatementParseResult,
-        errors: list[CsvImportErrorRow],
-    ) -> None:
-        if errors or not candidate_new_events:
-            return
-        existing_events = tuple(self._journal.list_events(account.account_id))
-        all_events = (*existing_events, *candidate_new_events)
-        try:
-            self._rebuilder.rebuild(
-                account=account,
-                events=all_events,
-                as_of=max(ev.trade_date for ev in all_events),
-            )
-        except AccountLedgerError as exc:
-            row_num = parsed.items[0].row_numbers[0] if parsed.items else 1
-            errors.append(CsvImportErrorRow(row_number=row_num, reason=str(exc)))
-
     def _validate_import_batch(
         self,
         *,
         account: AccountDefinition,
         parsed: StatementParseResult,
+        existing_events: tuple[AccountEvent, ...],
     ) -> tuple[list[AccountEvent], list[str], list[CsvImportErrorRow]]:
         now = self._clock()
+        committed = {event.idempotency_key: event for event in existing_events}
         resolved_items, cb_errors = resolve_cb_conversion_items(
             account_id=account.account_id,
             items=parsed.items,
-            journal=self._journal,
+            committed=committed,
             cb_profile_lookup=self._cb_profile_lookup,
         )
         errors: list[CsvImportErrorRow] = [
@@ -1594,7 +1576,6 @@ class ManualAccountCommandHandler:
         candidate_new_events: list[AccountEvent] = []
         replayed_event_ids: list[str] = []
         seen_in_batch: dict[str, AccountEvent] = {}
-        existing_events = tuple(self._journal.list_events(account.account_id))
         suppressed, _replaced = resolve_control_state(existing_events)
         active_events = tuple(
             ev for ev in existing_events if ev.event_id not in suppressed
@@ -1605,6 +1586,7 @@ class ManualAccountCommandHandler:
                 self._evaluate_preview_item(
                     account=account,
                     item=item,
+                    existing=committed.get(item.event.idempotency_key),
                     now=now,
                     active_events=active_events,
                 )
@@ -1623,14 +1605,9 @@ class ManualAccountCommandHandler:
                 )
                 continue
             if p_row is not None and p_row.status == "duplicate":
+                # Rows absorbed into Day-0 have no event of their own.
                 if matched_id is not None:
                     replayed_event_ids.append(matched_id)
-                else:
-                    existing_ev = self._journal.find_by_idempotency_key(
-                        account.account_id, item.event.idempotency_key
-                    )
-                    if existing_ev is not None:
-                        replayed_event_ids.append(existing_ev.event_id)
                 continue
             if new_ev is None:
                 continue
@@ -1651,35 +1628,18 @@ class ManualAccountCommandHandler:
             else:
                 replayed_event_ids.append(prior.event_id)
 
-        self._check_batch_ledger_replay(
-            account=account,
-            candidate_new_events=candidate_new_events,
-            parsed=parsed,
-            errors=errors,
-        )
+        if candidate_new_events and not errors:
+            try:
+                self._validate_append(
+                    account, existing_events, tuple(candidate_new_events)
+                )
+            except AccountLedgerError as exc:
+                errors.append(
+                    CsvImportErrorRow(
+                        row_number=parsed.items[0].row_numbers[0], reason=str(exc)
+                    )
+                )
         return candidate_new_events, replayed_event_ids, errors
-
-    def _commit_import_batch(
-        self,
-        *,
-        candidate_new_events: list[AccountEvent],
-        replayed_event_ids: list[str],
-    ) -> list[str]:
-        committed_ids: list[str] = list(replayed_event_ids)
-        if not candidate_new_events:
-            return committed_ids
-        append_many = getattr(self._journal, "append_many", None)
-        if callable(append_many):
-            created_batch = cast(
-                tuple[AccountEvent, ...],
-                append_many(tuple(candidate_new_events)),
-            )
-            committed_ids.extend(ev.event_id for ev in created_batch)
-            return committed_ids
-        for ev in candidate_new_events:
-            created = self._journal.append(ev)
-            committed_ids.append(created.event_id)
-        return committed_ids
 
     def _manual_account(self, account_id: str) -> AccountDefinition:
         _reject_consolidated_write(account_id)
@@ -1689,9 +1649,6 @@ class ManualAccountCommandHandler:
         if account.kind is not AccountKind.MANUAL:
             raise AppConflictError(f"account is not a MANUAL account: {account_id}")
         return account
-
-    def _control_state(self, account_id: str) -> tuple[set[str], set[str]]:
-        return resolve_control_state(self._journal.list_events(account_id))
 
     def _validate_attachment_refs(self, refs: tuple[str, ...]) -> None:
         if not refs:
@@ -1713,15 +1670,109 @@ class ManualAccountCommandHandler:
         account: AccountDefinition,
         input_: ManualEventInput,
         event_type: AccountEventType,
+        expected_ledger_hash: str | None,
         reverses_event_id: str | None = None,
         corrects_event_id: str | None = None,
         replacement_event_type: AccountEventType | None = None,
     ) -> AccountCommandReceipt:
-        self._validate_attachment_refs(input_.attachment_refs)
-        existing = self._journal.find_by_idempotency_key(
-            account.account_id,
-            input_.idempotency_key,
-        )
+        # A revision race permits one fresh validation, never an unconditional retry.
+        retried = False
+        while True:
+            prefix = self._journal.list_events(account.account_id)
+            existing = next(
+                (
+                    item
+                    for item in prefix
+                    if item.idempotency_key == input_.idempotency_key
+                ),
+                None,
+            )
+            event = self._manual_event(
+                account=account,
+                existing=existing,
+                input_=input_,
+                event_type=event_type,
+                reverses_event_id=reverses_event_id,
+                corrects_event_id=corrects_event_id,
+                replacement_event_type=replacement_event_type,
+            )
+            if existing is not None:
+                return AccountCommandReceipt(
+                    account=account, event=event, status="replayed"
+                )
+            revision = _checked_revision(prefix, expected_ledger_hash)
+            self._validate_attachment_refs(input_.attachment_refs)
+            if corrects_event_id is not None or reverses_event_id is not None:
+                suppressed, replaced = resolve_control_state(prefix)
+                if corrects_event_id in suppressed:
+                    raise AppConflictError(
+                        "correction target is already corrected or reversed: "
+                        f"{corrects_event_id}"
+                    )
+                if (
+                    reverses_event_id in suppressed
+                    and reverses_event_id not in replaced
+                ):
+                    raise AppConflictError(
+                        f"reversal target is already reversed: {reverses_event_id}"
+                    )
+            try:
+                self._validate_append(account, prefix, (event,))
+                self._journal.append_manual_if_revision(
+                    (event,), expected_ledger_hash=revision
+                )
+            except AccountLedgerRevisionConflict as exc:
+                if not retried:
+                    retried = True
+                    continue
+                raise AppConflictError(
+                    "account ledger changed, reconcile before retrying"
+                ) from exc
+            except AccountLedgerError as exc:
+                raise AppCommandError(str(exc)) from exc
+            return AccountCommandReceipt(account=account, event=event, status="created")
+
+    def _validate_append(
+        self,
+        account: AccountDefinition,
+        prefix: tuple[AccountEvent, ...],
+        additions: tuple[AccountEvent, ...],
+    ) -> PortfolioSnapshot:
+        events = (*prefix, *additions)
+        first = min(event.trade_date for event in additions)
+        latest = max(event.trade_date for event in events)
+        # A backdated debit may not borrow later funding. In an ordered batch
+        # sales also have to pass at their own date, before later settlements.
+        cutoffs = {event.trade_date for event in prefix if event.trade_date > first}
+        if cutoffs:
+            cutoffs.update(event.trade_date for event in additions)
+        elif any(e.settlement_date > e.trade_date for e in events):
+            cutoffs.update(
+                e.trade_date
+                for e in additions
+                if e.event_type
+                in {
+                    AccountEventType.SELL,
+                    AccountEventType.TRANSFER_OUT,
+                    AccountEventType.MERGE,
+                    AccountEventType.OTHER_CORPORATE_ACTION,
+                }
+            )
+        for as_of in sorted(cutoffs - {latest}):
+            self._rebuilder.rebuild(account=account, events=events, as_of=as_of)
+        return self._rebuilder.rebuild(account=account, events=events, as_of=latest)
+
+    def _manual_event(
+        self,
+        *,
+        account: AccountDefinition,
+        input_: ManualEventInput,
+        existing: AccountEvent | None,
+        event_type: AccountEventType,
+        reverses_event_id: str | None,
+        corrects_event_id: str | None,
+        replacement_event_type: AccountEventType | None,
+    ) -> AccountEvent:
         now = self._clock()
         if existing is None and input_.executed_at is not None:
             _validate_executed_at_clock(
@@ -1764,25 +1815,11 @@ class ManualAccountCommandHandler:
             )
             if existing is not None:
                 if existing.event_hash != event.event_hash:
-                    raise AppConflictError(
-                        f"idempotency_key payload conflict: {input_.idempotency_key}"
-                    )
-                return AccountCommandReceipt(
-                    account=account,
-                    event=existing,
-                    status="replayed",
-                )
-            events = (*self._journal.list_events(account.account_id), event)
-            as_of = max(item.trade_date for item in events)
-            self._rebuilder.rebuild(account=account, events=events, as_of=as_of)
+                    raise AppConflictError("idempotency_key payload conflict")
+                return existing
+            return event
         except AccountLedgerError as exc:
             raise AppCommandError(str(exc)) from exc
-        created = self._journal.append(event)
-        return AccountCommandReceipt(
-            account=account,
-            event=created,
-            status="created",
-        )
 
 
 def _event_draft(

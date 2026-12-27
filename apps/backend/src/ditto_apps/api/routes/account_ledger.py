@@ -299,6 +299,7 @@ async def record_manual_event(
     receipt = await asyncio.to_thread(
         handler.record,
         RecordManualEventCommand(
+            expected_ledger_hash=body.expected_ledger_hash,
             account_id=account_id,
             event=_event_input(body, idempotency_key=idempotency_key),
         ),
@@ -323,6 +324,7 @@ async def correct_manual_event(
     receipt = await asyncio.to_thread(
         handler.correct,
         CorrectManualEventCommand(
+            expected_ledger_hash=body.expected_ledger_hash,
             account_id=account_id,
             corrects_event_id=body.corrects_event_id,
             replacement=_event_input(body.replacement, idempotency_key=idempotency_key),
@@ -348,6 +350,7 @@ async def reverse_manual_event(
     receipt = await asyncio.to_thread(
         handler.reverse,
         ReverseManualEventCommand(
+            expected_ledger_hash=body.expected_ledger_hash,
             account_id=account_id,
             reverses_event_id=body.reverses_event_id,
             trade_date=body.trade_date.isoformat(),
@@ -406,6 +409,7 @@ async def import_manual_csv(
     )
     result = await asyncio.to_thread(
         handler.import_csv,
+        expected_ledger_hash=body.expected_ledger_hash,
         account_id=account_id,
         csv_text=csv_text,
         actor=body.actor,
@@ -558,9 +562,13 @@ async def get_manual_account_history(
 ) -> APIResponse[ManualHistoryResponse]:
     """Replay one ledger revision (or ALL_MANUAL aggregate) into a return series."""
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
-    cutoff = clock_to_shanghai_cutoff(
-        params.as_of_date or params.end_date, params.phase
-    )
+    clock_date = params.as_of_date or params.end_date
+    if params.end_date > clock_daily_end_bound(clock_date, params.phase):
+        raise UnprocessableEntityError(
+            "end_date exceeds the last completed day at the requested phase",
+            error_code="INVALID_DATE_RANGE",
+        )
+    cutoff = clock_to_shanghai_cutoff(clock_date, params.phase)
     result = await asyncio.to_thread(
         query.history,
         AccountHistoryRequest(

@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列**　[local-233](tickets/local-233.md)、[local-235](tickets/local-235.md) 和 [local-227](tickets/local-227.md) 共 3 张 `ready-for-human`。M1–M8 已合入，M9 已交接。正式跟跑和真人首见仍归父票。
+- **当前队列**　1 张实施中工程票 [local-234](tickets/local-234.md)，3 张 `ready-for-human` 待验票 [local-233](tickets/local-233.md)、[local-235](tickets/local-235.md)、[local-227](tickets/local-227.md)。截至 2026-12-27，五批 C1–C5 和 `local-232` 的 F1–F3 已合入。100 分目标仍由 `local-233` 与 `local-227` 承接，`local-234` 补性能和故障恢复的增量工作。`local-235` 已切换个人规则，待补两端新会话实测。
 - **编号水位**　已使用至 `local-235`，新建票面从 **`local-236`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -12,11 +12,14 @@
 
 **Frontier**　[local-233 执行清单](tickets/local-233.md#implementation-decisions) 已完成 M1 计划与账本核对（#171）、M3 研究复验（#172）、M2 风控与离线指令（#173）、M4 待办与返回（#174）、M5 单笔、批量与风险（#175）、M6 报价、图表与交易日（#176）、M7 冻结回测、分歧与归因（#177）、M8 工作区和业务日期（#178）。[M9 复验与交接](../runbooks/local-233/README.md)列出 76 项读数、独立复评、隔离恢复与未验项。两组复评分均未达原签收线。
 
+**增量工作**　[local-234 逐项去重](tickets/local-234.md#逐项去重) 将性能和异常评审的 14 项发现与已有评号对照。已按[执行顺序](tickets/local-234.md#执行顺序)从双连接出金开始，进度与反例见[增量交接](tickets/local-234.md#交接记录)。同一候选的增量结果交 `local-233` M9 一次集成，正式验收仍归 `local-227`。
+
 上一轮工程在 `78caa5f52` 完成首次切版，`local-231`、`local-232` 合入后于 `040062d10` 完成热切版。两次历史结果均保留。本轮按候选身份另验，父票承接正式切版核对、连续 5 + 20 个交易日、跟跑期恢复及 5 人首见。`v0.1.0` Tag 继续暂缓，留待维护者裁决。
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
 | [local-233](tickets/local-233.md) | **V15 的 100 分计划与日用决策复验**。39 条故事，34 项复评与 5 项验收交接。 | `ready-for-human` · M1–M8 已合入，M9 已交接 | 查[独立复评](../runbooks/local-233/reassessment.md)及同版候选证据，正式验收归父票。 |
+| [local-234](tickets/local-234.md) | **工作站性能、异常恢复与结果可信度**。32 条故事与同号执行项。 | `ready-for-agent` · Codex 实施中 | E1 账本与账户页已交候选。E2–E9 依次交研究、数据、恢复体验、性能与同版证据。 |
 | [local-235](tickets/local-235.md) | **全局技能、性能判断与 Ditto 零自建宿主回调** | `ready-for-human` · 个人配置已切换 | [实测与交接](tickets/local-235.md#本批实测)记录 Git 和宿主结果。ZCode、Antigravity 新会话行为未验。 |
 | [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。保留原 42 条故事、27 步、5 个 PR 及 R/T/F 原题。 | `ready-for-human` · C1–C5 工程已完成，真人待验 | 已接收 `local-233` 材料。待授权切版与验活、5 + 20 个交易日、跟跑期恢复和真人首见。 |
 | `local-232` | **Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-232.md`） | `F1`（PR #166 `8641f4811`）、`F2`（PR #167 `b120ea5ab`）、`F3`（PR #168 `040062d10`）完成并核销。 |

@@ -21,6 +21,7 @@ import {
 	MANUAL_DRAFT_TABS,
 	type ManualDraftDirection,
 	type ManualEventDraftSnapshot,
+	type ManualPosting,
 	toManualDraftDirection,
 	useManualDraftsStore,
 } from "../stores/manual-drafts-store";
@@ -262,6 +263,52 @@ function toBody(form: EventFormState, key: string): ManualEventRequest {
 	};
 }
 
+export type ManualPostingOutcome = "confirmed" | "rejected" | "unknown";
+
+function canRestore(intent: ManualPosting): boolean {
+	const { form, key, payload } = intent;
+	if (
+		typeof key !== "string" ||
+		!/^manual-event:[a-f0-9-]{36}$/.test(key) ||
+		!form ||
+		!EVENT_OPTIONS.some((o) => o.value === form.eventType)
+	)
+		return false;
+	const instrument = form.instrument;
+	if (
+		instrument !== null &&
+		(!instrument ||
+			!Number.isSafeInteger(instrument.instrumentId) ||
+			typeof instrument.name !== "string" ||
+			typeof instrument.tsCode !== "string")
+	)
+		return false;
+	const { attachmentRefs, tags } = form;
+	const strings = [
+		form.tradeDate,
+		form.executedAt,
+		form.settlementDate,
+		form.quantity,
+		form.price,
+		form.grossAmount,
+		form.fees,
+		form.tax,
+		form.note,
+		form.externalReference,
+		form.flowPosition,
+		form.plannedEntry,
+		form.plannedStop,
+		form.plannedTarget,
+		form.risk1r,
+	];
+	return (
+		Array.isArray(attachmentRefs) &&
+		Array.isArray(tags) &&
+		[...strings, ...attachmentRefs, ...tags].every((v) => typeof v === "string") &&
+		JSON.stringify(toBody(form, key)) === payload
+	);
+}
+
 function readFileAsBase64(file: File): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
@@ -341,7 +388,7 @@ export function ManualAccountEventComposer({
 	readonly correctionTarget?: ManualAccountEvent | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
-	readonly onSubmit: (body: ManualEventRequest) => Promise<void> | void;
+	readonly onSubmit: (body: ManualEventRequest) => Promise<ManualPostingOutcome>;
 	readonly onCancelCorrection?: () => void;
 }) {
 	const isCorrection = Boolean(correctionTarget);
@@ -354,6 +401,14 @@ export function ManualAccountEventComposer({
 	const setStoredDraft = useManualDraftsStore((state) => state.setDraft);
 	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
 
+	const [initialPosting] = useState(() =>
+		isCorrection || isHistoricalReadOnly ? null : useManualDraftsStore.getState().peekPosting(draftAccountKey, asOf),
+	);
+	const savedPosting = initialPosting?.posting;
+	const [pending, setPending] = useState(() => (savedPosting && canRestore(savedPosting) ? savedPosting : null));
+	const invalidPosting = Boolean(savedPosting && !canRestore(savedPosting));
+	const [submitting, setSubmitting] = useState(false);
+	const [confirmedKey, setConfirmedKey] = useState<string>();
 	const initialBuyReadRef = useRef<ReturnType<typeof getScopedDraft> | null>(null);
 	if (initialBuyReadRef.current === null && !correctionTarget) {
 		initialBuyReadRef.current = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, "buy", asOf);
@@ -365,7 +420,7 @@ export function ManualAccountEventComposer({
 		if (correctionTarget) {
 			return emptyForm(asOf, correctionTarget, instrumentOptions);
 		}
-		return initialBuyReadRef.current?.draft ?? emptyForm(asOf, undefined, instrumentOptions);
+		return pending?.form ?? initialBuyReadRef.current?.draft ?? emptyForm(asOf, undefined, instrumentOptions);
 	});
 	const [pendingOverwrite, setPendingOverwrite] = useState<IncomingManualPlanDraft | null>(null);
 	const lastHandledIncomingRef = useRef<IncomingManualPlanDraft | undefined>(undefined);
@@ -386,7 +441,39 @@ export function ManualAccountEventComposer({
 	accountIdRef.current = accountId;
 
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
-	const [draftKey, setDraftKey] = useState<string>(() => idempotencyKey(keyPrefix));
+	const [draftKey, setDraftKey] = useState<string>(() => pending?.key ?? idempotencyKey(keyPrefix));
+	const matchesPending = pending && JSON.stringify(toBody(form, pending.key)) === pending.payload;
+
+	async function submit() {
+		if (busy || isHistoricalReadOnly || invalidPosting || (pending && !matchesPending)) return;
+		const key = pending?.key ?? draftKey;
+		const body = toBody(form, key);
+		if (isCorrection) {
+			await onSubmit(body);
+			return;
+		}
+		const store = useManualDraftsStore.getState();
+		const intent = pending ?? { key, form, payload: JSON.stringify(body) };
+		if (!store.startPosting(draftAccountKey, asOf, intent)) return;
+		setSubmitting(true);
+		const result = await onSubmit(body).finally(() => setSubmitting(false));
+		if (result !== "confirmed" && result !== "rejected") {
+			setPending(intent);
+			return;
+		}
+		store.endPosting(draftAccountKey, asOf, key);
+		setPending(null);
+		setDraftKey(key);
+		if (result === "confirmed") {
+			setConfirmedKey(key);
+			const dir = toManualDraftDirection(form.eventType);
+			if (dir) {
+				const stored = store.getScopedDraft(draftAccountKey, dir, asOf).draft;
+				if (stored && JSON.stringify(toBody(stored, key)) === intent.payload)
+					clearStoredDraft(draftAccountKey, dir, asOf);
+			}
+		}
+	}
 
 	const persistIfDirectionDraft = (next: EventFormState) => {
 		if (isCorrection || isHistoricalReadOnly) return;
@@ -403,13 +490,18 @@ export function ManualAccountEventComposer({
 			return;
 		}
 		const currentDir = toManualDraftDirection(form.eventType);
-		if (currentDir && !isHistoricalReadOnly) {
+		if (currentDir && !isHistoricalReadOnly && confirmedKey !== draftKey) {
 			const existingCurrent = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, currentDir, asOf).draft;
 			if (isManualDraftPopulated(form) || isManualDraftPopulated(existingCurrent)) {
 				setStoredDraft(draftAccountKey, currentDir, form, asOf);
 			}
 		}
 		const targetDir = toManualDraftDirection(nextType);
+		if (pending?.form.eventType === nextType) {
+			setForm(pending.form);
+			setDraftKey(pending.key);
+			return;
+		}
 		if (targetDir) {
 			const scoped = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, targetDir, asOf);
 			setStaleOriginNotice(scoped.staleOriginNotice);
@@ -427,7 +519,8 @@ export function ManualAccountEventComposer({
 	// Guard cross-page "建计划草稿" arrival: apply directly if target direction draft is empty;
 	// otherwise ask explicit "替换为新标的 / 保留原稿" confirmation (never silently overwrite).
 	useEffect(() => {
-		if (isCorrection || !incomingPlanDraft || incomingPlanDraft === lastHandledIncomingRef.current) return;
+		if (busy || pending || isCorrection || !incomingPlanDraft || incomingPlanDraft === lastHandledIncomingRef.current)
+			return;
 		lastHandledIncomingRef.current = incomingPlanDraft;
 		const targetDir: ManualDraftDirection = incomingPlanDraft.side;
 		const currentDir = toManualDraftDirection(form.eventType);
@@ -454,6 +547,8 @@ export function ManualAccountEventComposer({
 		onConsumeIncomingDraft?.();
 	}, [
 		asOf,
+		busy,
+		pending,
 		draftAccountKey,
 		form,
 		incomingPlanDraft,
@@ -550,7 +645,35 @@ export function ManualAccountEventComposer({
 	};
 
 	return (
-		<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)">
+		<fieldset
+			disabled={busy || submitting}
+			className="min-w-0 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)"
+		>
+			{invalidPosting && <p role="alert">待核对记录损坏，请先在流水中核实原记录。当前已暂停提交。</p>}
+			{pending && (
+				<div role="alert" className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) px-3 py-2 text-xs">
+					<p>
+						回执待核对 · {pending.form.tradeDate} ·{" "}
+						{EVENT_OPTIONS.find((o) => o.value === pending.form.eventType)?.label} {pending.form.grossAmount}
+					</p>
+					{matchesPending ? (
+						<p>再次提交将使用原请求核对，未查到流水时也不会换键。</p>
+					) : (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={busy}
+							onClick={() => {
+								setForm(pending.form);
+								setDraftKey(pending.key);
+							}}
+						>
+							恢复待核对输入
+						</Button>
+					)}
+				</div>
+			)}
 			<header className="border-b border-(--color-border-subtle) px-4 py-3 space-y-2">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div>
@@ -1013,7 +1136,7 @@ export function ManualAccountEventComposer({
 						{staleOriginNotice}
 					</div>
 				)}
-				{storageUnprotected && (
+				{(storageUnprotected || initialPosting?.storageUnprotected) && (
 					<div
 						role="status"
 						data-testid="manual-composer-storage-unprotected"
@@ -1034,6 +1157,19 @@ export function ManualAccountEventComposer({
 					<p className="font-data text-sm font-semibold text-(--color-foreground)">{estimate.positionDelta}</p>
 				</div>
 				<div className="ml-auto flex gap-2">
+					{!isCorrection && confirmedKey === draftKey && !pending && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							onClick={() => {
+								setDraftKey(idempotencyKey(keyPrefix));
+								persistIfDirectionDraft(form);
+							}}
+						>
+							另录同额
+						</Button>
+					)}
 					{isCorrection && (
 						<Button type="button" variant="outline" disabled={busy} onClick={onCancelCorrection}>
 							取消更正
@@ -1042,17 +1178,16 @@ export function ManualAccountEventComposer({
 					<Button
 						type="button"
 						data-testid="manual-event-submit-btn"
-						disabled={busy || uploading || isHistoricalReadOnly || !form.tradeDate || !form.settlementDate}
-						onClick={async () => {
-							if (isHistoricalReadOnly) return;
-							await onSubmit(toBody(form, draftKey));
-							if (!isCorrection) {
-								const submittedDir = toManualDraftDirection(form.eventType);
-								if (submittedDir) {
-									clearStoredDraft(draftAccountKey, submittedDir, asOf);
-								}
-							}
-						}}
+						disabled={
+							busy ||
+							uploading ||
+							invalidPosting ||
+							Boolean(pending && !matchesPending) ||
+							isHistoricalReadOnly ||
+							!form.tradeDate ||
+							!form.settlementDate
+						}
+						onClick={() => void submit()}
 					>
 						{isHistoricalReadOnly
 							? "历史只读已锁定"
@@ -1064,6 +1199,6 @@ export function ManualAccountEventComposer({
 					</Button>
 				</div>
 			</div>
-		</section>
+		</fieldset>
 	);
 }

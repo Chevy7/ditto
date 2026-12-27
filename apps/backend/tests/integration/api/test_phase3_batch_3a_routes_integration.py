@@ -798,3 +798,119 @@ def test_phase3_batch_3a_end_to_end_routes(
     _exercise_strategy_v3(client, days)
     _exercise_manual_ledger_and_signals(client, days)
     _exercise_paper_and_review_cockpit(client, days)
+
+
+@pytest.mark.pit
+def test_manual_cutoffs_and_preview_commit_are_one_revision(
+    phase3_client: tuple[TestClient, list[date]],
+) -> None:
+    client, _ = phase3_client
+    root = "/api/v1/portfolio/accounts"
+    account = f"{root}/dual"
+    assert (
+        client.post(
+            root,
+            json={
+                "account_id": "dual",
+                "name": "two windows",
+                "opened_at": "2026-12-22T09:00:00+08:00",
+            },
+        ).status_code
+        == 201
+    )
+
+    def cash(key: str, kind: str, day: str, amount: str):
+        return client.post(
+            f"{account}/events",
+            headers={"Idempotency-Key": key},
+            json={
+                "actor": "user",
+                "event_type": kind,
+                "trade_date": day,
+                "settlement_date": day,
+                "gross_amount": amount,
+            },
+        )
+
+    def read(phase: str):
+        response = client.get(
+            f"{account}/ledger", params={"as_of_date": "2026-12-25", "phase": phase}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    assert cash("open", "opening_cash", "2026-12-22", "1000").status_code == 201
+    posted = cash("D", "deposit", "2026-12-25", "800")
+    assert posted.status_code == 201, posted.text
+    event = posted.json()["data"]["event"]
+    retry = cash("D", "deposit", "2026-12-25", "800").json()["data"]
+    assert retry["status"] == "replayed"
+    assert retry["event"] == event
+    assert cash("D", "deposit", "2026-12-25", "801").status_code == 409
+    phases = ["PRE_OPEN", "POST_CLOSE", "PRE_OPEN"]
+    assert [read(p)["snapshot"]["cash"]["total"] for p in phases] == [
+        "1000.00",
+        "1800.00",
+        "1000.00",
+    ]
+
+    def preview(phase: str):
+        response = client.post(
+            f"{account}/reversals/preview",
+            json={
+                "reverses_event_id": event["event_id"],
+                "as_of_date": "2026-12-25",
+                "phase": phase,
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    rejected = client.get(
+        f"{account}/history",
+        params={
+            "as_of_date": "2026-12-25",
+            "phase": "PRE_OPEN",
+            "start_date": "2026-12-22",
+            "end_date": "2026-12-25",
+            "data_version_ids": ["snapshot:stock_daily:1"],
+            "ledger_event_count": 2,
+            "ledger_hash": read("POST_CLOSE")["ledger_revision"]["ledger_hash"],
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert "end_date" in rejected.text
+
+    before = preview("PRE_OPEN")
+    assert not before["can_reverse"]
+    assert before["before_cash_available"] == "1000.00"
+    current = preview("POST_CLOSE")
+    assert current["can_reverse"]
+    assert current["cash_delta"] == "-800.00"
+    assert (
+        current["ledger_hash"] == read("POST_CLOSE")["ledger_revision"]["ledger_hash"]
+    )
+    assert cash("other", "deposit", "2026-12-25", "50").status_code == 201
+
+    def reverse(revision: str):
+        return client.post(
+            f"{account}/reversals",
+            headers={"Idempotency-Key": "undo"},
+            json={
+                "reverses_event_id": event["event_id"],
+                "trade_date": "2026-12-25",
+                "settlement_date": "2026-12-25",
+                "actor": "user",
+                "note": "duplicate",
+                "expected_ledger_hash": revision,
+            },
+        )
+
+    assert reverse(current["ledger_hash"]).status_code == 409
+    assert read("POST_CLOSE")["snapshot"]["cash"]["total"] == "1850.00"
+    updated = preview("POST_CLOSE")["ledger_hash"]
+    assert reverse(updated).json()["data"]["status"] == "created"
+    assert reverse(updated).json()["data"]["status"] == "replayed"
+    final = read("POST_CLOSE")
+    assert final["snapshot"]["cash"]["total"] == "1050.00"
+    assert final["ledger_revision"]["event_count"] == 4

@@ -1,11 +1,13 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { requireLiveManualAccount } from "@/entities/account";
 import {
 	type AccountCatalogEntry,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	type CorrectManualEventRequest,
 	type CreateManualAccountRequest,
 	isConsolidatedManualAccountId,
+	type ManualAccountEvent,
 	type ManualAccountHistory,
 	type ManualAccountLedger,
 	type ManualAccountReceipt,
@@ -48,6 +50,7 @@ export type PositionReconciliationDiffResponse = components["schemas"]["Position
 export type ReconciliationAdjustmentDraftResponse = components["schemas"]["ReconciliationAdjustmentDraftResponse"];
 
 export interface ManualStatementImportBody {
+	readonly expected_ledger_hash?: string;
 	readonly csv_text?: string | null;
 	readonly content_base64?: string | null;
 	readonly parser_format?: StatementParserFormat;
@@ -57,6 +60,7 @@ export interface ManualStatementImportBody {
 }
 
 export async function createManualAccount(body: CreateManualAccountRequest): Promise<ManualAccountReceipt> {
+	requireLiveManualAccount(body.account_id);
 	return await apiClient.post("/api/v1/portfolio/accounts", { body });
 }
 
@@ -114,6 +118,7 @@ export async function fetchManualAccountHistory(
 			path: { account_id: resolvedAccountId },
 			query: {
 				start_date: identity.start_date,
+				...(identity.as_of_date ? { as_of_date: identity.as_of_date } : {}),
 				end_date: identity.end_date,
 				data_version_ids: [...identity.data_version_ids],
 				ledger_event_count: identity.ledger_event_count,
@@ -125,28 +130,80 @@ export async function fetchManualAccountHistory(
 	});
 }
 
+export function matchesEvent(
+	accountId: string,
+	event: ManualAccountEvent | undefined | null,
+	body: ManualEventRequest,
+) {
+	if (
+		!event ||
+		event.account_id !== accountId ||
+		event.account_kind !== "manual" ||
+		!event.event_id?.trim() ||
+		!event.event_hash?.trim() ||
+		event.idempotency_key !== body.idempotency_key ||
+		event.event_type !== body.event_type
+	)
+		return false;
+	if (body.event_type === "deposit" || body.event_type === "withdrawal") {
+		const decimal = (value: string) =>
+			value
+				.trim()
+				.replace(/^0+(?=\d)/, "")
+				.replace(/(\.\d*?)0+$/, "$1")
+				.replace(/\.$/, "");
+		return (
+			event.trade_date === body.trade_date &&
+			event.settlement_date === body.settlement_date &&
+			decimal(event.gross_amount) === decimal(String(body.gross_amount))
+		);
+	}
+	return true;
+}
+
+export function postedEvent(accountId: string, receipt: ManualAccountReceipt, key: string) {
+	const event = receipt.event;
+	if (
+		receipt.account?.account_id !== accountId ||
+		(receipt.status !== "created" && receipt.status !== "replayed") ||
+		!event ||
+		event.account_id !== accountId ||
+		!event.event_id?.trim() ||
+		!event.event_hash?.trim() ||
+		event.idempotency_key !== key
+	)
+		throw new Error("入账回执与原请求不符");
+	return event;
+}
+
 export async function recordManualAccountEvent(
 	accountId: string,
 	body: ManualEventRequest,
 ): Promise<ManualAccountReceipt> {
+	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...payload } = body;
-	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
+	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
 		body: payload,
 		params: {
 			path: { account_id: accountId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
 	});
+	const event = postedEvent(accountId, receipt, idempotency_key);
+	if (!matchesEvent(accountId, event, body)) throw new Error("入账回执与原请求不符");
+	return receipt;
 }
 
 export async function correctManualAccountEvent(
 	accountId: string,
 	body: CorrectManualEventRequest,
 ): Promise<ManualAccountReceipt> {
+	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...replacementPayload } = body.replacement;
 	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
 		body: {
 			corrects_event_id: body.corrects_event_id,
+			expected_ledger_hash: body.expected_ledger_hash,
 			replacement: replacementPayload,
 		},
 		params: {
@@ -160,6 +217,7 @@ export async function reverseManualAccountEvent(
 	accountId: string,
 	body: ReverseManualEventRequest,
 ): Promise<ManualAccountReceipt> {
+	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...payload } = body;
 	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
 		body: payload,
@@ -174,10 +232,11 @@ export async function previewManualReversal(
 	accountId: string,
 	reversesEventId: string,
 	asOf: string,
+	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
 ): Promise<ReversalPreviewResponse> {
 	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals/preview", {
 		params: { path: { account_id: accountId } },
-		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase: "POST_CLOSE" },
+		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase },
 	});
 }
 
@@ -202,9 +261,11 @@ export async function importManualStatement(
 	accountId: string,
 	body: ManualStatementImportBody,
 ): Promise<CsvImportResponse> {
+	requireLiveManualAccount(accountId);
 	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/import-csv", {
 		params: { path: { account_id: accountId } },
 		body: {
+			...(body.expected_ledger_hash ? { expected_ledger_hash: body.expected_ledger_hash } : {}),
 			csv_text: body.csv_text ?? null,
 			content_base64: body.content_base64 ?? null,
 			actor: body.actor ?? "local-user",
@@ -227,6 +288,7 @@ export async function uploadManualAttachment(
 		readonly existing_refs?: readonly string[];
 	},
 ): Promise<ManualAttachmentResponse> {
+	requireLiveManualAccount(accountId);
 	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/attachments", {
 		params: { path: { account_id: accountId } },
 		body: {
@@ -263,6 +325,7 @@ export async function commitAccountOnboarding(
 	body: OnboardingCommitRequest,
 	idempotencyKey: string,
 ): Promise<OnboardingCommitResponse> {
+	requireLiveManualAccount();
 	return apiClient.post("/api/v1/portfolio/accounts/onboarding/commit", {
 		params: {
 			header: { "Idempotency-Key": idempotencyKey },
@@ -275,6 +338,7 @@ export async function renameManualAccount(
 	accountId: string,
 	name: string,
 ): Promise<components["schemas"]["AccountResponse"]> {
+	requireLiveManualAccount(accountId);
 	return apiClient.patch("/api/v1/portfolio/accounts/{account_id}", {
 		params: { path: { account_id: accountId } },
 		body: { name },

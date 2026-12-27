@@ -160,6 +160,7 @@ export function LedgerPanel({
 	reversalReason,
 	reversalPreview,
 	reversalPreviewLoading,
+	onRetryPreview,
 	onConfirmReversal,
 	onReversalReasonChange,
 	onStartReversal,
@@ -178,6 +179,7 @@ export function LedgerPanel({
 	readonly reversalReason: string;
 	readonly reversalPreview?: ReversalPreviewResponse | null | undefined;
 	readonly reversalPreviewLoading?: boolean | undefined;
+	readonly onRetryPreview?: () => void;
 	readonly onConfirmReversal: () => Promise<void> | void;
 	readonly onReversalReasonChange: (value: string) => void;
 	readonly onStartReversal: (event: ManualAccountEvent) => void;
@@ -238,6 +240,14 @@ export function LedgerPanel({
 				<div className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) p-3 text-xs">
 					<p className="font-medium text-(--status-warn-fg)">冲正 {reversalTarget.event_id}</p>
 					{reversalPreviewLoading && <p className="mt-1 text-(--text-secondary)">正在演算冲正前后现金与持仓影响…</p>}
+					{!reversalPreviewLoading && !reversalPreview && (
+						<p role="alert" className="mt-1 text-(--status-danger-fg)">
+							冲正预览未核实，暂无法提交。
+							<Button type="button" size="xs" variant="outline" onClick={onRetryPreview}>
+								重新预览冲正
+							</Button>
+						</p>
+					)}
 					{reversalPreview && (
 						<div data-testid="manual-reversal-preview" className="mt-2 border-y border-(--border-subtle) py-2">
 							<p className="font-medium text-(--text-primary)">
@@ -284,7 +294,9 @@ export function LedgerPanel({
 						<Button
 							type="button"
 							size="xs"
-							disabled={busy || !reversalReason.trim() || reversalPreview?.can_reverse === false}
+							disabled={
+								busy || !reversalReason.trim() || reversalPreviewLoading || reversalPreview?.can_reverse !== true
+							}
 							onClick={() => void onConfirmReversal()}
 						>
 							确认追加冲正

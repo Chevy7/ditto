@@ -71,6 +71,7 @@ class _FakeTrustService:
                 account_id=account_id or "manual-1",
                 account_name="主实盘账本",
                 action_kind="cash_dividend",
+                ledger_hash="a" * 64,
                 instrument_id=101,
                 ticker="600519.SH",
                 instrument_name="贵州茅台",
@@ -139,6 +140,7 @@ def test_account_performance_summary_and_pending_ca_routes() -> None:
         assert r_ca.status_code == 200
         ca_data = r_ca.json()["data"]
         assert len(ca_data["items"]) == 1
+        assert ca_data["items"][0]["ledger_hash"] == "a" * 64
         assert ca_data["items"][0]["action_kind"] == "cash_dividend"
         assert ca_data["items"][0]["ticker"] == "600519.SH"
 

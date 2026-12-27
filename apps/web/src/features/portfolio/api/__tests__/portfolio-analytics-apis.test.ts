@@ -29,9 +29,22 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 		expect(isConsolidatedManualAccountId("ALL_MANUAL")).toBe(true);
 		expect(isConsolidatedManualAccountId(" ALL_MANUAL ")).toBe(true);
 		expect(isConsolidatedManualAccountId("manual-a")).toBe(false);
-		expect(isConsolidatedManualAccountId("all_manual")).toBe(false);
+		expect(isConsolidatedManualAccountId("all_manual")).toBe(true);
+		expect(isConsolidatedManualAccountId("all_manual-1")).toBe(false);
 		expect(isConsolidatedManualAccountId(undefined)).toBe(false);
 		expect(isConsolidatedManualAccountId(null)).toBe(false);
+	});
+
+	it("rejects imports into the reserved view regardless of case before transport", async () => {
+		const sent: string[] = [];
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:id/import-csv", ({ request }) => {
+				sent.push(request.url);
+				return HttpResponse.json({});
+			}),
+		);
+		await expect(importManualStatement("all_Manual", { csv_text: "day,amount" })).rejects.toThrow("只读");
+		expect(sent).toHaveLength(0);
 	});
 
 	it("supports consolidated ALL_MANUAL queries on manual accounts, ledger, and history", async () => {

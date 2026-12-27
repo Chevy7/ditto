@@ -49,6 +49,7 @@ _NOW = datetime(2026, 12, 15, 7, 0, tzinfo=UTC)  # 15:00:00 CST
 def _seed_trading_runtime(
     db_path: Path,
     *,
+    opening_date: str = "2026-12-10",
     initial_cash: Decimal = Decimal("500000.00"),
     initial_shares: Decimal = Decimal("700"),
     initial_price: Decimal = Decimal("100.00"),
@@ -82,8 +83,8 @@ def _seed_trading_runtime(
             account_id="manual-1",
             event=ManualEventInput(
                 event_type=AccountEventType.OPENING_CASH,
-                trade_date="2026-12-10",
-                settlement_date="2026-12-10",
+                trade_date=opening_date,
+                settlement_date=opening_date,
                 idempotency_key="open-cash",
                 actor="tester",
                 gross_amount=initial_cash,
@@ -736,6 +737,7 @@ def test_unveto_legacy_plan_preserves_sibling_strategy_veto_and_rejects_sep(
 
     pool, journal, plan_store, manual_handler, base_svc = _seed_trading_runtime(
         tmp_path / "c1_veto_scope.sqlite",
+        opening_date="2026-06-04",
         initial_cash=Decimal("100000.00"),
         initial_shares=Decimal("0"),
         initial_price=Decimal("10.00"),

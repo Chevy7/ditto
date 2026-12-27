@@ -337,6 +337,12 @@ class AccountEventJournalPort(Protocol):
         """Append one event atomically; existing rows may never be overwritten."""
         ...
 
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        """Atomically append one validated MANUAL batch, including legal backfills."""
+        ...
+
     def append_if_revision(
         self,
         event: AccountEvent,

@@ -43,6 +43,7 @@ from ditto_apps.models.account_ledger import (
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_portfolio.account_ledger import ledger_hash
 from fastapi import FastAPI
 from packages.application.tests.fixtures.valuation_reader_fixture import (
     valuation_service,
@@ -134,6 +135,9 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
             _original(correct_manual_event)(
                 account_id="manual-main",
                 body=CorrectManualEventRequest(
+                    expected_ledger_hash=ledger_hash(
+                        journal.list_events("manual-main")
+                    ),
                     corrects_event_id=buy_event.event_id,
                     replacement=ManualEventRequest(
                         event_type="buy",
@@ -156,6 +160,9 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
             _original(reverse_manual_event)(
                 account_id="manual-main",
                 body=ReverseManualEventRequest(
+                    expected_ledger_hash=ledger_hash(
+                        journal.list_events("manual-main")
+                    ),
                     reverses_event_id=correction_event.event_id,
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 8, 31),
@@ -757,6 +764,9 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
                 ),
                 handler=manual_handler,
             )
+        )
+        assert ok_resp.data.ledger_hash == ledger_hash(
+            journal.list_events("manual-rec")
         )
         assert ok_resp.data.reconciled is False
         assert ok_resp.data.cash_delta == Decimal("50.00")

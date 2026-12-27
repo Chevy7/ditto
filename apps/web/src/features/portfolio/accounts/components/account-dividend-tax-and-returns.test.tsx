@@ -3,13 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { PendingCorporateActionViewModel } from "@/entities/account";
 import { server } from "@/test/setup-msw";
 import { fetchAccountPerformanceSummary, fetchPendingCorporateActions } from "../../api/account-trust";
 import { ReviewHeader } from "../../reviews/components/review-header";
 import {
 	mapAccountPerformanceDtoToViewModel,
 	mapPendingCorporateActionListDtoToViewModels,
-	type PendingCorporateActionViewModel,
 } from "../model/account-trust-view-model";
 import { AccountPerformanceStrip } from "./account-performance-strip";
 import { PendingCorporateActionsCard } from "./pending-corporate-actions-card";
@@ -172,7 +172,15 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					{
 						data: {
 							account: { account_id: "manual-1" },
-							event: { event_id: "ev-ca-1", net_cash: "1000.00", quantity: "0" },
+							event: {
+								event_id: "ev-ca-1",
+								event_type: "dividend",
+								account_id: "manual-1",
+								event_hash: "ev-ca-1:hash",
+								idempotency_key: request.headers.get("Idempotency-Key"),
+								net_cash: "1000.00",
+								quantity: "0",
+							},
 							status: "created",
 						},
 					},
@@ -201,6 +209,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				taxRate: null,
 				holdingPeriodBucket: null,
 				taxableBaseCny: "1000.00",
+				ledgerHash: "revision-1",
 				idempotencyKey: "manual-ca:div:manual-1:101:2026-05-08",
 				explanation: "除权日 100% 税前派息",
 			},
@@ -220,6 +229,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				taxRate: null,
 				holdingPeriodBucket: null,
 				taxableBaseCny: "500.00",
+				ledgerHash: "revision-1",
 				idempotencyKey: "manual-ca:split:manual-1:101:2026-05-08",
 				explanation: "除权日送转 500 股",
 			},
@@ -246,7 +256,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		expect(postedHeaders).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]);
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["today", "summary"] });
 		expect(invalidateSpy).toHaveBeenCalledWith({
-			queryKey: ["trading", "manual-account", "ALL_MANUAL", "2026-05-15"],
+			queryKey: ["trading", "manual-account", "ALL_MANUAL"],
 		});
 
 		rerender(<PendingCorporateActionsCard items={[]} asOfDate="2026-05-15" onBooked={onBooked} />);
@@ -276,7 +286,13 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					{
 						data: {
 							account: { account_id: "manual-1" },
-							event: { event_id: "ev-mv-1" },
+							event: {
+								event_id: "ev-mv-1",
+								event_type: "tax",
+								account_id: "manual-1",
+								event_hash: "ev-mv-1:hash",
+								idempotency_key: request.headers.get("Idempotency-Key"),
+							},
 							status: "created",
 						},
 					},
@@ -302,6 +318,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 			taxRate: null,
 			holdingPeriodBucket: "le_1m",
 			taxableBaseCny: null,
+			ledgerHash: "revision-1",
 			idempotencyKey: "manual-ca:divtax:manual-1:101:2026-12-10:sell-1",
 			explanation: "红利税基未核实 · 请按券商交割单实际代扣税额人工核对登记（系统不自动猜算 0 元）",
 		};

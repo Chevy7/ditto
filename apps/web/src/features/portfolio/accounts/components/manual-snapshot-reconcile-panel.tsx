@@ -56,11 +56,12 @@ export function ManualSnapshotReconcilePanel({
 
 	async function runReconcile(): Promise<void> {
 		setBusy(true);
+		setResult(null);
 		setError(null);
 		setFeedback(null);
 		try {
 			const cashNum = Number(brokerCash);
-			if (!Number.isFinite(cashNum) || cashNum < 0) {
+			if (!brokerCash.trim() || !Number.isFinite(cashNum) || cashNum < 0) {
 				setError("请填写有效的券商总现金金额（非负数）。");
 				return;
 			}
@@ -71,6 +72,8 @@ export function ManualSnapshotReconcilePanel({
 				broker_positions: [],
 				snapshot_text: snapshotText.trim() || null,
 			});
+			if (report.account_id !== accountId || report.as_of !== asOf || !report.ledger_hash)
+				throw new Error("对账单与当前账本或日期不匹配，请重新核对");
 			setResult(report);
 			setCommittedDraftIds([]);
 		} catch (cause) {
@@ -81,19 +84,14 @@ export function ManualSnapshotReconcilePanel({
 	}
 
 	async function commitDraft(draft: ReconciliationAdjustmentDraftResponse): Promise<void> {
-		if (committedDraftIds.includes(draft.draft_id)) return;
-		if (
-			draft.category === "cash" &&
-			result?.adjustment_drafts.some((item) => item.category === "cash" && committedDraftIds.includes(item.draft_id))
-		) {
-			return;
-		}
+		if (!result || busy || committingDraftId !== null || committedDraftIds.length > 0) return;
 		setCommittingDraftId(draft.draft_id);
 		setError(null);
 		setFeedback(null);
 		try {
 			const body: ManualEventRequest = {
 				actor: "local-user",
+				expected_ledger_hash: result.ledger_hash,
 				attachment_refs: [],
 				event_type: draft.event_type,
 				external_reference: draft.draft_id,
@@ -110,9 +108,9 @@ export function ManualSnapshotReconcilePanel({
 				tax: "0",
 				trade_date: draft.trade_date,
 			};
-			await recordManualAccountEvent(accountId, body);
+			const receipt = await recordManualAccountEvent(accountId, body);
 			setCommittedDraftIds((prev) => [...prev, draft.draft_id]);
-			setFeedback(`已幂等入账调账事件：${draft.note}`);
+			setFeedback(`已幂等入账调账事件 · ${receipt.event?.event_id}。如需继续，请重新对账。`);
 			await onReconciled();
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "入账调账草稿失败");
@@ -147,7 +145,11 @@ export function ManualSnapshotReconcilePanel({
 							type="text"
 							inputMode="decimal"
 							value={brokerCash}
-							onChange={(e) => setBrokerCash(e.currentTarget.value)}
+							disabled={busy || committingDraftId !== null}
+							onChange={(e) => {
+								setResult(null);
+								setBrokerCash(e.currentTarget.value);
+							}}
 							className={INPUT_CLASS}
 						/>
 						<span className="font-data text-(--text-tertiary)">Ditto 账面现金：¥{fmtMoney(currentCash)}</span>
@@ -161,7 +163,11 @@ export function ManualSnapshotReconcilePanel({
 							rows={3}
 							placeholder={"证券代码\t证券名称\t股票余额\t成本价\n600519.SH\t贵州茅台\t200\t1720.00"}
 							value={snapshotText}
-							onChange={(e) => setSnapshotText(e.currentTarget.value)}
+							disabled={busy || committingDraftId !== null}
+							onChange={(e) => {
+								setResult(null);
+								setSnapshotText(e.currentTarget.value);
+							}}
 							className={`${INPUT_CLASS} min-h-20 resize-y font-data`}
 						/>
 					</label>
@@ -172,7 +178,7 @@ export function ManualSnapshotReconcilePanel({
 						type="button"
 						size="sm"
 						data-testid="reconcile-run-btn"
-						disabled={busy}
+						disabled={busy || committingDraftId !== null}
 						onClick={() => void runReconcile()}
 					>
 						{busy ? "比对中…" : "比对券商快照差异"}
@@ -306,7 +312,7 @@ export function ManualSnapshotReconcilePanel({
 													size="xs"
 													variant={committed || supersededByCashDraft ? "outline" : "default"}
 													data-testid={`reconcile-commit-draft-${draft.draft_id}`}
-													disabled={committed || supersededByCashDraft || committingDraftId !== null}
+													disabled={busy || committedDraftIds.length > 0 || committingDraftId !== null}
 													onClick={() => void commitDraft(draft)}
 												>
 													{committed

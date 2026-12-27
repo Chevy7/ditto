@@ -126,6 +126,7 @@ class ManualEventRequest(BaseModel):
     """One business event; control events use dedicated endpoints."""
 
     model_config = _REQUEST_CONFIG
+    expected_ledger_hash: str | None = Field(default=None, min_length=1)
 
     event_type: ManualBusinessEventType
     trade_date: date = Field(strict=False)
@@ -155,6 +156,7 @@ class CorrectManualEventRequest(BaseModel):
     """Append a correction that replaces one prior business event."""
 
     model_config = _REQUEST_CONFIG
+    expected_ledger_hash: str = Field(min_length=1)
 
     corrects_event_id: str = Field(min_length=1, max_length=256)
     replacement: ManualEventRequest
@@ -164,6 +166,7 @@ class ReverseManualEventRequest(BaseModel):
     """Append a zero-effect control event reversing one prior event."""
 
     model_config = _REQUEST_CONFIG
+    expected_ledger_hash: str = Field(min_length=1)
 
     reverses_event_id: str = Field(min_length=1, max_length=256)
     trade_date: date = Field(strict=False)
@@ -510,6 +513,7 @@ class ReversalPreviewResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    ledger_hash: str
     reverses_event_id: str
     as_of: str
     can_reverse: bool
@@ -524,6 +528,7 @@ class ImportManualCsvRequest(BaseModel):
     """Idempotent broker statement CSV/TSV/Tonghuashun import request."""
 
     model_config = _REQUEST_CONFIG
+    expected_ledger_hash: str | None = Field(default=None, min_length=1)
 
     csv_text: str | None = Field(default=None, min_length=1, max_length=2_000_000)
     content_base64: str | None = Field(default=None, min_length=1, max_length=3_000_000)
@@ -642,6 +647,7 @@ class StatementImportPreviewResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    ledger_hash: str
     parser_format_used: Literal["ditto_csv", "tonghuashun"]
     broker_template: Literal[
         "ditto_csv",
@@ -774,6 +780,7 @@ class AccountSnapshotReconciliationResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     account_id: str
+    ledger_hash: str
     as_of: str
     reconciled: bool
     ditto_cash_total: Decimal
@@ -942,6 +949,7 @@ class PendingCorporateActionResponse(BaseModel):
 
     action_id: str
     account_id: str
+    ledger_hash: str
     account_name: str
     action_kind: Literal[
         "cash_dividend",

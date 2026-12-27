@@ -111,6 +111,11 @@ class _StubAccountJournal:
         self._events.setdefault(event.account_id, []).append(event)
         return event
 
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        raise AssertionError("read-only journal cannot post manual events")
+
     def append_if_revision(
         self, event: AccountEvent, *, expected_ledger_hash: str
     ) -> AccountEvent:

@@ -108,6 +108,7 @@ export function AccountHistoryPanel({
 	scopeLabel,
 	scopeNote,
 	asOf,
+	phase,
 	ledgerRevision,
 	queryKeyFor,
 	fetchHistory,
@@ -119,6 +120,7 @@ export function AccountHistoryPanel({
 	readonly scopeLabel: string;
 	readonly scopeNote: string;
 	readonly asOf: string;
+	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly ledgerRevision: ManualLedgerRevision;
 	readonly queryKeyFor: (identity: ManualHistoryQueryIdentity) => readonly unknown[];
 	readonly fetchHistory: (identity: ManualHistoryQueryIdentity) => Promise<ManualAccountHistory>;
@@ -136,9 +138,13 @@ export function AccountHistoryPanel({
 	/** 从工作流注入的已发布规范数据版本 ID（Manual 账户自动填充，避免手工输入逗号分隔 ID）。 */
 	readonly defaultDataVersionIds?: readonly string[] | undefined;
 }) {
-	const [startDate, setStartDate] = useState(shiftDate(asOf, -30));
-	const [endDate, setEndDate] = useState(asOf);
-	const [cutoff, setCutoff] = useState(() => `${asOf}T23:59:59+08:00`);
+	const bound = phase === "PRE_OPEN" ? shiftDate(asOf, -1) : asOf;
+	const [startDate, setStartDate] = useState(shiftDate(bound, -30));
+	const [endDate, setEndDate] = useState(bound);
+	// Mirror clock_to_shanghai_cutoff for the read-only label. The server resolves the clock from date and phase.
+	const [cutoff, setCutoff] = useState(
+		() => `${asOf}T${phase === "PRE_OPEN" ? "09:00:00" : phase === "POST_CLOSE" ? "20:30:00" : "23:59:59"}+08:00`,
+	);
 	const [versionsText, setVersionsText] = useState("");
 	const [identity, setIdentity] = useState<ManualHistoryQueryIdentity | null>(null);
 
@@ -151,6 +157,7 @@ export function AccountHistoryPanel({
 		startDate !== "" &&
 		endDate !== "" &&
 		startDate <= endDate &&
+		(!phase || endDate <= bound) &&
 		ledgerRevision.event_count > 0 &&
 		(autoResolveContext || (cutoff !== "" && effectiveSnapshots.length > 0));
 
@@ -206,6 +213,7 @@ export function AccountHistoryPanel({
 							onClick={() => {
 								if (!canSubmit) return;
 								setIdentity({
+									...(phase ? { phase, as_of_date: asOf } : {}),
 									start_date: startDate,
 									end_date: endDate,
 									knowledge_cutoff: cutoff,
@@ -230,6 +238,7 @@ export function AccountHistoryPanel({
 							知识/发布截止
 							<input
 								aria-label="知识截止"
+								readOnly={Boolean(phase)}
 								className={`${INPUT_CLASS} w-full`}
 								value={cutoff}
 								onChange={(event) => setCutoff(event.currentTarget.value)}

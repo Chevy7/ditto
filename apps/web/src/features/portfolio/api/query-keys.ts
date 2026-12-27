@@ -85,6 +85,8 @@ export const tradingKeys = {
 			...tradingKeys.all,
 			"manual-history",
 			accountId,
+			identity.as_of_date ?? identity.end_date,
+			identity.phase ?? "POST_CLOSE",
 			identity.start_date,
 			identity.end_date,
 			identity.knowledge_cutoff,

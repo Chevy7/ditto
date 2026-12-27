@@ -71,6 +71,7 @@ class ReversalPreviewResult:
     account_id: str
     reverses_event_id: str
     as_of: str
+    ledger_hash: str
     can_reverse: bool
     reason: str | None
     before_cash_available: Decimal
@@ -394,8 +395,10 @@ class AccountLedgerQuery:
         target = self._journal.get_event(account_id, reverses_event_id)
         if target is None:
             raise AppNotFoundError(f"event not found: {reverses_event_id}")
-        existing_events = tuple(self._journal.list_events(account_id))
-        as_of = max([trade_date, *(e.trade_date for e in existing_events)])
+        stream = self._journal.list_events(account_id)
+        revision = ledger_hash(stream)
+        as_of = trade_date
+        existing_events = tuple(event for event in stream if event.trade_date <= as_of)
         before_snap = self._rebuilder.rebuild(
             account=account, events=existing_events, as_of=as_of
         )
@@ -404,6 +407,7 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=(
                     f"reversal trade_date {trade_date} cannot precede "
@@ -420,6 +424,7 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=f"reversal target is already reversed: {target.event_id}",
                 before_cash_available=before_snap.cash.available,
@@ -452,6 +457,7 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=str(exc),
                 before_cash_available=before_snap.cash.available,
@@ -478,6 +484,7 @@ class AccountLedgerQuery:
             account_id=account_id,
             reverses_event_id=reverses_event_id,
             as_of=as_of,
+            ledger_hash=revision,
             can_reverse=True,
             reason=None,
             before_cash_available=before_snap.cash.available,

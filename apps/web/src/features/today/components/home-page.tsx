@@ -8,9 +8,11 @@ import { AlertRibbon, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import {
+	bookManualCorporateAction,
 	formatPlanProgressShort,
 	indexSignalPlans,
 	needsSignalReview,
+	refreshManualAccount,
 	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
@@ -26,14 +28,13 @@ import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
 import {
 	adaptTodayPreOpenCheck,
-	bookTodayPendingCorporateAction,
 	type HomeAccountOption,
 	resolveHomeAccountSelection,
 	runTodayPreOpenCheck,
 	type TodayPendingCorporateActionViewModel,
 	type TodayPreOpenSummaryViewModel,
 } from "../api/today-summary";
-import { todaySummaryKeys, useTodaySummary } from "../hooks";
+import { useTodaySummary } from "../hooks";
 import { buildSignalQueue } from "../model/today-signal-queue";
 import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
 import { todayQueries } from "../queries/today-queries";
@@ -101,16 +102,10 @@ export function HomePage({
 		mutationFn: async (item: TodayPendingCorporateActionViewModel) => {
 			setBookingActionId(item.actionId);
 			setBookingErrorText(null);
-			await bookTodayPendingCorporateAction(item);
+			await bookManualCorporateAction(item);
+			return item.accountId;
 		},
-		onSuccess: async () => {
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: todaySummaryKeys.all }),
-				queryClient.invalidateQueries({ queryKey: ["pending-corporate-actions"] }),
-				queryClient.invalidateQueries({ queryKey: ["account-performance-summary"] }),
-				queryClient.invalidateQueries({ queryKey: ["trading"] }),
-			]);
-		},
+		onSuccess: (accountId) => refreshManualAccount(queryClient, accountId),
 		onError: (err) => {
 			setBookingErrorText(describeApiError(err));
 		},
@@ -637,7 +632,9 @@ export function HomePage({
 											</strong>{" "}
 											· {item.eventDate} · {item.explanation}
 										</span>
-										{item.actionKind === "dividend_tax_manual_verify" ? (
+										{clockMode === "historical" ? (
+											<span>历史只读</span>
+										) : item.actionKind === "dividend_tax_manual_verify" ? (
 											<Button
 												asChild
 												size="xs"

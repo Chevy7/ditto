@@ -4,6 +4,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { refreshManualAccount } from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -87,6 +88,7 @@ export function ManualAccountEntry({
 					trade_date: openedAt,
 				});
 			}
+			void refreshManualAccount(queryClient, accountId);
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.manualAccounts() });
 			setStatus(cash > 0 ? "账户已创建，期初现金已写入不可变账本" : "账户已创建");
 			onAccountSelected?.(accountId);

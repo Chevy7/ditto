@@ -105,10 +105,15 @@ function historyPayload() {
 	};
 }
 
-function renderPanel(asOf = "2026-03-04") {
+function renderPanel(asOf = "2026-03-04", phase?: "PRE_OPEN" | "POST_CLOSE") {
 	return render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<ManualHistoryPanel accountId="manual-main" asOf={asOf} ledgerRevision={LEDGER_REVISION} />
+			<ManualHistoryPanel
+				phase={phase ?? "POST_CLOSE"}
+				accountId="manual-main"
+				asOf={asOf}
+				ledgerRevision={LEDGER_REVISION}
+			/>
 		</QueryClientProvider>,
 	);
 }
@@ -126,6 +131,31 @@ describe("ManualHistoryPanel", () => {
 		expect(screen.getByRole("button", { name: "查询历史" })).toBeDisabled();
 	});
 
+	it("bounds historical details to the completed day while sending the actual clock", async () => {
+		const user = userEvent.setup();
+		let request: URL | undefined;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async (input) => {
+				request = new URL(input instanceof Request ? input.url : String(input));
+				return Response.json({ data: historyPayload() });
+			}),
+		);
+		renderPanel("2026-03-05", "PRE_OPEN");
+		const end = screen.getByLabelText("历史结束日期");
+		expect(end).toHaveValue("2026-03-04");
+		expect(screen.getByLabelText("知识截止")).toHaveValue("2026-03-05T09:00:00+08:00");
+		await user.type(screen.getByLabelText("规范数据版本"), "snapshot:stock_daily:1");
+		await user.clear(end);
+		await user.type(end, "2026-03-05");
+		expect(screen.getByRole("button", { name: "查询历史" })).toBeDisabled();
+		await user.clear(end);
+		await user.type(end, "2026-03-04");
+		await user.click(screen.getByRole("button", { name: "查询历史" }));
+		await waitFor(() => expect(request?.searchParams.get("phase")).toBe("PRE_OPEN"));
+		expect(request?.searchParams.get("as_of_date")).toBe("2026-03-05");
+		expect(request?.searchParams.get("end_date")).toBe("2026-03-04");
+	});
 	it("fetches with the committed identity and renders backend numbers only", async () => {
 		const user = userEvent.setup();
 		let requestedHref: string | undefined;
@@ -143,8 +173,8 @@ describe("ManualHistoryPanel", () => {
 
 		await user.clear(screen.getByLabelText("历史开始日期"));
 		await user.type(screen.getByLabelText("历史开始日期"), "2026-03-02");
-		await user.clear(screen.getByLabelText("知识截止"));
-		await user.type(screen.getByLabelText("知识截止"), "2026-03-04T08:00:00Z");
+		expect(screen.getByLabelText("知识截止")).toHaveAttribute("readonly");
+		expect(screen.getByLabelText("知识截止")).toHaveValue("2026-03-04T20:30:00+08:00");
 		await user.type(screen.getByLabelText("规范数据版本"), "snapshot:stock_daily:1");
 		await user.click(screen.getByRole("button", { name: "查询历史" }));
 

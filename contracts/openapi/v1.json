@@ -7774,6 +7774,10 @@
             "title": "Ditto Cash Total",
             "type": "string"
           },
+          "ledger_hash": {
+            "title": "Ledger Hash",
+            "type": "string"
+          },
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
@@ -7807,6 +7811,7 @@
         },
         "required": [
           "account_id",
+          "ledger_hash",
           "as_of",
           "reconciled",
           "ditto_cash_total",
@@ -15281,11 +15286,17 @@
             "title": "Corrects Event Id",
             "type": "string"
           },
+          "expected_ledger_hash": {
+            "minLength": 1,
+            "title": "Expected Ledger Hash",
+            "type": "string"
+          },
           "replacement": {
             "$ref": "#/components/schemas/ManualEventRequest"
           }
         },
         "required": [
+          "expected_ledger_hash",
           "corrects_event_id",
           "replacement"
         ],
@@ -24915,6 +24926,18 @@
             ],
             "title": "Csv Text"
           },
+          "expected_ledger_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Ledger Hash"
+          },
           "merge_same_order": {
             "default": true,
             "title": "Merge Same Order",
@@ -29557,6 +29580,18 @@
               }
             ],
             "title": "Executed At"
+          },
+          "expected_ledger_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Ledger Hash"
           },
           "external_reference": {
             "anyOf": [
@@ -36308,6 +36343,10 @@
             "title": "Instrument Name",
             "type": "string"
           },
+          "ledger_hash": {
+            "title": "Ledger Hash",
+            "type": "string"
+          },
           "suggested_event_type": {
             "enum": [
               "dividend",
@@ -36359,6 +36398,7 @@
         "required": [
           "action_id",
           "account_id",
+          "ledger_hash",
           "account_name",
           "action_kind",
           "instrument_id",
@@ -40907,6 +40947,10 @@
             "title": "Cash Delta",
             "type": "string"
           },
+          "ledger_hash": {
+            "title": "Ledger Hash",
+            "type": "string"
+          },
           "position_deltas": {
             "items": {
               "$ref": "#/components/schemas/ReversalPositionDeltaResponse"
@@ -40932,6 +40976,7 @@
         },
         "required": [
           "account_id",
+          "ledger_hash",
           "reverses_event_id",
           "as_of",
           "can_reverse",
@@ -40952,6 +40997,11 @@
             "maxLength": 256,
             "minLength": 1,
             "title": "Actor",
+            "type": "string"
+          },
+          "expected_ledger_hash": {
+            "minLength": 1,
+            "title": "Expected Ledger Hash",
             "type": "string"
           },
           "note": {
@@ -40978,6 +41028,7 @@
           }
         },
         "required": [
+          "expected_ledger_hash",
           "reverses_event_id",
           "trade_date",
           "settlement_date",
@@ -44879,6 +44930,10 @@
             "title": "Items",
             "type": "array"
           },
+          "ledger_hash": {
+            "title": "Ledger Hash",
+            "type": "string"
+          },
           "merged_order_groups": {
             "title": "Merged Order Groups",
             "type": "integer"
@@ -44909,6 +44964,7 @@
         },
         "required": [
           "account_id",
+          "ledger_hash",
           "parser_format_used",
           "detected_encoding",
           "delimiter",

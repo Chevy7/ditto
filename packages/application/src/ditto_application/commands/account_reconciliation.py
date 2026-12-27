@@ -159,6 +159,7 @@ class AccountSnapshotReconciliationResult:
     """Structured reconciliation output between Ditto ledger and broker snapshot."""
 
     account_id: str
+    ledger_hash: str
     as_of: str
     reconciled: bool
     ditto_cash_total: Decimal
@@ -603,6 +604,7 @@ def _diff_positions(
 def reconcile_account_snapshot(
     *,
     snapshot: PortfolioSnapshot,
+    journal_revision: str | None = None,
     broker_cash: Decimal,
     broker_positions: Sequence[BrokerPositionSnapshotInput],
     as_of: str | None = None,
@@ -677,6 +679,9 @@ def reconcile_account_snapshot(
     )
     return AccountSnapshotReconciliationResult(
         account_id=account_id,
+        ledger_hash=snapshot.ledger_hash
+        if journal_revision is None
+        else journal_revision,
         as_of=effective_as_of,
         reconciled=reconciled,
         ditto_cash_total=ditto_cash_total,

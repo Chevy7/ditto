@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -519,6 +519,7 @@ describe("Today v2 (HomePage)", () => {
 
 	it("renders Manual pending dividend/tax strip on Today and books one-click with idempotency key", async () => {
 		const postedKeys: string[] = [];
+		const revisions: string[] = [];
 		server.use(
 			http.get("*/api/v1/today/summary", () =>
 				HttpResponse.json({
@@ -553,6 +554,7 @@ describe("Today v2 (HomePage)", () => {
 						active_strategy_signals: [],
 						pending_corporate_actions: [
 							{
+								ledger_hash: "revision-2026",
 								action_id: "manual-ca:div:manual-1:101:2026-05-08",
 								account_id: "manual-1",
 								account_name: "主实盘账本",
@@ -575,7 +577,13 @@ describe("Today v2 (HomePage)", () => {
 					},
 				}),
 			),
-			http.post("*/api/v1/portfolio/accounts/:accountId/events", ({ request }) => {
+			http.post("*/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+				const payload = await request.json();
+				revisions.push(
+					payload && typeof payload === "object" && "expected_ledger_hash" in payload
+						? String(payload["expected_ledger_hash"])
+						: "",
+				);
 				postedKeys.push(request.headers.get("Idempotency-Key") ?? "");
 				if (postedKeys.length > 1) {
 					return HttpResponse.json({ detail: "ledger locked" }, { status: 422 });
@@ -584,7 +592,13 @@ describe("Today v2 (HomePage)", () => {
 					{
 						data: {
 							account: { account_id: "manual-1" },
-							event: { event_id: "ev-div-1" },
+							event: {
+								event_id: "ev-div-1",
+								event_hash: "hash",
+								account_id: "manual-1",
+								event_type: "dividend",
+								idempotency_key: request.headers.get("Idempotency-Key"),
+							},
 							status: "created",
 						},
 					},
@@ -603,6 +617,11 @@ describe("Today v2 (HomePage)", () => {
 
 		fireEvent.click(bookBtn);
 		expect(await screen.findByTestId("today-pending-ca-error")).toBeInTheDocument();
+		expect(revisions).toEqual(["revision-2026", "revision-2026"]);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-05-08", "POST_CLOSE"));
+		await screen.findByTestId("today-pending-ca-strip");
+		expect(screen.queryByRole("button", { name: "一键入账" })).toBeNull();
+		expect(postedKeys).toHaveLength(2);
 	});
 
 	it("runs 09:20 pre-open check on Today and renders amber Wave 4 pending badge and ready warnings", async () => {

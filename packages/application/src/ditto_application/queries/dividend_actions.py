@@ -33,6 +33,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventType,
     AccountKind,
     FlowPosition,
+    ledger_hash,
 )
 from ditto_portfolio.account_projection import (
     CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -168,6 +169,7 @@ class PendingCorporateActionItem:
     taxable_base_cny: Decimal | None
     idempotency_key: str
     explanation: str
+    ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -817,10 +819,9 @@ class AccountTrustQueryService:
         as_of_date: date,
         inst_meta: Mapping[int, InstrumentMasterRow],
     ) -> list[PendingCorporateActionItem]:
+        stream = self._journal.list_events(acct.account_id)
         raw_events = tuple(
-            ev
-            for ev in self._journal.list_events(acct.account_id)
-            if ev.trade_date <= as_of_date.isoformat()
+            ev for ev in stream if ev.trade_date <= as_of_date.isoformat()
         )
         effective = resolve_effective_events(raw_events)
         touched_iids = sorted(
@@ -865,7 +866,8 @@ class AccountTrustQueryService:
                 pending=pending,
                 divs_by_iid=divs_by_iid,
             )
-        return pending
+        revision = ledger_hash(stream)
+        return [replace(item, ledger_hash=revision) for item in pending]
 
     def _resolve_account_and_events(
         self,
