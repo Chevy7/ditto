@@ -811,15 +811,15 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         "idx_global_bar_daily",
         pl.DataFrame(
             {
-                "instrument_id": [310001],
-                "trade_date": [d1],
-                "available_date": [d2],
-                "open": [17000.0],
-                "high": [17100.0],
-                "low": [16900.0],
-                "close": [17050.0],
-                "pre_close": [17000.0],
-                "change_rate": [0.003],
+                "instrument_id": [310001, 310001],
+                "trade_date": [d2, d3],
+                "available_date": [d3, d4],
+                "open": [17000.0, 990000.0],
+                "high": [17100.0, 999999.0],
+                "low": [16900.0, 989999.0],
+                "close": [17050.0, 999999.0],
+                "pre_close": [17000.0, 17050.0],
+                "change_rate": [0.003, 0.9],
             }
         ),
         partition_key="2026",
@@ -872,6 +872,11 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
     )
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
     assert quad.data_available is True
+    assert quad.lake_generation_id == lake_query.latest_generation_id()
+    # The rate table has D3, but D2 is the most recent visible PE date.
+    assert quad.q1_erp_bands.cn_yield_date == d2
+    assert quad.q1_erp_bands.cn_yield_source == "rate_cn_yield_daily"
+    assert quad.q1_erp_bands.cn_yield_status == "ready"
 
     # Q1: index_valuation follows next_pre_open_trade_date (T1.8):
     # at POST_CLOSE(d3), d1 and d2 are visible while d3/d4 are excluded!
@@ -890,6 +895,12 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
     assert q3.latest_real_yield_10y == pytest.approx(0.021)
     assert q3.latest_gold_close == pytest.approx(2350.0)
     assert q3.latest_nasdaq_close == pytest.approx(17050.0)
+    # Prices aligned solely through macro dates are not market observations.
+    # These two series have no joint trading observation. D3 publishes on D4.
+    quotes = {p.obs_date: (p.gold_close, p.nasdaq_close) for p in q3.points}
+    assert quotes[d1] == (2350.0, None)
+    assert quotes[d2] == (None, 17050.0)
+    assert all(price != 999999.0 for _, price in quotes.values())
 
     # Q4: Futures basis excludes d4; small-cap turnover share = 5e11 / 10e11 = 0.5
     q4 = quad.q4_futures_sentiment

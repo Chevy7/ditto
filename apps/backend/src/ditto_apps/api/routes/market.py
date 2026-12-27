@@ -25,6 +25,7 @@ from ditto_application.queries.market_context import (
     MarketContextFacade,
     MarketContextRequest,
     MarketContextView,
+    MarketSnapshotsUnavailableError,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
@@ -221,6 +222,8 @@ def _market_context_response(view: MarketContextView) -> MarketContextResponse:
                 trend=item.trend,
                 freshness=item.freshness,
                 evidence_ref=item.evidence_ref,
+                observed_on=item.observed_on,
+                observation_count=item.observation_count,
             )
             for item in view.metrics
         ],
@@ -266,6 +269,29 @@ async def get_market_context(
                 source_snapshot_ids=resolved,
                 clock=resolved_clock,
             ),
+        )
+    except MarketSnapshotsUnavailableError:
+        return APIResponse(
+            data=MarketContextResponse(
+                as_of=cutoff,
+                knowledge_cutoff=cutoff,
+                publication_cutoff=cutoff,
+                status="blocked",
+                missing_inputs=["source_snapshots"],
+                source_snapshot_ids=[],
+                source_snapshot_set_id=None,
+                feature_set_id=None,
+                feature_version=None,
+                regime_label=None,
+                regime_score=None,
+                metrics=[],
+                drivers=[],
+                impacts=[],
+                data_conflicts=[],
+                uncertainties=[],
+                evidence_refs=[],
+            ),
+            read_semantics="pit_asof",
         )
     except (AppQueryError, ValueError) as exc:
         raise UnprocessableEntityError(

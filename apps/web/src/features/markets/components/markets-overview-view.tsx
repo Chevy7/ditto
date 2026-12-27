@@ -10,20 +10,16 @@ import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { MarketContext } from "../api/market-evidence";
 import { ETF_BUCKET_LABELS, type ETFRotationItemResponse } from "../api/markets";
 import { useEtfRotation, useIndustryHeatmap, useMacroQuadrants } from "../hooks/use-markets";
-import { type MarketsViewMode, regimeLabel } from "./market-view-contracts";
+import { compareAssetPrices } from "../model/cross-asset-prices";
+import { assessedRegime, type MarketsViewMode, regimeLabel } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
+import { MarketsObservations, yieldWarning } from "./markets-observations";
 
 export interface MarketsOverviewViewProps {
 	readonly context?: MarketContext | undefined;
 	readonly onSelectView: (next: MarketsViewMode) => void;
 	readonly onToggleQuickChart?: (target: MarketsQuickChartTarget, el: HTMLElement | null) => void;
-}
-
-function rebaseTo100(values: readonly (number | null | undefined)[]): readonly (number | null)[] {
-	const base = values.find((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0) ?? null;
-	if (base === null) return values.map(() => null);
-	return values.map((v) => (typeof v === "number" && Number.isFinite(v) ? (v / base) * 100 : null));
 }
 
 function heatBucket(rate: number | null | undefined): string {
@@ -40,12 +36,13 @@ function heatBucket(rate: number | null | undefined): string {
 function buildVerdict(
 	context: MarketContext | undefined,
 	tradeDate: string | null | undefined,
-	advancing: number,
+	advancing: number | null,
 	total: number,
 ) {
 	const day = tradeDate?.slice(5, 10) ?? "日期待核";
-	const headline = total > 0 ? `申万一级 · ${day} · ${advancing}/${total} 行业上涨` : "申万一级行情待补齐";
-	const label = context?.status === "blocked" ? "输入不全，暂停判断" : regimeLabel(context?.regime_label);
+	const headline =
+		total > 0 && advancing != null ? `申万一级 · ${day} · ${advancing}/${total} 行业上涨` : "申万一级行情待补齐";
+	const label = context?.status === "blocked" ? "输入不全，暂停判断" : regimeLabel(assessedRegime(context));
 	const summary = `跨资产环境 · ${sessionDateTime(context?.as_of ?? "")?.slice(5, 10) ?? "日期待核"} · ${label}${context?.status === "degraded" ? "（降级）" : ""}`;
 	return { headline, summary };
 }
@@ -59,7 +56,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		() => (industryQuery.data?.industries ?? []).filter((g) => g.industry_code !== "UNCLASSIFIED"),
 		[industryQuery.data?.industries],
 	);
-	const advancingCount = industryQuery.data?.advancing_formal_count ?? 0;
+	const advancingCount = industryQuery.data?.advancing_formal_count ?? null;
 	const formalCount = industryQuery.data?.effective_formal_count ?? 0;
 	const expectedFormalCount = industryQuery.data?.expected_formal_count ?? 31;
 	const unclassifiedSummary = industryQuery.data?.unclassified_summary ?? null;
@@ -84,44 +81,20 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 	const leadingEtf = topEtfs[0] ?? null;
 
 	const q1 = macroQuery.data?.q1_erp_bands;
-	const q3Points = macroQuery.data?.q3_fed_liquidity.points ?? [];
-	const q2Points = macroQuery.data?.q2_cn_us_spread.points ?? [];
 	const crossAssetSeries = useMemo(() => {
-		const gold = rebaseTo100(q3Points.map((p) => p.gold_close));
-		const nasdaq = rebaseTo100(q3Points.map((p) => p.nasdaq_close));
-		const hasQ3 = gold.some((v) => v !== null) || nasdaq.some((v) => v !== null);
-		if (hasQ3 && q3Points.length > 0) {
-			return {
-				dates: q3Points.map((p) => p.obs_date),
-				series: [
-					{ id: "gold", label: "黄金（基期=100）", values: gold, color: "var(--chart-run-4)" },
-					{ id: "nasdaq", label: "纳指（基期=100）", values: nasdaq, color: "var(--chart-run-1)" },
-				],
-				subtitle: "近 3 年归一走势（首日 = 100）",
-			};
-		}
-		if (q2Points.length > 0) {
-			return {
-				dates: q2Points.map((p) => p.obs_date),
-				series: [
-					{
-						id: "cn10y",
-						label: "中债 10Y (%)",
-						values: q2Points.map((p) => p.cn_10y_yield ?? null),
-						color: "var(--chart-run-1)",
-					},
-					{
-						id: "us10y",
-						label: "美债 10Y (%)",
-						values: q2Points.map((p) => p.us_10y_yield ?? null),
-						color: "var(--chart-run-2)",
-					},
-				],
-				subtitle: "中美 10Y 国债收益率对照",
-			};
-		}
-		return null;
-	}, [q2Points, q3Points]);
+		const data = macroQuery.data;
+		if (!data?.data_available) return null;
+		const prices = compareAssetPrices(data.q3_fed_liquidity.points, data.clock, 3);
+		if (!prices) return null;
+		return {
+			dates: prices.dates,
+			subtitle: prices.caption,
+			series: [
+				{ id: "gold", label: "黄金（基期=100）", values: prices.gold, color: "var(--chart-run-4)" },
+				{ id: "nasdaq", label: "纳指（基期=100）", values: prices.nasdaq, color: "var(--chart-run-1)" },
+			],
+		};
+	}, [macroQuery.data]);
 
 	const verdict = buildVerdict(context, industryQuery.data?.trade_date, advancingCount, formalCount);
 
@@ -152,7 +125,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						suffix="%"
 						className="text-(--text-primary)"
 					/>
-					<span className="text-sm text-(--text-tertiary)">权益风险溢价 · {q1?.index_code ?? "000300.SH"}</span>
+					<span className="text-sm text-(--text-tertiary)">
+						权益风险溢价 · {q1?.latest_date ?? "日期待核"}
+						{q1 && yieldWarning(q1)}
+					</span>
 				</HairlineBandCell>
 
 				<HairlineBandCell
@@ -161,7 +137,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				>
 					<FormattedFigure
 						size="md"
-						value={formalCount > 0 ? (advancingCount / formalCount) * 100 : null}
+						value={formalCount > 0 && advancingCount != null ? (advancingCount / formalCount) * 100 : null}
 						decimals={0}
 						suffix="%"
 						className="text-(--text-primary)"
@@ -191,6 +167,12 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					</span>
 				</HairlineBandCell>
 			</HairlineBand>
+			<MarketsObservations
+				context={context}
+				industry={industryQuery.data}
+				etf={etfQuery.data}
+				macro={macroQuery.data}
+			/>
 
 			{/* Band 1.5: Tier 2 6-Group Live Global Macro / Crypto Matrix */}
 			<MarketsLiveGlobalBoard />
@@ -201,7 +183,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<div>
 							<h2 className="text-sm font-semibold text-(--text-primary)">跨资产归一走势</h2>
-							<p className="text-sm text-(--text-tertiary)">{crossAssetSeries?.subtitle ?? "等待宏观序列加载"}</p>
+							<p className="text-sm text-(--text-tertiary)">
+								{crossAssetSeries?.subtitle ?? (macroQuery.isLoading ? "等待宏观序列加载" : "近 3 年 · 暂无可比走势")}
+							</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("macro")}>
 							<span className="inline-flex items-center gap-1">
@@ -222,7 +206,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						/>
 					) : (
 						<p className="py-10 text-center text-xs text-(--text-tertiary)">
-							当前快照暂无跨资产时序，可切换「宏观四象限」核对明细。
+							{macroQuery.isError
+								? "跨资产行情未加载，请重试。"
+								: "没有共同有效的基准日或后续报价不足，可展开宏观四象限核对。"}
 						</p>
 					)}
 				</section>

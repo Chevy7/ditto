@@ -115,6 +115,7 @@ def _to_macro_quadrants_response(
     q3 = view.q3_fed_liquidity
     q4 = view.q4_futures_sentiment
     return MacroQuadrantsResponse(
+        lake_generation_id=view.lake_generation_id,
         clock=(
             QueryClockBoundaryResponse(
                 as_of_date=view.clock.as_of_date.isoformat(),
@@ -139,6 +140,10 @@ def _to_macro_quadrants_response(
             effective_obs_count=q1.effective_obs_count,
             calendar_obs_count=q1.calendar_obs_count,
             coverage_ratio=q1.coverage_ratio,
+            cn_yield_date=_iso_opt(q1.cn_yield_date),
+            cn_yield_source=q1.cn_yield_source,
+            cn_yield_status=q1.cn_yield_status,
+            cn_yield_generation_id=q1.cn_yield_generation_id,
             points=[
                 ErpBandPointResponse(
                     trade_date=p.trade_date.isoformat(),
@@ -256,6 +261,7 @@ def _to_industry_heatmap_response(
     view: IndustryHeatmapView,
 ) -> IndustryHeatmapResponse:
     return IndustryHeatmapResponse(
+        lake_generation_id=view.lake_generation_id,
         clock=(
             QueryClockBoundaryResponse(
                 as_of_date=view.clock.as_of_date.isoformat(),
@@ -324,6 +330,7 @@ def _to_industry_heatmap_response(
 
 def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
     return ETFRotationResponse(
+        lake_generation_id=view.lake_generation_id,
         clock=(
             QueryClockBoundaryResponse(
                 as_of_date=view.clock.as_of_date.isoformat(),

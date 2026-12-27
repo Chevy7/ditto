@@ -28,6 +28,7 @@ from ditto_data.errors.network import (
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.tushare.transport.gateway_response import has_endpoint_denial
 
 __all__ = [
     "CFFEX_INDEX_FUTURES_PREFIXES",
@@ -106,19 +107,6 @@ _HTTP_403_PATTERN = re.compile(
     r"\bhttp\s*403\b|\b403\s+forbidden\b|\bstatus[=:\s]+403\b",
     re.IGNORECASE,
 )
-_PERMISSION_DENIED_MARKERS = (
-    "forbidden",
-    "没有接口访问权限",
-    "没有权限",
-    "权限不足",
-    "积分不足",
-    "添加此权限",
-    "permission denied",
-    "source_permission_denied",
-    "source_unsupported",
-    "不支持该接口",
-)
-_FORBIDDEN_MARKERS = (*_PERMISSION_DENIED_MARKERS, "403", "unauthorized", "token")
 
 
 class ProxyProbeClientProtocol(Protocol):
@@ -309,25 +297,27 @@ def is_permission_denied_error(exc: Exception) -> bool:
         )
     if isinstance(exc, DataSourceError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
-        failure_code = str(exc.details.get("failure_code") or "").upper()
-        if (
-            status_code == _HTTP_FORBIDDEN
-            or failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED")
-            or exc.details.get("code") in (_TUSHARE_NO_PERMISSION_CODE, _HTTP_FORBIDDEN)
-        ):
+        if "failure_code" in exc.details:
+            failure_code = exc.details["failure_code"]
+            return isinstance(failure_code, str) and failure_code.upper() in (
+                "SOURCE_PERMISSION_DENIED",
+                "SOURCE_UNSUPPORTED",
+            )
+        if status_code is not None:
+            return status_code == _HTTP_FORBIDDEN
+        if exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE:
             return True
     text = str(exc)
-    folded = text.casefold()
-    return bool(_HTTP_403_PATTERN.search(text)) or any(
-        marker in folded for marker in _PERMISSION_DENIED_MARKERS
-    )
+    return bool(_HTTP_403_PATTERN.search(text)) or has_endpoint_denial(text)
 
 
 def _is_forbidden_error(exc: Exception) -> bool:
     if isinstance(exc, SourceAuthenticationError) or is_permission_denied_error(exc):
         return True
+    if isinstance(exc, DataSourceError):
+        return False
     text = str(exc).casefold()
-    return any(marker in text for marker in _FORBIDDEN_MARKERS)
+    return any(marker in text for marker in ("unauthorized", "token"))
 
 
 def _redact(text: str, secrets: Sequence[str]) -> str:

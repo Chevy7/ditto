@@ -6,25 +6,14 @@ import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatPct, formatSignedPct } from "@/lib/format-market";
 import { useMacroQuadrants } from "../hooks/use-markets";
+import { compareAssetPrices } from "../model/cross-asset-prices";
+import { ErpObservations, yieldSource } from "./markets-observations";
 
 const LOOKBACK_OPTIONS = [3, 5, 10] as const;
 
 function signedNumber(value: number, digits = 1): string {
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
 	return `${sign}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: digits })}`;
-}
-
-/** Rebase a positive price series to 100 at its first finite observation for commensurable comparison. */
-function rebaseSeriesTo100(values: readonly (number | null | undefined)[]): {
-	readonly indexed: readonly (number | null)[];
-	readonly base: number | null;
-} {
-	const base = values.find((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0) ?? null;
-	if (base === null) return { indexed: values.map(() => null), base: null };
-	return {
-		base,
-		indexed: values.map((v) => (typeof v === "number" && Number.isFinite(v) ? (v / base) * 100 : null)),
-	};
 }
 
 export function MarketsMacroView() {
@@ -67,9 +56,7 @@ export function MarketsMacroView() {
 	const q4SentimentSeries = q4.sentiment_series ?? [];
 	const q4Vintages = q4.alfred_vintages ?? [];
 
-	const goldRebased = rebaseSeriesTo100(q3Points.map((p) => p.gold_close));
-	const nasdaqRebased = rebaseSeriesTo100(q3Points.map((p) => p.nasdaq_close));
-	const hasRiskAssetCurves = goldRebased.base !== null || nasdaqRebased.base !== null;
+	const relativePrices = compareAssetPrices(q3Points, data.clock, lookbackYears);
 
 	return (
 		<div data-info-level="l1" data-info-unit="markets-macro-quadrants" className="space-y-(--section-gap)">
@@ -165,7 +152,9 @@ export function MarketsMacroView() {
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
 								<span>PE_TTM {q1.latest_pe_ttm?.toFixed(2) ?? "—"}</span>
-								<span>中债10Y {formatPct(q1.latest_cn_10y_yield)}</span>
+								<span>
+									{yieldSource(q1)} 10Y {formatPct(q1.latest_cn_10y_yield)}
+								</span>
 								<span>
 									P20/P50/P80 {formatPct(q1.p20, 1)}/{formatPct(q1.p50, 1)}/{formatPct(q1.p80, 1)}
 								</span>
@@ -174,6 +163,7 @@ export function MarketsMacroView() {
 								</span>
 							</div>
 						</div>
+						<ErpObservations band={q1} />
 						<MacroMiniChart
 							title={`CSI300 ERP 近 ${lookbackYears} 年历史分位带`}
 							ariaLabel={`沪深300 股权风险溢价 ERP 近 ${lookbackYears} 年历史分位带图`}
@@ -302,10 +292,10 @@ export function MarketsMacroView() {
 								},
 							]}
 						/>
-						{hasRiskAssetCurves && (
+						{relativePrices && (
 							<div className="border-t border-(--color-border-subtle) pt-2">
 								<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-(--color-foreground-tertiary)">
-									<span>黄金 / 纳指相对走势（起点 = 100）</span>
+									<span>黄金 / 纳指相对走势（起点 = 100） · {relativePrices.caption}</span>
 									<span data-testid="macro-risk-assets-spot" className="font-data tabular-nums">
 										纵轴为归一读数 · 现价：黄金{" "}
 										{q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
@@ -320,13 +310,13 @@ export function MarketsMacroView() {
 								<MacroMiniChart
 									title="黄金与纳指相对走势"
 									ariaLabel="黄金与纳指归一化相对走势图"
-									dates={q3Points.map((p) => p.obs_date)}
+									dates={relativePrices.dates}
 									height={108}
 									series={[
 										{
 											id: "gold",
 											label: "黄金",
-											values: goldRebased.indexed,
+											values: relativePrices.gold,
 											color: "var(--chart-run-5)",
 											lineStyle: "solid",
 											formatValue: (v) => v.toFixed(1),
@@ -334,7 +324,7 @@ export function MarketsMacroView() {
 										{
 											id: "nasdaq",
 											label: "纳指",
-											values: nasdaqRebased.indexed,
+											values: relativePrices.nasdaq,
 											color: "var(--chart-run-6)",
 											lineStyle: "dashed",
 											formatValue: (v) => v.toFixed(1),

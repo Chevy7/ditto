@@ -369,7 +369,12 @@ _NON_RETRYABLE_QUOTA_MARKERS: Final[tuple[str, ...]] = (
     "ip超限",
 )
 _FATAL_FETCH_FAILURE_CODES: Final[frozenset[str]] = frozenset(
-    {"SOURCE_PARAMETER_ERROR", "SOURCE_CONTRACT_ERROR", "SOURCE_UNSUPPORTED"}
+    {
+        "SOURCE_PARAMETER_ERROR",
+        "SOURCE_CONTRACT_ERROR",
+        "SOURCE_UNSUPPORTED",
+        "SOURCE_PERMISSION_DENIED",
+    }
 )
 
 

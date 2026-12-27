@@ -6,6 +6,10 @@ export type QueryKeyPrefix = readonly string[];
 
 const TODAY_PREFIX: QueryKeyPrefix = ["today", "summary"];
 const MARKETS_PREFIX: QueryKeyPrefix = ["markets"];
+const MARKETS_MACRO_PREFIX: QueryKeyPrefix = ["markets", "macro"];
+const MARKETS_INDUSTRY_PREFIX: QueryKeyPrefix = ["markets", "industry"];
+const MARKETS_ETF_PREFIX: QueryKeyPrefix = ["markets", "etf"];
+const CONTEXT_PREFIX: QueryKeyPrefix = ["market-evidence", "context"];
 const MARKETS_LIVE_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets", "live-overview"];
 const MARKETS_CALENDAR_PREFIX: QueryKeyPrefix = ["markets-calendar"];
 const MARKET_EVIDENCE_PREFIX: QueryKeyPrefix = ["market-evidence"];
@@ -33,7 +37,6 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	// --- Equities (7 tables) ---
 	eq_bar_daily: [
 		TODAY_PREFIX,
-		MARKETS_PREFIX,
 		INSTRUMENTS_PREFIX,
 		INSTRUMENT_DUAL_CONTEXT_PREFIX,
 		WATCHLIST_PREFIX,
@@ -43,17 +46,19 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 		REVIEW_PREFIX,
 		TRADING_PREFIX,
 		FACTOR_LAB_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		MARKETS_INDUSTRY_PREFIX,
+		CONTEXT_PREFIX,
 	],
-	eq_valuation_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	eq_moneyflow_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
+	eq_valuation_daily: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX, MARKETS_INDUSTRY_PREFIX],
+	eq_moneyflow_daily: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	eq_chip_distribution_daily: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	eq_limit_hit_daily: [TODAY_PREFIX, MARKETS_PREFIX, SIGNALS_PREFIX],
-	eq_dragon_tiger_seat_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX],
-	eq_margin_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
+	eq_limit_hit_daily: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_MACRO_PREFIX],
+	eq_dragon_tiger_seat_daily: [INSTRUMENTS_PREFIX],
+	eq_margin_daily: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	// --- ETFs (3 tables) ---
 	etf_bar_daily: [
 		TODAY_PREFIX,
-		MARKETS_PREFIX,
 		INSTRUMENTS_PREFIX,
 		WATCHLIST_PREFIX,
 		SCREENER_PREFIX,
@@ -61,28 +66,37 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 		RISK_PREFIX,
 		REVIEW_PREFIX,
 		TRADING_PREFIX,
+		MARKETS_ETF_PREFIX,
 	],
-	etf_nav_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX],
+	etf_nav_daily: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX, MARKETS_ETF_PREFIX],
 	etf_dividend_events: [TODAY_PREFIX, INSTRUMENTS_PREFIX, TRADING_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	// --- Indices (5 tables) ---
-	idx_bar_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX, RISK_PREFIX, REVIEW_PREFIX],
-	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	idx_valuation_daily: [TODAY_PREFIX, MARKETS_PREFIX, REVIEW_PREFIX],
-	idx_constituent_weight_monthly: [MARKETS_PREFIX, REVIEW_PREFIX],
-	idx_sector_moneyflow_daily: [MARKETS_PREFIX, FACTOR_LAB_PREFIX],
+	idx_bar_daily: [
+		TODAY_PREFIX,
+		INSTRUMENTS_PREFIX,
+		SIGNALS_PREFIX,
+		RISK_PREFIX,
+		REVIEW_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		CONTEXT_PREFIX,
+	],
+	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
+	idx_valuation_daily: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX],
+	idx_constituent_weight_monthly: [REVIEW_PREFIX],
+	idx_sector_moneyflow_daily: [FACTOR_LAB_PREFIX, MARKETS_INDUSTRY_PREFIX],
 	// --- Futures, Crypto, Rates, FX & Commodities (8 tables) ---
 	fut_cn_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
 	fut_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	fut_index_basis_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
+	fut_index_basis_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
 	crypto_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	rate_cn_yield_daily: [TODAY_PREFIX, MARKETS_PREFIX, H10_RATES_PREFIX],
-	rate_us_yield_daily: [TODAY_PREFIX, MARKETS_PREFIX, H10_RATES_PREFIX],
-	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
+	rate_cn_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX],
+	rate_us_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX],
+	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
+	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
 	// --- Financials (3 tables) ---
 	fin_statement_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	fin_metric_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	fin_earnings_events: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX, MARKET_EVIDENCE_PREFIX],
+	fin_earnings_events: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	// --- Corporate Events & Pledge (6 tables) ---
 	corp_dividend_events: [TODAY_PREFIX, INSTRUMENTS_PREFIX, TRADING_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	corp_repurchase_events: [INSTRUMENTS_PREFIX, MARKETS_CALENDAR_PREFIX, FACTOR_LAB_PREFIX],
@@ -91,12 +105,18 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	corp_holder_count_events: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	corp_equity_pledge_weekly: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	// --- Reference Intervals (3 tables) ---
-	ref_industry_intervals: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX, RISK_PREFIX],
+	ref_industry_intervals: [
+		INSTRUMENTS_PREFIX,
+		SCREENER_PREFIX,
+		FACTOR_LAB_PREFIX,
+		RISK_PREFIX,
+		MARKETS_INDUSTRY_PREFIX,
+	],
 	ref_security_status_intervals: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, SIGNALS_PREFIX],
 	ref_margin_eligibility_intervals: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	// --- Macro Vintages (2 tables) ---
-	macro_us_indicator_vintages: [TODAY_PREFIX, MARKETS_PREFIX],
-	macro_cn_indicator_vintages: [TODAY_PREFIX, MARKETS_PREFIX, REVIEW_PREFIX],
+	macro_us_indicator_vintages: [TODAY_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
+	macro_cn_indicator_vintages: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
 	// --- Convertible Bonds & Exchange Repo (2 tables) ---
 	cb_bar_daily: [INSTRUMENTS_PREFIX],
 	rate_exchange_repo_daily: [TRADING_PREFIX],

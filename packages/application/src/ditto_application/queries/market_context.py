@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, Protocol, runtime_checkable
 
+from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_features.market_context.contracts import (
@@ -14,6 +15,7 @@ from ditto_features.market_context.contracts import (
 )
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
@@ -30,6 +32,7 @@ __all__ = [
     "MarketContextSourcePort",
     "MarketContextView",
     "MarketRegimeEvaluator",
+    "MarketSnapshotsUnavailableError",
     "UnavailableMarketContextSource",
 ]
 
@@ -39,18 +42,15 @@ type ImpactDirection = Literal["supportive", "pressuring", "neutral"]
 _LAKE_CONTEXT_DATASETS: tuple[str, ...] = (
     "eq_bar_daily",
     "idx_bar_daily",
+    "idx_global_bar_daily",
     "macro_cn_indicator_vintages",
     "macro_us_indicator_vintages",
-    "rate_cn_yield_daily",
-    "rate_us_yield_daily",
 )
 _LAKE_CONTEXT_WINDOW_DAYS: dict[str, int] = {
     "eq_bar_daily": 14,
     "idx_bar_daily": 60,
+    "idx_global_bar_daily": 60,
 }
-_UNUSABLE_WATERMARK_STATUSES: frozenset[str] = frozenset(
-    {"failed", "pending", "optional_skip", "empty_suspect"}
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +75,8 @@ class MarketContextMetric:
     trend: Literal["rising", "falling", "flat", "mixed", "unknown"]
     freshness: Literal["fresh", "stale", "missing"]
     evidence_ref: str
+    observed_on: date | None = None
+    observation_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,25 +187,21 @@ class UnavailableMarketContextSource:
         )
 
 
+class MarketSnapshotsUnavailableError(AppQueryError):
+    """No observed source overlaps the requested window. Do not evaluate."""
+
+
 def _watermark_usable_for_window(
-    wm: object,
+    wm: DatasetWatermarkRow,
     *,
     dataset_key: str,
     through: date,
 ) -> bool:
-    if wm is None:
-        return False
-    wm_status = getattr(wm, "status", None)
-    if isinstance(wm_status, str) and wm_status in _UNUSABLE_WATERMARK_STATUSES:
-        return False
-    wm_gen = getattr(wm, "lake_generation_id", None)
-    if isinstance(wm_gen, int) and wm_gen <= 0:
-        return False
     window_days = _LAKE_CONTEXT_WINDOW_DAYS.get(dataset_key)
-    latest_date = getattr(wm, "latest_business_date", None)
+    latest_date = wm.latest_business_date
     return not (
         window_days is not None
-        and isinstance(latest_date, date)
+        and latest_date is not None
         and latest_date < shift_date_clamped(through, -window_days)
     )
 
@@ -237,6 +235,19 @@ def _lake_dataset_snapshots(
         through = clock_from_cutoff(request.as_of).as_of_date
     except ValueError as exc:
         raise AppQueryError(str(exc)) from exc
+    # An uninitialised store has no implicit scope at all. Keep the explicit-ID
+    # requirement separate from a valid scope whose quotes have aged out.
+    published = {
+        key: wm
+        for key in _LAKE_CONTEXT_DATASETS
+        if (wm := lake_market.catalog_store.get_watermark(key)) is not None
+        and wm.status in {"ready", "degraded"}
+        and wm.lake_generation_id > 0
+    }
+    if not published:
+        raise AppQueryError(
+            "market context requires unique explicit source snapshot IDs"
+        )
     snapshots = [
         DatasetSnapshot(
             dataset_id=dataset_key,
@@ -244,17 +255,13 @@ def _lake_dataset_snapshots(
             source_snapshot_ids=(lake_market.version_id(dataset_key),),
             created_at=request.publication_cutoff,
         )
-        for dataset_key in _LAKE_CONTEXT_DATASETS
+        for dataset_key, marker in published.items()
         if _watermark_usable_for_window(
-            lake_market.catalog_store.get_watermark(dataset_key),
+            marker,
             dataset_key=dataset_key,
             through=through,
         )
     ]
-    if not snapshots:
-        raise AppQueryError(
-            "market context requires unique explicit source snapshot IDs"
-        )
     return tuple(snapshots)
 
 
@@ -284,7 +291,15 @@ class MarketContextFacade:
     def get_context(self, request: MarketContextRequest) -> MarketContextView:
         """Evaluate market context strictly bounded by PIT cutoffs / QueryClock."""
         try:
+            generation = self._lake_market.lake_query.latest_generation_id()
             snapshots = _lake_dataset_snapshots(self._lake_market, request)
+            if not snapshots:
+                require_lake_generation(
+                    self._lake_market.lake_query.latest_generation_id(), generation
+                )
+                raise MarketSnapshotsUnavailableError(
+                    "no market snapshots in observation window"
+                )
             context = PITQueryContext(
                 as_of=request.as_of,
                 knowledge_cutoff=request.knowledge_cutoff,
@@ -293,7 +308,11 @@ class MarketContextFacade:
             )
         except ValueError as error:
             raise AppQueryError(str(error)) from error
-        return self._query.get_context(context)
+        result = self._query.get_context(context)
+        require_lake_generation(
+            self._lake_market.lake_query.latest_generation_id(), generation
+        )
+        return result
 
 
 def _impacts(result: MarketRegimeFeatureSet) -> tuple[MarketContextImpact, ...]:
@@ -355,6 +374,9 @@ class MarketContextQueryService:
         status: ContextStatus = result.status
         if status == "ready" and (facts.data_conflicts or facts.uncertainties):
             status = "degraded"
+        # Missing drivers may remove offsetting contributions. A near-zero
+        # residual is not evidence that the full model is balanced.
+        withheld = status != "ready" and result.label == "balanced"
         snapshot_set_id = aggregate_source_snapshot_ids(context.source_snapshot_ids)
         if snapshot_set_id is None:
             raise AppQueryError("market context source snapshot set is empty")
@@ -367,8 +389,8 @@ class MarketContextQueryService:
             status=status,
             feature_set_id=result.feature_set_id,
             feature_version=result.feature_version,
-            regime_label=result.label,
-            regime_score=result.score,
+            regime_label=None if withheld else result.label,
+            regime_score=None if withheld else result.score,
             drivers=tuple(
                 MarketContextDriverView(
                     name=driver.name,
@@ -379,7 +401,7 @@ class MarketContextQueryService:
                 for driver in result.drivers
             ),
             metrics=facts.metrics,
-            impacts=_impacts(result),
+            impacts=_impacts(result) if status == "ready" else (),
             missing_inputs=result.missing_inputs,
             data_conflicts=facts.data_conflicts,
             uncertainties=facts.uncertainties,

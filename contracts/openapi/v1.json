@@ -20180,6 +20180,18 @@
             "title": "Groups",
             "type": "array"
           },
+          "lake_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Generation Id"
+          },
           "trade_date": {
             "anyOf": [
               {
@@ -20467,6 +20479,63 @@
             "default": 0,
             "title": "Calendar Obs Count",
             "type": "integer"
+          },
+          "cn_yield_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Yield Date"
+          },
+          "cn_yield_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Yield Generation Id"
+          },
+          "cn_yield_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rate_cn_yield_daily",
+                  "macro_cn_indicator_vintages"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Yield Source"
+          },
+          "cn_yield_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "degraded",
+                  "empty_suspect",
+                  "failed",
+                  "optional_skip",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Yield Status"
           },
           "coverage_ratio": {
             "anyOf": [
@@ -25554,6 +25623,18 @@
             "title": "Industries",
             "type": "array"
           },
+          "lake_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Generation Id"
+          },
           "top_formal_change_rate": {
             "anyOf": [
               {
@@ -29239,6 +29320,18 @@
             "title": "Data Available",
             "type": "boolean"
           },
+          "lake_generation_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Generation Id"
+          },
           "lookback_years": {
             "title": "Lookback Years",
             "type": "integer"
@@ -30678,6 +30771,30 @@
             "title": "Name",
             "type": "string"
           },
+          "observation_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Count"
+          },
+          "observed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed On"
+          },
           "trend": {
             "enum": [
               "rising",
@@ -30740,12 +30857,26 @@
             "type": "array"
           },
           "feature_set_id": {
-            "title": "Feature Set Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feature Set Id"
           },
           "feature_version": {
-            "title": "Feature Version",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feature Version"
           },
           "impacts": {
             "items": {
@@ -30813,8 +30944,15 @@
             "type": "array"
           },
           "source_snapshot_set_id": {
-            "title": "Source Snapshot Set Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Snapshot Set Id"
           },
           "status": {
             "enum": [

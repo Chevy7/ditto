@@ -114,6 +114,17 @@ class ErpBandQuadrantResponse(BaseModel):
     effective_obs_count: int = 0
     calendar_obs_count: int = 0
     coverage_ratio: float | None = None
+    cn_yield_date: str | None = None
+    cn_yield_source: (
+        Literal["rate_cn_yield_daily", "macro_cn_indicator_vintages"] | None
+    ) = None
+    cn_yield_status: (
+        Literal[
+            "ready", "degraded", "empty_suspect", "failed", "optional_skip", "pending"
+        ]
+        | None
+    ) = None
+    cn_yield_generation_id: int | None = Field(default=None, ge=0)
     points: list[ErpBandPointResponse] = Field(default_factory=list)
 
 
@@ -255,6 +266,7 @@ class MacroQuadrantsResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     lookback_years: int
     q1_erp_bands: ErpBandQuadrantResponse
@@ -325,6 +337,7 @@ class IndustryHeatmapResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     trade_date: str | None = None
     total_amount: float
@@ -405,6 +418,7 @@ class ETFRotationResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     trade_date: str | None = None
     groups: list[ETFRotationGroupResponse] = Field(default_factory=list)

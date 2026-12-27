@@ -436,11 +436,8 @@ def _is_offset_validation_error(exc: Exception) -> bool:
     if "offset" not in msg_lower:
         return False
     details = getattr(exc, "details", None)
-    if (
-        isinstance(details, Mapping)
-        and details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
-    ):
-        return True
+    if isinstance(details, Mapping) and "failure_code" in details:
+        return details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
     return (
         "参数校验失败" in msg
         or "invalid" in msg_lower
@@ -458,8 +455,8 @@ def _is_timeout_range_error(exc: Exception) -> bool:
     if not isinstance(exc, SourceFetchError) or is_permission_denied_error(exc):
         return False
     details = getattr(exc, "details", None)
-    if isinstance(details, Mapping) and details.get("failure_code") == "SOURCE_TIMEOUT":
-        return True
+    if isinstance(details, Mapping) and "failure_code" in details:
+        return details.get("failure_code") == "SOURCE_TIMEOUT"
     msg = str(exc)
     return "超时" in msg or "timeout" in msg.casefold()
 

@@ -379,6 +379,8 @@ class MarketContextMetricResponse(BaseModel):
     trend: Literal["rising", "falling", "flat", "mixed", "unknown"]
     freshness: Literal["fresh", "stale", "missing"]
     evidence_ref: str
+    observed_on: date | None = None
+    observation_count: int | None = Field(default=None, ge=0)
 
 
 class MarketContextImpactResponse(BaseModel):
@@ -401,10 +403,10 @@ class MarketContextResponse(BaseModel):
     knowledge_cutoff: datetime
     publication_cutoff: datetime
     source_snapshot_ids: list[str]
-    source_snapshot_set_id: str
+    source_snapshot_set_id: str | None
     status: Literal["ready", "degraded", "blocked"]
-    feature_set_id: str
-    feature_version: str
+    feature_set_id: str | None
+    feature_version: str | None
     regime_label: Literal["risk_on", "balanced", "risk_off"] | None
     regime_score: float | None
     drivers: list[MarketContextDriverResponse]
@@ -414,6 +416,31 @@ class MarketContextResponse(BaseModel):
     data_conflicts: list[str]
     uncertainties: list[str]
     evidence_refs: list[str]
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> Self:
+        """Only a blocked, unevaluated response may have no evidence identity."""
+        identities = (
+            self.source_snapshot_set_id,
+            self.feature_set_id,
+            self.feature_version,
+        )
+        if self.source_snapshot_ids:
+            if not all(identities):
+                raise ValueError("evaluated market context requires exact evidence")
+        elif (
+            self.status != "blocked"
+            or "source_snapshots" not in self.missing_inputs
+            or any(item is not None for item in identities)
+            or self.regime_label is not None
+            or self.regime_score is not None
+            or self.impacts
+            or self.metrics
+            or self.drivers
+            or self.evidence_refs
+        ):
+            raise ValueError("no market assessment without source snapshots")
+        return self
 
 
 def to_bar(row: dict[str, Any]) -> Bar:

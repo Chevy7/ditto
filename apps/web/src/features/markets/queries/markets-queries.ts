@@ -27,62 +27,51 @@ export const currentMarketContextKeys = {
 export const NEXT_DAY_PLANS_KEY = ["next-day-plans"] as const;
 
 export async function fetchCurrentMarketContext(
-	asOf = new Date().toISOString(),
+	asOf?: string,
 	clock?: { readonly asOfDate: string; readonly phase: QueryClockPhase },
 ): Promise<MarketContext> {
 	return fetchMarketContext({
-		asOf,
+		...(asOf ? { asOf } : {}),
 		sourceSnapshotIds: [],
 		...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
 	});
 }
 
+function selectedBoundary(clock: QueryClockKey) {
+	if (!clock.asOfDate) throw new Error("等待当前业务钟");
+	return { asOfDate: clock.asOfDate, phase: clock.phase };
+}
+
 export const marketsQueries = {
 	macro: (lookbackYears: number, clock: QueryClockKey, enabled = true) => {
-		const clockParams = toQueryClockParams(clock);
 		return queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock),
-			queryFn: () =>
-				fetchMacroQuadrants({
-					lookbackYears,
-					...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-				}),
-			enabled,
-			staleTime: 60_000,
-		});
-	},
-	industry: (clock: QueryClockKey, enabled = true) => {
-		const clockParams = toQueryClockParams(clock);
-		return queryOptions({
-			queryKey: marketsKeys.industry(clock),
-			queryFn: () =>
-				fetchIndustryHeatmap(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-			enabled,
-			staleTime: 60_000,
-		});
-	},
-	etf: (clock: QueryClockKey, enabled = true) => {
-		return queryOptions({
-			queryKey: marketsKeys.etf(clock),
-			queryFn: () => fetchEtfRotation(clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
+			queryFn: () => fetchMacroQuadrants({ lookbackYears, ...selectedBoundary(clock) }),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});
 	},
-	currentContext: (asOf: string | undefined, clock: QueryClockKey) => {
-		const clockParams = toQueryClockParams(clock);
-		const historicalClock = clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : undefined;
-		const effectiveAsOf =
-			asOf ??
-			(historicalClock
-				? `${historicalClock.asOfDate}T${historicalClock.phase === "PRE_OPEN" ? "01:00:00Z" : "12:30:00Z"}`
-				: undefined);
-		return queryOptions({
-			queryKey: currentMarketContextKeys.current(asOf, clock),
-			queryFn: () => fetchCurrentMarketContext(effectiveAsOf, historicalClock),
+	industry: (clock: QueryClockKey, enabled = true) =>
+		queryOptions({
+			queryKey: marketsKeys.industry(clock),
+			queryFn: () => fetchIndustryHeatmap(selectedBoundary(clock)),
+			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
-		});
-	},
+		}),
+	etf: (clock: QueryClockKey, enabled = true) =>
+		queryOptions({
+			queryKey: marketsKeys.etf(clock),
+			queryFn: () => fetchEtfRotation(selectedBoundary(clock)),
+			enabled: enabled && !!clock.asOfDate,
+			staleTime: 60_000,
+		}),
+	currentContext: (asOf: string | undefined, clock: QueryClockKey) =>
+		queryOptions({
+			queryKey: currentMarketContextKeys.current(asOf, clock),
+			queryFn: () => fetchCurrentMarketContext(asOf, clock.asOfDate ? selectedBoundary(clock) : undefined),
+			enabled: !!clock.asOfDate || !!asOf,
+			staleTime: 60_000,
+		}),
 	calendar: (calendarParams: FetchMarketsCalendarParams, liveBoundaryKey: string | null) =>
 		queryOptions({
 			queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey] as const,

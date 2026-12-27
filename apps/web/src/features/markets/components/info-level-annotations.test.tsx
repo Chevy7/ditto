@@ -2,7 +2,8 @@ import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock/model/query-clock-store";
 import { MarketsPage, WatchlistPage } from "@/workflows/market-pages";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -18,9 +19,11 @@ function wrapper() {
 }
 
 beforeEach(() => localStorage.clear());
+afterEach(() => useQueryClockStore.getState().reset());
 
 describe("market information hierarchy", () => {
 	it("annotates Markets v2 macro quadrants, observation anchor, and boundary", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "POST_CLOSE");
 		render(<MarketsPage view="macro" />, { wrapper: wrapper() });
 		await screen.findByTestId("macro-quadrant-erp");
 		expect(document.querySelector("[data-info-unit='market-observation-anchor']")).toBeInTheDocument();

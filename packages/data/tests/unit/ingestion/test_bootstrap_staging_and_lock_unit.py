@@ -26,6 +26,9 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.base import SourceAuthenticationError, SourceFetchError
+from ditto_data.sources.tushare.transport.gateway_response import (
+    validate_tushare_response,
+)
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -649,3 +652,60 @@ def test_bootstrap_pass2_unresolved_failure_raises_when_enabled(tmp_path: Path) 
             continue_on_error=True,
             raise_on_unresolved=True,
         )
+
+
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("dataset", "message", "degraded"),
+    [
+        ("eq_moneyflow_daily", "参数错误", False),
+        ("eq_moneyflow_daily", "没有接口访问权限", True),
+        ("eq_limit_hit_daily", "没有接口访问权限", False),
+    ],
+)
+def test_gateway_partition_outcome_respects_dataset_and_parsed_error(
+    tmp_path: Path,
+    code: int,
+    dataset: str,
+    message: str,
+    *,
+    degraded: bool,
+) -> None:
+    ref_store, cat_store, writer, doctor = _make_stores(tmp_path)
+    events: list[BootstrapProgressEvent] = []
+    attempts: list[int] = []
+
+    def fetch(_dataset: str, year: int) -> pl.DataFrame:
+        attempts.append(year)
+        validate_tushare_response({"code": code, "msg": message})
+        raise AssertionError("invalid envelope was accepted")
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=fetch,
+            dataset_keys=(dataset,),
+        ),
+    )
+    if degraded:
+        report = bootstrap.run(
+            start_year=2026, end_year=2026, on_progress=events.append
+        )
+        assert report.degraded_datasets == (dataset,)
+        assert not report.failed_partitions
+    else:
+        with pytest.raises(SourceFetchError, match=message):
+            bootstrap.run(start_year=2026, end_year=2026, on_progress=events.append)
+    assert attempts == [2026]
+    assert cat_store.get_watermark(dataset) is None
+    assert not cat_store.load_bootstrap_checkpoint()
+    statuses = [
+        e.status for e in events if e.phase == "dataset" and e.dataset_key == dataset
+    ]
+    assert ("degraded" if degraded else "failed") in statuses
+    assert ("failed" if degraded else "degraded") not in statuses

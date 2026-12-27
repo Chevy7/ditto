@@ -21,6 +21,7 @@ from ditto_apps.api.routes.market import get_market_context
 from ditto_apps.errors import UnprocessableEntityError
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.market import MarketContextResponse
+from pydantic import ValidationError
 
 
 async def _inline_to_thread(function: Callable[..., object], /, *args, **kwargs):
@@ -109,6 +110,12 @@ class TestGetMarketContextHandler:
         assert response.data.drivers[0].name == "breadth"
         assert response.data.impacts[0].target_domain == "risk"
         assert response.data.metrics[0].evidence_ref.startswith("dataset://")
+        payload = response.data.model_dump()
+        for missing in ("source_snapshot_set_id", "feature_set_id", "feature_version"):
+            with pytest.raises(ValidationError, match="requires exact evidence"):
+                MarketContextResponse.model_validate({**payload, missing: None})
+        with pytest.raises(ValidationError, match="no market assessment"):
+            MarketContextResponse.model_validate({**payload, "source_snapshot_ids": []})
 
     def test_maps_invalid_pit_request_to_stable_422_error(self) -> None:
         facade = MagicMock(spec=MarketContextFacade)
@@ -144,7 +151,6 @@ def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
 
     from ditto_apps.models._iso_dates import parse_date
     from ditto_apps.models.macro import IndicatorRequest
-    from pydantic import ValidationError
 
     assert parse_date(None) is None
     assert parse_date(_date(2024, 1, 15)) == _date(2024, 1, 15)

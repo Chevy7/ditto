@@ -9,6 +9,7 @@ import { server } from "@/test/setup-msw";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
+import { MarketsOverviewView } from "./markets-overview-view";
 
 const mockNavigate = vi.fn();
 
@@ -57,10 +58,19 @@ describe("Markets v2 three views", () => {
 		server.use(...marketsHandlers);
 	});
 
+	it("names the exact joint base and sample range on the three-year chart", async () => {
+		render(<MarketsOverviewView onSelectView={vi.fn()} />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/近 3 年.*2025-06-02.*2026-12-23.*基准日.*2025-06-02/)).toBeVisible();
+	});
+
 	it("renders all 4 macro quadrants, Q3 separated liquidity/TIPS + Gold/Nasdaq rebased, Q4 IH + sentiment, and responds to QueryClock", async () => {
 		render(<MarketsMacroView />, { wrapper: createWrapper() });
 
 		expect(await screen.findByTestId("macro-quadrant-erp")).toHaveTextContent("6.18%");
+		expect(screen.getByTestId("macro-quadrant-erp")).toHaveTextContent(
+			/估值日 2026-12-23.*中债 2026-12-22.*当前源降级.*源代际 1324/,
+		);
+		expect(screen.getByTestId("macro-quadrant-erp")).toHaveTextContent("有效样本 3/4");
 		expect(screen.getByTestId("macro-quadrant-spread")).toHaveTextContent("7.215");
 		const q3 = screen.getByTestId("macro-quadrant-liquidity");
 		expect(q3).toHaveTextContent("5,840.2");

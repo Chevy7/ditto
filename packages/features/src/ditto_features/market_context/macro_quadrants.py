@@ -186,8 +186,9 @@ def align_series_backward(
     series_map: Mapping[str, pl.DataFrame],
     *,
     start_date: date,
+    exact: frozenset[str] = frozenset(),
 ) -> pl.DataFrame:
-    """Align named ``obs_date`` series onto their union grid via backward asof joins."""
+    """Align on the union grid, preserving missing quotes for exact series."""
     date_frames = [
         df.select("obs_date") for df in series_map.values() if not df.is_empty()
     ]
@@ -206,6 +207,11 @@ def align_series_backward(
         if series_df.is_empty():
             aligned = aligned.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias(col_name)
+            )
+            continue
+        if col_name in exact:
+            aligned = aligned.join(
+                series_df, on="obs_date", how="left", maintain_order="left"
             )
             continue
         aligned = aligned.join_asof(
@@ -611,6 +617,7 @@ def compute_fed_liquidity_series(
             "nasdaq": date_value_frame(nasdaq_pts, "nasdaq"),
         },
         start_date=lookback_start,
+        exact=frozenset({"gold", "nasdaq"}),
     )
     points: list[FedLiquidityCalcPoint] = []
     for td, w_raw, t_raw, r_raw, ry_raw, g_raw, n_raw in aligned.iter_rows():
@@ -646,8 +653,8 @@ def compute_fed_liquidity_series(
         latest_wtregen_bn_usd=latest.wtregen_bn_usd if latest else None,
         latest_rrp_bn_usd=latest.rrp_bn_usd if latest else None,
         latest_real_yield_10y=latest.real_yield_10y if latest else None,
-        latest_gold_close=latest.gold_close if latest else None,
-        latest_nasdaq_close=latest.nasdaq_close if latest else None,
+        latest_gold_close=gold_pts[-1][1] if latest and gold_pts else None,
+        latest_nasdaq_close=nasdaq_pts[-1][1] if latest and nasdaq_pts else None,
         gold_symbol=gold_symbol,
         nasdaq_symbol=nasdaq_symbol,
         points=tuple(points),

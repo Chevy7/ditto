@@ -25,6 +25,7 @@ from ditto_data.sources.tushare.client import (
     _MAX_INFLIGHT_REQUESTS,
     TushareClient,
 )
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.transport import pagination
 from ditto_data.sources.tushare.transport.pagination import (
     TUSHARE_MAX_OFFSET,
@@ -1545,3 +1546,29 @@ class TestPaginationDedupMerge:
         with pytest.raises(OffsetLimitExceededError, match="offset"):
             client.query("share_float", "ts_code")
         assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("message", "failure", "count"),
+    [
+        ("参数错误", "SOURCE_PARAMETER_ERROR", 1),
+        ("接口权限不足", "SOURCE_PERMISSION_DENIED", 1),
+        ("未知错误", "SOURCE_CONTRACT_ERROR", 1),
+    ],
+)
+def test_parsed_error_retains_http_retry_budget(
+    respx_mock, fake_time, code, message, failure, count
+):
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200, json={"code": code, "msg": message, "data": None}
+    )
+    with pytest.raises(SourceFetchError) as error:
+        TushareClient(settings=_settings()).query(
+            "top_list", "ts_code", start_date="20261104"
+        )
+    assert error.value.details["failure_code"] == failure
+    assert is_permission_denied_error(error.value) is (
+        failure == "SOURCE_PERMISSION_DENIED"
+    )
+    assert route.call_count == count

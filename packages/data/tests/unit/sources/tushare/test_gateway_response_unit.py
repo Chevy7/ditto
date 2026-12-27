@@ -287,3 +287,47 @@ class TestResponseToDataFrame:
         assert result.height == 121
         assert result.schema["amount"] == pl.Float64
         assert result["amount"][-1] == pytest.approx(1.1891e8)
+
+
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("message", "failure", "is_permission"),
+    [
+        ("参数错误", "SOURCE_PARAMETER_ERROR", False),
+        ("参数错误: HTTP 403 权限不足", "SOURCE_PARAMETER_ERROR", False),
+        ("没有接口访问权限", "SOURCE_PERMISSION_DENIED", True),
+        ("请联系管理员添加此权限", "SOURCE_PERMISSION_DENIED", True),
+        ("接口权限不足", "SOURCE_PERMISSION_DENIED", True),
+        ("未分类的错误", "SOURCE_CONTRACT_ERROR", False),
+    ],
+)
+def test_gateway_business_classification_survives_decoding(
+    code: int, message: str, failure: str, is_permission: bool
+) -> None:
+    with pytest.raises(SourceFetchError) as error:
+        validate_tushare_response({"code": code, "msg": message, "data": None})
+    assert error.value.details["failure_code"] == failure
+    assert is_permission_denied_error(error.value) is is_permission
+    assert _should_retry_tushare_error(error.value) is (failure == "FETCH_ERROR")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "SOURCE_PARAMETER_ERROR",
+        "SOURCE_CONTRACT_ERROR",
+        "SOURCE_TIMEOUT",
+        "NETWORK_ERROR",
+        "FETCH_ERROR",
+        "UNKNOWN",
+    ],
+)
+def test_structured_failure_has_priority_over_numbers_and_permission_words(
+    failure: str,
+) -> None:
+    parsed = SourceFetchError(
+        "HTTP 403 没有权限",
+        source="tushare",
+        details={"code": 403, "failure_code": failure},
+    )
+    assert not is_permission_denied_error(parsed)

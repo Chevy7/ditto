@@ -12,6 +12,8 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.signal_gate import evaluate_cross_wave_signal_gate
+from ditto_data.ingestion.wave_scheduler import DataLakeWaveScheduler, WaveTaskPayload
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -25,6 +27,9 @@ from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
 )
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.transport.gateway_response import (
+    validate_tushare_response,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -1773,3 +1778,80 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
     assert margin_days(date(2026, 1, 9)) == {date(2026, 1, 6), date(2026, 1, 7)}
     # Monday asks for Thursday again, and the late answer lands.
     assert date(2026, 1, 8) in margin_days(date(2026, 1, 12))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("message", "expected"), [("参数错误", "failed"), ("接口权限不足", "skipped")]
+)
+def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+    message: str,
+    expected: str,
+) -> None:
+    ref, cat = _seed_stores(tmp_path)
+    target = date(2026, 6, 5)
+    dataset = "eq_chip_distribution_daily"
+    calls: list[str] = []
+
+    def reply(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
+        calls.append(api_name)
+        validate_tushare_response({"code": code, "msg": message, "data": None})
+        raise AssertionError("invalid envelope accepted")
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_runtime.TushareClient",
+        lambda **_kw: _DispatchTushareClient(reply),
+    )
+    handlers = build_lake_wave_handlers(
+        reference_store=ref,
+        catalog_store=cat,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+        source_settings=DataSourceSettings(tushare_token="tok"),
+    )
+
+    def fetch_day(day: date) -> WaveTaskPayload:
+        batch = handlers[dataset](day)
+        return WaveTaskPayload(
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=batch.optional_skip,
+        )
+
+    root = tmp_path / "lake"
+    wave = DataLakeWaveScheduler(
+        reference_store=ref,
+        catalog_store=cat,
+        lake_reader=LakePartitionReader(root),
+        lake_writer=LakePartitionWriter(
+            lake_root=root, catalog_store=cat, reference_store=ref
+        ),
+        task_handlers={dataset: fetch_day},
+    ).run_wave("wave2", target_date=target, only_datasets=(dataset,))
+    (outcome,) = wave.outcomes
+    assert outcome.status == expected
+    assert outcome.rows_written == 0
+    assert calls == ["cyq_perf"]
+    (saved,) = cat.list_ingestion_runs(dataset_key=dataset, limit=5)
+    assert saved.status == expected
+    wm = cat.get_watermark(dataset)
+    assert wm is not None
+    assert wm.optional_skip is (expected == "skipped")
+    assert wm.latest_business_date is None
+    badges = [a.rule_code for a in cat.list_dq_anomalies(dataset_key=dataset)]
+    assert ("OPTIONAL_SKIP_DEGRADED" in badges) is (expected == "skipped")
+    for required in (frozenset(), frozenset({dataset})):
+        decision = evaluate_cross_wave_signal_gate(
+            target_date=target,
+            catalog_store=cat,
+            registered_datasets=frozenset({dataset}),
+            current_wave_statuses={},
+            active_strategy_datasets=required,
+        )
+        assert decision.can_trigger is (not required)
+        assert frozenset(decision.blocked_tier1_datasets) == required

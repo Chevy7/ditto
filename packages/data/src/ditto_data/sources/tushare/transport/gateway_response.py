@@ -26,6 +26,26 @@ _RATE_LIMIT_MSG_MARKERS = (
 
 TUSHARE_GATEWAY_REJECTED = 50101
 
+_PERMISSION_DENIED_MARKERS = (
+    "forbidden",
+    "没有接口访问权限",
+    "没有权限",
+    "权限不足",
+    "积分不足",
+    "添加此权限",
+    "permission denied",
+    "source_permission_denied",
+    "source_unsupported",
+    "不支持该接口",
+)
+
+
+def has_endpoint_denial(message: str) -> bool:
+    """Identify explicit per-endpoint denials without treating a code as a reason."""
+    folded = message.casefold()
+    return any(marker in folded for marker in _PERMISSION_DENIED_MARKERS)
+
+
 _INVALID_PARAMETERS = ("必填参数", "参数校验失败", "参数错误")
 _UNSUPPORTED_ENDPOINT = "请指定正确的接口名"
 
@@ -93,16 +113,20 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
         quota = SourceRateLimitError(message=message, source="tushare")
         quota.details["code"] = code
         raise quota
-    failure_code = (
-        "SOURCE_UNSUPPORTED"
-        if code == TUSHARE_GATEWAY_REJECTED
-        and message.startswith(_UNSUPPORTED_ENDPOINT)
-        else "SOURCE_PARAMETER_ERROR"
-        if message.startswith(_INVALID_PARAMETERS)
-        else "SOURCE_PERMISSION_DENIED"
-        if code in (TUSHARE_GATEWAY_REJECTED, HTTPStatus.FORBIDDEN)
-        else "FETCH_ERROR"
-    )
+    if code == TUSHARE_GATEWAY_REJECTED and message.startswith(_UNSUPPORTED_ENDPOINT):
+        failure_code = "SOURCE_UNSUPPORTED"
+    elif message.startswith(_INVALID_PARAMETERS):
+        failure_code = "SOURCE_PARAMETER_ERROR"
+    elif code in (TUSHARE_GATEWAY_REJECTED, HTTPStatus.FORBIDDEN):
+        # Ambiguous gateway refusals remain non-retryable. Only an explicit
+        # endpoint denial allows an optional dataset to skip this partition.
+        failure_code = (
+            "SOURCE_PERMISSION_DENIED"
+            if has_endpoint_denial(message)
+            else "SOURCE_CONTRACT_ERROR"
+        )
+    else:
+        failure_code = "FETCH_ERROR"
     raise SourceFetchError(
         message=message or f"Tushare API 返回错误码: {code}",
         source="tushare",

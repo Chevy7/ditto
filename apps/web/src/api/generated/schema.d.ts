@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 360a0b0f5bd65c176225079082092a2b51ee758c6e36ab17a96b34f5e8cc965c
+ * Schema SHA-256: 8a576e583de22d63d372c8dcab4158336899dd81f679554a449f46590e597308
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -11359,6 +11359,8 @@ export interface components {
             data_available: boolean;
             /** Groups */
             groups?: components["schemas"]["ETFRotationGroupResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Trade Date */
             trade_date?: string | null;
         };
@@ -11444,6 +11446,14 @@ export interface components {
              * @default 0
              */
             calendar_obs_count: number;
+            /** Cn Yield Date */
+            cn_yield_date?: string | null;
+            /** Cn Yield Generation Id */
+            cn_yield_generation_id?: number | null;
+            /** Cn Yield Source */
+            cn_yield_source?: ("rate_cn_yield_daily" | "macro_cn_indicator_vintages") | null;
+            /** Cn Yield Status */
+            cn_yield_status?: ("ready" | "degraded" | "empty_suspect" | "failed" | "optional_skip" | "pending") | null;
             /** Coverage Ratio */
             coverage_ratio?: number | null;
             /** Current Percentile Rank */
@@ -13529,6 +13539,8 @@ export interface components {
             expected_formal_count: number;
             /** Industries */
             industries?: components["schemas"]["IndustryHeatmapGroupResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Top Formal Change Rate */
             top_formal_change_rate?: number | null;
             /** Top Formal Industry Code */
@@ -14865,6 +14877,8 @@ export interface components {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Data Available */
             data_available: boolean;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Lookback Years */
             lookback_years: number;
             q1_erp_bands: components["schemas"]["ErpBandQuadrantResponse"];
@@ -15409,6 +15423,10 @@ export interface components {
             freshness: "fresh" | "stale" | "missing";
             /** Name */
             name: string;
+            /** Observation Count */
+            observation_count?: number | null;
+            /** Observed On */
+            observed_on?: string | null;
             /**
              * Trend
              * @enum {string}
@@ -15436,9 +15454,9 @@ export interface components {
             /** Evidence Refs */
             evidence_refs: string[];
             /** Feature Set Id */
-            feature_set_id: string;
+            feature_set_id: string | null;
             /** Feature Version */
-            feature_version: string;
+            feature_version: string | null;
             /** Impacts */
             impacts: components["schemas"]["MarketContextImpactResponse"][];
             /**
@@ -15462,7 +15480,7 @@ export interface components {
             /** Source Snapshot Ids */
             source_snapshot_ids: string[];
             /** Source Snapshot Set Id */
-            source_snapshot_set_id: string;
+            source_snapshot_set_id: string | null;
             /**
              * Status
              * @enum {string}

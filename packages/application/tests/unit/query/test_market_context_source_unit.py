@@ -112,6 +112,15 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
         _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
     )
 
+    observations = {item.name: item for item in facts.metrics}
+    assert observations["a_share_breadth"].observed_on == date(2026, 8, 31)
+    assert observations["a_share_breadth"].observation_count == 3
+    assert observations["benchmark_return_20d"].observed_on == date(2026, 8, 31)
+    assert observations["benchmark_return_20d"].observation_count == 21
+    assert observations["small_cap_return_20d"].observation_count == 21
+    assert observations["large_cap_return_20d"].observed_on == date(2026, 8, 31)
+    assert observations["macro_trend_score"].observed_on == date(2026, 8, 31)
+    assert observations["macro_trend_score"].observation_count == 2
     assert facts.regime_input.advancing_count == 2
     assert facts.regime_input.declining_count == 1
     assert facts.regime_input.universe_count == 3

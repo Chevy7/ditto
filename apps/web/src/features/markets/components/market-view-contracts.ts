@@ -69,6 +69,19 @@ export type MarketCatalogSummaryQuery = MarketQueryResult<MarketCatalogSummary>;
 export type MarketObservationDatesQuery = MarketQueryResult<MarketAssetLatestDates>;
 export type MarketContextQuery = MarketQueryResult<MarketContext>;
 
+export function assessedRegime(context: MarketContext | undefined) {
+	if (!context || context.status === "blocked") return null;
+	if (
+		context.regime_label === "balanced" &&
+		(context.status !== "ready" ||
+			context.missing_inputs?.length !== 0 ||
+			!context.source_snapshot_ids?.length ||
+			!Number.isFinite(context.regime_score))
+	)
+		return null;
+	return context.regime_label;
+}
+
 export function regimeLabel(label?: MarketContext["regime_label"]): string {
 	if (label === "risk_on") return "风险偏好";
 	if (label === "risk_off") return "风险规避";
