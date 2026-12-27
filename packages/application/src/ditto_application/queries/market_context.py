@@ -238,18 +238,22 @@ def _lake_dataset_snapshots(
             raise _invalid_snapshot(
                 "market context requires unique explicit source snapshot IDs"
             )
-        grouped: dict[str, list[str]] = {}
+        by_dataset: dict[str, str] = {}
         for token in request.source_snapshot_ids:
-            dataset_key = _dataset_from_token(token)
-            grouped.setdefault(dataset_key, []).append(token)
+            dataset_key, _ = _validated_lake_identity(token)
+            if dataset_key in by_dataset:
+                raise _invalid_snapshot(
+                    "market context requires one Lake snapshot per known source"
+                )
+            by_dataset[dataset_key] = token
         return tuple(
             DatasetSnapshot(
                 dataset_id=dataset_key,
                 dataset_version="lake",
-                source_snapshot_ids=tuple(tokens),
+                source_snapshot_ids=(token,),
                 created_at=request.publication_cutoff,
             )
-            for dataset_key, tokens in grouped.items()
+            for dataset_key, token in by_dataset.items()
         )
 
     if request.as_of.utcoffset() is None:
@@ -290,15 +294,17 @@ def _lake_dataset_snapshots(
     return tuple(snapshots)
 
 
-_LAKE_TOKEN_MIN_PARTS = 2
-
-
-def _dataset_from_token(token: str) -> str:
-    if token.startswith("lake:"):
-        parts = token.split(":")
-        if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
-            return parts[1]
-    raise _invalid_snapshot("invalid market source snapshot ID")
+def _validated_lake_identity(token: str) -> tuple[str, int]:
+    """Accept canonical, positive SQLite generations before building a snapshot."""
+    parsed = parse_lake_version_id(token)
+    if (
+        parsed is None
+        or parsed[0] not in _LAKE_CONTEXT_DATASETS
+        or not 0 < parsed[1] < (1 << 63)
+        or token != lake_version_token(*parsed)
+    ):
+        raise _invalid_snapshot("invalid market source snapshot ID")
+    return parsed
 
 
 def verified_market_sources(
@@ -309,28 +315,18 @@ def verified_market_sources(
     sources: dict[str, DatasetWatermarkRow] = {}
     for snapshot in context.source_snapshots:
         dataset = snapshot.dataset_id
-        if (
-            dataset not in _LAKE_CONTEXT_DATASETS
-            or len(snapshot.source_snapshot_ids) != 1
-        ):
+        if len(snapshot.source_snapshot_ids) != 1:
             raise _invalid_snapshot(
                 "market context requires one Lake snapshot per known source"
             )
-        token = snapshot.source_snapshot_ids[0]
-        parsed = parse_lake_version_id(token)
-        # Explicit requests must name a canonical, positive SQLite generation.
-        if (
-            parsed is None
-            or parsed[0] != dataset
-            or not 0 < parsed[1] < (1 << 63)
-            or token != lake_version_token(*parsed)
-        ):
+        source, generation = _validated_lake_identity(snapshot.source_snapshot_ids[0])
+        if source != dataset:
             raise _invalid_snapshot("invalid market source snapshot ID")
         marker = market.catalog_store.get_watermark(dataset)
         if (
             marker is None
             or marker.status not in {"ready", "degraded"}
-            or marker.lake_generation_id != parsed[1]
+            or marker.lake_generation_id != generation
         ):
             raise AppConflictError(
                 "市场来源版本已不可用。请重新读取", code="MARKET_SNAPSHOT_CHANGED"

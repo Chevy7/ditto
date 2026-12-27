@@ -563,19 +563,29 @@ class MarketsQueryFacade:
         )
 
     def _macro_prices(
-        self, resolved_clock: QueryClock, lookback_start: date
+        self,
+        resolved_clock: QueryClock,
+        lookback_start: date,
+        *,
+        fx_start: date | None = None,
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
         price_columns = ("instrument_id", "trade_date", "close")
         index_columns = (*price_columns, "amount")
         fx_part = self._attach_vendor_code_col(
             self._lake.query(
-                "fx_bar_daily", clock=resolved_clock, columns=price_columns
+                "fx_bar_daily",
+                clock=resolved_clock,
+                start_date=fx_start,
+                columns=price_columns,
             ),
             alias="symbol",
         )
         comm_part = self._attach_vendor_code_col(
             self._lake.query(
-                "commodity_spot_bar_daily", clock=resolved_clock, columns=price_columns
+                "commodity_spot_bar_daily",
+                clock=resolved_clock,
+                start_date=fx_start,
+                columns=price_columns,
             ),
             alias="symbol",
         )
@@ -641,7 +651,9 @@ class MarketsQueryFacade:
             include_points=False,
         )
         price_start = max(lookback_start, subtract_years(resolved_clock.as_of_date, 3))
-        fx_df, idx_df = self._macro_prices(resolved_clock, price_start)
+        fx_df, idx_df = self._macro_prices(
+            resolved_clock, price_start, fx_start=price_start
+        )
         prices = compute_fed_liquidity_series(
             lookback_start=price_start,
             fred_df=pl.DataFrame(),

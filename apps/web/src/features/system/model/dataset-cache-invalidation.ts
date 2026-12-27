@@ -7,6 +7,7 @@ export type QueryKeyPrefix = readonly string[];
 const TODAY_PREFIX: QueryKeyPrefix = ["today", "summary"];
 const MARKETS_PREFIX: QueryKeyPrefix = ["markets"];
 const MARKETS_MACRO_PREFIX: QueryKeyPrefix = ["markets", "macro"];
+const MACRO_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets", "macro-overview"];
 const MARKETS_INDUSTRY_PREFIX: QueryKeyPrefix = ["markets", "industry"];
 const MARKETS_ETF_PREFIX: QueryKeyPrefix = ["markets", "etf"];
 const CONTEXT_PREFIX: QueryKeyPrefix = ["market-evidence", "context"];
@@ -78,10 +79,11 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 		RISK_PREFIX,
 		REVIEW_PREFIX,
 		MARKETS_MACRO_PREFIX,
+		MACRO_OVERVIEW_PREFIX,
 		CONTEXT_PREFIX,
 	],
-	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
-	idx_valuation_daily: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX],
+	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX, CONTEXT_PREFIX],
+	idx_valuation_daily: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
 	idx_constituent_weight_monthly: [REVIEW_PREFIX],
 	idx_sector_moneyflow_daily: [FACTOR_LAB_PREFIX, MARKETS_INDUSTRY_PREFIX],
 	// --- Futures, Crypto, Rates, FX & Commodities (8 tables) ---
@@ -89,10 +91,10 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	fut_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
 	fut_index_basis_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
 	crypto_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	rate_cn_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX],
+	rate_cn_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
 	rate_us_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX],
-	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
-	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
+	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
+	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
 	// --- Financials (3 tables) ---
 	fin_statement_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	fin_metric_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
@@ -192,12 +194,18 @@ function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): b
 	return true;
 }
 
-function invalidateChangedSources(queryClient: QueryClient, prefixes: readonly QueryKeyPrefix[]): void {
+function invalidateChangedSources(
+	queryClient: QueryClient,
+	prefixes: readonly QueryKeyPrefix[],
+	historical: boolean,
+): void {
 	if (prefixes.length === 0) return;
 	// A late success clears isInvalidated even with no observer. Fence the old
 	// request first, including readers that do not consume their AbortSignal.
 	const predicate = (query: Query) => isLiveDomainQuery(query, prefixes);
-	void queryClient.cancelQueries({ predicate });
+	// Date-only keys may belong to the historical page. Its active readers
+	// receive no replacement fetch below, so let their first reads finish.
+	void queryClient.cancelQueries({ predicate: (query) => (!historical || !query.isActive()) && predicate(query) });
 	void queryClient.invalidateQueries({ predicate, refetchType: "none" });
 }
 
@@ -258,8 +266,8 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 	if (sync.syncToken !== token) return;
 
 	const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
-	invalidateChangedSources(queryClient, affectedPrefixes);
 	const store = useQueryClockStore.getState();
+	invalidateChangedSources(queryClient, affectedPrefixes, store.mode === "historical");
 	if (store.mode === "historical") {
 		sync.committedClock = { date: asOfDate, phase };
 

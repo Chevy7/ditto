@@ -17,7 +17,13 @@ import { liveOverviewKeys } from "./live-overview";
 export const marketsKeys = {
 	all: ["markets"] as const,
 	macro: (lookbackYears: number, clock: QueryClockKey, projection: MarketProjection = "full") =>
-		[...marketsKeys.all, "macro", lookbackYears, clock, projection] as const,
+		[
+			...marketsKeys.all,
+			projection === "overview" ? "macro-overview" : "macro",
+			lookbackYears,
+			clock,
+			projection,
+		] as const,
 	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
 	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
 	liveOverview: () => liveOverviewKeys.all,

@@ -205,23 +205,36 @@ def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
         knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
         source_snapshot_ids=(
+            "lake:eq_bar_daily:gen-1",
+            "lake:idx_bar_daily:gen-2",
+        ),
+    )
+
+    for ids in (
+        (
             "lake:equity_daily:gen-a",
             "lake:equity_daily:gen-b",
             "lake:macro_us_fred:gen-c",
         ),
-    )
+        ("lake:eq_bar_daily:gen-1", "lake:eq_bar_daily:gen-2"),
+    ):
+        with pytest.raises(AppQueryError) as error:
+            facade.get_context(replace(request, source_snapshot_ids=ids))
+        assert error.value.field_errors[0].pointer == "/source_snapshot_id"
+        query.get_context.assert_not_called()
 
     assert facade.get_context(request) == "market-context-view"
-
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == request.source_snapshot_ids
     assert [item.dataset_id for item in context.source_snapshots] == [
-        "equity_daily",
-        "macro_us_fred",
+        "eq_bar_daily",
+        "idx_bar_daily",
     ]
     assert context.source_snapshots[0].source_snapshot_ids == (
-        "lake:equity_daily:gen-a",
-        "lake:equity_daily:gen-b",
+        "lake:eq_bar_daily:gen-1",
+    )
+    assert context.source_snapshots[1].source_snapshot_ids == (
+        "lake:idx_bar_daily:gen-2",
     )
     assert context.source_snapshots[0].dataset_version == "lake"
 

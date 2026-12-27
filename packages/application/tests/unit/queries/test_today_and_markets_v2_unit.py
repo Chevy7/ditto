@@ -6,6 +6,7 @@ import math
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import polars as pl
 import pytest
@@ -2507,7 +2508,18 @@ def test_macro_overview_chooses_symbols_inside_three_years(tmp_path: Path) -> No
         detail.q3_fed_liquidity.gold_symbol,
         detail.q3_fed_liquidity.nasdaq_symbol,
     ) == ("XAUUSD", "IXIC")
-    preview = markets.get_macro_overview(clock=clock)
+    with patch.object(lake, "query", wraps=lake.query) as query:
+        preview = markets.get_macro_overview(clock=clock)
+    assert {
+        call.args[0]: call.kwargs.get("start_date")
+        for call in query.call_args_list
+        if call.args
+        and call.args[0]
+        in {"fx_bar_daily", "commodity_spot_bar_daily", "idx_global_bar_daily"}
+    } == {
+        key: date(2023, 1, 6)
+        for key in ("fx_bar_daily", "commodity_spot_bar_daily", "idx_global_bar_daily")
+    }
     assert preview.lookback_years == detail.lookback_years == 10
     assert (preview.gold_symbol, preview.nasdaq_symbol) == ("AU9999", "NDX")
     assert [

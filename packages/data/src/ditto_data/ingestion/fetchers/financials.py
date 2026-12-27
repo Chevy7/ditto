@@ -27,7 +27,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _opt_int,
     _opt_str,
     _query_range_with_bisection,
-    _safe_query,
     resolve_equity_instrument_ids,
 )
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
@@ -172,10 +171,9 @@ def fetch_equity_fina_indicator_year(
     quarters = (f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231")
     fina_parts: list[pl.DataFrame] = []
     for period in quarters:
-        fi = _safe_query(
-            client,
-            "fina_indicator_vip",
-            _FINA_INDICATOR_VIP_FIELDS,
+        fi = client.query(
+            api_name="fina_indicator_vip",
+            fields=_FINA_INDICATOR_VIP_FIELDS,
             period=period,
         )
         if not fi.is_empty():
@@ -224,10 +222,9 @@ def _fetch_vip_statement_for_period(
     period: str,
     report_type: str,
 ) -> pl.DataFrame | None:
-    raw = _safe_query(
-        client,
-        api_name,
-        fields,
+    raw = client.query(
+        api_name=api_name,
+        fields=fields,
         period=period,
         report_type=report_type,
     )
@@ -283,10 +280,9 @@ def fetch_equity_financial_raw_year(
                 )
                 if part is not None:
                     raw_parts.append(part)
-        fi = _safe_query(
-            client,
-            "fina_indicator_vip",
-            _FINA_INDICATOR_VIP_FIELDS,
+        fi = client.query(
+            api_name="fina_indicator_vip",
+            fields=_FINA_INDICATOR_VIP_FIELDS,
             period=period,
         )
         if not fi.is_empty():

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import httpx
+import polars as pl
 import pytest
 import pytest_mock
 from ditto_data.config import DataSourceSettings
@@ -241,6 +242,49 @@ def test_query_each_runs_items_under_the_callers_context(respx_mock) -> None:
         out = client.query_each(["20261214", "20261215", "20261216"], query_one)
     assert seen == ["set-by-caller"] * 3
     assert len(out) == 3
+
+
+@pytest.mark.parametrize("lanes", [1, 2, 8])
+def test_query_each_preserves_order_and_repeated_items_at_lane_limits(
+    lanes: int,
+) -> None:
+    days = [n % 37 for n in range(6028)]
+    frames = [pl.DataFrame({"day": [i]}) for i in range(37)]
+    settings = _settings().model_copy(update={"fetch_lanes": lanes})
+    with TushareClient(settings=settings) as client:
+        received = client.query_each(days, lambda _, day: frames[day])
+    assert [frame.item() for frame in received] == days
+
+
+def test_query_each_later_failure_stops_dispatch_while_first_item_is_busy() -> None:
+    """An ordered reader must not keep issuing upstream calls after item 2 fails."""
+    first = threading.Event()
+    failed = threading.Event()
+    extra_call = threading.Event()
+    ran: list[int] = []
+
+    def query_one(client: TushareClient, index: int):
+        ran.append(index)
+        if index == 0:
+            first.set()
+            assert failed.wait(timeout=5)
+            # Keep the first result unavailable until the other worker has exited
+            # its failed call or started an unexpected third item.
+            extra_call.wait(timeout=0.25)
+        elif index == 1:
+            assert first.wait(timeout=5)
+            failed.set()
+            raise SourceFetchError("quota exhausted", source="tushare")
+        else:
+            extra_call.set()
+        return pl.DataFrame({"index": [index]})
+
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError, match="quota exhausted"),
+    ):
+        client.query_each(range(64), query_one)
+    assert sorted(ran) == [0, 1]
 
 
 def test_query_each_cancels_queued_items_after_a_failure(respx_mock) -> None:

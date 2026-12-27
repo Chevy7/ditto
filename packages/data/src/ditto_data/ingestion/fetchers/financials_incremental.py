@@ -20,7 +20,6 @@ from ditto_data.catalog.lake_catalog_store import (
 from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _instrument_lookup_df,
     _query_range_with_bisection,
-    _safe_query,
     resolve_equity_instrument_ids,
 )
 from ditto_data.ingestion.fetchers.financials import (
@@ -369,10 +368,9 @@ def fetch_equity_financial_raw_recent_periods(
     raw_parts: list[pl.DataFrame] = []
     for period in periods:
         for report_type in report_types:
-            inc = _safe_query(
-                client,
-                "income_vip",
-                _INCOME_VIP_FIELDS,
+            inc = client.query(
+                api_name="income_vip",
+                fields=_INCOME_VIP_FIELDS,
                 period=period,
                 report_type=report_type,
             )
@@ -384,10 +382,9 @@ def fetch_equity_financial_raw_recent_periods(
                 raw_parts.append(
                     _statement_frame(inc, "income", value_map=_INCOME_VALUE_MAP)
                 )
-            bs = _safe_query(
-                client,
-                "balancesheet_vip",
-                _BALANCESHEET_VIP_FIELDS,
+            bs = client.query(
+                api_name="balancesheet_vip",
+                fields=_BALANCESHEET_VIP_FIELDS,
                 period=period,
                 report_type=report_type,
             )
@@ -399,10 +396,9 @@ def fetch_equity_financial_raw_recent_periods(
                 raw_parts.append(
                     _statement_frame(bs, "balance", value_map=_BALANCESHEET_VALUE_MAP)
                 )
-            cf = _safe_query(
-                client,
-                "cashflow_vip",
-                _CASHFLOW_VIP_FIELDS,
+            cf = client.query(
+                api_name="cashflow_vip",
+                fields=_CASHFLOW_VIP_FIELDS,
                 period=period,
                 report_type=report_type,
             )

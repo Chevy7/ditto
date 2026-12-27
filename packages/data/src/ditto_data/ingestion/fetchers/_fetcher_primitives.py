@@ -52,7 +52,6 @@ from ditto_data.sources.tushare import build_tushare_instrument_lookup_df
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
-from ditto_data.sources.tushare.transport.aimd_limiter import is_fatal_source_error
 from ditto_data.sources.tushare.transport.pagination import supports_offset_pagination
 
 __all__ = [
@@ -372,11 +371,10 @@ def _safe_query(
     merged_params = {**extra_params, **params} if extra_params is not None else params
     try:
         return client.query(api_name=api_name, fields=fields, **merged_params)
-    except (SourceAuthenticationError, SourceRateLimitError):
-        raise
-    except Exception as exc:
-        # Only the dataset owner knows whether an omitted source is acceptable.
-        if is_permission_denied_error(exc) or is_fatal_source_error(exc):
+    except RuntimeError as exc:
+        # Legacy optional adapters use RuntimeError for an unavailable result.
+        # Structured source failures and I/O errors belong to the dataset owner.
+        if is_permission_denied_error(exc):
             raise
         return pl.DataFrame()
 

@@ -15,14 +15,19 @@ from ditto_data.sources.base import (
 )
 
 # 官方频次超限消息特征（FAQ：抱歉，您每分钟/每天最多访问该接口…次）
+_HARD_QUOTA_MARKERS = ("每天最多访问", "daily quota", "ip超限")
 _RATE_LIMIT_MSG_MARKERS = (
+    *_HARD_QUOTA_MARKERS,
     "每分钟最多访问",
-    "每天最多访问",
-    "daily quota",
     "请求速度过快",
     "请不要超过10个线程",
-    "ip超限",
 )
+
+
+def is_hard_quota_message(message: str) -> bool:
+    """Daily or IP limits cannot recover inside the transport retry budget."""
+    folded = message.casefold()
+    return any(marker in folded for marker in _HARD_QUOTA_MARKERS)
 
 
 TUSHARE_GATEWAY_REJECTED = 50101
@@ -108,11 +113,12 @@ _INVALID_CREDENTIAL = re.compile(
 def _raise_business_error(code: int, raw_message: object, token: str) -> NoReturn:
     raw = raw_message.strip() if isinstance(raw_message, str) else ""
     # Classify the complete envelope before truncating or masking the public text.
-    normalized = "".join(c for c in raw.casefold() if c.isalnum())
+    folded = raw.casefold()
+    normalized = "".join(c for c in folded if c.isalnum())
     invalid_credential = (
         code == 40101 or _INVALID_CREDENTIAL.search(normalized) is not None
     )
-    quota_exceeded = any(marker in raw.casefold() for marker in _RATE_LIMIT_MSG_MARKERS)
+    quota_exceeded = any(marker in folded for marker in _RATE_LIMIT_MSG_MARKERS)
     invalid_parameters = any(reason in raw for reason in _INVALID_PARAMETERS)
     if invalid_credential or (
         code == 2002 and not (quota_exceeded or invalid_parameters)
@@ -132,6 +138,7 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
     if quota_exceeded:
         quota = SourceRateLimitError(message=message, source="tushare")
         quota.details["code"] = code
+        quota.details["retryable"] = not is_hard_quota_message(raw)
         raise quota
     if invalid_parameters:
         failure_code = "SOURCE_PARAMETER_ERROR"

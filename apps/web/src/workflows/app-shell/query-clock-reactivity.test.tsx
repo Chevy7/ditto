@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { marketsQueries } from "@/features/markets/queries/markets-queries";
 import { ReviewCockpitPage, RiskPage, SignalsPage } from "@/features/portfolio";
 import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
@@ -715,7 +716,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 	});
 });
 
-function setupRateHealth() {
+function setupRateHealth(datasetKey = "rate_cn_yield_daily") {
 	const feed: { status: string | null; clock: { as_of_date: string; phase: string } } = {
 		status: "ready",
 		clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
@@ -729,7 +730,7 @@ function setupRateHealth() {
 					datasets: feed.status
 						? [
 								{
-									dataset_key: "rate_cn_yield_daily",
+									dataset_key: datasetKey,
 									family: "rates",
 									wave: "wave2",
 									status: feed.status,
@@ -882,4 +883,41 @@ it("discards a late inactive result before returning to a still-fresh cache key"
 	}
 	await late;
 	expect(await client.fetchQuery({ queryKey, queryFn: async () => feed.status })).toBe("failed");
+});
+
+it("leaves a historical calendar first read usable while retiring an inactive live read", async () => {
+	const { client, feed, refresh } = setupRateHealth("fin_earnings_events");
+	const current = useQueryClockStore.getState();
+	current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+	current.enterHistorical("2026-12-25", "POST_CLOSE");
+	const calendar = { startDate: "2026-12-01", endDate: "2026-12-31" };
+	const key = marketsQueries.calendar({ ...calendar, asOfDate: "2026-12-25", phase: "POST_CLOSE" }, null).queryKey;
+	const live = marketsQueries.calendar(calendar, "2026-12-26|PRE_OPEN").queryKey;
+	const { release, read } = pendingSnapshot();
+	const call = vi.fn(read);
+	function HistoricalCalendar() {
+		useSystemDataHealth();
+		const query = useQuery({ queryKey: key, queryFn: call });
+		return <p>{query.data ?? query.fetchStatus}</p>;
+	}
+	const late = client.fetchQuery({ queryKey: live, queryFn: read }).catch(() => undefined);
+	render(
+		<QueryClientProvider client={client}>
+			<HistoricalCalendar />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("fetching");
+	await waitFor(() => expect(client.getQueryState(systemDataHealthKeys.all)?.status).toBe("success"));
+	try {
+		feed.status = "failed";
+		await refresh();
+		await waitFor(() => expect(client.getQueryState(live)?.isInvalidated).toBe(true));
+		expect(client.getQueryState(key)?.fetchStatus).toBe("fetching");
+	} finally {
+		release();
+	}
+	await late;
+	await screen.findByText("prior snapshot");
+	expect(call).toHaveBeenCalledTimes(1);
+	expect(await client.fetchQuery({ queryKey: live, queryFn: async () => feed.status })).toBe("failed");
 });

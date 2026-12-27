@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors.network import DataSourceError
+from ditto_data.errors.network import DataSourceError, SourceFetchError
 from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
 from ditto_data.ingestion.signal_gate import evaluate_cross_wave_signal_gate
@@ -1912,14 +1912,31 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
         assert frozenset(decision.blocked_tier1_datasets) == blocked
 
 
-@pytest.mark.parametrize("code", [2002, 403, 50101])
+@pytest.mark.parametrize(
+    ("code", "failure"),
+    [
+        (2002, "SOURCE_PERMISSION_DENIED"),
+        (403, "SOURCE_PERMISSION_DENIED"),
+        (50101, "SOURCE_PERMISSION_DENIED"),
+        (None, "NETWORK_ERROR"),
+        (None, "SOURCE_TIMEOUT"),
+        (None, "FETCH_ERROR"),
+        (None, "disconnect"),
+    ],
+)
 def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
-    tmp_path: Path, code: int
+    tmp_path: Path, code: int | None, failure: str
 ) -> None:
     ref, cat = _seed_stores(tmp_path)
 
     def reply(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
         if api_name == "balancesheet_vip":
+            if failure == "disconnect":
+                raise ConnectionError("server disconnected")
+            if code is None:
+                raise SourceFetchError(
+                    "unavailable", source="tushare", details={"failure_code": failure}
+                )
             validate_tushare_response({"code": code, "msg": "没有接口访问权限"})
         if api_name == "income_vip":
             return pl.DataFrame(
@@ -1930,12 +1947,15 @@ def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
                     "end_date": [params["period"]],
                     "report_type": ["1"],
                     "total_revenue": [120.0],
+                    "n_income_attr_p": [25.0],
                 }
             )
         return pl.DataFrame()
 
     client = _DispatchTushareClient(reply)
-    with pytest.raises(DataSourceError) as error:
+    with pytest.raises(
+        ConnectionError if failure == "disconnect" else DataSourceError
+    ) as error:
         fetch_equity_financial_raw_year(
             client=cast(TushareClient, client),
             reference_store=ref,
@@ -1943,5 +1963,6 @@ def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
             year=2026,
             report_types=("1",),
         )
-    assert error.value.details["failure_code"] == "SOURCE_PERMISSION_DENIED"
+    if isinstance(error.value, DataSourceError):
+        assert error.value.details["failure_code"] == failure
     assert [call[0] for call in client.calls] == ["income_vip", "balancesheet_vip"]

@@ -3,9 +3,10 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useQueryClockStore } from "@/features/shell";
+import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { marketsHandlers } from "@/mocks/handlers/markets";
 import { server } from "@/test/setup-msw";
+import { marketsQueries } from "../queries/markets-queries";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
@@ -89,7 +90,8 @@ describe("Markets v2 three views", () => {
 			}),
 		);
 		await act(async () => {
-			await client.invalidateQueries({ queryKey: ["markets", "macro"] });
+			const clock = selectQueryClockKey(useQueryClockStore.getState());
+			await client.invalidateQueries({ queryKey: marketsQueries.macroOverview(10, clock).queryKey, exact: true });
 		});
 		expect(await screen.findByText(/宏观总览刷新失败，保留上次结果/)).toBeVisible();
 		expect(screen.queryByText(/权益风险溢价.*2026-12-23/)).toBeNull();

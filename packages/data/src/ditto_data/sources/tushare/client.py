@@ -8,8 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace
-from queue import SimpleQueue
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 
 import httpx
 import polars as pl
@@ -1051,19 +1050,36 @@ class TushareClient:
             return [query_one(self, item) for item in items]
         caller_context = copy_context()
         with ExitStack() as stack:
-            idle: SimpleQueue[TushareClient] = SimpleQueue()
-            for _ in range(lanes):
-                idle.put(stack.enter_context(self._lane()))
+            workers = [stack.enter_context(self._lane()) for _ in range(lanes)]
+            # Reserve one item per lane. Pool.map over the full input hides a
+            # later error behind a slow first response and eagerly drains the queue.
+            next_index = lanes
+            stopped = False
+            dispatch = Lock()
+            results: dict[int, pl.DataFrame] = {}
 
-            def run(item: T) -> pl.DataFrame:
-                worker = idle.get()
-                try:
-                    return caller_context.copy().run(query_one, worker, item)
-                finally:
-                    idle.put(worker)
+            def run(lane: int) -> None:
+                nonlocal next_index, stopped
+                index = lane
+                while True:
+                    try:
+                        frame = caller_context.copy().run(
+                            query_one, workers[lane], items[index]
+                        )
+                    except BaseException:
+                        with dispatch:
+                            stopped = True
+                        raise
+                    with dispatch:
+                        results[index] = frame
+                        if stopped or next_index >= len(items):
+                            return
+                        index = next_index
+                        next_index += 1
 
             with ThreadPoolExecutor(max_workers=lanes) as pool:
-                return list(pool.map(run, items))
+                list(pool.map(run, range(lanes)))
+            return [results[i] for i in range(len(items))]
 
     @contextmanager
     def _lane(self) -> Generator[TushareClient]:
