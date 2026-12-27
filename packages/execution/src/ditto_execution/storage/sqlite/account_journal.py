@@ -272,11 +272,40 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         connection.execute("BEGIN IMMEDIATE")
         try:
             yield
+            connection.commit()
         except BaseException:
             connection.rollback()
             raise
-        else:
-            connection.commit()
+
+    def _require_revision(self, account_id: str, expected: str) -> None:
+        current = ledger_hash_from_event_hashes(
+            row[0] for row in self._db.execute(_LIST_EVENT_HASHES, (account_id,))
+        )
+        if current != expected:
+            raise AccountLedgerRevisionConflict(
+                f"account ledger revision conflict: {account_id}"
+            )
+
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        """Check one prefix under the SQLite write lock and append all or none."""
+        if not events:
+            return
+        account_id = events[0].account_id
+        if any(
+            event.account_id != account_id
+            or event.account_kind is not AccountKind.MANUAL
+            for event in events
+        ):
+            raise AccountJournalConflictError("expected a single MANUAL account")
+        try:
+            with self._write_tx():
+                self._require_revision(account_id, expected_ledger_hash)
+                for event in events:
+                    self._append_uncommitted(event)
+        except sqlite3.IntegrityError as exc:
+            raise AccountJournalConflictError("account event append conflict") from exc
 
     def append_if_revision(
         self,
@@ -293,20 +322,9 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         The guarded append also refuses to trail events dated after it, because
         the ledger projection replays in append order.
         """
-        connection = self._db
         try:
             with self._write_tx():
-                current = ledger_hash_from_event_hashes(
-                    row[0]
-                    for row in connection.execute(
-                        _LIST_EVENT_HASHES,
-                        (event.account_id,),
-                    ).fetchall()
-                )
-                if current != expected_ledger_hash:
-                    raise AccountLedgerRevisionConflict(
-                        f"account ledger revision conflict: {event.account_id}"
-                    )
+                self._require_revision(event.account_id, expected_ledger_hash)
                 if self._has_later_trade_date_uncommitted(event.account_id, event):
                     raise AccountLedgerChronologyConflict(
                         f"account ledger trails later trade dates: {event.account_id}"

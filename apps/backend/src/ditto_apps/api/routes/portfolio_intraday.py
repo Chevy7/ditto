@@ -17,7 +17,7 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from ditto_apps.api.query_clock import clock_daily_end_bound
+from ditto_apps.api.query_clock import clock_daily_end_bound, clock_to_shanghai_cutoff
 from ditto_apps.models.envelope import APIResponse
 from ditto_apps.models.intraday import (
     BootstrapCi95Response,
@@ -101,13 +101,18 @@ async def get_portfolio_review_intraday_tca(
         start_date=start_date,
         end_date=end_date,
         as_of_date=as_of_date,
+        recorded_through=clock_to_shanghai_cutoff(params.as_of_date, params.phase)
+        if params.as_of_date is not None
+        else None,
         bootstrap_iters=bootstrap_iters,
         seed=seed,
     )
 
     rep = view.report
     return APIResponse(
-        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
+        # The ledger obeys the historical cutoff but the intraday market
+        # cache has no point-in-time versions. Do not certify the combination.
+        read_semantics="latest_available",
         data=IntradayTcaResponse(
             account_id=view.account_id,
             start_date=view.start_date.isoformat(),

@@ -71,6 +71,7 @@ class ReversalPreviewResult:
     account_id: str
     reverses_event_id: str
     as_of: str
+    ledger_hash: str
     can_reverse: bool
     reason: str | None
     before_cash_available: Decimal
@@ -122,6 +123,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None = None,
         recorded_through: datetime | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """
         Return the exact as-of ledger; never fall back to wall-clock latest.
@@ -146,11 +148,22 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 as_of=as_of,
             )
+        # Only a historical display can project a partial stream. Financial
+        # checks that supply recorded_through still reject hidden events.
+        if historical_at is not None and (
+            recorded_through is not None or historical_at.tzinfo is None
+        ):
+            raise AppQueryError(
+                "ambiguous account history cutoff",
+                code="ACCOUNT_RECORDED_THROUGH_INVALID",
+                account_id=account_id,
+            )
         if is_consolidated_manual_account_id(account_id):
             return self._get_consolidated_manual(
                 as_of=as_of,
                 valuation_prices=valuation_prices,
                 recorded_through=recorded_through,
+                historical_at=historical_at,
             )
         account = self._journal.get_account(account_id)
         if account is None:
@@ -174,11 +187,12 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 as_of=as_of,
             )
+        cutoff = historical_at or recorded_through
         events = tuple(
             event
             for event in full_stream
             if event.trade_date <= as_of
-            and (recorded_through is None or event.recorded_at <= recorded_through)
+            and (cutoff is None or event.recorded_at <= cutoff)
         )
         try:
             snapshot = self._rebuilder.rebuild(
@@ -212,6 +226,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None,
         recorded_through: datetime | None,
+        historical_at: datetime | None,
     ) -> AccountLedgerReadModel:
         manual_accounts = sorted(
             (
@@ -227,6 +242,7 @@ class AccountLedgerQuery:
         full_hashes: list[tuple[str, str]] = []
         total_full_events = 0
 
+        cutoff = historical_at or recorded_through
         for acct in manual_accounts:
             full_stream = tuple(self._journal.list_events(acct.account_id))
             if recorded_through is not None and any(
@@ -243,7 +259,7 @@ class AccountLedgerQuery:
                 ev
                 for ev in full_stream
                 if ev.trade_date <= as_of
-                and (recorded_through is None or ev.recorded_at <= recorded_through)
+                and (cutoff is None or ev.recorded_at <= cutoff)
             )
             try:
                 snap = self._rebuilder.rebuild(
@@ -302,6 +318,7 @@ class AccountLedgerQuery:
         as_of: str,
         recorded_through: datetime | None,
         valuation_clock: QueryClock | None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """Use the same PIT marks as order checks only when requested."""
         prices = None
@@ -315,8 +332,15 @@ class AccountLedgerQuery:
                 self._lake_query, valuation_clock
             )
             require_lake_generation(self._lake_query.latest_generation_id(), generation)
-        read = self.get_manual if kind == "manual" else self.get_paper
-        return read(
+        if kind == "manual":
+            return self.get_manual(
+                account_id=account_id,
+                as_of=as_of,
+                recorded_through=recorded_through,
+                valuation_prices=prices,
+                historical_at=historical_at,
+            )
+        return self.get_paper(
             account_id=account_id,
             as_of=as_of,
             recorded_through=recorded_through,
@@ -330,6 +354,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None = None,
         recorded_through: datetime | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """Read an exact MANUAL ledger without exposing portfolio types to hosts."""
         result = self.get(
@@ -337,6 +362,7 @@ class AccountLedgerQuery:
             as_of=as_of,
             valuation_prices=valuation_prices,
             recorded_through=recorded_through,
+            historical_at=historical_at,
         )
         if result.account.kind.value != "manual":
             raise AppQueryError(
@@ -377,6 +403,7 @@ class AccountLedgerQuery:
         trade_date: str,
         settlement_date: str,
         actor: str = "preview",
+        historical_at: datetime | None = None,
     ) -> ReversalPreviewResult:
         """Read-only dry-run of reversing an event, returning cash & holding diff."""
         if is_consolidated_manual_account_id(account_id):
@@ -394,19 +421,29 @@ class AccountLedgerQuery:
         target = self._journal.get_event(account_id, reverses_event_id)
         if target is None:
             raise AppNotFoundError(f"event not found: {reverses_event_id}")
-        existing_events = tuple(self._journal.list_events(account_id))
-        as_of = max([trade_date, *(e.trade_date for e in existing_events)])
+        stream = self._journal.list_events(account_id)
+        revision = ledger_hash(stream)
+        as_of = trade_date
+        existing_events = tuple(
+            event
+            for event in stream
+            if event.trade_date <= as_of
+            and (historical_at is None or event.recorded_at <= historical_at)
+        )
         before_snap = self._rebuilder.rebuild(
             account=account, events=existing_events, as_of=as_of
         )
-        if trade_date < target.trade_date:
+        if target not in existing_events:
             return ReversalPreviewResult(
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=(
-                    f"reversal trade_date {trade_date} cannot precede "
+                    "target is unavailable at this cutoff"
+                    if historical_at is not None
+                    else f"reversal trade_date {trade_date} cannot precede "
                     f"target trade_date {target.trade_date}"
                 ),
                 before_cash_available=before_snap.cash.available,
@@ -420,6 +457,7 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=f"reversal target is already reversed: {target.event_id}",
                 before_cash_available=before_snap.cash.available,
@@ -442,16 +480,23 @@ class AccountLedgerQuery:
             ),
         )
         try:
-            after_snap = self._rebuilder.rebuild(
-                account=account,
-                events=(*existing_events, preview_event),
-                as_of=as_of,
+            # In working mode a backfill must also leave later entries replayable.
+            prefix = tuple(stream) if historical_at is None else existing_events
+            after_snap = self._rebuilder.validate_append(
+                account, prefix, (preview_event,)
             )
+            if len(prefix) != len(existing_events):
+                after_snap = self._rebuilder.rebuild(
+                    account=account,
+                    events=(*existing_events, preview_event),
+                    as_of=as_of,
+                )
         except AccountLedgerError as exc:
             return ReversalPreviewResult(
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
                 as_of=as_of,
+                ledger_hash=revision,
                 can_reverse=False,
                 reason=str(exc),
                 before_cash_available=before_snap.cash.available,
@@ -478,6 +523,7 @@ class AccountLedgerQuery:
             account_id=account_id,
             reverses_event_id=reverses_event_id,
             as_of=as_of,
+            ledger_hash=revision,
             can_reverse=True,
             reason=None,
             before_cash_available=before_snap.cash.available,

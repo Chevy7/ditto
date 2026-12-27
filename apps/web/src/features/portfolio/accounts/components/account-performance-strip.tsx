@@ -62,6 +62,12 @@ export function AccountPerformanceStrip({
 					</span>
 					<span className="text-(--text-tertiary)">
 						{summary.startDate} ~ {summary.endDate}
+						{summary.valuationEndDate && (
+							<>
+								{" "}
+								· 行情截至 {summary.valuationEndDate} · 代际 {summary.dataGeneration}
+							</>
+						)}
 					</span>
 				</div>
 

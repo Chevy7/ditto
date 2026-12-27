@@ -1,11 +1,19 @@
-import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { server } from "@/test/setup-msw";
+import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
+import { selectReplayTrade } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
+
+vi.mock("@/components/chart", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/components/chart")>()),
+	ChartCockpit: () => <section aria-label="回放图表" />,
+}));
 
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
@@ -21,17 +29,6 @@ vi.mock("@tanstack/react-router", async () => {
 		),
 	};
 });
-
-vi.mock("./review-trade-replay-drawer", () => ({
-	TradeReplayDrawer: ({ trade, onClose }: { readonly trade: { trade_id: string }; readonly onClose: () => void }) => (
-		<div data-testid="mock-trade-replay-drawer">
-			<span>Replay {trade.trade_id}</span>
-			<button type="button" onClick={onClose}>
-				关闭回放
-			</button>
-		</div>
-	),
-}));
 
 function renderWithQuery(ui: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -91,15 +88,227 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		if (caseLink) {
 			caseLink.focus();
 			await user.click(caseLink);
-			expect(await screen.findByTestId("mock-trade-replay-drawer")).toBeInTheDocument();
+			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
 
 			// Press Escape -> closes trade replay drawer and restores focus directly to exact case link
 			fireEvent.keyDown(window, { key: "Escape" });
 			await waitFor(() => {
-				expect(screen.queryByTestId("mock-trade-replay-drawer")).not.toBeInTheDocument();
+				expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument();
 				expect(document.activeElement).toBe(caseLink);
 			});
 		}
+	});
+
+	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(
+		"keeps only verified buy evidence from the daily entry (%s)",
+		async (scenario) => {
+			const trade: TradeReplayMetricsResponse = {
+				trade_id: "trd-1",
+				instrument_id: 1000001,
+				ticker: "600519.SH",
+				name: "贵州茅台",
+				entry_date: "2026-10-08",
+				entry_price: 1500,
+				quantity: 100,
+				return_rate: 0,
+				net_pnl: 0,
+				signal_id: null,
+				realized_r: null,
+				mae_price: null,
+				mfe_price: null,
+				planned_stop: null,
+				planned_target: null,
+				risk_1r: null,
+				mae_r: null,
+				mfe_r: null,
+				mae_rate: null,
+				mfe_rate: null,
+				exit_price: 1532,
+				is_closed: scenario === "closed",
+				exit_date: scenario === "closed" ? "2026-10-12" : null,
+				tags: [],
+				attachment_refs: [],
+				note: "",
+			};
+			const fill: TradeIntradayTcaResponse = {
+				trade_id: scenario === "other" ? "sibling" : trade.trade_id,
+				trade_date: scenario === "day" ? "2026-10-09" : trade.entry_date,
+				instrument_id: scenario === "instrument" ? 1000002 : trade.instrument_id,
+				ticker: trade.ticker,
+				name: trade.name,
+				quantity: 100,
+				fees_cny: 0,
+				notional_cny: 150000,
+				session_bucket: "morning",
+				fill_va_position: "unavailable",
+				vwap_caliber: "bar_5m_typical",
+				fill_price: scenario === "repriced" ? 1490 : 1500,
+				day_vwap: 1200,
+				executed_at: "10:15:20",
+				has_exact_timestamp: true,
+				side: scenario === "sell" ? "sell" : "buy",
+			};
+			const historical = scenario === "historical";
+			expect(
+				selectReplayTrade({ id: trade.trade_id, period: "daily", trades: [trade], fills: [fill], historical })
+					.activeTradeTca,
+			).toEqual(scenario === "exact" ? fill : null);
+			if (historical) {
+				useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+				useQueryClockStore.getState().enterHistorical("2026-10-16", "PRE_OPEN");
+			}
+			const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+			server.use(
+				http.get("/api/v1/portfolio/reviews/trades", () =>
+					HttpResponse.json({ data: { ...range, trades: [trade], overlays_by_instrument: [] } }),
+				),
+				http.get("/api/v1/portfolio/reviews/intraday-tca", () =>
+					HttpResponse.json({
+						data: {
+							...range,
+							as_of_date: "2026-10-15",
+							total_trades: 1,
+							with_executed_at_count: 1,
+							missing_executed_at_count: 0,
+							total_fees_cny: 0,
+							total_price_diff_cny: 0,
+							total_net_excess_cny: 0,
+							time_buckets: [],
+							orthogonality_note: "样本",
+							trades: [fill],
+						},
+					}),
+				),
+			);
+			renderWithQuery(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate={range.start_date}
+					initialEndDate={range.end_date}
+				/>,
+			);
+			const slider = await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+			for (let i = 0; i < 3; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+			fireEvent.click(await screen.findByTestId("waterfall-evidence-case-trd-1"));
+			fireEvent.click(await screen.findByTestId("review-replay-period-5m"));
+			if (scenario === "exact") {
+				expect(await screen.findByTestId("review-replay-executed-at")).toHaveTextContent("10:15:20");
+			} else {
+				expect(screen.queryByTestId("review-replay-executed-at")).not.toBeInTheDocument();
+			}
+		},
+	);
+	it("never replaces historical TCA with the latest daily trade, including its five-minute replay", async () => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-16", "PRE_OPEN");
+		const seen: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/intraday-tca", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				const morning = query.get("phase") === "PRE_OPEN";
+				seen.push(query.get("phase") ?? "");
+				const trades = morning
+					? []
+					: [
+							{
+								trade_id: "trd-1",
+								instrument_id: 1000001,
+								trade_date: "2026-10-08",
+								ticker: "600519.SH",
+								name: "测试成交",
+								executed_at: "10:01:00",
+								side: "sell",
+								quantity: 100,
+								fill_price: 1540,
+								fees_cny: 0,
+								t0_lockin_mae_rate: -0.01,
+								t0_lockin_mfe_rate: 0.02,
+							},
+						];
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: query.get("end_date"),
+						as_of_date: morning ? "2026-10-15" : "2026-10-16",
+						total_trades: trades.length,
+						with_executed_at_count: trades.length,
+						missing_executed_at_count: 0,
+						trades,
+						total_fees_cny: 0,
+						total_price_diff_cny: 0,
+						total_net_excess_cny: 0,
+						time_buckets: [],
+						orthogonality_note: "历史成交样本",
+					},
+				});
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialTab="tca"
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-12"
+			/>,
+		);
+		await screen.findByText(/样本 N=0/);
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
+		expect(screen.getByText(/交易日截至 2026-10-12/)).toBeInTheDocument();
+		act(() => useQueryClockStore.getState().setPhase("POST_CLOSE"));
+		await screen.findByTestId("tca-trade-row-trd-1");
+		expect(screen.getByTestId("mae-mfe-scatter")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /测试成交 · 10:01/ }));
+		await screen.findByTestId("review-trade-replay-drawer");
+		const meta = screen.getByTestId("review-replay-header-metrics");
+		expect(meta).toHaveTextContent("卖出 2026-10-08 @1540.00");
+		expect(meta).not.toHaveTextContent(/入场|持仓中|未记录理由/u);
+		act(() => useQueryClockStore.getState().setPhase("PRE_OPEN"));
+		await screen.findByText(/样本 N=0/);
+		expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
+		expect(seen).toContain("POST_CLOSE");
+	});
+
+	it("keeps a failed historical TCA out of the five-minute scatter", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-16", "PRE_OPEN");
+		const phases: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/intraday-tca", ({ request }) => {
+				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
+				if (phases.length === 1) return HttpResponse.json({ error_code: "UNAVAILABLE" }, { status: 503 });
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-12",
+						as_of_date: "2026-10-15",
+						total_trades: 0,
+						trades: [],
+						with_executed_at_count: 0,
+						missing_executed_at_count: 0,
+						total_fees_cny: 0,
+						total_price_diff_cny: 0,
+						total_net_excess_cny: 0,
+					},
+				});
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialTab="tca"
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-12"
+			/>,
+		);
+		await screen.findByText(/日内成交分析读取失败/);
+		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "重试日内成交分析" }));
+		await screen.findByText(/样本 N=0/u);
+		expect(phases).toEqual(["PRE_OPEN", "PRE_OPEN"]);
 	});
 
 	it("links Discipline Tags <-> Intraday TCA bidirectionally while remembering last-read row", async () => {
@@ -117,6 +326,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 		await user.click(firstTagBtn);
 		expect(await screen.findByTestId("intraday-tca-active-tag-pill")).toHaveTextContent(tagName);
+		expect(screen.getByText(/分时行情取自现有缓存/)).toBeInTheDocument();
 
 		// The expense feed has no tag record for trade-600519-1.
 		expect(screen.queryByTestId("tca-trade-row-trade-600519-1")).not.toBeInTheDocument();

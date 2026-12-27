@@ -50,7 +50,7 @@ async def get_review_cockpit(
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
     benchmark_code: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[ReviewCockpitResponse]:
-    """Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans."""
+    """Review by trade date using the latest ledger revisions, including backfills."""
     view = await asyncio.to_thread(
         query.get_cockpit,
         account_id=account_id,
@@ -62,7 +62,7 @@ async def get_review_cockpit(
     )
     return APIResponse(
         data=ReviewCockpitResponse.model_validate(view),
-        read_semantics="pit_asof",
+        read_semantics="latest_available",
     )
 
 
@@ -93,7 +93,7 @@ async def list_review_trades(
     )
     return APIResponse(
         data=ReviewTradesResponse.model_validate(view),
-        read_semantics="pit_asof",
+        read_semantics="latest_available",
     )
 
 
@@ -123,7 +123,7 @@ async def get_review_tag_stats(
             end_date=end_date,
             rows=tuple(TagExpectancyRowResponse.model_validate(r) for r in rows),
         ),
-        read_semantics="pit_asof",
+        read_semantics="latest_available",
     )
 
 
@@ -155,7 +155,7 @@ async def get_review_calendar(
             month=month,
             days=tuple(CalendarDayCellResponse.model_validate(d) for d in days),
         ),
-        read_semantics="pit_asof",
+        read_semantics="latest_available",
     )
 
 
@@ -212,5 +212,5 @@ async def export_review_markdown(
     )
     return APIResponse(
         data=ReviewMarkdownExportResponse.model_validate(exported),
-        read_semantics="pit_asof",
+        read_semantics="latest_available",
     )

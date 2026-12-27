@@ -92,6 +92,11 @@ class _MemoryJournal:
         self._events.setdefault(event.account_id, []).append(event)
         return event
 
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        raise AssertionError("read-only journal cannot post manual events")
+
     def append_if_revision(
         self,
         event: AccountEvent,
@@ -395,7 +400,8 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 event_type=etype,
                 trade_date=td,
                 settlement_date=td,
-                recorded_at=datetime(2026, 6, 2, 16, 0, tzinfo=UTC),
+                # Available by the Shanghai close. 16:00 UTC would be June 3.
+                recorded_at=datetime(2026, 6, 2, 7, 0, tzinfo=UTC),
                 idempotency_key=f"rk-{eid}",
                 actor="user",
                 source=AccountEventSource.MANUAL_ENTRY,
@@ -653,8 +659,12 @@ def test_today_route_maps_active_strategy_signals() -> None:
             clock: QueryClock | None = None,
             account_id: str | None = None,
             watchlist_ids: list[int] | None = None,
+            working_ledger_date: date | None = None,
+            historical_at: datetime | None = None,
         ) -> _TodaySummaryViewStub:
             del clock, account_id, watchlist_ids
+            assert working_ledger_date is None
+            assert historical_at == datetime(2026, 6, 2, 12, 30, tzinfo=UTC)
             return view
 
     class _StubProvider(Provider):

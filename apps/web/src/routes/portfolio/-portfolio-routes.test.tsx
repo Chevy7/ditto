@@ -40,6 +40,7 @@ describe("Phase 3 portfolio & screener routes and workflows", () => {
 
 		const r2 = renderRoute("/portfolio/review?account_id=manual-a&start_date=2026-10-01&end_date=2026-10-15");
 		expect(await screen.findByTestId("review-cockpit-page")).toBeInTheDocument();
+		expect(screen.getByText("按交易日复盘，包含事后补录与更正")).toBeInTheDocument();
 		r2.unmount();
 
 		const r3 = renderRoute("/portfolio/risk");

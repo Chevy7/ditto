@@ -32,25 +32,21 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountEventType,
     AccountKind,
-    FlowPosition,
+    ledger_hash,
 )
 from ditto_portfolio.account_projection import (
     CONSOLIDATED_MANUAL_ACCOUNT_ID,
     CONSOLIDATED_MANUAL_ACCOUNT_NAME,
     AccountLedgerRebuilder,
     PortfolioSnapshot,
+    consolidate_ledger_hash,
     consolidate_portfolio_snapshots,
     is_consolidated_manual_account_id,
     resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
-    ExternalFlow,
-    ExternalFlowKind,
     SevenTermEquityConservation,
-    ValuationObservation,
-    compute_return_series,
     compute_seven_term_equity_conservation,
-    compute_xirr_rate,
 )
 from ditto_portfolio.accounting.dividend_tax import (
     AssetTaxClass,
@@ -67,15 +63,21 @@ from ditto_portfolio.accounting.lots import (
     PositionLot,
     apply_ledger_event_to_lots,
 )
+from ditto_portfolio.ledger_capital import ledger_capital_changes
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
+from ditto_application.queries.account_period_returns import (
+    PeriodReturnInputs,
+    period_returns,
+    prices_on_day,
+)
 
 __all__ = [
     "AccountPerformanceSummary",
     "AccountTrustQueryService",
     "PendingCorporateActionItem",
     "PendingCorporateActionKind",
-    "compute_period_xirr_rate",
     "to_statutory_dividend_events",
 ]
 
@@ -111,42 +113,6 @@ def to_statutory_dividend_events(
     )
 
 
-def compute_period_xirr_rate(
-    *,
-    effective_events: Sequence[AccountEvent],
-    start_date: date,
-    end_date: date,
-    opening_equity: Decimal,
-    ending_equity: Decimal,
-) -> float | None:
-    """Compute annualized MWR/XIRR (0..1) over ``[start_date, end_date]``."""
-    prior_day = start_date - timedelta(days=1)
-    s_iso = start_date.isoformat()
-    e_iso = end_date.isoformat()
-    flows: list[tuple[date, Decimal]] = []
-    if opening_equity > _ZERO:
-        flows.append((prior_day, -opening_equity))
-    for ev in effective_events:
-        if not (s_iso <= ev.trade_date <= e_iso):
-            continue
-        ev_d = date.fromisoformat(ev.trade_date)
-        et = _effective_type(ev)
-        if et in {
-            AccountEventType.OPENING_CASH,
-            AccountEventType.DEPOSIT,
-            AccountEventType.WITHDRAWAL,
-        }:
-            flows.append((ev_d, -ev.net_cash))
-        elif et in {AccountEventType.OPENING_POSITION, AccountEventType.TRANSFER_IN}:
-            flows.append((ev_d, -ev.gross_amount))
-        elif et is AccountEventType.TRANSFER_OUT:
-            flows.append((ev_d, ev.gross_amount))
-    if ending_equity > _ZERO:
-        flows.append((end_date, ending_equity))
-    xirr_dec = compute_xirr_rate(flows)
-    return float(xirr_dec) if xirr_dec is not None else None
-
-
 @dataclass(frozen=True, slots=True)
 class PendingCorporateActionItem:
     """One unbooked Manual dividend, split, or FIFO dividend tax confirmation."""
@@ -168,6 +134,7 @@ class PendingCorporateActionItem:
     taxable_base_cny: Decimal | None
     idempotency_key: str
     explanation: str
+    ledger_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +145,9 @@ class AccountPerformanceSummary:
     account_kind: str
     start_date: date
     end_date: date
+    valuation_end_date: date
+    data_generation: int
+    ledger_hash: str
     twr_rate: float | None
     mwr_xirr_rate: float | None
     conservation: SevenTermEquityConservation
@@ -185,23 +155,11 @@ class AccountPerformanceSummary:
 
 @dataclass(slots=True)
 class _BookedMarkers:
+    sale_aliases: Mapping[str, str]
     dividends: frozenset[tuple[int, str]]
     splits: frozenset[tuple[int, str]]
     tax_idems: frozenset[str]
     unlinked_tax_counts: Counter[tuple[int, str]]
-
-
-@dataclass(frozen=True, slots=True)
-class _DualReturnInputs:
-    account: AccountDefinition
-    visible: tuple[AccountEvent, ...]
-    effective: tuple[AccountEvent, ...]
-    raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]]
-    start_date: date
-    end_date: date
-    opening_equity: Decimal
-    ending_equity: Decimal
-    rebuilder: AccountLedgerRebuilder
 
 
 class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
@@ -294,30 +252,6 @@ def _load_raw_closes_by_date(
     }
 
 
-def _latest_price_on_or_before(
-    series: Sequence[tuple[date, Decimal]],
-    target: date,
-) -> Decimal | None:
-    found: Decimal | None = None
-    for d, px in series:
-        if d <= target:
-            found = px
-        else:
-            break
-    return found
-
-
-def _build_price_map(
-    raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]],
-    target: date,
-) -> dict[InstrumentId, Decimal]:
-    return {
-        InstrumentId(iid): px
-        for iid, pts in raw_closes.items()
-        if (px := _latest_price_on_or_before(pts, target)) is not None
-    }
-
-
 def _asset_tax_class(raw: str | None) -> AssetTaxClass:
     val = (raw or "stock").strip().lower()
     if val == "etf":
@@ -350,8 +284,84 @@ def _accrue_tax_base_without_adding_shares(
     )
 
 
+def _sale_tax_key(event: AccountEvent) -> str:
+    return (
+        f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}{event.account_id}:"
+        f"{event.instrument_id}:{event.trade_date}:{event.event_id}"
+    )
+
+
+def _booking_keys(
+    stream: Sequence[AccountEvent],
+    sale_aliases: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Map rebookings to their action, and pending actions to their next unused key.
+
+    Old receipts must remain replayable after reversal. Follow the append order
+    so a second reversal of the same action gets another bounded, stable key.
+    """
+    # Receipts written before sale corrections shared the original sale's
+    # identity can reference the replacement event. Match entire keys only.
+    originals = dict(sale_aliases)
+    next_key: dict[str, str] = {}
+    tax_actions: dict[str, tuple[AccountEvent, str]] = {}
+    for event in stream:
+        key = event.idempotency_key
+        if (
+            event.corrects_event_id is not None
+            and event.corrects_event_id in tax_actions
+        ):
+            target, original = tax_actions[event.corrects_event_id]
+            if (
+                _effective_type(event) is AccountEventType.TAX
+                and event.instrument_id == target.instrument_id
+                and event.trade_date == target.trade_date
+            ):
+                originals[key] = original
+            continue
+        if not key.startswith("manual-ca:"):
+            continue
+        action = originals.get(key, key)
+        prefix = "manual-ca:"
+        if action.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
+            prefix = DIVIDEND_TAX_IDEMPOTENCY_PREFIX
+            tax_actions[event.event_id] = (event, action)
+        successor = f"{prefix}rebook:{event.event_hash}"
+        originals[successor] = action
+        next_key[action] = successor
+    return originals, next_key
+
+
+def _sale_tax_aliases(stream: Sequence[AccountEvent]) -> dict[str, str]:
+    """Keep a sale's tax identity if a correction preserves the disposal."""
+    sales: dict[str, AccountEvent] = {}
+    references: dict[str, str] = {}
+    for event in stream:
+        if event.event_type is AccountEventType.SELL:
+            sales[event.event_id] = event
+        elif (
+            event.corrects_event_id
+            and event.replacement_event_type is AccountEventType.SELL
+        ):
+            target = sales.get(event.corrects_event_id)
+            if target is not None and (
+                target.instrument_id == event.instrument_id
+                and target.trade_date == event.trade_date
+                and target.quantity == event.quantity
+            ):
+                target_key = _sale_tax_key(target)
+                references[_sale_tax_key(event)] = references.get(
+                    target_key, target_key
+                )
+            sales[event.event_id] = event
+    return references
+
+
 def _index_booked_markers(
     effective: Sequence[AccountEvent],
+    originals: Mapping[str, str],
+    sale_aliases: Mapping[str, str],
 ) -> tuple[dict[str, list[AccountEvent]], _BookedMarkers]:
     booked_div: set[tuple[int, str]] = set()
     booked_split: set[tuple[int, str]] = set()
@@ -369,11 +379,13 @@ def _index_booked_markers(
         elif et is AccountEventType.SPLIT:
             booked_split.add(key)
         elif et is AccountEventType.TAX:
-            if ev.idempotency_key.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
-                tax_idems.add(ev.idempotency_key)
+            action = originals.get(ev.idempotency_key, ev.idempotency_key)
+            if action.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
+                tax_idems.add(action)
             else:
                 unlinked_tax_counts[key] += 1
     return by_date, _BookedMarkers(
+        sale_aliases=sale_aliases,
         dividends=frozenset(booked_div),
         splits=frozenset(booked_split),
         tax_idems=frozenset(tax_idems),
@@ -632,10 +644,8 @@ def _process_day_events(
             except ValueError:
                 continue
             updated = tax_res.remaining_lots
-            idem = (
-                f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}"
-                f"{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
-            )
+            key = _sale_tax_key(ev)
+            idem = markers.sale_aliases.get(key, key)
             if _is_sell_tax_already_booked(
                 idem=idem, iid=iid, d_iso=d_iso, markers=markers
             ):
@@ -693,6 +703,7 @@ def _process_day_events(
                     trade_date=date.fromisoformat(ev.trade_date),
                     quantity=ev.quantity,
                     gross_amount=ev.gross_amount,
+                    price=ev.price,
                     fees=ev.fees,
                     tax=ev.tax,
                     acquired_date=(
@@ -706,49 +717,6 @@ def _process_day_events(
                 ),
             )
     return updated
-
-
-def _extract_twr_flows(
-    effective: Sequence[AccountEvent],
-    *,
-    s_iso: str,
-    e_iso: str,
-    opening_cash_seeded_on_first_day: bool,
-) -> tuple[tuple[ExternalFlow, ...], bool]:
-    flows: list[ExternalFlow] = []
-    has_transfer = False
-    for ev in effective:
-        if not (s_iso <= ev.trade_date <= e_iso):
-            continue
-        et = _effective_type(ev)
-        if et is AccountEventType.OPENING_CASH:
-            if opening_cash_seeded_on_first_day and ev.trade_date == s_iso:
-                continue
-            flows.append(
-                ExternalFlow(
-                    on_date=ev.trade_date,
-                    amount=ev.net_cash,
-                    kind=ExternalFlowKind.CASH,
-                    position=FlowPosition.START_OF_DAY,
-                )
-            )
-        elif et in {AccountEventType.DEPOSIT, AccountEventType.WITHDRAWAL}:
-            # Preserve declared flow_position (None fails closed as TIMING_UNKNOWN).
-            flows.append(
-                ExternalFlow(
-                    on_date=ev.trade_date,
-                    amount=ev.net_cash,
-                    kind=ExternalFlowKind.CASH,
-                    position=ev.flow_position,
-                )
-            )
-        elif et in {
-            AccountEventType.OPENING_POSITION,
-            AccountEventType.TRANSFER_IN,
-            AccountEventType.TRANSFER_OUT,
-        }:
-            has_transfer = True
-    return tuple(flows), has_transfer
 
 
 class AccountTrustQueryService:
@@ -772,6 +740,8 @@ class AccountTrustQueryService:
         *,
         account_id: str | None,
         as_of_date: date,
+        ledger_date: date | None = None,
+        historical_at: datetime | None = None,
     ) -> tuple[PendingCorporateActionItem, ...]:
         """
         Detect unbooked ex-date dividends/splits and sell-date FIFO dividend taxes.
@@ -795,6 +765,7 @@ class AccountTrustQueryService:
         if not accounts:
             return ()
 
+        generation = self._lake_query.latest_generation_id()
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
@@ -805,8 +776,11 @@ class AccountTrustQueryService:
                     acct,
                     as_of_date=as_of_date,
                     inst_meta=inst_meta,
+                    ledger_date=ledger_date or as_of_date,
+                    historical_at=historical_at,
                 )
             )
+        require_lake_generation(self._lake_query.latest_generation_id(), generation)
         items.sort(key=lambda item: (item.event_date, item.account_id, item.action_id))
         return tuple(items)
 
@@ -815,12 +789,16 @@ class AccountTrustQueryService:
         acct: AccountDefinition,
         *,
         as_of_date: date,
+        ledger_date: date,
+        historical_at: datetime | None,
         inst_meta: Mapping[int, InstrumentMasterRow],
     ) -> list[PendingCorporateActionItem]:
+        stream = self._journal.list_events(acct.account_id)
         raw_events = tuple(
             ev
-            for ev in self._journal.list_events(acct.account_id)
-            if ev.trade_date <= as_of_date.isoformat()
+            for ev in stream
+            if ev.trade_date <= ledger_date.isoformat()
+            and (historical_at is None or ev.recorded_at <= historical_at)
         )
         effective = resolve_effective_events(raw_events)
         touched_iids = sorted(
@@ -842,7 +820,11 @@ class AccountTrustQueryService:
                 divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
                 divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
-        events_by_date, markers = _index_booked_markers(effective)
+        sale_aliases = _sale_tax_aliases(raw_events)
+        originals, next_key = _booking_keys(raw_events, sale_aliases)
+        events_by_date, markers = _index_booked_markers(
+            effective, originals, sale_aliases
+        )
         lots: tuple[PositionLot, ...] = ()
         pending: list[PendingCorporateActionItem] = []
         for d_iso in sorted(set(events_by_date) | set(divs_by_date)):
@@ -865,18 +847,30 @@ class AccountTrustQueryService:
                 pending=pending,
                 divs_by_iid=divs_by_iid,
             )
-        return pending
+        # A truncated action must never carry permission to append against
+        # a newer journal that already booked or suppressed it.
+        revision = ledger_hash(raw_events)
+        return [
+            replace(
+                item,
+                ledger_hash=revision,
+                idempotency_key=next_key.get(item.action_id, item.idempotency_key),
+            )
+            for item in pending
+        ]
 
     def _resolve_account_and_events(
         self,
         account_id: str,
         *,
         end_date: date,
+        historical_at: datetime | None,
     ) -> tuple[
         AccountDefinition,
         tuple[AccountEvent, ...],
         tuple[AccountEvent, ...],
         AccountLedgerRebuilder,
+        str,
     ]:
         e_iso = end_date.isoformat()
         if is_consolidated_manual_account_id(account_id):
@@ -896,11 +890,15 @@ class AccountTrustQueryService:
             )
             visible_list: list[AccountEvent] = []
             effective_list: list[AccountEvent] = []
+            hashes: list[tuple[str, str]] = []
             for aid in sorted(manual_accts):
+                stream = self._journal.list_events(aid)
+                hashes.append((aid, ledger_hash(stream)))
                 vis = tuple(
                     ev
-                    for ev in self._journal.list_events(aid)
+                    for ev in stream
                     if ev.trade_date <= e_iso
+                    and (historical_at is None or ev.recorded_at <= historical_at)
                 )
                 visible_list.extend(vis)
                 effective_list.extend(resolve_effective_events(vis))
@@ -911,15 +909,26 @@ class AccountTrustQueryService:
                 _ConsolidatedManualRebuilder(
                     inner=self._rebuilder, accounts=manual_accts
                 ),
+                consolidate_ledger_hash(hashes),
             )
 
         acct = self._journal.get_account(account_id)
         if acct is None:
             raise AppNotFoundError(f"account not found: {account_id}")
+        stream = self._journal.list_events(account_id)
         visible = tuple(
-            ev for ev in self._journal.list_events(account_id) if ev.trade_date <= e_iso
+            ev
+            for ev in stream
+            if ev.trade_date <= e_iso
+            and (historical_at is None or ev.recorded_at <= historical_at)
         )
-        return acct, visible, resolve_effective_events(visible), self._rebuilder
+        return (
+            acct,
+            visible,
+            resolve_effective_events(visible),
+            self._rebuilder,
+            ledger_hash(stream),
+        )
 
     def get_performance_summary(
         self,
@@ -927,14 +936,18 @@ class AccountTrustQueryService:
         account_id: str,
         start_date: date | None = None,
         end_date: date,
+        valuation_end_date: date | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountPerformanceSummary:
         """
         Compute ``twr_rate``, ``mwr_xirr_rate`` (0..1) and exact 7-term conservation.
 
         Supports ``MANUAL``, ``PAPER``, and consolidated ``ALL_MANUAL`` accounts.
         """
-        acct, visible, effective, rebuilder = self._resolve_account_and_events(
-            account_id, end_date=end_date
+        acct, visible, effective, rebuilder, revision = (
+            self._resolve_account_and_events(
+                account_id, end_date=end_date, historical_at=historical_at
+            )
         )
         if start_date is None:
             opening_dates = [
@@ -970,37 +983,46 @@ class AccountTrustQueryService:
 
         prior_day = eff_start - timedelta(days=1)
         held_iids = sorted(
-            {int(ev.instrument_id) for ev in effective if ev.instrument_id is not None}
+            {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
         )
+        generation = self._lake_query.latest_generation_id()
+        valuation_end = valuation_end_date or end_date
         raw_closes = _load_raw_closes_by_date(
             self._lake_query,
             instrument_ids=held_iids,
             start_date=prior_day - timedelta(days=15),
-            end_date=end_date,
+            end_date=valuation_end,
         )
         conservation = compute_seven_term_equity_conservation(
             account=acct,
             events=visible,
             opening_as_of=prior_day.isoformat(),
             ending_as_of=end_date.isoformat(),
-            opening_prices=_build_price_map(raw_closes, prior_day),
-            ending_prices=_build_price_map(raw_closes, end_date),
+            opening_prices=prices_on_day(raw_closes, prior_day),
+            ending_prices=prices_on_day(raw_closes, end_date),
             rebuilder=rebuilder,
         )
-        twr_rate, mwr_xirr_rate = self._compute_dual_returns(
-            _DualReturnInputs(
+        twr_rate, mwr_xirr_rate = period_returns(
+            self._reference_store,
+            PeriodReturnInputs(
                 account=acct,
                 visible=visible,
-                effective=effective,
+                changes=ledger_capital_changes(
+                    visible, start=eff_start.isoformat(), end=end_date.isoformat()
+                ),
                 raw_closes=raw_closes,
                 start_date=eff_start,
                 end_date=end_date,
                 opening_equity=conservation.opening_equity,
                 ending_equity=conservation.ending_equity,
                 rebuilder=rebuilder,
-            )
+            ),
         )
+        require_lake_generation(self._lake_query.latest_generation_id(), generation)
         return AccountPerformanceSummary(
+            valuation_end_date=valuation_end,
+            ledger_hash=revision,
+            data_generation=generation,
             account_id=acct.account_id,
             account_kind=acct.kind.value,
             start_date=eff_start,
@@ -1009,77 +1031,3 @@ class AccountTrustQueryService:
             mwr_xirr_rate=mwr_xirr_rate,
             conservation=conservation,
         )
-
-    def _compute_dual_returns(
-        self,
-        inputs: _DualReturnInputs,
-    ) -> tuple[float | None, float | None]:
-        if not inputs.effective:
-            return None, None
-        mwr_xirr_rate = compute_period_xirr_rate(
-            effective_events=inputs.effective,
-            start_date=inputs.start_date,
-            end_date=inputs.end_date,
-            opening_equity=inputs.opening_equity,
-            ending_equity=inputs.ending_equity,
-        )
-        s_iso = inputs.start_date.isoformat()
-        e_iso = inputs.end_date.isoformat()
-        prior_day = inputs.start_date - timedelta(days=1)
-
-        # When opening_equity == 0 on prior_day and OPENING_CASH occurs on start_date,
-        # seed prior_day's base observation with that OPENING_CASH so Day-1 trading
-        # P&L is linked into TWR rather than silently dropped.
-        day1_opening_cash = sum(
-            (
-                ev.net_cash
-                for ev in inputs.effective
-                if ev.trade_date == s_iso
-                and _effective_type(ev) is AccountEventType.OPENING_CASH
-            ),
-            _ZERO,
-        )
-        seed_day1 = inputs.opening_equity == _ZERO and day1_opening_cash > _ZERO
-
-        flows, has_transfer = _extract_twr_flows(
-            inputs.effective,
-            s_iso=s_iso,
-            e_iso=e_iso,
-            opening_cash_seeded_on_first_day=seed_day1,
-        )
-        if has_transfer:
-            return None, mwr_xirr_rate
-
-        cal_days = self._reference_store.list_trading_days(
-            inputs.start_date, inputs.end_date
-        )
-        ev_days = {
-            date.fromisoformat(ev.trade_date)
-            for ev in inputs.effective
-            if s_iso <= ev.trade_date <= e_iso
-        }
-        obs_days = sorted({prior_day, *cal_days, *ev_days, inputs.end_date})
-        valuations: list[ValuationObservation] = []
-        for d in obs_days:
-            if d == prior_day and seed_day1:
-                val = day1_opening_cash
-            else:
-                val = inputs.rebuilder.rebuild(
-                    account=inputs.account,
-                    events=inputs.visible,
-                    as_of=d.isoformat(),
-                    valuation_prices=_build_price_map(inputs.raw_closes, d),
-                ).total_value
-            valuations.append(
-                ValuationObservation(on_date=d.isoformat(), total_value=val)
-            )
-
-        series = compute_return_series(
-            observations=tuple(valuations),
-            flows=flows,
-        )
-        # Fail closed: only return linked TWR when the entire range is one
-        # unbroken known segment (never mask a failed segment with another).
-        if len(series.segments) == 1 and series.segments[0].linked_return is not None:
-            return float(series.segments[0].linked_return), mwr_xirr_rate
-        return None, mwr_xirr_rate

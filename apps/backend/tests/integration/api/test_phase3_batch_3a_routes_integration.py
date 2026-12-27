@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import polars as pl
@@ -45,7 +47,10 @@ def _seed_lake(state_root: Path) -> list[date]:
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [(d, True) for d in days] + [(date(2026, 12, d), True) for d in range(22, 26)],
+    )
 
     masters = [
         InstrumentMasterRow(
@@ -798,3 +803,435 @@ def test_phase3_batch_3a_end_to_end_routes(
     _exercise_strategy_v3(client, days)
     _exercise_manual_ledger_and_signals(client, days)
     _exercise_paper_and_review_cockpit(client, days)
+
+
+def _check_pre_open_ledger_and_summary(client: TestClient, identity: str) -> None:
+    for mode, total in (("historical", "1000.00"), ("working", "1800.00")):
+        params = {"phase": "PRE_OPEN", "ledger_view": mode}
+        semantics = "latest_available" if mode == "working" else "pit_asof"
+        ledger_response = client.get(
+            f"{identity}/ledger", params={**params, "as_of_date": "2026-12-25"}
+        )
+        assert ledger_response.json()["read_semantics"] == semantics
+        ledger = ledger_response.json()["data"]
+        assert ledger["snapshot"]["cash"]["total"] == total
+        summary = client.get(
+            f"{identity}/performance-summary",
+            params={**params, "end_date": "2026-12-25"},
+        )
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["read_semantics"] == semantics
+        result = summary.json()["data"]
+        assert result["conservation"]["ending_equity"] == total
+        assert result["valuation_end_date"] == "2026-12-24"
+        assert isinstance(result["data_generation"], int)
+        assert result["ledger_hash"] == ledger["ledger_revision"]["ledger_hash"]
+        assert result["twr_rate"] in (None, 0.0)
+        pending = client.get(
+            f"{identity}/pending-corporate-actions",
+            params={**params, "as_of_date": "2026-12-25"},
+        )
+        assert pending.status_code == 200, pending.text
+        assert pending.json()["read_semantics"] == semantics
+        assert pending.json()["data"]["items"] == []
+
+
+@pytest.mark.pit
+def test_manual_cutoffs_and_preview_commit_are_one_revision(
+    phase3_client: tuple[TestClient, list[date]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = phase3_client
+    root = "/api/v1/portfolio/accounts"
+    account = f"{root}/dual"
+    assert (
+        client.post(
+            root,
+            json={
+                "account_id": "dual",
+                "name": "two windows",
+                "opened_at": "2026-12-22T09:00:00+08:00",
+            },
+        ).status_code
+        == 201
+    )
+
+    def cash(key: str, kind: str, day: str, amount: str):
+        return client.post(
+            f"{account}/events",
+            headers={"Idempotency-Key": key},
+            json={
+                "actor": "user",
+                "event_type": kind,
+                "trade_date": day,
+                "settlement_date": day,
+                "gross_amount": amount,
+            },
+        )
+
+    def read(phase: str):
+        response = client.get(
+            f"{account}/ledger", params={"as_of_date": "2026-12-25", "phase": phase}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr("ditto_apps.registry.manual_attachments.datetime", clock)
+    assert cash("open", "opening_cash", "2026-12-22", "1000").status_code == 201
+    clock.now.return_value = datetime(2026, 12, 25, 6, 30, tzinfo=UTC)
+    posted = cash("D", "deposit", "2026-12-25", "800")
+    assert posted.status_code == 201, posted.text
+    event = posted.json()["data"]["event"]
+    assert event["recorded_at"].startswith("2026-12-25T06:30:00")
+    retry = cash("D", "deposit", "2026-12-25", "800").json()["data"]
+    assert retry["status"] == "replayed"
+    assert retry["event"] == event
+    assert cash("D", "deposit", "2026-12-25", "801").status_code == 409
+    phases = ["PRE_OPEN", "POST_CLOSE", "PRE_OPEN"]
+    assert [read(p)["snapshot"]["cash"]["total"] for p in phases] == [
+        "1000.00",
+        "1800.00",
+        "1000.00",
+    ]
+
+    def preview(phase: str, mode: str = "historical", target: str | None = None):
+        response = client.post(
+            f"{account}/reversals/preview",
+            json={
+                "reverses_event_id": target or event["event_id"],
+                "ledger_view": mode,
+                "as_of_date": "2026-12-25",
+                "phase": phase,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["read_semantics"] == (
+            "pit_asof" if mode == "historical" else "latest_available"
+        )
+        return response.json()["data"]
+
+    rejected = client.get(
+        f"{account}/history",
+        params={
+            "as_of_date": "2026-12-25",
+            "phase": "PRE_OPEN",
+            "start_date": "2026-12-22",
+            "end_date": "2026-12-25",
+            "data_version_ids": ["snapshot:stock_daily:1"],
+            "ledger_event_count": 2,
+            "ledger_hash": read("POST_CLOSE")["ledger_revision"]["ledger_hash"],
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert "end_date" in rejected.text
+    assert rejected.json()["errors"][0]["pointer"] == "/end_date"
+
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for phase, day, total in (
+            ("PRE_OPEN", 24, "1000.00"),
+            ("POST_CLOSE", 25, "1800.00"),
+            ("PRE_OPEN", 24, "1000.00"),
+        ):
+            query = {"phase": phase, "as_of_date": "2026-12-25"}
+            basis = client.get(f"{identity}/ledger", params=query).json()["data"][
+                "ledger_revision"
+            ]
+            history = client.get(
+                f"{identity}/history",
+                params={
+                    **query,
+                    "start_date": "2026-12-22",
+                    "end_date": f"2026-12-{day}",
+                    "data_version_ids": ["lake:eq_bar_daily:gen-1"],
+                    "ledger_hash": basis["ledger_hash"],
+                    "ledger_event_count": basis["event_count"],
+                },
+            )
+            assert history.status_code == 200, history.text
+            result = history.json()["data"]
+            assert result["ledger_revision"] == basis
+            assert result["points"][-1]["total_value"] == total
+        _check_pre_open_ledger_and_summary(client, identity)
+    working = preview("PRE_OPEN", "working")
+    assert working["can_reverse"]
+    assert working["before_cash_available"] == "1800.00"
+    before = preview("PRE_OPEN")
+    assert not before["can_reverse"]
+    assert before["before_cash_available"] == "1000.00"
+    current = preview("POST_CLOSE")
+    assert current["can_reverse"]
+    assert current["cash_delta"] == "-800.00"
+    assert (
+        current["ledger_hash"] == read("POST_CLOSE")["ledger_revision"]["ledger_hash"]
+    )
+    assert cash("other", "deposit", "2026-12-25", "50").status_code == 201
+
+    def reverse(revision: str):
+        return client.post(
+            f"{account}/reversals",
+            headers={"Idempotency-Key": "undo"},
+            json={
+                "reverses_event_id": event["event_id"],
+                "trade_date": "2026-12-25",
+                "settlement_date": "2026-12-25",
+                "actor": "user",
+                "note": "duplicate",
+                "expected_ledger_hash": revision,
+            },
+        )
+
+    assert reverse(current["ledger_hash"]).status_code == 409
+    assert read("POST_CLOSE")["snapshot"]["cash"]["total"] == "1850.00"
+    updated = preview("POST_CLOSE")["ledger_hash"]
+    assert reverse(updated).json()["data"]["status"] == "created"
+    assert reverse(updated).json()["data"]["status"] == "replayed"
+    final = read("POST_CLOSE")
+    assert final["snapshot"]["cash"]["total"] == "1050.00"
+    assert final["ledger_revision"]["event_count"] == 4
+
+    # Recorded after both historical cutoffs, but economically backdated.
+    clock.now.return_value = datetime(2026, 12, 26, 3, tzinfo=UTC)
+    backfill = cash("backfill", "deposit", "2026-12-24", "60")
+    assert backfill.status_code == 201
+    late = backfill.json()["data"]["event"]["event_id"]
+    for phase, amount in (("PRE_OPEN", "1000.00"), ("POST_CLOSE", "1050.00")):
+        historical_preview = preview(phase, target=late)
+        assert historical_preview["before_cash_available"] == amount
+        assert not historical_preview["can_reverse"]
+    assert preview("PRE_OPEN", "working", late)["before_cash_available"] == "1110.00"
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for phase, total in (("PRE_OPEN", "1000.00"), ("POST_CLOSE", "1050.00")):
+            params = {"phase": phase, "ledger_view": "historical"}
+            historical = client.get(
+                f"{identity}/ledger", params={**params, "as_of_date": "2026-12-25"}
+            ).json()["data"]
+            assert historical["snapshot"]["cash"]["total"] == total
+            assert historical["ledger_revision"]["event_count"] == 5
+            metrics = client.get(
+                f"{identity}/performance-summary",
+                params={**params, "end_date": "2026-12-25"},
+            ).json()["data"]
+            assert metrics["conservation"]["ending_equity"] == total
+            assert (
+                metrics["ledger_hash"] == historical["ledger_revision"]["ledger_hash"]
+            )
+    assert read("POST_CLOSE")["snapshot"]["cash"]["total"] == "1110.00"
+
+
+@pytest.mark.integration
+def test_reversing_external_cash_does_not_create_investment_returns(
+    phase3_client: tuple[TestClient, list[date]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = phase3_client
+    root = "/api/v1/portfolio/accounts"
+    account = f"{root}/flows"
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr("ditto_apps.registry.manual_attachments.datetime", clock)
+    assert (
+        client.post(
+            root,
+            json={
+                "account_id": "flows",
+                "name": "cash only",
+                "opened_at": "2026-12-22T08:00:00+08:00",
+            },
+        ).status_code
+        == 201
+    )
+
+    def post(day: int, amount: str, kind: str) -> str:
+        clock.now.return_value = datetime(2026, 12, day, 6, tzinfo=UTC)
+        response = client.post(
+            f"{account}/events",
+            headers={"Idempotency-Key": f"cash-{day}"},
+            json={
+                "event_type": kind,
+                "actor": "user",
+                "trade_date": f"2026-12-{day}",
+                "settlement_date": f"2026-12-{day}",
+                "gross_amount": amount,
+                "flow_position": "end_of_day" if kind == "deposit" else None,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["data"]["event"]["event_id"]
+
+    post(22, "1000", "opening_cash")
+    target = post(23, "800", "deposit")
+    post(24, "200", "deposit")
+    clock.now.return_value = datetime(2026, 12, 25, 6, tzinfo=UTC)
+    revision = client.get(
+        f"{account}/ledger", params={"as_of_date": "2026-12-25"}
+    ).json()["data"]["ledger_revision"]
+    undo = client.post(
+        f"{account}/reversals",
+        headers={"Idempotency-Key": "undo-a"},
+        json={
+            "actor": "user",
+            "trade_date": "2026-12-25",
+            "settlement_date": "2026-12-25",
+            "note": "duplicate",
+            "reverses_event_id": target,
+            "expected_ledger_hash": revision["ledger_hash"],
+        },
+    )
+    assert undo.status_code == 201, undo.text
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for end_day in (24, 25):
+            end = f"2026-12-{end_day}"
+            params = {"as_of_date": end, "phase": "POST_CLOSE"}
+            basis = client.get(
+                f"{identity}/ledger", params={**params, "ledger_view": "historical"}
+            ).json()["data"]["ledger_revision"]
+            history = client.get(
+                f"{identity}/history",
+                params={
+                    **params,
+                    "start_date": "2026-12-22",
+                    "end_date": end,
+                    "data_version_ids": ["lake:eq_bar_daily:gen-1"],
+                    "ledger_hash": basis["ledger_hash"],
+                    "ledger_event_count": basis["event_count"],
+                },
+            )
+            assert history.status_code == 200, history.text
+            points = history.json()["data"]["points"]
+            assert [Decimal(p["external_flow"]) for p in points] == [
+                1000,
+                800,
+                200,
+                -800,
+            ][: end_day - 21]
+            assert [Decimal(p["total_value"]) for p in points] == [
+                1000,
+                1800,
+                2000,
+                1200,
+            ][: end_day - 21]
+            assert all(
+                Decimal(p["period_return"]) == 0
+                and Decimal(p["cumulative_return"]) == 0
+                for p in points[1:]
+            )
+            for start_day in (22, 24):
+                response = client.get(
+                    f"{identity}/performance-summary",
+                    params={
+                        "start_date": f"2026-12-{start_day}",
+                        "end_date": end,
+                        "ledger_view": "historical",
+                    },
+                )
+                assert response.status_code == 200, response.text
+                result = response.json()["data"]
+                assert result["conservation"]["is_reconciled"]
+                assert result["twr_rate"] == 0.0
+                assert result["mwr_xirr_rate"] == pytest.approx(0, abs=1e-7)
+
+                if end_day == 25:
+                    review = client.get(
+                        "/api/v1/portfolio/reviews/cockpit",
+                        params={
+                            "account_id": identity.rsplit("/", 1)[1],
+                            "start_date": f"2026-12-{start_day}",
+                            "end_date": end,
+                        },
+                    )
+                    assert review.status_code == 200, review.text
+                    cockpit = review.json()["data"]
+                    assert cockpit["twr_rate"] == pytest.approx(0, abs=1e-9)
+                    cash = cockpit["cash_identity"]
+                    assert cash["reconciles"]
+                    assert cash["net_external_inflow"] == (
+                        1200 if start_day == 22 else -600
+                    )
+                    assert cash["net_pnl_after_fees"] == 0
+
+
+@pytest.mark.integration
+def test_legal_backfill_preserves_journal_order_in_consolidated_review(
+    phase3_client: tuple[TestClient, list[date]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = phase3_client
+    root = "/api/v1/portfolio/accounts"
+    account = f"{root}/flows"
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr("ditto_apps.registry.manual_attachments.datetime", clock)
+    assert (
+        client.post(
+            root,
+            json={
+                "account_id": "flows",
+                "name": "cash only",
+                "opened_at": "2026-12-22T08:00:00+08:00",
+            },
+        ).status_code
+        == 201
+    )
+
+    def post(day: int, amount: str, kind: str) -> str:
+        clock.now.return_value = datetime(2026, 12, 24, 6, tzinfo=UTC)
+        response = client.post(
+            f"{account}/events",
+            headers={"Idempotency-Key": f"cash-{day}-{kind}"},
+            json={
+                "event_type": kind,
+                "actor": "user",
+                "trade_date": f"2026-12-{day}",
+                "settlement_date": f"2026-12-{day}",
+                "gross_amount": amount,
+                "flow_position": "end_of_day" if kind == "deposit" else None,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["data"]["event"]["event_id"]
+
+    post(22, "1000", "opening_cash")
+    post(24, "800", "withdrawal")
+    post(24, "800", "deposit")
+    post(23, "800", "withdrawal")
+    for identity in ("flows", "ALL_MANUAL"):
+        window = {"start_date": "2026-12-22", "end_date": "2026-12-24"}
+        ledger = client.get(
+            f"{root}/{identity}/ledger",
+            params={
+                "as_of_date": window["end_date"],
+                "phase": "POST_CLOSE",
+                "ledger_view": "historical",
+            },
+        )
+        assert ledger.status_code == 200, ledger.text
+        assert Decimal(ledger.json()["data"]["snapshot"]["cash"]["total"]) == 200
+        perf = client.get(
+            f"{root}/{identity}/performance-summary",
+            params={**window, "ledger_view": "historical"},
+        )
+        assert perf.status_code == 200, perf.text
+        assert Decimal(perf.json()["data"]["conservation"]["ending_equity"]) == 200
+        response = client.get(
+            "/api/v1/portfolio/reviews/cockpit",
+            params={**window, "account_id": identity},
+        )
+        assert response.status_code == 200, response.text
+        summary = response.json()["data"]["cash_identity"]
+        assert summary["ending_equity"] == summary["net_external_inflow"] == 200
+        assert summary["reconciles"]
+        assert summary["net_pnl_after_fees"] == 0
+        prior = {**window, "end_date": "2026-12-23"}
+        historical = client.get(
+            f"{root}/{identity}/performance-summary",
+            params={**prior, "ledger_view": "historical"},
+        )
+        assert historical.status_code == 200, historical.text
+        assert Decimal(historical.json()["data"]["conservation"]["ending_equity"]) == 0
+        review = client.get(
+            "/api/v1/portfolio/reviews/cockpit",
+            params={**prior, "account_id": identity},
+        )
+        assert review.status_code == 200, review.text
+        assert review.json()["data"]["cash_identity"]["ending_equity"] == 200
+        assert review.json()["read_semantics"] == "latest_available"

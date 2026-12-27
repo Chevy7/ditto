@@ -21,7 +21,7 @@ export interface BrinsonAttributionChartProps {
 	readonly totalInteraction: number;
 	readonly residualError: number;
 	readonly benchmarkIndexCode?: string | undefined;
-	readonly benchmarkCaliber?: "index_weights" | "equal_weight_fallback" | undefined;
+	readonly benchmarkCaliber?: "index_weights" | "equal_weight_fallback" | "cash_proxy" | undefined;
 	readonly benchmarkFallbackReason?: string | null | undefined;
 	readonly buckets: readonly BrinsonBucketItem[];
 	readonly testId?: string | undefined;
@@ -94,13 +94,13 @@ export function BrinsonAttributionChart({
 							<span
 								data-testid="brinson-benchmark-caliber"
 								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
-									benchmarkCaliber === "equal_weight_fallback"
+									benchmarkCaliber !== "index_weights"
 										? "border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
 										: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)"
 								}`}
 							>
-								{benchmarkCaliber === "equal_weight_fallback"
-									? `行业等权降级（非真实宽基权重）${benchmarkIndexCode ? ` · 目标 ${benchmarkIndexCode}` : ""}`
+								{benchmarkCaliber !== "index_weights"
+									? `${benchmarkCaliber === "cash_proxy" ? "基准含现金代理" : "基准含行业等权降级"}${benchmarkIndexCode ? ` · 目标 ${benchmarkIndexCode}` : ""}`
 									: `真实指数权重 · ${benchmarkIndexCode ?? "宽基"}（Carino 多期）`}
 							</span>
 						)}
@@ -108,9 +108,7 @@ export function BrinsonAttributionChart({
 					<p className="mt-0.5 text-sm text-(--color-foreground-secondary)">
 						组合 {formatSignedPct(portfolioReturn)} vs 基准 {formatSignedPct(benchmarkReturn)} · 超额{" "}
 						<span className="font-data tabular-nums text-(--color-foreground)">{formatSignedPct(excessReturn)}</span>
-						{benchmarkCaliber === "equal_weight_fallback" && benchmarkFallbackReason
-							? ` · 降级原因：${benchmarkFallbackReason}`
-							: ""}
+						{benchmarkFallbackReason ? ` · 基准说明 ${benchmarkFallbackReason}` : ""}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-3 font-data text-xs tabular-nums">
@@ -167,9 +165,7 @@ export function BrinsonAttributionChart({
 									data-testid={`${testId}-row-${item.bucket}`}
 									className="grid grid-cols-[minmax(108px,1.2fr)_72px_minmax(156px,1.4fr)_74px_74px_74px_78px] items-center gap-2 py-1.5 text-sm hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
-									<span className="truncate font-medium text-(--color-foreground)" title={item.bucket}>
-										{item.bucket}
-									</span>
+									<span className="break-words font-medium text-(--color-foreground)">{item.bucket}</span>
 									<span className="text-right font-data tabular-nums text-(--color-foreground-secondary)">
 										{formatWeightPct(item.avgPortfolioWeight)}/{formatWeightPct(item.avgBenchmarkWeight)}
 									</span>

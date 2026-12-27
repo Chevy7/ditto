@@ -394,6 +394,8 @@ def test_n2_tca_fifo_outcomes_and_roundtrip_planned_stop_reset(
             account_id="manual-tca",
             start_date=date(2026, 6, 1),
             effective_end=date(2026, 6, 10),
+            as_of_date=None,
+            recorded_through=None,
         )
         assert sell1.event is not None
         assert buy1.event is not None

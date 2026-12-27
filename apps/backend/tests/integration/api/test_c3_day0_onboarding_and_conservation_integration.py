@@ -666,7 +666,7 @@ def test_c3_onboarding_http_routes_roundtrip(tmp_path: Path) -> None:
 
     trust_query = AccountTrustQueryService(
         journal=journal,
-        lake_query=cast(Any, object()),
+        lake_query=cast(Any, SimpleNamespace(latest_generation_id=lambda: 1)),
         reference_store=cast(
             Any, SimpleNamespace(list_trading_days=lambda *_args, **_kw: ())
         ),
@@ -1055,6 +1055,9 @@ def test_f1_e2_onboarding_tax_basis_validation_and_unverified_manual_verify_aler
     )
 
     class _FakeE2Lake:
+        def latest_generation_id(self) -> int:
+            return 1
+
         def query(self, ds: str, **_kw: object) -> pl.DataFrame:
             if ds == "corp_dividend_events":
                 return div_df

@@ -88,7 +88,23 @@ export function isManualDraftPopulated(draft: ManualEventDraftSnapshot | undefin
 	);
 }
 
+// Only one unsettled, explicitly submitted intent per live account, including across midnight.
+// Its wire payload is compared before reuse. It is never sent from storage.
+export interface ManualPosting {
+	readonly sourceDate: string;
+	readonly key: string;
+	readonly form: ManualEventDraftSnapshot;
+	readonly payload: string;
+}
+
+function postingScope(accountId: string) {
+	return { task: `manual-posting-${encodeURIComponent(accountId)}`, accountId, clockKey: "live", version: 1 };
+}
 interface ManualDraftsStoreState {
+	readonly pending: Readonly<Record<string, ManualPosting | null>>;
+	peekPosting: (accountId: string) => { readonly posting: ManualPosting | null; readonly storageUnprotected: boolean };
+	startPosting: (accountId: string, intent: ManualPosting) => boolean;
+	endPosting: (accountId: string, key: string) => void;
 	readonly draftsByAccount: Readonly<Record<string, Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>>>;
 	readonly draftsByScope: Readonly<Record<string, Partial<Record<ManualDraftDirection, ManualEventDraftSnapshot>>>>;
 	readonly storageUnprotected: boolean;
@@ -128,6 +144,31 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) =>
 	draftsByAccount: {},
 	draftsByScope: {},
 	storageUnprotected: false,
+	pending: {},
+	peekPosting: (accountId) => {
+		const scope = postingScope(accountId);
+		const cached = get().pending[scope.task];
+		if (cached !== undefined) return { posting: cached, storageUnprotected: get().storageUnprotected };
+		const read = readScopedSessionDraft<ManualPosting>(scope);
+		return { posting: read.draft?.payload ?? null, storageUnprotected: read.storageUnprotected };
+	},
+	startPosting: (accountId, intent) => {
+		const existing = get().peekPosting(accountId).posting;
+		if (existing && (existing.key !== intent.key || existing.payload !== intent.payload)) return false;
+		const scope = postingScope(accountId);
+		const result = writeScopedSessionDraft(scope, intent, accountId);
+		set((state) => ({
+			pending: { ...state.pending, [scope.task]: intent },
+			storageUnprotected: result.storageUnprotected,
+		}));
+		return true;
+	},
+	endPosting: (accountId, key) => {
+		if (get().peekPosting(accountId).posting?.key !== key) return;
+		const scope = postingScope(accountId);
+		clearScopedSessionDraftIfMatching(scope);
+		set((state) => ({ pending: { ...state.pending, [scope.task]: null } }));
+	},
 	setDraft: (accountId, dir, draft, clockKey) => {
 		const effectiveClockKey = clockKey ?? draft.tradeDate;
 		const bucketKey = buildManualClockBucketKey(accountId, effectiveClockKey);
@@ -208,5 +249,5 @@ export const useManualDraftsStore = create<ManualDraftsStoreState>((set, get) =>
 			};
 		});
 	},
-	resetAll: () => set({ draftsByAccount: {}, draftsByScope: {}, storageUnprotected: false }),
+	resetAll: () => set({ pending: {}, draftsByAccount: {}, draftsByScope: {}, storageUnprotected: false }),
 }));

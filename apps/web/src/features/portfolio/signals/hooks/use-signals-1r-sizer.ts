@@ -6,11 +6,11 @@ import {
 	type PreTrade1RCalcInput,
 	type PreTrade1RServerResult,
 } from "@/components/data";
-import { signalsKeys } from "@/entities/account";
+import { refreshManualAccount, signalsKeys } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { recordManualAccountEvent } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
+
 import { sizePreTrade1R, type TodaySignalRowResponse } from "../../api/signals";
 import {
 	DEFAULT_1R_CAPITAL,
@@ -277,6 +277,8 @@ export function useSignals1RSizer({
 	});
 
 	const recordFillMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: async (draft: ManualFillDraft) => {
 			if (isHistoricalReadOnly || hypothetical) throw new Error("请先恢复当前实盘账户权益再登记成交");
 			if (!draft.accountId || draft.accountId !== effectiveManualId) {
@@ -332,7 +334,7 @@ export function useSignals1RSizer({
 				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ticker} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
-			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
+			void refreshManualAccount(queryClient, _receipt.account.account_id);
 		},
 		onError: (err) => {
 			onFeedback({ kind: "error", text: `记入实盘成交失败：${describeApiError(err)}` });

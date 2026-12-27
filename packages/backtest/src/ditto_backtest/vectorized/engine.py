@@ -71,6 +71,12 @@ _VOL_TARGET_WINDOW = 20
 _VOL_TARGET_MIN_OBS = 5
 
 
+def _lot_roundoff(amount: float) -> float:
+    """Allow four binary64 ULPs for valuation, weighting and lot price arithmetic."""
+    # Cap at one ten-thousandth of a cent even for large simulated portfolios.
+    return min(4.0 * math.ulp(amount), 1e-6)
+
+
 def compute_causal_atr_20(panel: VectorizedMarketPanel) -> FloatArray2D:
     """Compute strictly causal 20-day Average True Range matrix ``[T x N]``."""
     if panel.atr_20 is not None:
@@ -1382,7 +1388,11 @@ class VectorizedBacktestEngine:
             lot = float(cfg.lot_size)
             target_shares = np.where(
                 valid_exec,
-                np.floor((np.maximum(target_w, 0.0) * equity) / (exec_p * lot)) * lot,
+                np.floor(
+                    (np.maximum(target_w, 0.0) * (equity + _lot_roundoff(equity)))
+                    / (exec_p * lot)
+                )
+                * lot,
                 state.shares,
             )
             delta_val = (target_shares - state.shares) * mtm_exec
@@ -1514,7 +1524,10 @@ class VectorizedBacktestEngine:
         fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * buy_slip))
         outflow = float(np.sum(actual_val)) + fees + slip_cost
-        if outflow > state.cash + _ZERO_TOL and outflow > _ZERO_TOL:
+        roundoff = (
+            max(_ZERO_TOL, _lot_roundoff(state.cash)) if cfg.lot_size > 0 else _ZERO_TOL
+        )
+        if outflow > state.cash + roundoff and outflow > _ZERO_TOL:
             trim = max(0.0, state.cash / outflow)
             buy_shares *= trim
             if cfg.lot_size > 0:

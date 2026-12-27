@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import type { QueryClockPhase } from "@/entities/query-clock";
 
 export type ReviewCockpitResponse = components["schemas"]["ReviewCockpitResponse"];
 export type ReviewTradesResponse = components["schemas"]["ReviewTradesResponse"];
@@ -48,6 +49,7 @@ export const reviewCockpitKeys = {
 		readonly startDate: string;
 		readonly endDate: string;
 		readonly asOfDate?: string | null | undefined;
+		readonly phase?: QueryClockPhase;
 	}) => [...reviewCockpitKeys.all, "intraday-tca", params] as const,
 	liveBacktestDrift: (params: {
 		readonly paperAccountId: string;
@@ -164,6 +166,7 @@ export async function fetchReviewIntradayTca(
 		readonly startDate: string;
 		readonly endDate: string;
 		readonly asOfDate?: string | null | undefined;
+		readonly phase?: QueryClockPhase;
 		readonly bootstrapIters?: number | undefined;
 		readonly seed?: number | undefined;
 	},
@@ -175,7 +178,7 @@ export async function fetchReviewIntradayTca(
 				account_id: params.accountId,
 				start_date: params.startDate,
 				end_date: params.endDate,
-				...(params.asOfDate ? { as_of_date: params.asOfDate } : {}),
+				...(params.asOfDate ? { as_of_date: params.asOfDate, phase: params.phase ?? "POST_CLOSE" } : {}),
 				...(params.bootstrapIters !== undefined ? { bootstrap_iters: params.bootstrapIters } : {}),
 				...(params.seed !== undefined ? { seed: params.seed } : {}),
 			},

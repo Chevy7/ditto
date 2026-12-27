@@ -2,11 +2,43 @@ import {
 	mapSevenTermConservationDtoToViewModel,
 	type SevenTermConservationViewModel,
 } from "../../accounts/model/account-trust-view-model";
+import { benchmarkCoverage } from "../../api/benchmark-fallback-label";
 import type {
 	ReviewCockpitResponse,
 	TagExpectancyRowResponse,
+	TradeIntradayTcaResponse,
 	TradeReplayMetricsResponse,
 } from "../../api/review-cockpit";
+
+/** A closed round's id names its exit. It cannot anchor an entry minute. */
+export function selectReplayTrade({
+	id,
+	period,
+	trades,
+	fills,
+	historical,
+}: {
+	readonly id: string | null;
+	readonly period: "daily" | "5m";
+	readonly trades: readonly TradeReplayMetricsResponse[];
+	readonly fills: readonly TradeIntradayTcaResponse[] | undefined;
+	readonly historical: boolean;
+}) {
+	if (!id) return { activeTrade: null, activeTradeTca: null };
+	const fill = fills?.find((item) => item.trade_id === id) ?? null;
+	if (period === "5m") return { activeTrade: fill, activeTradeTca: fill };
+	const activeTrade = trades.find((item) => item.trade_id === id) ?? null;
+	const matchesEntry =
+		!historical &&
+		activeTrade &&
+		!activeTrade.is_closed &&
+		activeTrade.exit_date == null &&
+		fill?.side === "buy" &&
+		fill.instrument_id === activeTrade.instrument_id &&
+		fill.trade_date === activeTrade.entry_date &&
+		fill.fill_price === activeTrade.entry_price;
+	return { activeTrade, activeTradeTca: matchesEntry ? fill : null };
+}
 
 export interface ReviewPerformanceMetricsViewModel {
 	readonly twrRate: number | null;
@@ -129,6 +161,8 @@ export function buildReviewConclusionHeadline(cockpit: ReviewCockpitResponse | u
 	};
 }
 
+export const reviewLedgerBasis = "按交易日复盘，包含事后补录与更正（最新账本修订）";
+
 export function buildReviewMarkdown(params: {
 	readonly accountId: string;
 	readonly startDate: string;
@@ -140,15 +174,18 @@ export function buildReviewMarkdown(params: {
 	const ci = cockpit.cash_identity;
 	const wf = cockpit.alpha_waterfall;
 	const br = cockpit.brinson;
+	const { available, label: benchmarkLabel } = benchmarkCoverage(br.benchmark_fallback_reason, br.periods_count);
 	const lines = [
 		`# Ditto 深度复盘备忘录（${accountId} · ${startDate} ~ ${endDate}）`,
 		"",
-		`- PIT 口径：账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
+		`- ${reviewLedgerBasis} · 账户 \`${accountId}\`（${cockpit.account_kind}），复盘区间 \`${startDate}\` 至 \`${endDate}\``,
 		`- 资金恒等式：期初 ${fmtReviewMoney(ci.opening_equity)} + 净入金 ${fmtReviewSignedMoney(ci.net_external_inflow)} + 扣费后损益 ${fmtReviewSignedMoney(ci.net_pnl_after_fees)} = 期末 ${fmtReviewMoney(ci.ending_equity)}（总变化 ${fmtReviewSignedMoney(ci.total_change)} 元）`,
 		wf
 			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% 至 Paper ${(wf.paper_return * 100).toFixed(2)}% 至 Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${fmtReviewSignedPp(wf.delta_friction)} / 择时 ${fmtReviewSignedPp(wf.delta_timing)} / 否决 ${fmtReviewSignedPp(wf.delta_veto)} / 覆盖与离场 ${fmtReviewSignedPp(wf.delta_override_exit)} / 未解释残差 ${fmtReviewSignedPp(wf.delta_unexplained_residual)}）`
 			: "- 执行 Alpha 瀑布：当前缺少独立 Paper 对照或策略信号基线，未满足三轨可比条件",
-		`- Brinson 归因：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
+		!available
+			? `- Brinson 归因 · ${benchmarkLabel}`
+			: `- Brinson 归因${benchmarkLabel ? `（${benchmarkLabel}）` : ""}：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
 		"",
 		"## PA / ICT / 威科夫标签 1R 期望矩阵",
 		"| 标签 | 笔数 | 胜率 | 1R样本 | 期望R | 平均MAE(R) | 平均MFE(R) |",
@@ -168,7 +205,7 @@ export function buildTradesCsv(
 	trades: readonly TradeReplayMetricsResponse[],
 ): string {
 	const header = [
-		`# PIT_ACCOUNT=${accountId},PERIOD=${startDate}..${endDate}`,
+		`# LEDGER=latest_available,ACCOUNT=${accountId},PERIOD=${startDate}..${endDate}`,
 		"trade_id,ticker,name,entry_date,exit_date,entry_price,exit_price,quantity,net_pnl,return_rate,mae_rate,mfe_rate,risk_1r,realized_r,tags",
 	];
 	const rows = trades.map((t) =>

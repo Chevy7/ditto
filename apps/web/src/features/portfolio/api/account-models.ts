@@ -1,24 +1,13 @@
-export type ManualBusinessEventType =
-	| "opening_cash"
-	| "opening_position"
-	| "buy"
-	| "sell"
-	| "deposit"
-	| "withdrawal"
-	| "fee"
-	| "tax"
-	| "interest"
-	| "dividend"
-	| "transfer_in"
-	| "transfer_out"
-	| "split"
-	| "merge"
-	| "other_corporate_action";
+import type { ManualAccountEvent, ManualEventRequest } from "@/entities/account";
 
-export type ManualAccountEventType = ManualBusinessEventType | "reversal" | "correction";
-
-export type ManualFlowPosition = "start_of_day" | "end_of_day" | "intraday";
-
+export type {
+	ManualAccountEvent,
+	ManualAccountEventType,
+	ManualBusinessEventType,
+	ManualEventRequest,
+	ManualFlowPosition,
+	ReverseManualEventRequest,
+} from "@/entities/account";
 export interface CreateManualAccountRequest {
 	account_id: string;
 	currency: "CNY";
@@ -26,44 +15,10 @@ export interface CreateManualAccountRequest {
 	opened_at: string;
 }
 
-export interface ManualEventRequest {
-	actor: string;
-	attachment_refs: string[];
-	event_type: ManualBusinessEventType;
-	external_reference?: string | null;
-	fees: number | string;
-	gross_amount: number | string;
-	idempotency_key: string;
-	instrument_id?: number | null;
-	net_cash?: number | string | null;
-	note: string;
-	price: number | string;
-	quantity: number | string;
-	settlement_date: string;
-	tax: number | string;
-	trade_date: string;
-	flow_position?: ManualFlowPosition | null;
-	planned_entry?: number | string | null;
-	planned_stop?: number | string | null;
-	planned_target?: number | string | null;
-	risk_1r?: number | string | null;
-	tags?: string[] | null;
-	signal_id?: string | null;
-	executed_at?: string | null;
-}
-
 export interface CorrectManualEventRequest {
+	expected_ledger_hash: string;
 	corrects_event_id: string;
 	replacement: ManualEventRequest;
-}
-
-export interface ReverseManualEventRequest {
-	actor: string;
-	idempotency_key: string;
-	note: string;
-	reverses_event_id: string;
-	settlement_date: string;
-	trade_date: string;
 }
 
 export interface ManualAccount {
@@ -72,42 +27,6 @@ export interface ManualAccount {
 	readonly kind: "manual";
 	readonly name: string;
 	readonly opened_at: string;
-}
-
-export interface ManualAccountEvent {
-	readonly account_id: string;
-	readonly account_kind: "manual";
-	readonly actor: string;
-	readonly attachment_refs: readonly string[];
-	readonly corrects_event_id: string | null;
-	readonly currency: "CNY";
-	readonly event_hash: string;
-	readonly event_id: string;
-	readonly event_type: ManualAccountEventType;
-	readonly executed_at?: string | null | undefined;
-	readonly external_reference: string | null;
-	readonly fees: string;
-	readonly flow_position?: ManualFlowPosition | null | undefined;
-	readonly gross_amount: string;
-	readonly idempotency_key: string;
-	readonly instrument_id: number | null;
-	readonly net_cash: string;
-	readonly note: string;
-	readonly price: string;
-	readonly quantity: string;
-	readonly recorded_at: string;
-	readonly replacement_event_type: ManualBusinessEventType | null;
-	readonly reverses_event_id: string | null;
-	readonly settlement_date: string;
-	readonly source: "manual_entry" | "file_import";
-	readonly tax: string;
-	readonly trade_date: string;
-	readonly planned_entry?: string | null | undefined;
-	readonly planned_stop?: string | null | undefined;
-	readonly planned_target?: string | null | undefined;
-	readonly risk_1r?: string | null | undefined;
-	readonly tags?: readonly string[] | undefined;
-	readonly signal_id?: string | null | undefined;
 }
 
 export interface AccountCashSnapshot {
@@ -704,8 +623,4 @@ export interface PaperSignalSuggestions {
 	readonly suggestions: readonly PaperSignalSuggestion[];
 }
 
-export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
-
-export function isConsolidatedManualAccountId(accountId: string | null | undefined): boolean {
-	return typeof accountId === "string" && accountId.trim() === CONSOLIDATED_MANUAL_ACCOUNT_ID;
-}
+export { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "@/entities/account";

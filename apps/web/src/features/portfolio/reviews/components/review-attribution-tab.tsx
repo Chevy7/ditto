@@ -12,7 +12,7 @@ import {
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { benchmarkFallbackLabel } from "../../api/benchmark-fallback-label";
+import { benchmarkCoverage } from "../../api/benchmark-fallback-label";
 import type {
 	CalendarDayCellResponse,
 	LiveBacktestDriftResponse,
@@ -141,7 +141,14 @@ export function ReviewAttributionTab({
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
 
-	const brinsonBlock = (
+	const {
+		available,
+		cashProxy,
+		label: benchmarkLabel,
+	} = benchmarkCoverage(cockpit.brinson.benchmark_fallback_reason, cockpit.brinson.periods_count);
+	const brinsonBlock = !available ? (
+		<p className="text-sm text-(--text-secondary)">基准 Brinson · {benchmarkLabel}</p>
+	) : (
 		<BrinsonAttributionChart
 			portfolioReturn={cockpit.brinson.portfolio_return}
 			benchmarkReturn={cockpit.brinson.benchmark_return}
@@ -151,12 +158,8 @@ export function ReviewAttributionTab({
 			totalInteraction={cockpit.brinson.total_interaction}
 			residualError={cockpit.brinson.residual_error}
 			benchmarkIndexCode={cockpit.brinson.benchmark_code}
-			benchmarkCaliber={cockpit.brinson.benchmark_caliber}
-			benchmarkFallbackReason={
-				cockpit.brinson.benchmark_fallback_reason == null
-					? null
-					: benchmarkFallbackLabel(cockpit.brinson.benchmark_fallback_reason)
-			}
+			benchmarkCaliber={cashProxy ? "cash_proxy" : cockpit.brinson.benchmark_caliber}
+			benchmarkFallbackReason={benchmarkLabel}
 			buckets={cockpit.brinson.buckets.map((b) => ({
 				bucket: b.bucket,
 				avgPortfolioWeight: b.avg_portfolio_weight,
@@ -175,6 +178,9 @@ export function ReviewAttributionTab({
 	const brinsonExcessText =
 		Math.abs(excessPct) < 0.005 ? "0.00%" : `${excessPct > 0 ? "+" : "−"}${Math.abs(excessPct).toFixed(2)}%`;
 
+	const benchmarkSummary = available
+		? `${benchmarkLabel ? `${benchmarkLabel} · ` : ""}超额 ${brinsonExcessText}`
+		: benchmarkLabel;
 	const leftPane = (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base)">
 			{/* 8-Step Closed Execution Alpha Waterfall (or honest non-comparable notice without duplicate dropdowns) */}
@@ -254,7 +260,7 @@ export function ReviewAttributionTab({
 			<details data-testid="review-secondary-diagnostics" className="border-t border-(--border-subtle) px-4 py-2">
 				<summary className="cursor-pointer list-none text-sm font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
 					{isComparable
-						? `展开基准 Brinson（超额 ${brinsonExcessText}）· 风格归因 · 实盘漂移 · 月度盈亏日历`
+						? `展开基准 Brinson（${benchmarkSummary}）· 风格归因 · 实盘漂移 · 月度盈亏日历`
 						: "展开风格归因 · 实盘漂移 · 月度盈亏日历"}
 				</summary>
 				<div className="divide-y divide-(--border-subtle) pt-2">

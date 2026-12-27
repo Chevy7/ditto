@@ -296,6 +296,25 @@ class AccountEvent:
     dividend_basis_status: str | None = None
     event_hash: str
 
+    @property
+    def security_transfer_value(self) -> Decimal:
+        """Value an in-kind transfer without changing the signed journal payload."""
+        return security_value(
+            gross=self.gross_amount, quantity=self.quantity, price=self.price
+        )
+
+    @property
+    def position_inflow_cost(self) -> Decimal:
+        """Cost contributed by a purchase or in-kind acquisition, including buy fees."""
+        if (self.replacement_event_type or self.event_type) is AccountEventType.BUY:
+            return ledger_money(self.gross_amount + self.fees + self.tax)
+        return self.security_transfer_value
+
+
+def security_value(*, gross: Decimal, quantity: Decimal, price: Decimal) -> Decimal:
+    """Value a security transfer with optional gross in the ledger's money scale."""
+    return gross or ledger_money(quantity * price)
+
 
 @dataclass(frozen=True, kw_only=True)
 class ManualLedgerEvent(AccountEvent):
@@ -335,6 +354,12 @@ class AccountEventJournalPort(Protocol):
 
     def append(self, event: AccountEvent) -> AccountEvent:
         """Append one event atomically; existing rows may never be overwritten."""
+        ...
+
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        """Atomically append one validated MANUAL batch, including legal backfills."""
         ...
 
     def append_if_revision(

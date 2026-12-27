@@ -52,6 +52,7 @@ from ditto_strategy.specs.portfolio_store import (
     StrategyPortfolio,
     StrategyPortfolioMember,
 )
+from packages.application.tests.cb_statement_support import seed_cb_statement_handler
 
 
 def _open_days(start: date, count: int) -> list[date]:
@@ -394,79 +395,12 @@ def test_joint_cash_backtest_consumes_real_exchange_repo_daily_rates(
     assert res_real.gc001_repo_income_cny > 500.0
 
 
-def _seed_cb_statement_handler(
-    tmp_path: Path,
-) -> tuple[SqliteAccountEventJournal, ManualAccountCommandHandler]:
-    state_root = tmp_path / "state"
-    ref_store = ReferenceStore(state_root)
-    ref_store.upsert_instruments(
-        [
-            InstrumentMasterRow(
-                instrument_id=1001,
-                vendor_code="600519.SH",
-                ticker="600519",
-                name="贵州茅台",
-                asset_class="stock",
-                exchange="SSE",
-                board="main",
-            ),
-            InstrumentMasterRow(
-                instrument_id=1002,
-                vendor_code="000001.SZ",
-                ticker="000001",
-                name="平安银行",
-                asset_class="stock",
-                exchange="SZSE",
-                board="main",
-            ),
-            InstrumentMasterRow(
-                instrument_id=5001,
-                vendor_code="110099.SH",
-                ticker="110099",
-                name="茅台转债",
-                asset_class="cb",
-                exchange="SSE",
-            ),
-        ]
-    )
-    ref_store.upsert_cb_profiles(
-        [
-            CBProfileRow(
-                instrument_id=5001,
-                underlying_instrument_id=1001,
-                par_value=100.0,
-                initial_convert_price=10.0,
-            )
-        ]
-    )
-
-    ws_db = state_root / "workstation" / "workstation.sqlite"
-    ws_db.parent.mkdir(parents=True, exist_ok=True)
-    journal = SqliteAccountEventJournal(str(ws_db))
-    assert ref_store.user_version() == 3
-
-    CreateAccountHandler(journal=journal).handle(
-        CreateAccountCommand.manual(
-            account_id="acct-cb-1",
-            name="转债实盘账户",
-            opened_at=datetime(2025, 1, 1, tzinfo=UTC),
-        )
-    )
-    handler = ManualAccountCommandHandler(
-        journal=journal,
-        clock=lambda: datetime(2025, 6, 30, 12, 0, tzinfo=UTC),
-        symbol_resolver=build_reference_symbol_resolver(ref_store),
-        cb_profile_lookup=ref_store.get_cb_profile,
-    )
-    return journal, handler
-
-
 @pytest.mark.unit
 def test_statement_fingerprint_idempotency_and_cb_to_stock_lot_cost_transfer(
     tmp_path: Path,
 ) -> None:
     """Verify stmt:{fp} overlapping dedup, CB->stock PositionLot transfer & v7 DDL."""
-    journal, handler = _seed_cb_statement_handler(tmp_path)
+    journal, handler = seed_cb_statement_handler(tmp_path)
 
     # Statement 1 (May): deposit + buy 100 bonds @ 120.00 (cost = 12,005 CNY w/ fee=5)
     # + CB-to-stock conversion (price=0, gross=0) of 100 bonds -> 1200 shares
@@ -690,7 +624,7 @@ def test_cb_conversion_edge_errors_and_cb_panel_fallback_branches(
     assert res_long["cb.call_trigger_days_30d"][-1] == 30
 
     # 2. Unpaired single CB conversion leg & insufficient CB lot error paths
-    journal, handler = _seed_cb_statement_handler(tmp_path)
+    journal, handler = seed_cb_statement_handler(tmp_path)
     unpaired = "\n".join(
         [
             "成交日期\t证券代码\t证券名称\t业务名称\t成交数量\t成交均价\t成交金额\t佣金\t印花税\t合同编号",

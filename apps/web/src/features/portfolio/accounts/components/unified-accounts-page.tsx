@@ -407,13 +407,14 @@ export function UnifiedAccountsPage({
 		}
 	}, [activePaperId, currentTab, paperSessionsQuery.data, selectedPaperAccountId, selectedPaperSessionId]);
 
-	const activeManualId = selectedManualAccountId ?? realManualAccounts[0]?.account_id ?? "";
+	const activeManualId = selectedManualAccountId ?? "";
+	const ledgerView = clockMode === "historical" ? "historical" : "working";
 	const manualSummaryLedger = useQuery(
 		manualLedgerQueryOptions(
 			currentTab === "manual" ? activeManualId : "",
 			effectiveAsOf,
 			isConsolidatedManualAccountId(activeManualId),
-			{ phase: clockMode === "historical" ? clockPhase : "POST_CLOSE" },
+			{ phase: clockPhase, historical: clockMode === "historical" },
 		),
 	);
 	const paperSummaryLedger = useQuery(
@@ -427,28 +428,48 @@ export function UnifiedAccountsPage({
 			activePerformanceAccountId,
 			effectiveAsOf,
 			clockPhase,
-			Boolean(activePerformanceAccountId),
+			currentTab === "manual" ? ledgerView : undefined,
 		),
 	);
+	const manualReady = manualSummaryLedger.isSuccess && !manualSummaryLedger.isFetching;
+	const currentRevision = manualReady ? manualSummaryLedger.data?.ledger_revision?.ledger_hash : undefined;
 	const pendingCorporateActionsQuery = useQuery(
 		pendingCorporateActionsQueryOptions(
-			currentTab === "manual" ? activeManualId : "",
-			effectiveAsOf,
-			clockPhase,
-			currentTab === "manual" && Boolean(activeManualId),
+			{
+				accountId:
+					currentTab === "manual" && clockMode !== "historical" && !isConsolidatedManualAccountId(activeManualId)
+						? activeManualId
+						: "",
+				asOfDate: effectiveAsOf,
+				phase: clockPhase,
+				ledgerView,
+			},
+			manualSummaryLedger.data?.ledger_revision?.ledger_hash,
 		),
 	);
-
+	const actionItems = pendingCorporateActionsQuery.data ?? [];
+	const actionsMismatch =
+		manualReady &&
+		!pendingCorporateActionsQuery.isFetching &&
+		actionItems.some(
+			(item) => item.accountId !== activeManualId || !currentRevision || item.ledgerHash !== currentRevision,
+		);
+	const summary = performanceSummaryQuery.data;
+	const mismatch =
+		summary &&
+		!performanceSummaryQuery.isFetching &&
+		(summary.accountId !== activePerformanceAccountId ||
+			(currentTab === "manual" && manualReady && (!currentRevision || summary.ledgerHash !== currentRevision)));
 	const headerEquity =
 		currentTab === "manual"
-			? formatCnyFigure(manualSummaryLedger.data?.snapshot.total_value)
+			? formatCnyFigure(!manualReady ? undefined : manualSummaryLedger.data?.snapshot.total_value)
 			: currentTab === "paper"
 				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
 				: `${realManualAccounts.length + paperAccounts.length} 账户`;
 
 	const headerSubtext =
 		currentTab === "manual"
-			? manualSummaryLedger.data
+			? manualReady && manualSummaryLedger.data
 				? `${manualSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(manualSummaryLedger.data.snapshot.cash.available)}`
 				: `已建 ${realManualAccounts.length} 个实盘账本`
 			: currentTab === "paper"
@@ -534,7 +555,28 @@ export function UnifiedAccountsPage({
 				</div>
 			</header>
 
-			<AccountPerformanceStrip summary={performanceSummaryQuery.data} />
+			{performanceSummaryQuery.isError || mismatch ? (
+				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
+					业绩汇总未更新 · {mismatch ? "账本版本已变化，请重新核对" : describeApiError(performanceSummaryQuery.error)}
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={performanceSummaryQuery.isFetching}
+						onClick={() => {
+							if (mismatch && currentTab === "manual") void manualSummaryLedger.refetch();
+							void performanceSummaryQuery.refetch();
+						}}
+					>
+						重试业绩汇总
+					</Button>
+				</div>
+			) : (
+				<AccountPerformanceStrip
+					summary={
+						performanceSummaryQuery.isFetching || (currentTab === "manual" && !manualReady) ? undefined : summary
+					}
+				/>
+			)}
 
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`} className="min-h-0 flex-1 overflow-y-auto">
 				<Suspense fallback={<div className="p-6 text-center text-xs text-(--text-secondary)">正在加载账户工作区…</div>}>
@@ -566,12 +608,39 @@ export function UnifiedAccountsPage({
 					)}
 					{currentTab === "manual" && (
 						<div className="flex h-full min-h-0 flex-col">
-							{clockMode !== "historical" && !isConsolidatedManualAccountId(activeManualId) && (
-								<PendingCorporateActionsCard
-									key={`${activeManualId}:${effectiveAsOf}`}
-									items={pendingCorporateActionsQuery.data ?? []}
-									asOfDate={effectiveAsOf}
-								/>
+							{clockMode !== "historical" && activeManualId && !isConsolidatedManualAccountId(activeManualId) && (
+								<>
+									{(pendingCorporateActionsQuery.isError || actionsMismatch) && (
+										<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
+											{actionsMismatch
+												? "公司行动与账本版本不一致"
+												: `公司行动未更新 · ${describeApiError(pendingCorporateActionsQuery.error)}`}
+											<Button
+												size="xs"
+												variant="outline"
+												disabled={pendingCorporateActionsQuery.isFetching}
+												onClick={() => {
+													if (actionsMismatch) void manualSummaryLedger.refetch();
+													void pendingCorporateActionsQuery.refetch();
+												}}
+											>
+												{actionsMismatch ? "重读账本和公司行动" : "重试公司行动"}
+											</Button>
+										</div>
+									)}
+									<PendingCorporateActionsCard
+										key={`${activeManualId}:${effectiveAsOf}`}
+										items={
+											pendingCorporateActionsQuery.isError ||
+											pendingCorporateActionsQuery.isFetching ||
+											!currentRevision ||
+											actionsMismatch
+												? []
+												: actionItems
+										}
+										asOfDate={effectiveAsOf}
+									/>
+								</>
 							)}
 							<LazyManualAccountWorkspace
 								accountId={selectedManualAccountId}

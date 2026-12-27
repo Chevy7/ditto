@@ -1,20 +1,19 @@
-"""PIT multi-period Brinson, rebalancing Model & veto counterfactual helpers."""
+"""Shared PIT attribution inputs, style attribution and counterfactual returns."""
 
 from __future__ import annotations
 
 import itertools
 import math
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Final, Literal, Protocol
+from typing import Final, Protocol
 
 import polars as pl
 from ditto_analysis.review_cockpit.alpha_waterfall import VetoSignalInput
 from ditto_analysis.review_cockpit.brinson import (
-    BrinsonBucketInput,
-    BrinsonPeriodInput,
     StyleAttributionPeriodInput,
 )
 from ditto_data.lake.query_service import LakeQueryService
@@ -23,9 +22,7 @@ from ditto_data.services.lake_market_lookup import (
     load_adjusted_close_series,
     load_cne6_lite_market_panel,
     load_index_weights_history,
-    load_industry_history_intervals,
     load_raw_close_series,
-    resolve_industry_on,
 )
 from ditto_execution.signal_vetoes import SignalVetoRow
 from ditto_features.risk_estimation.cne6_lite import (
@@ -45,22 +42,29 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
 )
+from ditto_portfolio.ledger_capital import LedgerMovement
 from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
 from ditto_application.queries._lake_frames import shift_date_clamped
 
 __all__ = [
+    "ATTRIBUTION_EPS",
+    "PRICE_LOOKBACK_DAYS",
     "BrinsonAssemblyContext",
-    "BrinsonPeriodsResult",
     "ReviewStrategySpecLike",
     "VetoCounterfactualEvaluation",
     "VetoCounterfactualPolicy",
-    "build_multi_period_brinson_inputs",
     "build_multi_period_style_attribution_inputs",
+    "build_subperiod_pairs",
     "build_veto_counterfactual_inputs",
     "compute_rebalancing_model_return",
+    "day_external_inflow",
+    "index_baskets_by_visibility",
+    "instrument_performance",
+    "prices_on_day",
     "resolve_benchmark_index_code",
     "resolve_veto_policy",
+    "visible_basket_for_day",
 ]
 
 
@@ -100,7 +104,7 @@ class ReviewStrategySpecLike(Protocol):
     def execution(self) -> _ExecutionLike: ...
 
 
-_EPS: Final[float] = 1e-6
+ATTRIBUTION_EPS: Final[float] = 1e-6
 _DEFAULT_BENCHMARK_INDEX: Final[str] = "000300.SH"
 _CSI500_INDEX: Final[str] = "000905.SH"
 _CSI1000_INDEX: Final[str] = "000852.SH"
@@ -116,7 +120,7 @@ _DEFAULT_SLIPPAGE_BPS: Final[float] = 2.0
 _DEFAULT_COMMISSION_RATE: Final[float] = 0.0003
 _DEFAULT_STAMP_DUTY_RATE: Final[float] = 0.0005
 _DEFAULT_TRANSFER_FEE_RATE: Final[float] = 0.00001
-_PRICE_LOOKBACK_DAYS: Final[int] = 15
+PRICE_LOOKBACK_DAYS: Final[int] = 15
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +151,7 @@ class BrinsonAssemblyContext:
 
     account: AccountDefinition
     visible_events: tuple[AccountEvent, ...]
-    effective_visible: tuple[AccountEvent, ...]
+    movements: tuple[LedgerMovement, ...]
     rebuilder: AccountLedgerRebuilder
     lake_query: LakeQueryService
     reference_store: ReferenceReaderPort
@@ -155,15 +159,17 @@ class BrinsonAssemblyContext:
     end_date: date
     benchmark_index_code: str
 
+    def movements_between(
+        self, previous: date, current: date
+    ) -> tuple[LedgerMovement, ...]:
+        # ledger_movements is sorted by date. Each attribution period consumes
+        # just its own (previous, current] entries, including same-day controls.
+        def day(movement: LedgerMovement) -> str:
+            return movement.on_date
 
-@dataclass(frozen=True, slots=True)
-class BrinsonPeriodsResult:
-    """Assembled multi-period Carino inputs plus honest benchmark caliber."""
-
-    periods: tuple[BrinsonPeriodInput, ...]
-    benchmark_index_code: str
-    benchmark_caliber: Literal["index_weights", "equal_weight_fallback"]
-    benchmark_fallback_reason: str | None
+        first = bisect_right(self.movements, previous.isoformat(), key=day)
+        last = bisect_right(self.movements, current.isoformat(), lo=first, key=day)
+        return self.movements[first:last]
 
 
 def _benchmark_from_strategy(strategy_spec: ReviewStrategySpecLike) -> str:
@@ -273,7 +279,9 @@ def _evaluate_model_segment(
     pkg: EodSignalPackage,
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
 ) -> float | None:
-    positive_items = [item for item in pkg.items if item.target_weight > _EPS]
+    positive_items = [
+        item for item in pkg.items if item.target_weight > ATTRIBUTION_EPS
+    ]
     if not positive_items:
         # Explicit 100%-cash / defensive-regime signal package earns 0.0%.
         return 0.0
@@ -284,11 +292,16 @@ def _evaluate_model_segment(
         series = adj_closes.get(item.instrument_id, ())
         p0 = latest_series_value_on_or_before(series, seg_start)
         p1 = latest_series_value_on_or_before(series, seg_end)
-        if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+        if (
+            p0 is not None
+            and p1 is not None
+            and p0 > ATTRIBUTION_EPS
+            and p1 > ATTRIBUTION_EPS
+        ):
             # Cash weight (1 - sum(w)) earns 0.0 automatically without re-scaling.
             weighted_ret += item.target_weight * ((p1 - p0) / p0)
             priced_weight += item.target_weight
-    if priced_weight <= _EPS:
+    if priced_weight <= ATTRIBUTION_EPS:
         return None
     return weighted_ret
 
@@ -321,14 +334,14 @@ def compute_rebalancing_model_return(
             item.instrument_id
             for _s, _e, pkg in segments
             for item in pkg.items
-            if item.target_weight > _EPS
+            if item.target_weight > ATTRIBUTION_EPS
         }
     )
     adj_closes = (
         load_adjusted_close_series(
             lake_query,
             instrument_ids=all_iids,
-            start_date=shift_date_clamped(segments[0][0], -_PRICE_LOOKBACK_DAYS),
+            start_date=shift_date_clamped(segments[0][0], -PRICE_LOOKBACK_DAYS),
             clock=QueryClock.post_close(end_date),
         )
         if all_iids
@@ -369,15 +382,15 @@ def _resolve_veto_exit_price(
         has_post_bar
         and adj_entry is not None
         and adj_exit is not None
-        and adj_entry > _EPS
-        and adj_exit > _EPS
+        and adj_entry > ATTRIBUTION_EPS
+        and adj_exit > ATTRIBUTION_EPS
     ):
         return veto.reference_price * (adj_exit / adj_entry)
 
     post_raw = [px for d, px in raw_series if veto.signal_date < d <= exit_date]
     if post_raw:
         val = float(post_raw[-1])
-        return val if val > _EPS else None
+        return val if val > ATTRIBUTION_EPS else None
     return None
 
 
@@ -400,7 +413,7 @@ def build_veto_counterfactual_inputs(
     min_sig_date = min(v.signal_date for v in veto_rows)
     cal_days = reference_store.list_trading_days(min_sig_date, end_date)
     veto_iids = sorted({v.instrument_id for v in veto_rows})
-    lookback_start = shift_date_clamped(min_sig_date, -_PRICE_LOOKBACK_DAYS)
+    lookback_start = shift_date_clamped(min_sig_date, -PRICE_LOOKBACK_DAYS)
     end_clock = QueryClock.post_close(end_date)
     adj_closes = load_adjusted_close_series(
         lake_query,
@@ -417,7 +430,7 @@ def build_veto_counterfactual_inputs(
 
     evaluated: list[VetoSignalInput] = []
     for v in veto_rows:
-        if v.reference_price <= _EPS:
+        if v.reference_price <= ATTRIBUTION_EPS:
             continue
         after_days = [d for d in cal_days if v.signal_date < d <= end_date]
         if not after_days:
@@ -430,7 +443,7 @@ def build_veto_counterfactual_inputs(
             adj_series=adj_closes.get(v.instrument_id, ()),
             raw_series=raw_closes.get(v.instrument_id, ()),
         )
-        if exit_px is None or exit_px <= _EPS:
+        if exit_px is None or exit_px <= ATTRIBUTION_EPS:
             continue
         meta = inst_meta.get(v.instrument_id)
         is_etf = meta is not None and meta.asset_class == "etf"
@@ -459,7 +472,7 @@ def build_veto_counterfactual_inputs(
     )
 
 
-def _index_baskets_by_visibility(
+def index_baskets_by_visibility(
     *,
     iw_history: Mapping[date, dict[int, float]],
     reference_store: ReferenceReaderPort,
@@ -475,7 +488,7 @@ def _index_baskets_by_visibility(
     return entries
 
 
-def _visible_basket_for_day(
+def visible_basket_for_day(
     entries: Sequence[tuple[date, date, dict[int, float]]],
     trade_day: date,
 ) -> dict[int, float] | None:
@@ -488,7 +501,7 @@ def _visible_basket_for_day(
     return chosen
 
 
-def _build_subperiod_pairs(
+def build_subperiod_pairs(
     *,
     trading_days: Sequence[date],
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
@@ -510,43 +523,20 @@ def _build_subperiod_pairs(
     return pairs
 
 
-def _day_external_inflow(day_events: Sequence[AccountEvent]) -> float:
-    inflow = 0.0
-    for ev in day_events:
-        eff = ev.replacement_event_type or ev.event_type
-        if eff in {
-            AccountEventType.OPENING_CASH,
-            AccountEventType.DEPOSIT,
-            AccountEventType.WITHDRAWAL,
-        }:
-            inflow += float(ev.net_cash)
-        elif eff in {
-            AccountEventType.OPENING_POSITION,
-            AccountEventType.TRANSFER_IN,
-        }:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
-            )
-            inflow += val
-        elif eff is AccountEventType.TRANSFER_OUT:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
-            )
-            inflow -= val
-    return inflow
+def day_external_inflow(day_events: Sequence[LedgerMovement]) -> float:
+    return sum(
+        float(m.capital.signed_value) for m in day_events if m.capital is not None
+    )
 
 
-def _day_instrument_flows(
-    day_events: Sequence[AccountEvent],
+def _instrument_flows(
+    day_events: Sequence[LedgerMovement],
 ) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
     buy_cost: dict[int, float] = {}
     sell_proc: dict[int, float] = {}
     div_cash: dict[int, float] = {}
-    for ev in day_events:
+    for movement in day_events:
+        ev = movement.event
         if ev.instrument_id is None:
             continue
         iid = int(ev.instrument_id)
@@ -556,173 +546,70 @@ def _day_instrument_flows(
             AccountEventType.OPENING_POSITION,
             AccountEventType.TRANSFER_IN,
         }:
-            cost = float(ev.gross_amount + ev.fees + ev.tax)
-            buy_cost[iid] = buy_cost.get(iid, 0.0) + max(0.0, cost)
-        elif eff is AccountEventType.SELL:
-            proc = float(ev.gross_amount - ev.fees - ev.tax)
-            sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, proc)
-        elif eff is AccountEventType.TRANSFER_OUT:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
+            value = float(
+                -ev.net_cash
+                if eff is AccountEventType.BUY
+                else ev.security_transfer_value
             )
-            sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, val)
+            target = buy_cost
+        elif eff in (AccountEventType.SELL, AccountEventType.TRANSFER_OUT):
+            value = float(
+                ev.net_cash
+                if eff is AccountEventType.SELL
+                else ev.security_transfer_value
+            )
+            target = sell_proc
         elif eff is AccountEventType.DIVIDEND:
-            div_cash[iid] = div_cash.get(iid, 0.0) + float(ev.net_cash)
+            value = float(ev.net_cash)
+            target = div_cash
+        else:
+            continue
+        target[iid] = target.get(iid, 0.0) + (-value if movement.is_removed else value)
     return buy_cost, sell_proc, div_cash
 
 
-def _build_day_portfolio_buckets(
-    *,
+@dataclass(frozen=True, slots=True)
+class InstrumentPerformance:
+    instrument_id: int
+    capital: float
+    pnl: float
+
+
+def instrument_performance(
     open_snap: PortfolioSnapshot,
     end_snap: PortfolioSnapshot,
-    day_events: Sequence[AccountEvent],
-    ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
-    curr_d: date,
-) -> tuple[BrinsonBucketInput, ...] | None:
-    nav_basis = float(open_snap.total_value) + max(
-        _day_external_inflow(day_events), 0.0
+    events: Sequence[LedgerMovement],
+) -> tuple[InstrumentPerformance, ...]:
+    """Apply market values and signed flows consistently across attribution views."""
+    opening = {int(p.instrument_id): float(p.market_value) for p in open_snap.positions}
+    ending = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
+    cost, proceeds, dividends = _instrument_flows(events)
+    instruments = sorted(
+        opening.keys()
+        | ending.keys()
+        | cost.keys()
+        | proceeds.keys()
+        | dividends.keys()
     )
-    if nav_basis <= _EPS:
-        return None
-    open_pos = {
-        int(p.instrument_id): float(p.market_value) for p in open_snap.positions
-    }
-    end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
-    buy_cost, sell_proc, div_cash = _day_instrument_flows(day_events)
-    all_iids = sorted(set(open_pos) | set(end_pos) | set(buy_cost) | set(sell_proc))
-
-    ind_cap: dict[str, float] = {}
-    ind_pnl: dict[str, float] = {}
-    for iid in all_iids:
-        o_mv = open_pos.get(iid, 0.0)
-        e_mv = end_pos.get(iid, 0.0)
-        b_c = buy_cost.get(iid, 0.0)
-        s_p = sell_proc.get(iid, 0.0)
-        cap = (o_mv + b_c) or e_mv
-        if cap <= _EPS:
-            continue
-        pnl = e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
-        ind = resolve_industry_on(ind_intervals, iid, curr_d)
-        ind_cap[ind] = ind_cap.get(ind, 0.0) + cap
-        ind_pnl[ind] = ind_pnl.get(ind, 0.0) + pnl
-
-    sum_ind_cap = sum(ind_cap.values())
-    if sum_ind_cap <= _EPS:
-        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
-
-    if sum_ind_cap <= nav_basis + _EPS:
-        buckets = [
-            BrinsonBucketInput(
-                bucket=ind,
-                weight=cap_w / nav_basis,
-                period_return=ind_pnl[ind] / cap_w,
+    result: list[InstrumentPerformance] = []
+    for iid in instruments:
+        invested = opening.get(iid, 0.0) + cost.get(iid, 0.0)
+        end_value = ending.get(iid, 0.0)
+        result.append(
+            InstrumentPerformance(
+                instrument_id=iid,
+                capital=(opening.get(iid, 0.0) + max(0.0, cost.get(iid, 0.0)))
+                or end_value,
+                pnl=end_value
+                + proceeds.get(iid, 0.0)
+                + dividends.get(iid, 0.0)
+                - invested,
             )
-            for ind, cap_w in sorted(ind_cap.items())
-            if cap_w > _EPS
-        ]
-    else:
-        # Full/partial same-day rebalance recycles proceeds: keep exact daily
-        # portfolio return (sum(w * r) == total_pnl / nav_basis) without halving!
-        min_cash = max(
-            0.0, min(float(open_snap.cash.total), float(end_snap.cash.total))
         )
-        invested_frac = max(0.0, min(1.0, 1.0 - min_cash / nav_basis))
-        if invested_frac <= _EPS:
-            invested_frac = 1.0
-        buckets = []
-        for ind, cap_w in sorted(ind_cap.items()):
-            if cap_w <= _EPS:
-                continue
-            w_ind = invested_frac * (cap_w / sum_ind_cap)
-            denom = w_ind * nav_basis
-            buckets.append(
-                BrinsonBucketInput(
-                    bucket=ind,
-                    weight=w_ind,
-                    period_return=(ind_pnl[ind] / denom) if denom > _EPS else 0.0,
-                )
-            )
-    cash_w = max(0.0, 1.0 - sum(b.weight for b in buckets))
-    if cash_w > _EPS or not buckets:
-        buckets.append(BrinsonBucketInput("Cash", max(cash_w, 0.0), 0.0))
-    return tuple(buckets)
+    return tuple(result)
 
 
-def _build_day_index_benchmark_buckets(
-    *,
-    basket: Mapping[int, float] | None,
-    adj_closes: Mapping[int, Sequence[tuple[date, float]]],
-    ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
-    prev_d: date,
-    curr_d: date,
-) -> tuple[tuple[BrinsonBucketInput, ...] | None, str | None]:
-    if not basket:
-        return None, "no_pit_visible_index_weights"
-    ind_w: dict[str, float] = {}
-    ind_wr: dict[str, float] = {}
-    for iid, w in basket.items():
-        if w <= _EPS:
-            continue
-        series = adj_closes.get(iid, ())
-        p0 = latest_series_value_on_or_before(series, prev_d)
-        p1 = latest_series_value_on_or_before(series, curr_d)
-        if p0 is None or p1 is None or p0 <= _EPS or p1 <= _EPS:
-            continue
-        ret = (p1 - p0) / p0
-        ind = resolve_industry_on(ind_intervals, iid, curr_d)
-        ind_w[ind] = ind_w.get(ind, 0.0) + w
-        ind_wr[ind] = ind_wr.get(ind, 0.0) + w * ret
-
-    covered_w = sum(ind_w.values())
-    if covered_w <= _EPS:
-        return None, "index_constituent_prices_missing"
-    buckets = tuple(
-        BrinsonBucketInput(
-            bucket=ind,
-            weight=w / covered_w,
-            period_return=ind_wr[ind] / w,
-        )
-        for ind, w in sorted(ind_w.items())
-        if w > _EPS
-    )
-    return buckets, None
-
-
-def _build_day_equal_weight_fallback_buckets(
-    *,
-    p_buckets: Sequence[BrinsonBucketInput],
-    adj_closes: Mapping[int, Sequence[tuple[date, float]]],
-    ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
-    prev_d: date,
-    curr_d: date,
-) -> tuple[BrinsonBucketInput, ...]:
-    univ_rets: dict[str, list[float]] = {}
-    for iid, series in adj_closes.items():
-        p0 = latest_series_value_on_or_before(series, prev_d)
-        p1 = latest_series_value_on_or_before(series, curr_d)
-        if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
-            ind = resolve_industry_on(ind_intervals, iid, curr_d)
-            univ_rets.setdefault(ind, []).append((p1 - p0) / p0)
-    bench_ret = {ind: sum(vals) / len(vals) for ind, vals in univ_rets.items() if vals}
-    non_cash = sorted({b.bucket for b in p_buckets if b.bucket != "Cash"})
-    bench_inds = sorted(set(non_cash) | set(bench_ret))
-    if not bench_inds:
-        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
-    bw = 1.0 / len(bench_inds)
-    p_ret_map = {b.bucket: b.period_return for b in p_buckets}
-    return tuple(
-        BrinsonBucketInput(
-            bucket=ind,
-            weight=bw,
-            period_return=bench_ret.get(ind, p_ret_map.get(ind, 0.0)),
-        )
-        for ind in bench_inds
-    )
-
-
-def _prices_on_day(
+def prices_on_day(
     raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]],
     iids: Sequence[int],
     on_date: date,
@@ -735,175 +622,39 @@ def _prices_on_day(
     return out
 
 
-def build_multi_period_brinson_inputs(
-    ctx: BrinsonAssemblyContext,
-) -> BrinsonPeriodsResult:
-    """Assemble PIT multi-period Carino Brinson inputs using real index weights."""
-    end_clock = QueryClock.post_close(ctx.end_date)
-    ind_intervals = load_industry_history_intervals(ctx.lake_query, clock=end_clock)
-    iw_history = load_index_weights_history(
-        ctx.lake_query,
-        index_code=ctx.benchmark_index_code,
-        clock=end_clock,
-    )
-    visible_baskets = _index_baskets_by_visibility(
-        iw_history=iw_history, reference_store=ctx.reference_store
-    )
-    lookback_start = shift_date_clamped(ctx.start_date, -_PRICE_LOOKBACK_DAYS)
-    adj_closes = load_adjusted_close_series(
-        ctx.lake_query,
-        instrument_ids=None,
-        start_date=lookback_start,
-        clock=end_clock,
-    )
-    acct_iids = sorted(
-        {
-            int(e.instrument_id)
-            for e in ctx.effective_visible
-            if e.instrument_id is not None
-        }
-    )
-    raw_closes = (
-        load_raw_close_series(
-            ctx.lake_query,
-            instrument_ids=acct_iids,
-            start_date=lookback_start,
-            clock=end_clock,
-        )
-        if acct_iids
-        else {}
-    )
-    trading_days = ctx.reference_store.list_trading_days(ctx.start_date, ctx.end_date)
-    pairs = _build_subperiod_pairs(
-        trading_days=trading_days,
-        adj_closes=adj_closes,
-        start_date=ctx.start_date,
-        end_date=ctx.end_date,
-    )
-
-    periods: list[BrinsonPeriodInput] = []
-    fallback_reasons: list[str] = []
-    for prev_d, curr_d in pairs:
-        open_snap = ctx.rebuilder.rebuild(
-            account=ctx.account,
-            events=ctx.visible_events,
-            as_of=prev_d.isoformat(),
-            valuation_prices=_prices_on_day(raw_closes, acct_iids, prev_d),
-        )
-        end_snap = ctx.rebuilder.rebuild(
-            account=ctx.account,
-            events=ctx.visible_events,
-            as_of=curr_d.isoformat(),
-            valuation_prices=_prices_on_day(raw_closes, acct_iids, curr_d),
-        )
-        day_events = tuple(
-            e
-            for e in ctx.effective_visible
-            if prev_d.isoformat() < e.trade_date <= curr_d.isoformat()
-        )
-        p_buckets = _build_day_portfolio_buckets(
-            open_snap=open_snap,
-            end_snap=end_snap,
-            day_events=day_events,
-            ind_intervals=ind_intervals,
-            curr_d=curr_d,
-        )
-        if p_buckets is None:
-            continue
-        basket = _visible_basket_for_day(visible_baskets, curr_d)
-        b_buckets, fb_reason = _build_day_index_benchmark_buckets(
-            basket=basket,
-            adj_closes=adj_closes,
-            ind_intervals=ind_intervals,
-            prev_d=prev_d,
-            curr_d=curr_d,
-        )
-        if b_buckets is None:
-            fallback_reasons.append(fb_reason or "index_weights_missing")
-            b_buckets = _build_day_equal_weight_fallback_buckets(
-                p_buckets=p_buckets,
-                adj_closes=adj_closes,
-                ind_intervals=ind_intervals,
-                prev_d=prev_d,
-                curr_d=curr_d,
-            )
-        periods.append(
-            BrinsonPeriodInput(
-                period_label=curr_d.isoformat(),
-                portfolio=p_buckets,
-                benchmark=b_buckets,
-            )
-        )
-
-    if not periods:
-        return BrinsonPeriodsResult(
-            periods=(),
-            benchmark_index_code=ctx.benchmark_index_code,
-            benchmark_caliber="equal_weight_fallback",
-            benchmark_fallback_reason="no_active_portfolio_periods",
-        )
-    if not fallback_reasons:
-        return BrinsonPeriodsResult(
-            periods=tuple(periods),
-            benchmark_index_code=ctx.benchmark_index_code,
-            benchmark_caliber="index_weights",
-            benchmark_fallback_reason=None,
-        )
-    primary_reason = fallback_reasons[0]
-    reason_text = f"{primary_reason}({len(fallback_reasons)}/{len(periods)} periods)"
-    return BrinsonPeriodsResult(
-        periods=tuple(periods),
-        benchmark_index_code=ctx.benchmark_index_code,
-        benchmark_caliber="equal_weight_fallback",
-        benchmark_fallback_reason=reason_text,
-    )
-
-
 def _portfolio_day_weights_and_return(
     *,
     open_snap: PortfolioSnapshot,
     end_snap: PortfolioSnapshot,
-    day_events: Sequence[AccountEvent],
+    day_events: Sequence[LedgerMovement],
 ) -> tuple[dict[int, float], float] | None:
-    nav_basis = float(open_snap.total_value) + max(
-        _day_external_inflow(day_events), 0.0
-    )
-    if nav_basis <= _EPS:
+    nav_basis = float(open_snap.total_value) + max(day_external_inflow(day_events), 0.0)
+    if nav_basis <= ATTRIBUTION_EPS:
         return None
     open_pos = {
         int(p.instrument_id): float(p.market_value) for p in open_snap.positions
     }
     end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
-    buy_cost, sell_proc, div_cash = _day_instrument_flows(day_events)
-    all_iids = sorted(set(open_pos) | set(end_pos) | set(buy_cost) | set(sell_proc))
-
-    cap_by_iid: dict[int, float] = {}
-    total_pnl = 0.0
-    for iid in all_iids:
-        o_mv = open_pos.get(iid, 0.0)
-        e_mv = end_pos.get(iid, 0.0)
-        b_c = buy_cost.get(iid, 0.0)
-        s_p = sell_proc.get(iid, 0.0)
-        cap = (o_mv + b_c) or e_mv
-        if cap <= _EPS:
-            continue
-        cap_by_iid[iid] = cap
-        total_pnl += e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
+    total_pnl = sum(
+        item.pnl for item in instrument_performance(open_snap, end_snap, day_events)
+    )
 
     # Always evaluate daily portfolio return against nav_basis (never divide
     # by 2x nav_basis on full-rebalance days!). Use beginning-of-day exposure
     # weights (falling back to end-of-day on inception day) so cash drag stays
     # cleanly separated rather than inflating equity weight denominators.
     port_ret = total_pnl / nav_basis
-    open_total = sum(v for v in open_pos.values() if v > _EPS)
-    if open_total > _EPS:
-        weights = {iid: mv / nav_basis for iid, mv in open_pos.items() if mv > _EPS}
+    open_total = sum(v for v in open_pos.values() if v > ATTRIBUTION_EPS)
+    if open_total > ATTRIBUTION_EPS:
+        weights = {
+            iid: mv / nav_basis for iid, mv in open_pos.items() if mv > ATTRIBUTION_EPS
+        }
     else:
-        end_total = sum(v for v in end_pos.values() if v > _EPS)
+        end_total = sum(v for v in end_pos.values() if v > ATTRIBUTION_EPS)
         denom = max(nav_basis, end_total)
         weights = (
-            {iid: mv / denom for iid, mv in end_pos.items() if mv > _EPS}
-            if denom > _EPS
+            {iid: mv / denom for iid, mv in end_pos.items() if mv > ATTRIBUTION_EPS}
+            if denom > ATTRIBUTION_EPS
             else {}
         )
     return weights, port_ret
@@ -919,15 +670,20 @@ def _benchmark_day_weights_and_return(
     if basket:
         priced: dict[int, tuple[float, float]] = {}
         for iid, w in basket.items():
-            if w <= _EPS:
+            if w <= ATTRIBUTION_EPS:
                 continue
             series = adj_closes.get(iid, ())
             p0 = latest_series_value_on_or_before(series, prev_d)
             p1 = latest_series_value_on_or_before(series, curr_d)
-            if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+            if (
+                p0 is not None
+                and p1 is not None
+                and p0 > ATTRIBUTION_EPS
+                and p1 > ATTRIBUTION_EPS
+            ):
                 priced[iid] = (w, (p1 - p0) / p0)
         covered_w = sum(w for w, _ in priced.values())
-        if covered_w > _EPS:
+        if covered_w > ATTRIBUTION_EPS:
             norm_w = {iid: w / covered_w for iid, (w, _) in priced.items()}
             ret = sum((w / covered_w) * r for w, r in priced.values())
             return norm_w, ret
@@ -937,7 +693,12 @@ def _benchmark_day_weights_and_return(
     for iid, series in adj_closes.items():
         p0 = latest_series_value_on_or_before(series, prev_d)
         p1 = latest_series_value_on_or_before(series, curr_d)
-        if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+        if (
+            p0 is not None
+            and p1 is not None
+            and p0 > ATTRIBUTION_EPS
+            and p1 > ATTRIBUTION_EPS
+        ):
             univ_rets[iid] = (p1 - p0) / p0
     if not univ_rets:
         return {}, 0.0
@@ -1013,7 +774,7 @@ def _compute_active_style_contributions(
     active_styles: dict[str, float] = dict.fromkeys(CNE6_STYLE_NAMES, 0.0)
     for iid in set(w_p) | set(w_b):
         dw = w_p.get(iid, 0.0) - w_b.get(iid, 0.0)
-        if abs(dw) <= _EPS:
+        if abs(dw) <= ATTRIBUTION_EPS:
             continue
         exp_series = exp_by_iid.get(iid)
         chosen = _lookup_lagged_exposure(exp_series, prev_d) if exp_series else None
@@ -1086,10 +847,10 @@ def build_multi_period_style_attribution_inputs(
         index_code=ctx.benchmark_index_code,
         clock=end_clock,
     )
-    visible_baskets = _index_baskets_by_visibility(
+    visible_baskets = index_baskets_by_visibility(
         iw_history=iw_history, reference_store=ctx.reference_store
     )
-    lookback_start = shift_date_clamped(ctx.start_date, -_PRICE_LOOKBACK_DAYS)
+    lookback_start = shift_date_clamped(ctx.start_date, -PRICE_LOOKBACK_DAYS)
     adj_closes = load_adjusted_close_series(
         ctx.lake_query,
         instrument_ids=None,
@@ -1099,7 +860,7 @@ def build_multi_period_style_attribution_inputs(
     acct_iids = sorted(
         {
             int(e.instrument_id)
-            for e in ctx.effective_visible
+            for e in ctx.visible_events
             if e.instrument_id is not None
         }
     )
@@ -1113,7 +874,7 @@ def build_multi_period_style_attribution_inputs(
         if acct_iids
         else {}
     )
-    pairs = _build_subperiod_pairs(
+    pairs = build_subperiod_pairs(
         trading_days=ctx.reference_store.list_trading_days(
             ctx.start_date, ctx.end_date
         ),
@@ -1131,19 +892,15 @@ def build_multi_period_style_attribution_inputs(
             account=ctx.account,
             events=ctx.visible_events,
             as_of=prev_d.isoformat(),
-            valuation_prices=_prices_on_day(raw_closes, acct_iids, prev_d),
+            valuation_prices=prices_on_day(raw_closes, acct_iids, prev_d),
         )
         end_snap = ctx.rebuilder.rebuild(
             account=ctx.account,
             events=ctx.visible_events,
             as_of=curr_d.isoformat(),
-            valuation_prices=_prices_on_day(raw_closes, acct_iids, curr_d),
+            valuation_prices=prices_on_day(raw_closes, acct_iids, curr_d),
         )
-        day_events = tuple(
-            e
-            for e in ctx.effective_visible
-            if prev_d.isoformat() < e.trade_date <= curr_d.isoformat()
-        )
+        day_events = ctx.movements_between(prev_d, curr_d)
         port_res = _portfolio_day_weights_and_return(
             open_snap=open_snap,
             end_snap=end_snap,
@@ -1153,7 +910,7 @@ def build_multi_period_style_attribution_inputs(
             continue
         w_p, r_p = port_res
         w_b, r_b = _benchmark_day_weights_and_return(
-            basket=_visible_basket_for_day(visible_baskets, curr_d),
+            basket=visible_basket_for_day(visible_baskets, curr_d),
             adj_closes=adj_closes,
             prev_d=prev_d,
             curr_d=curr_d,

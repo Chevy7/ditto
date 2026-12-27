@@ -127,7 +127,9 @@ class _StubFactorLab:
         return _FakeEvalOut(diagnostics=_FakeDiag(ic_series=pts))
 
 
-def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
+def _seed_lake(
+    tmp_path: Path, *, market: str = "normal"
+) -> tuple[ReferenceStore, LakeQueryService]:
     state_root = tmp_path / "state"
     lake_root = tmp_path / "lake"
     control = ReferenceStore(state_root)
@@ -169,7 +171,7 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
     basic_rows: list[dict[str, object]] = []
     for idx, d in enumerate(days):
         # Stock 1 dips to low=8.0 on day 0 (Mar 2), then rises 10 -> 30!
-        px1 = 10.0 + idx * 1.5
+        px1 = 10.0 if market in {"flat", "index_flat"} else 10.0 + idx * 1.5
         pre1 = max(1.0, px1 - 1.0)
         low1 = 8.0 if idx == 0 else px1 - 0.5
         eq_rows.append(
@@ -246,7 +248,65 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
                 "volume_ratio": 1.0,
             }
         )
-    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    if market == "mixed_reasons":
+        eq_rows = [
+            r
+            for r in eq_rows
+            if r["instrument_id"] != 1 or r["trade_date"] not in days[:2]
+        ]
+    if market == "unpriced_basket":
+        eq_rows = [r for r in eq_rows if r["instrument_id"] != 1]
+    if market in {"stale", "index_stale", "unpriced_basket"}:
+        eq_rows = [row for row in eq_rows if row["trade_date"] != days[1]]
+    if market in {
+        "mixed_index",
+        "index_stale",
+        "index_flat",
+        "unpriced_basket",
+        "mixed_fresh",
+        "mixed_reasons",
+    }:
+        observation = 1 if market in {"mixed_fresh", "mixed_reasons"} else 0
+        control.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=300001,
+                    vendor_code="000300.SH",
+                    ticker="000300",
+                    name="CSI 300",
+                    exchange="SSE",
+                    asset_class="index",
+                )
+            ]
+        )
+        writer.write_partition(
+            "idx_constituent_weight_monthly",
+            pl.DataFrame(
+                [
+                    {
+                        "index_instrument_id": 300001,
+                        "instrument_id": 1,
+                        "obs_date": days[observation],
+                        "available_date": days[observation + 1],
+                        "weight": 1.0,
+                    }
+                ]
+            ),
+            partition_key="2026",
+        )
+    if market in {"mixed", "mixed_index"}:
+        # The first period has no price pair. The following two have fresh quotes.
+        eq_rows = [row for row in eq_rows if row["trade_date"] != days[0]]
+    if market == "partial":
+        eq_rows = [
+            row
+            for row in eq_rows
+            if row["trade_date"] != days[1] or row["instrument_id"] == 1
+        ]
+    if market != "missing":
+        writer.write_partition(
+            "eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026"
+        )
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
@@ -296,8 +356,11 @@ def _make_ev(
     tax: str = "0",
     net: str | None = None,
     risk_1r: str | None = None,
+    signal_id: str | None = None,
     tags: tuple[str, ...] = (),
     rev: str | None = None,
+    correct_buy: str | None = None,
+    corrected_type: AccountEventType = AccountEventType.BUY,
 ):
     src = (
         AccountEventSource.PAPER_ENGINE
@@ -311,7 +374,7 @@ def _make_ev(
             event_type=etype,
             trade_date=tday,
             settlement_date=sday,
-            recorded_at=_NOW,
+            recorded_at=_NOW + timedelta(seconds=1) if correct_buy else _NOW,
             idempotency_key=f"k-{eid}",
             actor="tester",
             source=src,
@@ -324,7 +387,10 @@ def _make_ev(
             net_cash=Decimal(net) if net is not None else None,
             risk_1r=Decimal(risk_1r) if risk_1r is not None else None,
             tags=tags,
+            signal_id=signal_id,
             reverses_event_id=rev,
+            corrects_event_id=correct_buy,
+            replacement_event_type=corrected_type if correct_buy else None,
         ),
     )
 
@@ -905,6 +971,8 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
 
 def _seed_two_manual_accounts_with_transfer_out(
     journal: SqliteAccountEventJournal,
+    *,
+    appreciated: bool,
 ) -> None:
     acct_a = AccountDefinition(
         account_id="manual-a",
@@ -970,8 +1038,8 @@ def _seed_two_manual_accounts_with_transfer_out(
                     source=AccountEventSource.MANUAL_ENTRY,
                     instrument_id=InstrumentId(1),
                     quantity=Decimal("200"),
-                    price=Decimal("10"),
-                    gross_amount=Decimal("2000"),
+                    price=Decimal("13" if appreciated else "10"),
+                    gross_amount=Decimal("0" if appreciated else "2000"),
                 ),
             ),
         )
@@ -1035,8 +1103,10 @@ def _seed_two_manual_accounts_with_transfer_out(
     )
 
 
+@pytest.mark.parametrize("appreciated", [False, True])
 def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
     tmp_path: Path,
+    appreciated: bool,
 ) -> None:
     """ALL_MANUAL isolates FIFO per account, handles TRANSFER_OUT, & expands filters."""
     from ditto_application.processes.markets.calendar_workspace import (
@@ -1061,7 +1131,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
     sig_store = SQLiteEodSignalStore(meta_pool)
     sig_store.init_schema()
     try:
-        _seed_two_manual_accounts_with_transfer_out(journal)
+        _seed_two_manual_accounts_with_transfer_out(journal, appreciated=appreciated)
 
         # Seed plan, review, veto, and sell execution plan on concrete Manual-A.
         plan = NextDayPlan(
@@ -1133,6 +1203,32 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
                 veto_store=veto_store,
             ),
         )
+        for scope in ("manual-a", "ALL_MANUAL"):
+            day_view = cockpit_svc.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 4), end_date=date(2026, 3, 4)
+            )
+            identity = day_view.cash_identity
+            terms = day_view.equity_conservation
+            assert terms is not None
+            assert terms.is_reconciled
+            assert (
+                terms.net_external_inflow
+                == identity.net_external_inflow
+                == (-2600 if appreciated else -2000)
+            )
+            assert identity.reconciles
+            assert identity.discrepancy == 0
+            if scope == "manual-a":
+                earned = 1500 if appreciated else 900
+                assert identity.net_pnl_after_fees == earned
+                assert [c.pnl_amount for c in day_view.top_contributors] == [earned]
+                assert {s.segment_type for s in day_view.segment_returns} == {
+                    "market_cap",
+                    "industry",
+                }
+                for group in day_view.segment_returns:
+                    assert group.compounded_return == pytest.approx(earned / 11500)
+                assert terms.realized_price_pnl == 0
         trades_view = cockpit_svc.list_trades(
             account_id="ALL_MANUAL",
             start_date=date(2026, 3, 2),
@@ -1260,6 +1356,620 @@ def test_get_calendar_fails_closed_when_persisted_review_row_is_tampered(
                 end_date=date(2026, 3, 10),
             )
         assert exc_info.value.error_code == "ACCOUNT_REVIEW_INTEGRITY_INVALID"
+    finally:
+        journal.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("gross", ["0", "1000"])
+def test_transfer_review_keeps_cost_and_reversed_prior_day_fee(
+    tmp_path: Path, gross: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        a = AccountDefinition(
+            account_id="manual-1",
+            kind=AccountKind.MANUAL,
+            name="Manual 1",
+            opened_at=_NOW,
+        )
+        journal.create_account(a)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        position = _make_ev(
+            a,
+            "stock",
+            AccountEventType.TRANSFER_IN,
+            d0,
+            d0,
+            iid=1,
+            qty="100",
+            px="10",
+            gross=gross,
+        )
+        journal.append_many(
+            (
+                _make_ev(
+                    a, "open", AccountEventType.OPENING_CASH, d0, d0, gross="1000"
+                ),
+                position,
+                _make_ev(a, "fee", AccountEventType.FEE, d1, d1, gross="20"),
+                _make_ev(a, "reverse", AccountEventType.REVERSAL, d2, d2, rev="fee"),
+            )
+        )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        for scope in ("manual-1", "ALL_MANUAL"):
+            day = service.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 4), end_date=date(2026, 3, 4)
+            )
+            assert day.cash_identity.reconciles
+            assert day.cash_identity.discrepancy == 0
+            assert day.equity_conservation is not None
+            assert day.equity_conservation.trading_fees_and_charges == Decimal("-20")
+            assert day.cash_identity.net_pnl_after_fees == 170
+        inception = service.get_cockpit(
+            account_id="manual-1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 2),
+        )
+        assert [item.pnl_amount for item in inception.top_contributors] == [
+            inception.cash_identity.net_pnl_after_fees
+        ]
+        d3 = "2026-03-05"
+        journal.append(
+            _make_ev(
+                a, "cancel-transfer", AccountEventType.REVERSAL, d3, d3, rev="stock"
+            )
+        )
+        for scope in ("manual-1", "ALL_MANUAL"):
+            reverted = service.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 5), end_date=date(2026, 3, 5)
+            )
+            assert reverted.cash_identity.net_pnl_after_fees == -300
+            assert [item.pnl_amount for item in reverted.top_contributors] == [-300]
+    finally:
+        journal.close()
+        meta_pool.close_all()
+
+
+@pytest.mark.parametrize("same_day_correction", [True, False])
+def test_review_fifo_follows_trade_days_for_late_entries(
+    tmp_path: Path, same_day_correction: bool
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        acc = AccountDefinition(
+            account_id="late",
+            kind=AccountKind.MANUAL,
+            name="Late entry",
+            opened_at=_NOW,
+        )
+        journal.create_account(acc)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        journal.append_many(
+            (
+                _make_ev(
+                    acc, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000"
+                ),
+                _make_ev(
+                    acc,
+                    "first",
+                    AccountEventType.BUY,
+                    d1,
+                    d1,
+                    iid=1,
+                    qty="100",
+                    px="10",
+                    gross="1000",
+                ),
+                _make_ev(
+                    acc,
+                    "late",
+                    AccountEventType.BUY,
+                    d1 if same_day_correction else d0,
+                    d1 if same_day_correction else d0,
+                    iid=1,
+                    qty="100",
+                    px="12",
+                    gross="1200",
+                ),
+                _make_ev(
+                    acc,
+                    "sell",
+                    AccountEventType.SELL,
+                    d2,
+                    d2,
+                    iid=1,
+                    qty="100",
+                    px="13",
+                    gross="1300",
+                ),
+            )
+        )
+        if same_day_correction:
+            journal.append(
+                _make_ev(
+                    acc,
+                    "repriced",
+                    AccountEventType.CORRECTION,
+                    d1,
+                    d1,
+                    iid=1,
+                    qty="100",
+                    px="11",
+                    gross="1100",
+                    correct_buy="first",
+                )
+            )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        for scope in ("late", "ALL_MANUAL"):
+            view = service.list_trades(
+                account_id=scope,
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 4),
+                include_overlays=False,
+            )
+            assert [item.net_pnl for item in view.trades if item.is_closed] == [
+                200 if same_day_correction else 100
+            ]
+    finally:
+        journal.close()
+        meta_pool.close_all()
+
+
+@pytest.mark.parametrize(
+    "case", ["control", "down", "net", "dividend", "transfer", "flat"]
+)
+def test_review_movement_controls_keep_capital_and_trade_identity(
+    tmp_path: Path, case: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        acct = AccountDefinition(
+            account_id="flows", kind=AccountKind.MANUAL, name="Flows", opened_at=_NOW
+        )
+        journal.create_account(acct)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        journal.append(
+            _make_ev(acct, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000")
+        )
+        day = 2
+        if case == "dividend":
+            day = 3
+            journal.append(
+                _make_ev(
+                    acct, "div", AccountEventType.DIVIDEND, d1, d1, iid=1, gross="10"
+                )
+            )
+        else:
+            buy = (
+                AccountEventType.TRANSFER_IN
+                if case == "transfer"
+                else AccountEventType.BUY
+            )
+            journal.append(
+                _make_ev(
+                    acct,
+                    "lot",
+                    buy,
+                    d0,
+                    d0,
+                    iid=1,
+                    qty="100",
+                    px="10",
+                    gross="1000",
+                    net="-1005" if case == "net" else None,
+                )
+            )
+            if case in ("down", "control"):
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "sale",
+                        AccountEventType.SELL,
+                        d1,
+                        d1,
+                        iid=1,
+                        qty="100",
+                        px="13",
+                        gross="1300",
+                    )
+                )
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "repriced",
+                        AccountEventType.CORRECTION,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px="9" if case == "down" else "11",
+                        gross="900" if case == "down" else "1100",
+                        correct_buy="lot",
+                    )
+                )
+                day = 4
+            elif case == "transfer":
+                journal.append(
+                    _make_ev(
+                        acct,
+                        "amend",
+                        AccountEventType.CORRECTION,
+                        d1,
+                        d1,
+                        iid=1,
+                        qty="100",
+                        px="10",
+                        gross="1000",
+                        correct_buy="lot",
+                        corrected_type=buy,
+                    )
+                )
+                day = 3
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        expected = {
+            "dividend": 10,
+            "control": 200,
+            "down": 400,
+            "transfer": 150,
+            "net": -5,
+            "flat": 0,
+        }[case]
+        start, end = date(2026, 3, 2), date(2026, 3, day)
+        for scope in ("flows", "ALL_MANUAL"):
+            actual = service.get_cockpit(
+                account_id=scope, start_date=start, end_date=end
+            )
+            assert actual.cash_identity.net_pnl_after_fees == expected
+            if case in ("control", "down", "dividend", "flat"):
+                assert actual.brinson.portfolio_return == pytest.approx(
+                    expected / 10000
+                )
+                if actual.style_attribution is not None:
+                    assert actual.style_attribution.portfolio_return == pytest.approx(
+                        expected / 10000
+                    )
+            if case in ("control", "down"):
+                on_change = service.get_cockpit(
+                    account_id=scope, start_date=end, end_date=end
+                )
+                assert on_change.brinson.portfolio_return == pytest.approx(
+                    (expected - 300) / 10300
+                )
+                trades = service.list_trades(
+                    account_id=scope,
+                    start_date=start,
+                    end_date=end,
+                    include_overlays=False,
+                )
+                assert [
+                    (t.entry_date, t.exit_date, t.net_pnl, t.is_closed)
+                    for t in trades.trades
+                ] == [(start, date(2026, 3, 3), expected, True)]
+            assert [item.pnl_amount for item in actual.top_contributors] == [expected]
+            if case == "dividend":
+                assert actual.segment_returns == ()
+            elif case == "flat":
+                assert [s.compounded_return for s in actual.segment_returns] == [0, 0]
+            elif case == "transfer":
+                assert [
+                    s.compounded_return for s in actual.segment_returns
+                ] == pytest.approx([0.15, 0.15])
+    finally:
+        journal.close()
+        meta_pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("correct", ["manual", "paper"])
+def test_review_uses_original_slot_for_paper_timing(
+    tmp_path: Path, correct: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
+    pool = SQLitePool(str(tmp_path / "strat.sqlite"))
+    try:
+        strat_store = SQLiteStrategySpecStore(pool)
+        strat_store.init_schema()
+        sig_store = SQLiteEodSignalStore(pool)
+        sig_store.init_schema()
+        _seed_regression_model_strategy(strat_store, sig_store)
+        d0, d2 = "2026-03-02", "2026-03-04"
+        for kind, name, px in [
+            (AccountKind.MANUAL, "manual", 11),
+            (AccountKind.PAPER, "paper", 10),
+        ]:
+            acc = AccountDefinition(
+                account_id=name, kind=kind, name=name, opened_at=_NOW
+            )
+            journal.create_account(acc)
+            journal.append(
+                _make_ev(
+                    acc,
+                    name + "-cash",
+                    AccountEventType.OPENING_CASH,
+                    d0,
+                    d0,
+                    gross="10000",
+                )
+            )
+            original = 9 if correct == name else px
+            journal.append(
+                _make_ev(
+                    acc,
+                    name + "-lot",
+                    AccountEventType.BUY,
+                    d0,
+                    d0,
+                    iid=1,
+                    qty="100",
+                    px=str(original),
+                    gross=str(original * 100),
+                    signal_id="sig-" + name,
+                )
+            )
+            if name == "paper":
+                journal.append(
+                    _make_ev(
+                        acc,
+                        "other",
+                        AccountEventType.BUY,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px="13",
+                        gross="1300",
+                    )
+                )
+            if correct == name:
+                journal.append(
+                    _make_ev(
+                        acc,
+                        name + "-amend",
+                        AccountEventType.CORRECTION,
+                        d2,
+                        d2,
+                        iid=1,
+                        qty="100",
+                        px=str(px),
+                        gross=str(px * 100),
+                        signal_id="sig-" + name,
+                        correct_buy=name + "-lot",
+                    )
+                )
+        svc = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            strategy_store=strat_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        before = svc.get_cockpit(
+            account_id="manual",
+            paper_account_id="paper",
+            strategy_id="s1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 3),
+        )
+        assert before.alpha_waterfall is not None
+        assert before.alpha_waterfall.delta_timing == pytest.approx(
+            0.01 if correct == "manual" else -0.02
+        )
+        actual = svc.get_cockpit(
+            account_id="manual",
+            paper_account_id="paper",
+            strategy_id="s1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 10),
+        )
+        assert actual.alpha_waterfall is not None
+        assert actual.alpha_waterfall.delta_timing == pytest.approx(-100 / 10000)
+    finally:
+        journal.close()
+        pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("invested", "market"),
+    [
+        (False, "normal"),
+        (True, "normal"),
+        (False, "missing"),
+        (False, "flat"),
+        (False, "mixed_index"),
+        (False, "index_stale"),
+        (False, "mixed_fresh"),
+        (False, "mixed_reasons"),
+        (False, "index_flat"),
+        (False, "unpriced_basket"),
+        (False, "stale"),
+        (False, "mixed"),
+        (False, "partial"),
+    ],
+)
+def test_brinson_fallback_market_is_independent_of_unallocated_income(
+    tmp_path: Path, invested: bool, market: str
+) -> None:
+    control, lake = _seed_lake(tmp_path, market=market)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    pool = SQLitePool(str(tmp_path / "meta.sqlite"))
+    try:
+        store = SQLiteEodSignalStore(pool)
+        store.init_schema()
+        account = AccountDefinition(
+            account_id="manual", kind=AccountKind.MANUAL, name="Income", opened_at=_NOW
+        )
+        journal.create_account(account)
+        d0, d1 = "2026-03-02", "2026-03-03"
+        journal.append(
+            _make_ev(
+                account, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000"
+            )
+        )
+        if invested:
+            journal.append(
+                _make_ev(
+                    account,
+                    "all",
+                    AccountEventType.BUY,
+                    d0,
+                    d0,
+                    iid=2,
+                    qty="1000",
+                    px="10",
+                    gross="10000",
+                )
+            )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake,
+            reference_store=control,
+            signal_store=store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+
+        def report():
+            return service.get_cockpit(
+                account_id="manual",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 5 if market.startswith("mixed") else 3),
+                benchmark_index_code="000300.SH",
+            ).brinson
+
+        if invested:
+            first_day = service.get_cockpit(
+                account_id="manual",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 2),
+                benchmark_index_code="000300.SH",
+            ).brinson
+            assert first_day.periods_count == 0
+            assert first_day.benchmark_fallback_reason == "no_active_portfolio_periods"
+        before = report()
+        journal.append(
+            _make_ev(
+                account, "income", AccountEventType.DIVIDEND, d1, d1, iid=1, gross="10"
+            )
+        )
+        after = report()
+        if market == "mixed_reasons":
+            assert after.periods_count == 3
+            assert after.benchmark_fallback_reason == (
+                "equal_weight_fallback(2/3 periods)+index_weights(1/3 periods)"
+                "+index_constituent_prices_missing(1/3 periods)"
+                "+no_pit_visible_index_weights(1/3 periods)"
+            )
+            return
+        if market == "mixed_fresh":
+            assert after.benchmark_fallback_reason == (
+                "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)"
+                "+no_pit_visible_index_weights(1/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(1.075 * 14.5 / 11.5 - 1)
+            return
+        if market == "index_flat":
+            assert after.periods_count == 1
+            assert after.benchmark_return == 0.0
+            assert after.benchmark_caliber == "index_weights"
+            assert after.benchmark_fallback_reason is None
+            return
+        if market == "mixed_index":
+            assert (
+                after.benchmark_fallback_reason
+                == "cash_proxy_missing_prices(1/3 periods)+index_weights(2/3 periods)"
+                "+index_constituent_prices_missing(1/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(14.5 / 11.5 - 1)
+            return
+        if market == "mixed":
+            assert (
+                after.benchmark_fallback_reason
+                == "cash_proxy_missing_prices(1/3 periods)"
+                "+equal_weight_fallback(2/3 periods)"
+                "+no_pit_visible_index_weights(3/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(
+                (1 + 1.5 / 11.5 / 2) * (1 + 1.5 / 13 / 2) - 1
+            )
+            return
+        if market == "partial":
+            # One of two stocks has an updated price. The other keeps its mark.
+            assert after.benchmark_return == pytest.approx(0.075)
+            assert (
+                after.benchmark_fallback_reason
+                == "no_pit_visible_index_weights(1/1 periods)"
+            )
+            return
+        if market != "normal":
+            assert after.benchmark_return == 0
+            assert after.portfolio_return == pytest.approx(0.001)
+            reasons = {
+                "stale": (
+                    "equal_weight_fallback(1/1 periods)"
+                    "+previous_prices_only(1/1 periods)"
+                    "+no_pit_visible_index_weights(1/1 periods)"
+                ),
+                "unpriced_basket": (
+                    "equal_weight_fallback(1/1 periods)"
+                    "+previous_prices_only(1/1 periods)"
+                    "+index_constituent_prices_missing(1/1 periods)"
+                ),
+                "index_stale": (
+                    "index_weights(1/1 periods)+previous_prices_only(1/1 periods)"
+                ),
+                "missing": (
+                    "cash_proxy_missing_prices(1/1 periods)"
+                    "+no_pit_visible_index_weights(1/1 periods)"
+                ),
+                "flat": "no_pit_visible_index_weights(1/1 periods)",
+            }
+            assert after.benchmark_fallback_reason == reasons[market]
+            expected_method = (
+                "index_weights" if market == "index_stale" else "equal_weight_fallback"
+            )
+            assert after.benchmark_caliber == expected_method
+            return
+        # The two eligible industries rose 15% and 0% respectively.
+        assert before.benchmark_return == pytest.approx(0.075)
+        assert after.portfolio_return == pytest.approx(0.001)
+        assert after.benchmark_return == pytest.approx(before.benchmark_return)
+        assert after.excess_return == pytest.approx(0.001 - 0.075)
+        if invested:
+            assert any("当日行业拆分不可用" in b.bucket for b in after.buckets)
     finally:
         journal.close()
         pool.close_all()

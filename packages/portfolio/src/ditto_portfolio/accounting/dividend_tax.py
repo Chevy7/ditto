@@ -537,6 +537,7 @@ def replay_account_lots_with_dividends(
                     trade_date=date.fromisoformat(ev.trade_date),
                     quantity=ev.quantity,
                     gross_amount=ev.gross_amount,
+                    price=ev.price,
                     fees=ev.fees,
                     tax=ev.tax,
                     acquired_date=(

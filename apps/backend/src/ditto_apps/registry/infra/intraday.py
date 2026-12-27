@@ -604,13 +604,11 @@ class IntradayCompositionProvider(Provider):
             account_id: str,
             start_date: date,
             end_date: date,
-            as_of_date: date,
         ) -> IntradayTcaReportLike | None:
             view = intraday_tca.get_period_tca(
                 account_id=account_id,
                 start_date=start_date,
                 end_date=end_date,
-                as_of_date=as_of_date,
             )
             return view.report
 

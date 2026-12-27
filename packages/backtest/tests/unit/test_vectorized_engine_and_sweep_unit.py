@@ -64,6 +64,38 @@ def _make_panel(
 class TestVectorizedEngineMicrostructure:
     """Verify price modes, limit/suspension masks, square-root impact, and ADV cap."""
 
+    @pytest.mark.parametrize(
+        ("lot", "price", "cash"), [(1, 9.15, 210.45), (100, 9.05, 20815.0)]
+    )
+    @pytest.mark.parametrize(("shortfall", "lots"), [(0.0, 23), (0.01, 22)])
+    def test_integer_lot_cent_boundary(
+        self, lot: int, price: float, cash: float, shortfall: float, lots: int
+    ) -> None:
+        """Exactly funded buys fill all lots, one cent short never rounds up."""
+        panel, _ = _make_panel(t_len=3, n_len=2)
+        panel.open[:] = price
+        panel.close[:] = price + 1
+        panel.vwap[:] = price
+        result = VectorizedBacktestEngine().run(
+            panel,
+            target_weights=np.tile([1.0, 0.0], (3, 1)),
+            config=VectorizedBacktestConfig(
+                initial_cash=cash - shortfall,
+                lot_size=lot,
+                price_mode="next_vwap",
+                rebalance_freq="daily",
+                signal_lag=1,
+                commission_rate=0,
+                stamp_duty_rate=0,
+                transfer_fee_rate=0,
+                base_slippage_bps=0,
+                impact_model="none",
+                max_adv_participation=0.0,
+            ),
+        )
+        assert result.nav[0] == pytest.approx(cash - shortfall, abs=1e-9)
+        assert result.nav[1] == pytest.approx(cash - shortfall + lot * lots, abs=1e-9)
+
     @pytest.mark.parametrize("price_mode", ["next_open", "next_vwap", "close"])
     def test_price_modes_execute_cleanly_and_conserve_cash(
         self, price_mode: PriceMode

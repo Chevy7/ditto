@@ -282,6 +282,7 @@ export function ReviewHeader({
 						value={endDate}
 						onChange={onEndDateChange}
 					/>
+					<span className="text-xs text-(--text-secondary)">按交易日复盘，包含事后补录与更正</span>
 				</div>
 
 				<div className="flex flex-wrap items-center gap-1.5">

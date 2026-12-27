@@ -23,8 +23,8 @@ from ditto_analysis.validation.deflated_sharpe import (
     estimate_effective_trials,
 )
 from ditto_analysis.validation.walk_forward import build_walk_forward_splits
+from ditto_application.queries._review_brinson import _build_day_portfolio_buckets
 from ditto_application.queries._review_cockpit_attribution import (
-    _build_day_portfolio_buckets,
     _portfolio_day_weights_and_return,
 )
 from ditto_backtest.vectorized.engine import (
@@ -414,10 +414,15 @@ def test_full_rebalance_day_attribution_no_50pct_return_haircut() -> None:
         1: [(date(2020, 1, 1), None, "银行")],
         2: [(date(2020, 1, 1), None, "电子")],
     }
+    from ditto_portfolio.ledger_capital import ledger_movements
+
+    movements = ledger_movements(
+        day_events, start=d_curr.isoformat(), end=d_curr.isoformat()
+    )
     buckets = _build_day_portfolio_buckets(
         open_snap=open_snap,
         end_snap=end_snap,
-        day_events=day_events,
+        day_events=movements,
         ind_intervals=ind_intervals,
         curr_d=d_curr,
     )
@@ -428,7 +433,7 @@ def test_full_rebalance_day_attribution_no_50pct_return_haircut() -> None:
     )
 
     style_res = _portfolio_day_weights_and_return(
-        open_snap=open_snap, end_snap=end_snap, day_events=day_events
+        open_snap=open_snap, end_snap=end_snap, day_events=movements
     )
     assert style_res is not None
     w_p, r_p = style_res

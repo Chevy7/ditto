@@ -1,6 +1,6 @@
+import { mapPendingCorporateActionDtoToViewModel, type PendingCorporateActionViewModel } from "@/entities/account";
 import type {
 	AccountPerformanceSummaryDto,
-	PendingCorporateActionDto,
 	PendingCorporateActionListDto,
 	SevenTermEquityConservationDto,
 } from "../../api/account-trust";
@@ -27,33 +27,12 @@ export interface AccountPerformanceSummaryViewModel {
 	readonly accountKind: string;
 	readonly startDate: string;
 	readonly endDate: string;
+	readonly valuationEndDate: string;
+	readonly dataGeneration: number;
+	readonly ledgerHash: string;
 	readonly twrRate: number | null;
 	readonly mwrXirrRate: number | null;
 	readonly conservation: SevenTermConservationViewModel;
-}
-
-export interface PendingCorporateActionViewModel {
-	readonly actionId: string;
-	readonly accountId: string;
-	readonly accountName: string;
-	readonly actionKind:
-		| "cash_dividend"
-		| "stock_distribution"
-		| "dividend_tax_withholding"
-		| "dividend_tax_manual_verify";
-	readonly instrumentId: number;
-	readonly ticker: string;
-	readonly instrumentName: string;
-	readonly assetClass: "stock" | "etf" | "cb";
-	readonly eventDate: string;
-	readonly suggestedEventType: "dividend" | "split" | "tax";
-	readonly suggestedQuantity: string;
-	readonly suggestedGrossAmount: string;
-	readonly taxRate: number | null;
-	readonly holdingPeriodBucket: "le_1m" | "gt_1m_le_1y" | "gt_1y" | null;
-	readonly taxableBaseCny: string | null;
-	readonly idempotencyKey: string;
-	readonly explanation: string;
 }
 
 function toFiniteNumber(raw: string | number | null | undefined): number {
@@ -90,43 +69,18 @@ export function mapAccountPerformanceDtoToViewModel(
 		accountKind: dto.account_kind,
 		startDate: dto.start_date,
 		endDate: dto.end_date,
+		valuationEndDate: dto.valuation_end_date,
+		dataGeneration: dto.data_generation,
+		ledgerHash: dto.ledger_hash,
 		twrRate: dto.twr_rate ?? null,
 		mwrXirrRate: dto.mwr_xirr_rate ?? null,
 		conservation: mapSevenTermConservationDtoToViewModel(dto.conservation),
 	};
 }
 
-export function mapPendingCorporateActionDtoToViewModel(
-	dto: PendingCorporateActionDto,
-): PendingCorporateActionViewModel {
-	const parsedTaxRate =
-		dto.tax_rate !== null && dto.tax_rate !== undefined && Number.isFinite(Number(dto.tax_rate))
-			? Number(dto.tax_rate)
-			: null;
-	return {
-		actionId: dto.action_id,
-		accountId: dto.account_id,
-		accountName: dto.account_name,
-		actionKind: dto.action_kind,
-		instrumentId: dto.instrument_id,
-		ticker: dto.ticker,
-		instrumentName: dto.instrument_name,
-		assetClass: dto.asset_class,
-		eventDate: dto.event_date,
-		suggestedEventType: dto.suggested_event_type,
-		suggestedQuantity: String(dto.suggested_quantity),
-		suggestedGrossAmount: String(dto.suggested_gross_amount),
-		taxRate: parsedTaxRate,
-		holdingPeriodBucket: dto.holding_period_bucket ?? null,
-		taxableBaseCny:
-			dto.taxable_base_cny !== null && dto.taxable_base_cny !== undefined ? String(dto.taxable_base_cny) : null,
-		idempotencyKey: dto.idempotency_key,
-		explanation: dto.explanation,
-	};
-}
-
 export function mapPendingCorporateActionListDtoToViewModels(
 	dto: PendingCorporateActionListDto,
 ): readonly PendingCorporateActionViewModel[] {
-	return (dto.items ?? []).map(mapPendingCorporateActionDtoToViewModel);
+	if (!Array.isArray(dto.items)) throw new Error("待办列表缺失，请重试");
+	return dto.items.map(mapPendingCorporateActionDtoToViewModel);
 }

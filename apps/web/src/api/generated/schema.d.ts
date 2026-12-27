@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3f2d04de12ead497535fd60171e2992b0398dd83cd08700c3b3cc9d3effb60ad
+ * Schema SHA-256: 360a0b0f5bd65c176225079082092a2b51ee758c6e36ab17a96b34f5e8cc965c
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2359,7 +2359,7 @@ export interface paths {
         };
         /**
          * Get Review Cockpit
-         * @description Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans.
+         * @description Review by trade date using the latest ledger revisions, including backfills.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -6435,11 +6435,15 @@ export interface components {
             /** Account Kind */
             account_kind: string;
             conservation: components["schemas"]["SevenTermEquityConservationResponse"];
+            /** Data Generation */
+            data_generation: number;
             /**
              * End Date
              * Format: date
              */
             end_date: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Mwr Xirr Rate */
             mwr_xirr_rate?: number | null;
             /**
@@ -6449,6 +6453,11 @@ export interface components {
             start_date: string;
             /** Twr Rate */
             twr_rate?: number | null;
+            /**
+             * Valuation End Date
+             * Format: date
+             */
+            valuation_end_date: string;
         };
         /**
          * AccountResponse
@@ -6620,6 +6629,8 @@ export interface components {
             cash_delta: string;
             /** Ditto Cash Total */
             ditto_cash_total: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Matched Count */
             matched_count: number;
             /** Mismatch Count */
@@ -9504,6 +9515,8 @@ export interface components {
         CorrectManualEventRequest: {
             /** Corrects Event Id */
             corrects_event_id: string;
+            /** Expected Ledger Hash */
+            expected_ledger_hash: string;
             replacement: components["schemas"]["ManualEventRequest"];
         };
         /**
@@ -13237,6 +13250,8 @@ export interface components {
             content_base64?: string | null;
             /** Csv Text */
             csv_text?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /**
              * Merge Same Order
              * @default true
@@ -14978,6 +14993,8 @@ export interface components {
             event_type: components["schemas"]["ManualBusinessEventType"];
             /** Executed At */
             executed_at?: string | null;
+            /** Expected Ledger Hash */
+            expected_ledger_hash?: string | null;
             /** External Reference */
             external_reference?: string | null;
             /**
@@ -17534,6 +17551,8 @@ export interface components {
             instrument_id: number;
             /** Instrument Name */
             instrument_name: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /**
              * Suggested Event Type
              * @enum {string}
@@ -18444,6 +18463,8 @@ export interface components {
              * Format: date
              */
             as_of_date: string;
+            /** Ledger View */
+            ledger_view?: ("working" | "historical") | null;
             /** @default POST_CLOSE */
             phase: components["schemas"]["QueryPhase"];
             /** Reverses Event Id */
@@ -19253,6 +19274,8 @@ export interface components {
             can_reverse: boolean;
             /** Cash Delta */
             cash_delta: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Position Deltas */
             position_deltas: components["schemas"]["ReversalPositionDeltaResponse"][];
             /** Reason */
@@ -19267,6 +19290,8 @@ export interface components {
         ReverseManualEventRequest: {
             /** Actor */
             actor: string;
+            /** Expected Ledger Hash */
+            expected_ledger_hash: string;
             /**
              * Note
              * @default
@@ -20875,6 +20900,8 @@ export interface components {
             failed_count: number;
             /** Items */
             items: components["schemas"]["StatementPreviewRowResponse"][];
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Merged Order Groups */
             merged_order_groups: number;
             /** New Count */
@@ -32801,6 +32828,7 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                ledger_view?: ("working" | "historical") | null;
                 /** @description Value positions at the latest visible closes for this clock. */
                 mark_to_market?: boolean;
                 recorded_through?: string | null;
@@ -32912,6 +32940,7 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                ledger_view?: ("working" | "historical") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -33020,6 +33049,7 @@ export interface operations {
                 end_date: string;
                 phase?: components["schemas"]["QueryPhase"];
                 start_date?: string | null;
+                ledger_view?: ("working" | "historical") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

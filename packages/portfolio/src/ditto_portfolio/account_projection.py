@@ -66,9 +66,11 @@ __all__ = [
     "CashSnapshot",
     "PortfolioPositionSnapshot",
     "PortfolioSnapshot",
+    "account_streams_through",
     "consolidate_cash_flow_decompositions",
     "consolidate_ledger_hash",
     "consolidate_portfolio_snapshots",
+    "dated_business_events",
     "decompose_cash_flow",
     "is_consolidated_manual_account_id",
     "resolve_control_state",
@@ -212,29 +214,7 @@ class AccountLedgerRebuilder:
         _parse_date(as_of, "as_of")
         retained = tuple(event for event in events if event.trade_date <= as_of)
         self._validate_stream(account, retained)
-        active, replacements = _resolve_controls(retained)
-        projection = _ProjectionState(
-            available_cash=_ZERO,
-            settled_cash=_ZERO,
-            positions={},
-        )
-        for event in retained:
-            if event.event_type in {
-                AccountEventType.CORRECTION,
-                AccountEventType.REVERSAL,
-            }:
-                continue
-            replacement = replacements.get(event.event_id)
-            if replacement is not None:
-                self._apply(
-                    replacement,
-                    replacement.replacement_event_type,
-                    projection,
-                    as_of,
-                )
-            elif event.event_id in active:
-                self._apply(event, event.event_type, projection, as_of)
-
+        projection = self._project(retained, as_of)
         prices = valuation_prices or {}
         valuation_complete = all(
             instrument_id in prices for instrument_id in projection.positions
@@ -286,6 +266,100 @@ class AccountLedgerRebuilder:
             ledger_hash=_ledger_hash(retained),
             valuation_complete=valuation_complete,
         )
+
+    def validate_append(
+        self,
+        account: AccountDefinition,
+        prefix: tuple[AccountEvent, ...],
+        additions: tuple[AccountEvent, ...],
+    ) -> PortfolioSnapshot:
+        """
+        Check cash, inventory and control targets at each affected boundary.
+
+        The committed prefix is replayable. Hashes, ownership and uniqueness
+        are independent of the cutoff. Validate them once on the complete stream.
+        """
+        events = prefix + additions
+        latest = max(e.trade_date for e in events)
+        snapshot = self.rebuild(account=account, events=events, as_of=latest)
+        first = min(e.trade_date for e in additions)
+        # Additional cash never invalidates a previously valid position or flow.
+        if all(
+            e.event_type in _CASH_IN_TYPES and e.net_cash >= _ZERO for e in additions
+        ):
+            return snapshot
+        if snapshot.cash.settled < _ZERO:
+            raise AccountLedgerError(f"insufficient settled cash on {latest}")
+        cutoffs = {e.trade_date for e in prefix if e.trade_date > first}
+        if cutoffs:
+            cutoffs.update(e.trade_date for e in additions)
+        else:
+            cutoffs.update(
+                e.trade_date
+                for e in additions
+                if (e.replacement_event_type or e.event_type)
+                in _POSITION_OUT_TYPES
+                | _CORPORATE_ACTION_TYPES
+                | {
+                    AccountEventType.SELL,
+                    AccountEventType.REVERSAL,
+                    AccountEventType.CORRECTION,
+                }
+            )
+        # Debits can settle before their funding. Check the day's net
+        # settlement, so two legs that clear together remain valid.
+        cutoffs.update(
+            e.settlement_date
+            for e in events
+            if e.net_cash < _ZERO and e.settlement_date >= first
+        )
+        # A pending merge is the only settlement that can decrease inventory.
+        cutoffs.update(
+            e.settlement_date
+            for e in events
+            if (e.replacement_event_type or e.event_type) is AccountEventType.MERGE
+            and e.settlement_date > e.trade_date
+            and e.settlement_date >= first
+        )
+        for day in sorted(cutoffs - {latest}):
+            retained = tuple(e for e in events if e.trade_date <= day)
+            # Reversals can target other reversals. A later control may
+            # revive a target that was already suppressed at this cutoff.
+            if day < latest and any(
+                e.event_type is AccountEventType.REVERSAL for e in additions
+            ):
+                self._validate_stream(account, retained)
+            if self._project(retained, day).settled_cash < _ZERO:
+                raise AccountLedgerError(f"insufficient settled cash on {day}")
+        return snapshot
+
+    def _project(
+        self, retained: tuple[AccountEvent, ...], as_of: str
+    ) -> _ProjectionState:
+        active, replacements = _resolve_controls(retained)
+        projection = _ProjectionState(
+            available_cash=_ZERO,
+            settled_cash=_ZERO,
+            positions={},
+        )
+        for event in retained:
+            if event.event_type in {
+                AccountEventType.CORRECTION,
+                AccountEventType.REVERSAL,
+            }:
+                continue
+            replacement = replacements.get(event.event_id)
+            if replacement is not None:
+                self._apply(
+                    replacement,
+                    replacement.replacement_event_type,
+                    projection,
+                    as_of,
+                )
+            elif event.event_id in active:
+                self._apply(event, event.event_type, projection, as_of)
+
+        return projection
 
     @staticmethod
     def _validate_control_target(
@@ -444,9 +518,7 @@ def _apply_position_inflow(
     as_of: str,
 ) -> None:
     total_quantity = _quantity(state.quantity + event.quantity)
-    acquisition_cost = event.gross_amount
-    if effective_type is AccountEventType.BUY:
-        acquisition_cost = _money(acquisition_cost + event.fees + event.tax)
+    acquisition_cost = event.position_inflow_cost
     total_cost = state.average_cost * state.quantity + acquisition_cost
     positions[instrument_id] = _PositionState(
         quantity=total_quantity,
@@ -481,7 +553,10 @@ def _apply_corporate_action(
     available_change = (
         direction * event.quantity if event.settlement_date <= as_of else _ZERO
     )
-    new_available_quantity = _quantity(state.available_quantity + available_change)
+    # A pending merge cannot leave the sold quantity available for a second sale.
+    new_available_quantity = min(
+        new_quantity, _quantity(state.available_quantity + available_change)
+    )
     if new_quantity <= _ZERO:
         raise AccountLedgerError("corporate action must leave positive quantity")
     if new_available_quantity < _ZERO:
@@ -532,6 +607,40 @@ def resolve_control_state(
     active, replacements = _resolve_controls(retained)
     suppressed = {event.event_id for event in retained} - active
     return suppressed, set(replacements)
+
+
+def account_streams_through(
+    events: Iterable[AccountEvent], end: str
+) -> dict[str, list[AccountEvent]]:
+    """Keep journal order and account-local control identities through end."""
+    accounts: dict[str, list[AccountEvent]] = {}
+    for event in events:
+        if event.trade_date <= end:
+            accounts.setdefault(event.account_id, []).append(event)
+    return accounts
+
+
+def dated_business_events(
+    events: Iterable[AccountEvent], *, through: str
+) -> tuple[tuple[str, AccountEvent], ...]:
+    """
+    Trade analytics ordered by the original slot of each visible fill.
+
+    A correction changes values when visible, without changing the journal
+    identity or moving a lot past its subsequent disposal. Sort after resolving
+    each account's control stream. Equal-day fills retain their journal order.
+    """
+    dated: list[tuple[str, AccountEvent]] = []
+    for stream in account_streams_through(events, through).values():
+        days = {event.event_id: event.trade_date for event in stream}
+        for event in resolve_effective_events(stream):
+            day = (
+                days[event.corrects_event_id]
+                if event.corrects_event_id
+                else event.trade_date
+            )
+            dated.append((day, event))
+    return tuple(sorted(dated, key=lambda pair: pair[0]))
 
 
 def resolve_effective_events(

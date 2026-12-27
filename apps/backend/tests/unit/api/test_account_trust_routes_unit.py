@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
@@ -29,11 +29,16 @@ class _FakeTrustService:
         account_id: str,
         start_date: date | None = None,
         end_date: date,
+        valuation_end_date: date,
+        historical_at: datetime | None,
     ) -> AccountPerformanceSummary:
         if account_id == "missing":
             raise AppNotFoundError("account not found: missing")
         eff_start = start_date or date(2026, 5, 1)
         return AccountPerformanceSummary(
+            valuation_end_date=valuation_end_date,
+            data_generation=2,
+            ledger_hash="a" * 64,
             account_id=account_id,
             account_kind="manual",
             start_date=eff_start,
@@ -62,6 +67,8 @@ class _FakeTrustService:
         *,
         account_id: str | None,
         as_of_date: date,
+        ledger_date: date,
+        historical_at: datetime | None,
     ) -> tuple[PendingCorporateActionItem, ...]:
         if account_id == "missing":
             raise AppNotFoundError("account not found: missing")
@@ -71,6 +78,7 @@ class _FakeTrustService:
                 account_id=account_id or "manual-1",
                 account_name="主实盘账本",
                 action_kind="cash_dividend",
+                ledger_hash="a" * 64,
                 instrument_id=101,
                 ticker="600519.SH",
                 instrument_name="贵州茅台",
@@ -139,6 +147,7 @@ def test_account_performance_summary_and_pending_ca_routes() -> None:
         assert r_ca.status_code == 200
         ca_data = r_ca.json()["data"]
         assert len(ca_data["items"]) == 1
+        assert ca_data["items"][0]["ledger_hash"] == "a" * 64
         assert ca_data["items"][0]["action_kind"] == "cash_dividend"
         assert ca_data["items"][0]["ticker"] == "600519.SH"
 

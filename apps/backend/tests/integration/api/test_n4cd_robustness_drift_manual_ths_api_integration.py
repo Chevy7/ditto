@@ -529,6 +529,7 @@ def _assert_all_manual_writes_rejected(
             "POST",
             "/api/v1/portfolio/accounts/ALL_MANUAL/corrections",
             {
+                "expected_ledger_hash": "unavailable",
                 "corrects_event_id": "fake-id",
                 "replacement": {
                     "event_type": "deposit",
@@ -544,6 +545,7 @@ def _assert_all_manual_writes_rejected(
             "POST",
             "/api/v1/portfolio/accounts/ALL_MANUAL/reversals",
             {
+                "expected_ledger_hash": "unavailable",
                 "reverses_event_id": "fake-id",
                 "trade_date": d_asof,
                 "settlement_date": d_asof,
@@ -675,6 +677,55 @@ def _assert_all_manual_writes_rejected(
         )
         body = resp.json()
         assert body["error_code"] == "CONSOLIDATED_ACCOUNT_READ_ONLY", f"{url}: {body}"
+
+
+@pytest.mark.pit
+def test_latest_review_exports_late_recorded_fills(
+    monkeypatch: pytest.MonkeyPatch,
+    n4cd_env: tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter],
+) -> None:
+    from ditto_analysis.intraday import IntradayTradeMarketData
+    from ditto_application.queries.intraday.tca_query import IntradayTcaQueryService
+
+    # No remote tick source. Use the real journal, query, DI and Markdown loader.
+    def market(*_args: object, **_kwargs: object) -> IntradayTradeMarketData:
+        return IntradayTradeMarketData(
+            prev_close=10,
+            open_price=10,
+            day_high=12,
+            day_low=9,
+            day_vwap=10,
+            vwap_caliber="bar_5m_typical",
+            val_price=None,
+            vah_price=None,
+            bars_5m=(),
+        )
+
+    monkeypatch.setattr(IntradayTcaQueryService, "_load_day_market_data", market)
+    client, days, *_ = n4cd_env
+    day = days[25].isoformat()
+    _seed_two_manual_accounts(client, day, f"{day}T09:00:00+08:00")
+    query = {
+        "account_id": "manual-alpha",
+        "start_date": day,
+        "end_date": days[26].isoformat(),
+    }
+    route = "/api/v1/portfolio/reviews"
+    latest = client.get(route + "/intraday-tca", params=query)
+    assert latest.status_code == 200, latest.text
+    assert latest.json()["data"]["total_trades"] == 2
+    historic = client.get(
+        route + "/intraday-tca",
+        params={**query, "as_of_date": days[26].isoformat(), "phase": "POST_CLOSE"},
+    )
+    assert historic.status_code == 200, historic.text
+    assert historic.json()["data"]["total_trades"] == 0
+    exported = client.get(route + "/report-markdown", params=query)
+    assert exported.status_code == 200, exported.text
+    assert (
+        "成交笔数: 2"
+        in exported.json()["data"]["markdown"].split("## 4.")[1].split("## 5.")[0]
+    )
 
 
 def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(

@@ -69,6 +69,11 @@ class _AccountJournal:
     def append(self, event: AccountEvent) -> AccountEvent:
         raise AssertionError("comparison query must not append ledger events")
 
+    def append_manual_if_revision(
+        self, events: tuple[AccountEvent, ...], *, expected_ledger_hash: str
+    ) -> None:
+        raise AssertionError("read-only journal cannot post manual events")
+
     def append_if_revision(
         self,
         event: AccountEvent,

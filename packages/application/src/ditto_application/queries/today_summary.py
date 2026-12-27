@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol, cast
 
@@ -393,10 +393,16 @@ class TodaySummaryQueryService:
         self,
         *,
         clock: QueryClock | None = None,
+        working_ledger_date: date | None = None,
+        historical_at: datetime | None = None,
         account_id: str | None = None,
         watchlist_ids: Sequence[int] = (),
     ) -> TodaySummaryView:
         """Assemble Market Breadth, Account P&L, Macro Pulse, Alerts, and Signals."""
+        if working_ledger_date is not None and (
+            clock is not None or historical_at is not None
+        ):
+            raise AppQueryError("working ledger date conflicts with a historical clock")
         resolved_clock = resolve_default_clock(
             self._catalog_store,
             _DEFAULT_CLOCK_DATASETS,
@@ -418,6 +424,7 @@ class TodaySummaryQueryService:
             resolved_clock,
             account_id=account_id,
             latest_market_date=breadth.trade_date,
+            historical_at=historical_at,
         )
         macro_pulse = self._build_macro_pulse(resolved_clock, breadth=breadth)
         watchlist_alerts = self._build_watchlist_alerts(
@@ -460,6 +467,8 @@ class TodaySummaryQueryService:
                 pending_corporate_actions = trust_svc.list_pending_corporate_actions(
                     account_id=account_id,
                     as_of_date=as_of_ca,
+                    ledger_date=working_ledger_date,
+                    historical_at=historical_at,
                 )
             except (AppNotFoundError, FileNotFoundError):
                 pending_corporate_actions = ()
@@ -808,6 +817,7 @@ class TodaySummaryQueryService:
         *,
         account_id: str | None,
         latest_market_date: date | None,
+        historical_at: datetime | None = None,
     ) -> TodayAccountPnlView | None:
         account = self._select_account(account_id)
         if account is None or self._journal is None:
@@ -824,7 +834,11 @@ class TodaySummaryQueryService:
         except LookupError:
             prev_as_of_day = None
 
-        events = self._journal.list_events(account.account_id)
+        events = tuple(
+            e
+            for e in self._journal.list_events(account.account_id)
+            if historical_at is None or e.recorded_at <= historical_at
+        )
         involved_ids = sorted(
             {int(e.instrument_id) for e in events if e.instrument_id is not None}
         )

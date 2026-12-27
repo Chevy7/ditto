@@ -867,6 +867,7 @@ def test_microstructure_precheck_pulse_and_system_ops_endpoints(
 
 
 @pytest.mark.integration
+@pytest.mark.pit
 def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
     tmp_path: Path,
 ) -> None:
@@ -983,6 +984,26 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
         assert tca_data["insufficient_sample_warning"] is True
         assert len(tca_data["time_buckets"]) == 5
         assert "VWAP" in tca_data["orthogonality_note"]
+        # Both trades took place yesterday but were first recorded at 10:30 today.
+        for phase, expected in (("PRE_OPEN", 0), ("POST_CLOSE", 2)):
+            historical = client.get(
+                "/api/v1/portfolio/reviews/intraday-tca",
+                params={
+                    "account_id": "manual-api-1",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-31",
+                    "as_of_date": "2026-12-11",
+                    "phase": phase,
+                },
+            )
+            assert historical.status_code == 200, historical.text
+            assert historical.json()["data"]["total_trades"] == expected
+            # The historical ledger is cutoff-bound. Intraday bars are a non-PIT cache.
+            assert historical.json()["read_semantics"] == "latest_available"
+            assert (
+                historical.json()["data"]["freshness_semantics"]
+                == "intraday_cached_non_pit"
+            )
     finally:
         journal.close()
 

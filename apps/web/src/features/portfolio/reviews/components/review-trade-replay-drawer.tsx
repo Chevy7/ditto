@@ -23,7 +23,11 @@ import {
 } from "@/entities/instrument";
 import { useBarReplay } from "@/hooks/use-bar-replay";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import type { TradeOverlayBundleResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
+import type {
+	TradeIntradayTcaResponse,
+	TradeOverlayBundleResponse,
+	TradeReplayMetricsResponse,
+} from "../../api/review-cockpit";
 import { reviewsQueries } from "../queries/reviews-queries";
 
 function isoToUnix(iso: string): number {
@@ -35,8 +39,13 @@ function fmtSignedPct(val: number): string {
 	return `${sign}${(Math.abs(val) * 100).toFixed(2)}%`;
 }
 
+type ReplayFill = Pick<
+	TradeIntradayTcaResponse,
+	"side" | "trade_id" | "trade_date" | "instrument_id" | "ticker" | "name" | "fill_price" | "quantity"
+>;
+
 export interface TradeReplayDrawerProps {
-	readonly trade: TradeReplayMetricsResponse;
+	readonly trade: TradeReplayMetricsResponse | ReplayFill;
 	readonly overlayBundle: TradeOverlayBundleResponse | null;
 	/** Optional exact HH:MM:SS fill timestamp (Asia/Shanghai) for minute-bar drill-down anchoring. */
 	readonly executedAt?: string | null | undefined;
@@ -55,6 +64,13 @@ export function TradeReplayDrawer({
 	initialPeriod = "daily",
 	onClose,
 }: TradeReplayDrawerProps) {
+	const isFill = "side" in trade;
+	const fillDay = isFill ? trade.trade_date : trade.entry_date;
+	const fillPrice = isFill ? trade.fill_price : trade.entry_price;
+	const side = isFill ? trade.side : "buy";
+	const sideLabel = side === "sell" ? "卖出" : "买入";
+	const exitDay = isFill ? null : trade.exit_date;
+	const plannedStop = isFill ? null : trade.planned_stop;
 	const drawerRef = useRef<HTMLElement>(null);
 	// Move focus off the initiating evidence button, whose own Escape returns to the waterfall.
 	useEffect(() => {
@@ -79,8 +95,8 @@ export function TradeReplayDrawer({
 	}, [onClose]);
 
 	const intradaySelected = isIntradayBarPeriod(period);
-	const barDateStart = overlayBundle?.bars[0]?.trade_date ?? trade.entry_date;
-	const barDateEnd = overlayBundle?.bars.at(-1)?.trade_date ?? trade.exit_date ?? trade.entry_date;
+	const barDateStart = overlayBundle?.bars[0]?.trade_date ?? fillDay;
+	const barDateEnd = overlayBundle?.bars.at(-1)?.trade_date ?? exitDay ?? fillDay;
 
 	const moneyflowQuery = useQuery(
 		reviewsQueries.replayMoneyflow({
@@ -104,7 +120,7 @@ export function TradeReplayDrawer({
 			period: intradaySelected ? period : "5m",
 			adjustment: "none",
 			clockMode: "historical",
-			asOfDate: trade.entry_date,
+			asOfDate: fillDay,
 			phase: "POST_CLOSE",
 			lookbackDays: 3,
 			overlays: intradayOverlays,
@@ -120,8 +136,8 @@ export function TradeReplayDrawer({
 	const vpQuery = useQuery(
 		instrumentEntityQueries.volumeProfile({
 			keyInstrumentId: trade.instrument_id,
-			tradeDate: trade.entry_date,
-			asOfDate: trade.entry_date,
+			tradeDate: fillDay,
+			asOfDate: fillDay,
 			phase: "POST_CLOSE",
 			numBins: 32,
 			enabled: usingIntraday && showVpoc && Boolean(trade.instrument_id),
@@ -158,10 +174,13 @@ export function TradeReplayDrawer({
 		[showVpoc, usingIntraday, vpQuery.data],
 	);
 
-	const anchoredFillBarTime = useMemo(
-		() => (mappedIntraday ? anchorFillMinuteBarTime(mappedIntraday.bars, trade.entry_date, executedAt) : null),
-		[executedAt, mappedIntraday, trade.entry_date],
-	);
+	const anchoredFillBarTime = useMemo(() => {
+		if (!mappedIntraday || !executedAt) return null;
+		const time = anchorFillMinuteBarTime(mappedIntraday.bars, fillDay, executedAt);
+		if (time === null) return null;
+		const dayStart = Date.parse(`${fillDay}T00:00:00+08:00`);
+		return time * 1000 >= dayStart && time * 1000 < dayStart + 86_400_000 ? time : null;
+	}, [executedAt, mappedIntraday, fillDay]);
 
 	const rawBars = mappedIntraday ? mappedIntraday.bars : rawDailyBars;
 
@@ -170,19 +189,17 @@ export function TradeReplayDrawer({
 			const list: CockpitMarker[] = [...mappedIntraday.markers];
 			if (anchoredFillBarTime !== null) {
 				list.push({
-					id: `buy-minute-${trade.trade_id}`,
+					id: `${side}-minute-${trade.trade_id}`,
 					time: anchoredFillBarTime,
-					kind: "buy",
-					label: executedAt
-						? `成交 ${executedAt} @${trade.entry_price.toFixed(2)}`
-						: `入场 @${trade.entry_price.toFixed(2)}`,
+					kind: side,
+					label: `${sideLabel} ${executedAt} @${fillPrice.toFixed(2)}`,
 				});
 			}
 			return list;
 		}
 		const list: CockpitMarker[] = [];
-		const entryTime = isoToUnix(trade.entry_date);
-		if (trade.signal_id) {
+		const entryTime = isoToUnix(fillDay);
+		if (!isFill && trade.signal_id) {
 			list.push({
 				id: `sig-${trade.trade_id}`,
 				time: entryTime,
@@ -192,15 +209,15 @@ export function TradeReplayDrawer({
 			});
 		}
 		list.push({
-			id: `buy-${trade.trade_id}`,
+			id: `${side}-${trade.trade_id}`,
 			time: entryTime,
-			kind: "buy",
-			label: `买入 @${trade.entry_price.toFixed(2)}`,
+			kind: side,
+			label: `${sideLabel} @${fillPrice.toFixed(2)}`,
 		});
-		if (trade.exit_date) {
+		if (!isFill && exitDay) {
 			list.push({
 				id: `sell-${trade.trade_id}`,
-				time: isoToUnix(trade.exit_date),
+				time: isoToUnix(exitDay),
 				kind: "sell",
 				label: `卖出 @${trade.exit_price.toFixed(2)}`,
 			});
@@ -217,14 +234,28 @@ export function TradeReplayDrawer({
 			}
 		}
 		return list;
-	}, [anchoredFillBarTime, executedAt, mappedIntraday, overlayBundle, showSwing, trade]);
+	}, [
+		anchoredFillBarTime,
+		executedAt,
+		mappedIntraday,
+		overlayBundle,
+		showSwing,
+		trade,
+		side,
+		sideLabel,
+		isFill,
+		exitDay,
+		fillDay,
+		fillPrice,
+	]);
 
 	const rawPriceZones = useMemo<readonly CockpitPriceZone[]>(() => {
 		if (mappedIntraday) return mappedIntraday.priceZones;
 		const zones: CockpitPriceZone[] = [];
-		const entryTime = isoToUnix(trade.entry_date);
-		const endTime = trade.exit_date ? isoToUnix(trade.exit_date) : (rawDailyBars.at(-1)?.time ?? entryTime);
+		const entryTime = isoToUnix(fillDay);
+		const endTime = exitDay ? isoToUnix(exitDay) : (rawDailyBars.at(-1)?.time ?? entryTime);
 		if (
+			!isFill &&
 			trade.mae_price !== null &&
 			trade.mfe_price !== null &&
 			trade.mae_price > 0 &&
@@ -258,7 +289,7 @@ export function TradeReplayDrawer({
 			}
 		}
 		return zones;
-	}, [mappedIntraday, overlayBundle, rawDailyBars, showFvg, trade]);
+	}, [mappedIntraday, overlayBundle, rawDailyBars, showFvg, trade, isFill, exitDay, fillDay]);
 
 	const rawSubPanes = useMemo<readonly CockpitSubPane[]>(() => {
 		if (mappedIntraday) return [];
@@ -316,28 +347,28 @@ export function TradeReplayDrawer({
 		labels.push({
 			id: "trade-fill",
 			label: "成交",
-			price: trade.entry_price,
-			valueText: trade.entry_price.toFixed(2),
+			price: fillPrice,
+			valueText: fillPrice.toFixed(2),
 			color: "var(--action-primary-bg)",
 			priority: INTRADAY_LABEL_PRIORITY.cost,
 			solid: true,
 		});
-		if (trade.planned_stop != null) {
+		if (plannedStop != null) {
 			labels.push({
 				id: "trade-stop",
 				label: "止损",
-				price: trade.planned_stop,
-				valueText: trade.planned_stop.toFixed(2),
+				price: plannedStop,
+				valueText: plannedStop.toFixed(2),
 				color: "var(--status-danger-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.stop,
 			});
 		}
 		return labels;
-	}, [mappedIntraday?.priceLabels, trade.entry_price, trade.planned_stop]);
+	}, [mappedIntraday?.priceLabels, fillPrice, plannedStop]);
 
 	const tradeOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
-		const entryBarOpen =
-			overlayBundle?.bars.find((b) => b.trade_date === trade.entry_date)?.open ?? mappedIntraday?.bars[0]?.open ?? null;
+		// The minute window can begin before the fill day or midway through a session.
+		const entryBarOpen = overlayBundle?.bars.find((b) => b.trade_date === fillDay)?.open ?? null;
 		const anchorPrice =
 			referencePrice !== null && Number.isFinite(referencePrice) && referencePrice > 0
 				? referencePrice
@@ -346,23 +377,23 @@ export function TradeReplayDrawer({
 					: null;
 		if (
 			anchorPrice === null ||
-			!Number.isFinite(trade.entry_price) ||
-			trade.entry_price <= 0 ||
-			Math.abs(trade.entry_price - anchorPrice) <= 1e-6
+			!Number.isFinite(fillPrice) ||
+			fillPrice <= 0 ||
+			Math.abs(fillPrice - anchorPrice) <= 1e-6
 		) {
 			return null;
 		}
-		const diffPct = ((trade.entry_price - anchorPrice) / anchorPrice) * 100;
+		const diffPct = ((fillPrice - anchorPrice) / anchorPrice) * 100;
 		const sign = diffPct > 0 ? "+" : diffPct < 0 ? "−" : "";
 		return {
 			planPrice: anchorPrice,
-			measurePrice: trade.entry_price,
+			measurePrice: fillPrice,
 			label: `成交偏离 ${sign}${Math.abs(diffPct).toFixed(2)}%`,
 			color: "var(--status-warn-fg)",
 			planColor: "var(--brand-accent)",
 			kind: "fill",
 		};
-	}, [mappedIntraday?.bars, overlayBundle?.bars, referencePrice, trade.entry_date, trade.entry_price]);
+	}, [overlayBundle?.bars, referencePrice, fillDay, fillPrice]);
 
 	const replay = useBarReplay({
 		bars: rawBars,
@@ -380,8 +411,8 @@ export function TradeReplayDrawer({
 		}
 	}, [period, stopReplay, trade.trade_id]);
 
-	const entryUnix = isoToUnix(trade.entry_date);
-	const exitUnix = trade.exit_date ? isoToUnix(trade.exit_date) : null;
+	const entryUnix = isoToUnix(fillDay);
+	const exitUnix = exitDay ? isoToUnix(exitDay) : null;
 	const replayRevealsExit =
 		!replay.replayActive || (exitUnix !== null && replay.cutoffTime !== null && replay.cutoffTime >= exitUnix);
 	const replayRunningExtremes = useMemo(() => {
@@ -395,12 +426,12 @@ export function TradeReplayDrawer({
 			if (lo !== null && lo < minLow) minLow = lo;
 			if (hi !== null && hi > maxHigh) maxHigh = hi;
 		}
-		if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || trade.entry_price <= 0) return null;
+		if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || fillPrice <= 0) return null;
 		return {
-			maePct: (minLow - trade.entry_price) / trade.entry_price,
-			mfePct: (maxHigh - trade.entry_price) / trade.entry_price,
+			maePct: (minLow - fillPrice) / fillPrice,
+			mfePct: (maxHigh - fillPrice) / fillPrice,
 		};
-	}, [entryUnix, replay.cutoffTime, replay.replayActive, replay.visibleBars, trade.entry_price]);
+	}, [entryUnix, replay.cutoffTime, replay.replayActive, replay.visibleBars, fillPrice]);
 
 	return (
 		<section
@@ -427,10 +458,13 @@ export function TradeReplayDrawer({
 						data-testid="review-replay-header-metrics"
 						className="mt-0.5 font-data text-xs text-(--color-foreground-secondary)"
 					>
-						{replay.replayActive && !replayRevealsExit ? (
+						{isFill ? (
 							<>
-								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {trade.entry_date} @
-								{trade.entry_price.toFixed(2)}
+								{sideLabel} {fillDay} @{fillPrice.toFixed(2)} · {trade.quantity} 股 · 单笔成交
+							</>
+						) : replay.replayActive && !replayRevealsExit ? (
+							<>
+								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {fillDay} @{fillPrice.toFixed(2)}
 								{replayRunningExtremes
 									? ` · 截至当前 MAE ${fmtSignedPct(replayRunningExtremes.maePct)} · MFE ${fmtSignedPct(replayRunningExtremes.mfePct)}`
 									: " · 尚未到达入场日"}
@@ -438,8 +472,8 @@ export function TradeReplayDrawer({
 							</>
 						) : (
 							<>
-								入场 {trade.entry_date} @{trade.entry_price.toFixed(2)} · 离场 {trade.exit_date ?? "持仓中"} @
-								{trade.exit_price.toFixed(2)} · MAE {trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
+								入场 {fillDay} @{fillPrice.toFixed(2)} · 离场 {exitDay ?? "持仓中"} @{trade.exit_price.toFixed(2)} · MAE{" "}
+								{trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
 								{trade.mfe_rate !== null ? fmtSignedPct(trade.mfe_rate) : "—"}
 								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
 								{trade.note ? ` · ${trade.note}` : " · 未记录理由"}
@@ -534,14 +568,20 @@ export function TradeReplayDrawer({
 					data-testid="review-replay-intraday-fallback"
 					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--feedback-banner-warning-border) bg-(--status-warn-bg) px-3 py-1.5 text-xs text-(--status-warn-fg)"
 				>
-					<span>分钟源暂不可用，已自动回退日线回放（保留所选周期 {period}）</span>
+					<span>
+						{rawDailyBars.length > 0
+							? `分钟源暂不可用，已自动回退日线回放（保留所选周期 ${period}）`
+							: "分钟源暂不可用，当前时点没有可回退的日线。"}
+					</span>
 					<Button type="button" size="xs" variant="outline" onClick={() => void intradayQuery.refetch()}>
 						恢复分钟源
 					</Button>
 				</div>
 			)}
 
-			{replay.visibleBars.length === 0 ? (
+			{intradaySelected && intradayQuery.isPending ? (
+				<p role="status">正在读取分钟行情…</p>
+			) : replay.visibleBars.length === 0 ? (
 				<p className="py-6 text-center text-xs text-(--color-foreground-secondary)">该交易区间内暂无本地 K 线快照。</p>
 			) : (
 				<ChartCockpit
@@ -573,7 +613,7 @@ export function TradeReplayDrawer({
 						dataSourceName: usingIntraday
 							? `ReviewReplay ${trade.trade_id} (${period})`
 							: `ReviewReplay ${trade.trade_id}`,
-						asOfIso: trade.exit_date ?? trade.entry_date,
+						asOfIso: exitDay ?? fillDay,
 						period: usingIntraday ? period : "daily",
 					}}
 				/>

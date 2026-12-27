@@ -413,7 +413,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await drawer.getByRole("button", { name: "关闭回放" }).click();
 		await expect(drawer).toHaveCount(0);
 
-		// Exports: Markdown, CSV (both carrying PIT metadata header), and PNG via consolidated V15 Export Menu
+		// Downloads retain ledger revision semantics independently from the response envelope.
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [mdDownload] = await Promise.all([
 			page.waitForEvent("download"),
@@ -424,6 +424,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const mdContent = await readFile(mdPath!, "utf8");
 		expect(mdContent).toContain("240,000");
 		expect(mdContent).toContain("248,000");
+        expect(mdContent).toContain("最新账本修订");
+        expect(mdContent).not.toContain("PIT 口径");
 
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [csvDownload] = await Promise.all([
@@ -433,7 +435,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const csvPath = await csvDownload.path();
 		expect(csvPath).toBeTruthy();
 		const csvContent = await readFile(csvPath!, "utf8");
-		expect(csvContent).toContain("# PIT_ACCOUNT=manual-review,PERIOD=2026-06-01..2026-06-05");
+		expect(csvContent).toContain("# LEDGER=latest_available,ACCOUNT=manual-review,PERIOD=2026-06-01..2026-06-05");
 
 		await page.getByTestId("review-export-menu-trigger").click();
 		const [pngDownload] = await Promise.all([
@@ -601,5 +603,72 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+
+	test("An uncertain deposit survives reload. A lost response and a failed summary never duplicate cash", async ({page})=>{
+		const path="/api/v1/portfolio/accounts/manual-exec";
+		const keys:string[]=[];
+		const bodies:string[]=[];
+		let dropAfterCommit=false;
+		let failSummary=false;
+		let summaryFailures=0;
+		await page.route("**"+path+"/events",async route=>{
+			const request=route.request();
+			if(request.method()!=="POST") return route.continue();
+			keys.push(request.headers()["idempotency-key"]??"");
+			bodies.push(request.postData()??"");
+			if(keys.length===1) return route.abort("failed");
+			const response=await route.fetch();
+			expect(response.status()).toBe(201);
+			if(dropAfterCommit) return route.abort("failed");
+			await route.fulfill({response});
+		});
+		await page.route("**"+path+"/performance-summary?*",async route=>{
+			if(!failSummary) return route.continue();
+			summaryFailures++;
+			await route.fulfill({status:503,json:{detail:"汇总暂时失联"}});
+		});
+		await page.goto(webOrigin+"/portfolio/accounts?tab=manual&account_id=manual-exec",{waitUntil:"networkidle"});
+		const submit=page.getByTestId("manual-event-submit-btn");
+		const pending=page.getByText(/回执待核对/);
+		await page.getByTestId("manual-draft-tab-deposit").click();
+		await page.getByLabel("总额",{exact:true}).fill("800");
+		await page.getByLabel("备注",{exact:true}).fill("断连前入金");
+		await submit.click();
+		await expect(pending).toBeVisible();
+		await page.getByTestId("manual-draft-tab-withdraw").click();
+		await page.getByTestId("manual-draft-tab-deposit").click();
+		await page.reload({waitUntil:"networkidle"});
+		await expect(pending).toBeVisible();
+		await expect(page.getByLabel("总额",{exact:true})).toHaveValue("800");
+		expect(keys).toHaveLength(1);
+		failSummary=true;
+		await submit.click();
+		await expect(page.getByText(/入账凭证/)).toBeVisible();
+		const retry=page.getByRole("button",{name:"重试业绩汇总"});
+		await expect(retry).toBeVisible({timeout:10000});
+		expect(summaryFailures).toBeGreaterThan(0);
+		expect(keys).toHaveLength(2);
+		expect(keys[0]).toMatch(/^manual-event:/);
+		expect(keys[1]).toEqual(keys[0]);
+		expect(bodies[1]).toEqual(bodies[0]);
+		failSummary=false;
+		await retry.click();
+		await expect(retry).toHaveCount(0);
+		expect(keys).toHaveLength(2);
+		await expect(page.locator("article",{hasText:"断连前入金"})).toHaveCount(1);
+		dropAfterCommit=true;
+		await page.getByLabel("备注",{exact:true}).fill("断连后入金");
+		await submit.click();
+		await expect(pending).toBeVisible();
+		await page.reload({waitUntil:"networkidle"});
+		await expect(pending).toBeVisible();
+		await expect(page.locator("article",{hasText:"断连后入金"})).toHaveCount(1);
+		await submit.click();
+		await expect(page.getByText(/事件已重放/)).toBeVisible();
+		await expect(pending).toHaveCount(0);
+		await expect(page.locator("article",{hasText:"断连后入金"})).toHaveCount(1);
+		expect(keys).toHaveLength(3);
+		expect(keys[2]).not.toEqual(keys[1]);
 	});
 });

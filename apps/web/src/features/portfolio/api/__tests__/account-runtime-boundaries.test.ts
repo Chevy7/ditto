@@ -8,6 +8,7 @@ import {
 	importManualCsv,
 	type ManualEventRequest,
 	previewManualReversal,
+	previewManualStatementImport,
 	type ReverseManualEventRequest,
 	recordManualAccountEvent,
 	reverseManualAccountEvent,
@@ -74,6 +75,7 @@ const manualEventBody: ManualEventRequest = {
 };
 
 const reverseManualEventBody: ReverseManualEventRequest = {
+	expected_ledger_hash: "revision-1",
 	actor: "local-user",
 	idempotency_key: "manual-reversal-1",
 	note: "reverse",
@@ -82,9 +84,152 @@ const reverseManualEventBody: ReverseManualEventRequest = {
 	trade_date: "2026-09-04",
 };
 
+const posted = {
+	...manualEventBody,
+	account_id: "manual-a",
+	account_kind: "manual",
+	event_id: "event",
+	event_hash: `account-event:sha256:${"a".repeat(64)}`,
+	currency: "CNY",
+	source: "manual_entry",
+	net_cash: "-1005.00",
+	external_reference: null,
+	flow_position: null,
+	corrects_event_id: null,
+	reverses_event_id: null,
+	replacement_event_type: null,
+};
+const reversed = {
+	...posted,
+	...reverseManualEventBody,
+	event_type: "reversal",
+	instrument_id: null,
+	net_cash: "0",
+	gross_amount: "0",
+	price: "0",
+	quantity: "0",
+	fees: "0",
+};
+const postedReceipt = {
+	account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+	status: "created",
+	event: posted,
+};
 describe("manual account typed API boundary", () => {
+	it.each([
+		{ event_hash: "hash" },
+		{ event_hash: `account-event:sha256:${"0".repeat(63)}` },
+		{ event_hash: `account-event:sha256:${"g".repeat(64)}` },
+		{ instrument_id: 999 },
+		{ quantity: "101" },
+		{ price: "11" },
+		{ fees: "6" },
+		{ tax: "2" },
+		{ trade_date: "2026-09-05" },
+		{ flow_position: "intraday" },
+		{ net_cash: "-900" },
+		{ gross_amount: "NaN" },
+		{ gross_amount: 1000 },
+		{ gross_amount: "999.999" },
+		{ price: "10.00001" },
+		{ net_cash: "-1005.004" },
+		{ actor: "another" },
+		{ signal_id: "other" },
+		{ note: "sell" },
+		{ tags: ["extra"] },
+		{ attachment_refs: ["other"] },
+	])("keeps an intent open when a matching key has different data %j", async (change) => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...posted, ...change } }, 201));
+		await expect(recordManualAccountEvent("manual-a", manualEventBody)).rejects.toThrow(/回执/);
+	});
+	it.each([
+		{ account_id: "manual-a" },
+		{ ...postedReceipt.account, kind: "paper" },
+		{ ...postedReceipt.account, currency: "USD" },
+	])("rejects a write envelope for the wrong account kind or currency %j", async (account) => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, account }, 201));
+		await expect(recordManualAccountEvent("manual-a", manualEventBody)).rejects.toThrow(/回执/);
+	});
+	it("rejects mismatched correction payloads and non-boolean preview permissions", async () => {
+		vi.stubGlobal(
+			"fetch",
+			respondWith(
+				{
+					...postedReceipt,
+					event: {
+						...posted,
+						event_type: "correction",
+						corrects_event_id: "target",
+						replacement_event_type: "buy",
+						quantity: "99",
+					},
+				},
+				201,
+			),
+		);
+		await expect(
+			correctManualAccountEvent("manual-a", {
+				expected_ledger_hash: "rev",
+				corrects_event_id: "target",
+				replacement: manualEventBody,
+			}),
+		).rejects.toThrow(/回执/);
+	});
+	it.each([
+		{ trade_date: "2026-09-03" },
+		{ settlement_date: "2026-10-04" },
+		{ note: "other" },
+		{ actor: "other" },
+		{ net_cash: "1" },
+		{ gross_amount: "1000" },
+		{ fees: "2" },
+		{ reverses_event_id: "other" },
+		{ instrument_id: 1 },
+		{ event_type: "deposit" },
+	])("keeps the reversal draft when the receipt disagrees %j", async (patch) => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...reversed, ...patch } }, 201));
+		await expect(reverseManualAccountEvent("manual-a", reverseManualEventBody)).rejects.toThrow(/回执/);
+	});
+	it("rejects imprecise optional return values even when they round to the requested amount", async () => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...posted, planned_entry: "1.00001" } }, 201));
+		await expect(recordManualAccountEvent("manual-a", { ...manualEventBody, planned_entry: 1 })).rejects.toThrow(
+			/回执/,
+		);
+	});
+	it("rejects non-boolean preview permissions", async () => {
+		vi.stubGlobal("fetch", respondWith({ can_reverse: "false", can_commit: "false" }));
+		await expect(previewManualReversal("manual-a", "target", "2026-01-01")).rejects.toThrow(/预览/);
+		await expect(previewManualStatementImport("manual-a", { csv_text: "abc" })).rejects.toThrow(/预览/);
+	});
+	it.each([
+		[".5", "0.50"],
+		["+800", "800.00"],
+		["8e2", "800.00"],
+		["800.005", "800.01"],
+	])("accepts the ledger rounding of %s", async (gross, rounded) => {
+		const request = {
+			...manualEventBody,
+			event_type: "deposit" as const,
+			instrument_id: null,
+			quantity: "0",
+			price: "0",
+			fees: "0",
+			gross_amount: gross,
+		};
+		vi.stubGlobal(
+			"fetch",
+			respondWith(
+				{ ...postedReceipt, event: { ...posted, ...request, gross_amount: rounded, net_cash: rounded } },
+				201,
+			),
+		);
+		expect((await recordManualAccountEvent("manual-a", request)).event?.event_id).toBe("event");
+	});
 	it("routes create, catalog, ledger, events, corrections, reversals, preview, csv import, and attachments", async () => {
-		const createFetch = respondWith({ account: { account_id: "manual-a" }, event: null, status: "created" }, 201);
+		const createFetch = respondWith(
+			{ account: { account_id: "manual-a", kind: "manual", currency: "CNY" }, event: null, status: "created" },
+			201,
+		);
 		vi.stubGlobal("fetch", createFetch);
 		await createManualAccount({
 			account_id: "manual-a",
@@ -99,31 +244,47 @@ describe("manual account typed API boundary", () => {
 		expect(await fetchManualAccounts()).toHaveLength(1);
 		expect(requestPath(capturedRequest(listFetch.mock.calls))).toBe("/api/v1/portfolio/accounts");
 
-		const ledgerFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		const ledgerFetch = respondWith({
+			account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", ledgerFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04");
 		expect(requestPath(capturedRequest(ledgerFetch.mock.calls))).toBe(
 			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04",
 		);
 
-		const recordedThroughFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		const recordedThroughFetch = respondWith({
+			account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", recordedThroughFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04", "2026-09-04T15:00:00+08:00");
 		expect(requestPath(capturedRequest(recordedThroughFetch.mock.calls))).toBe(
 			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04&recorded_through=2026-09-04T15%3A00%3A00%2B08%3A00",
 		);
 
-		const evtFetch = respondWith({ status: "created" }, 201);
+		const evtFetch = respondWith(postedReceipt, 201);
 		vi.stubGlobal("fetch", evtFetch);
 		await recordManualAccountEvent("manual-a", manualEventBody);
 		expect(requestPath(capturedRequest(evtFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/events");
 
-		const corrFetch = respondWith({ status: "created" }, 201);
+		const corrFetch = respondWith(
+			{
+				...postedReceipt,
+				event: { ...posted, event_type: "correction", corrects_event_id: "event-0", replacement_event_type: "buy" },
+			},
+			201,
+		);
 		vi.stubGlobal("fetch", corrFetch);
-		await correctManualAccountEvent("manual-a", { corrects_event_id: "event-0", replacement: manualEventBody });
+		await correctManualAccountEvent("manual-a", {
+			expected_ledger_hash: "revision-1",
+			corrects_event_id: "event-0",
+			replacement: manualEventBody,
+		});
 		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/corrections");
 
-		const revFetch = respondWith({ status: "created" }, 201);
+		const revFetch = respondWith({ ...postedReceipt, event: reversed }, 201);
 		vi.stubGlobal("fetch", revFetch);
 		await reverseManualAccountEvent("manual-a", reverseManualEventBody);
 		expect(requestPath(capturedRequest(revFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/reversals");
@@ -182,7 +343,10 @@ describe("manual account typed API boundary", () => {
 
 describe("paper account typed API boundary", () => {
 	it("routes paper account, session, order, auto-follow, reconcile, and recover endpoints", async () => {
-		const createFetch = respondWith({ account: { account_id: "paper-a" }, status: "created" }, 201);
+		const createFetch = respondWith(
+			{ account: { account_id: "paper-a", kind: "paper", currency: "CNY" }, status: "created" },
+			201,
+		);
 		vi.stubGlobal("fetch", createFetch);
 		await createPaperAccount({
 			account_id: "paper-a",
@@ -203,7 +367,10 @@ describe("paper account typed API boundary", () => {
 		vi.stubGlobal("fetch", sessionsFetch);
 		expect(await fetchPaperSessions("paper-a")).toEqual([]);
 
-		const ledgerFetch = respondWith({ account: { account_id: "paper-a" }, events: [] });
+		const ledgerFetch = respondWith({
+			account: { account_id: "paper-a", kind: "paper", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", ledgerFetch);
 		await fetchPaperAccountLedger("paper-a", "2026-09-04");
 		await fetchPaperAccountLedger("paper-a", "2026-09-04", "2026-09-04T15:00:00Z");

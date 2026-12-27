@@ -16,6 +16,8 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 
+from ditto_portfolio.account_ledger import security_value
+
 __all__ = [
     "CbConversionTransferRequest",
     "CbConversionTransferResult",
@@ -341,6 +343,7 @@ class LotLedgerEventInput:
     cum_taxable_div_per_share: Decimal | None = None
     holding_period_tier: str | None = None
     dividend_basis_status: str | None = None
+    price: Decimal = _ZERO
 
 
 def _apply_split_or_merge_to_lots(
@@ -377,7 +380,9 @@ def apply_ledger_event_to_lots(
         cost = (
             event.gross_amount + event.fees + event.tax
             if kind == "BUY"
-            else event.gross_amount
+            else security_value(
+                gross=event.gross_amount, quantity=event.quantity, price=event.price
+            )
         )
         return add_position_lot(
             lots,

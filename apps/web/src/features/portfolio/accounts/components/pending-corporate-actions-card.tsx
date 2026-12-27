@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+	bookManualCorporateAction,
+	type PendingCorporateActionViewModel,
+	refreshManualAccount,
+} from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
-import { CONSOLIDATED_MANUAL_ACCOUNT_ID, recordManualAccountEvent } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
-import type { PendingCorporateActionViewModel } from "../model/account-trust-view-model";
 import { formatMoney, formatQuantity } from "./manual-account-positions-table";
 
 const KIND_LABEL: Readonly<Record<PendingCorporateActionViewModel["actionKind"], string>> = {
@@ -49,6 +51,8 @@ export function PendingCorporateActionsCard({
 	const [manualTaxAmounts, setManualTaxAmounts] = useState<Readonly<Record<string, string>>>({});
 
 	const bookMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: async ({
 			item,
 			overrideGrossAmount,
@@ -58,33 +62,11 @@ export function PendingCorporateActionsCard({
 		}) => {
 			setBusyId(item.actionId);
 			setErrorText(null);
-			const receipt = await recordManualAccountEvent(item.accountId, {
-				actor: "local-user",
-				attachment_refs: [],
-				event_type: item.suggestedEventType,
-				trade_date: item.eventDate,
-				settlement_date: item.eventDate,
-				idempotency_key: item.idempotencyKey,
-				instrument_id: item.instrumentId,
-				quantity: item.suggestedQuantity,
-				price: "0.0000",
-				gross_amount: overrideGrossAmount ?? item.suggestedGrossAmount,
-				fees: "0.00",
-				tax: "0.00",
-				note: overrideGrossAmount === "0.00" ? `${item.explanation}（人工确认实扣 0.00 元核销）` : item.explanation,
-			});
+			const receipt = await bookManualCorporateAction(item, overrideGrossAmount);
 			return { item, receipt };
 		},
 		onSuccess: async ({ item }) => {
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: ["pending-corporate-actions"] }),
-				queryClient.invalidateQueries({ queryKey: ["account-performance-summary"] }),
-				queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(item.accountId, asOfDate) }),
-				queryClient.invalidateQueries({
-					queryKey: tradingKeys.manualLedger(CONSOLIDATED_MANUAL_ACCOUNT_ID, asOfDate),
-				}),
-				queryClient.invalidateQueries({ queryKey: ["today", "summary"] }),
-			]);
+			await refreshManualAccount(queryClient, item.accountId);
 			onBooked?.();
 		},
 		onError: (err) => {
@@ -140,7 +122,7 @@ export function PendingCorporateActionsCard({
 							{KIND_LABEL[first.actionKind]} {pendingAmount(first)}
 							{items.length > 1 ? ` · 另 ${items.length - 1} 笔` : ""}
 						</span>
-						<span className="text-(--text-tertiary)">派息日 100% 税前入账 · 卖出按 FIFO 补扣</span>
+						<span className="text-(--text-tertiary)">{asOfDate} 核对 · 派息日 100% 税前入账 · 卖出按 FIFO 补扣</span>
 					</summary>
 
 					{errorText && (

@@ -15,6 +15,7 @@ from ditto_application.contracts.intraday_tca import (
     IntradayTcaReportLike,
 )
 from ditto_application.exceptions import AppError
+from ditto_application.queries._review_brinson import benchmark_description
 from ditto_application.queries.live_backtest_drift import (
     LiveBacktestDriftQueryService,
     LiveBacktestDriftView,
@@ -77,12 +78,22 @@ def _fmt_num(val: float | None, digits: int = 2, *, suffix: str = "") -> str:
     return f"{val:.{digits}f}{suffix}"
 
 
+_NO_ATTRIBUTION = "没有可供比较的归因时段"
+
+
 def _render_metadata(
     cockpit: ReviewCockpitView,
     *,
     paper_account_id: str | None,
     strategy_id: str | None,
 ) -> list[str]:
+    benchmark = (
+        _NO_ATTRIBUTION
+        if cockpit.brinson.periods_count == 0
+        else benchmark_description(
+            cockpit.brinson.benchmark_caliber, cockpit.brinson.benchmark_fallback_reason
+        )
+    )
     lines = [
         f"# Ditto 周期复盘报告 — `{cockpit.account_id}`",
         "",
@@ -90,15 +101,13 @@ def _render_metadata(
         "",
         "| 字段 | 值 |",
         "|---|---|",
+        "| 账本版本 | 最新账本修订 · 按交易日列示 · 包含事后补录与更正 |",
         f"| 账户 ID | `{cockpit.account_id}` ({cockpit.account_kind}) |",
         (
             f"| 复盘区间 | `{cockpit.start_date.isoformat()}` ~ "
             f"`{cockpit.end_date.isoformat()}` |"
         ),
-        (
-            f"| 基准指数 | `{cockpit.brinson.benchmark_index_code}` "
-            f"({cockpit.brinson.benchmark_caliber}) |"
-        ),
+        (f"| 基准指数 | `{cockpit.brinson.benchmark_index_code}` ({benchmark}) |"),
         f"| 绑定 Paper 参照账户 | `{paper_account_id}` |"
         if paper_account_id
         else "| 绑定 Paper 参照账户 | 未绑定 |",
@@ -185,13 +194,11 @@ def _render_waterfall(cockpit: ReviewCockpitView) -> list[str]:
     return lines
 
 
-def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
+def _render_brinson_table(cockpit: ReviewCockpitView) -> list[str]:
     br = cockpit.brinson
+    if br.periods_count == 0:
+        return [f"> {_NO_ATTRIBUTION}", ""]
     lines = [
-        "## 3. Brinson 行业/选股归因与 CNE6-Lite 六大风格归因",
-        "",
-        "### 3.1 Brinson-Fachler 多期 Carino 链接归因",
-        "",
         "| 组合收益 | 基准收益 | 超额收益 | 行业配置 | 个股选择 | 交互项 | 残差 |",
         "|---:|---:|---:|---:|---:|---:|---:|",
         (
@@ -221,6 +228,17 @@ def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
             )
         lines.append("")
 
+    return lines
+
+
+def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
+    lines = [
+        "## 3. Brinson 行业/选股归因与 CNE6-Lite 六大风格归因",
+        "",
+        "### 3.1 Brinson-Fachler 多期 Carino 链接归因",
+        "",
+        *_render_brinson_table(cockpit),
+    ]
     lines.extend(["### 3.2 CNE6-Lite 六大风格归因", ""])
     sa = cockpit.style_attribution
     if sa is None:
@@ -537,7 +555,6 @@ class ReviewMarkdownExportQueryService:
                     account_id=request.account_id,
                     start_date=request.start_date,
                     end_date=request.end_date,
-                    as_of_date=request.end_date,
                 )
             except (AppError, ValueError):
                 tca_report = None

@@ -5,7 +5,9 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExecutionAlphaWaterfall } from "@/components/data";
 import { server } from "@/test/setup-msw";
+import { fetchReviewCockpit } from "../../api/review-cockpit";
 import { RiskPage } from "../../risk/components/risk-page";
+import { buildReviewMarkdown } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@/components/chart", async () => {
@@ -214,156 +216,196 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 		);
 	});
 
-	it("ReviewCockpitPage hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names", async () => {
-		const requestedParams: URLSearchParams[] = [];
-		server.use(
-			http.get("/api/v1/portfolio/paper/accounts", () =>
-				HttpResponse.json({
-					data: {
-						accounts: [
-							{
-								account_id: "paper-1",
-								account_kind: "paper",
-								account_name: "核心模拟盘",
-								currency: "CNY",
-								opened_at: "2026-08-01T00:00:00Z",
+	it.each(["equal", "cash", "mixed", "empty", "flat"] as const)(
+		"ReviewCockpitPage benchmark %s hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names",
+		async (source) => {
+			const cashProxy = source === "cash";
+			const requestedParams: URLSearchParams[] = [];
+			server.use(
+				http.get("/api/v1/portfolio/paper/accounts", () =>
+					HttpResponse.json({
+						data: {
+							accounts: [
+								{
+									account_id: "paper-1",
+									account_kind: "paper",
+									account_name: "核心模拟盘",
+									currency: "CNY",
+									opened_at: "2026-08-01T00:00:00Z",
+								},
+							],
+						},
+					}),
+				),
+				http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
+					const sp = new URL(request.url).searchParams;
+					requestedParams.push(sp);
+					const hasBoth = Boolean(sp.get("paper_account_id") && sp.get("strategy_id"));
+					return HttpResponse.json({
+						data: {
+							account_id: "manual-a",
+							account_kind: "manual",
+							start_date: "2026-10-01",
+							end_date: "2026-10-15",
+							cash_identity: {
+								opening_equity: 200_000,
+								net_external_inflow: 0,
+								net_pnl_after_fees: 4_000,
+								ending_equity: 204_000,
+								total_change: 4_000,
+								is_zero_change: false,
+								reconciles: true,
+								discrepancy: 0,
 							},
-						],
-					},
+							comparability: {
+								is_comparable: hasBoth,
+								missing_comparators: hasBoth ? [] : ["paper_account_id", "strategy_id"],
+								model_basis: hasBoth ? "rebalanced_signals" : "none",
+								veto_counterfactual_rule: "fixed_horizon_t5_with_paper_costs",
+								veto_evaluated_count: 1,
+								veto_total_count: 1,
+								veto_coverage_ratio: 1,
+							},
+							alpha_waterfall: hasBoth
+								? {
+										model_return: 0.03,
+										paper_return: 0.025,
+										manual_return: 0.02,
+										delta_friction: -0.005,
+										delta_timing: -0.002,
+										delta_veto: 0.001,
+										delta_override_exit: -0.003,
+										delta_unexplained_residual: -0.001,
+										discretionary_return: -0.005,
+										early_exit_return: -0.003,
+										residual_override_return: -0.001,
+										total_gap_return: -0.01,
+										identity_error: 0,
+										steps: [],
+										legs: [
+											{
+												leg_id: "unexplained_residual",
+												label: "未解释残差",
+												delta_return: -0.001,
+												linked_trade_ids: [],
+												linked_veto_ids: [],
+												detail_note: "残差独立拆柱",
+											},
+										],
+									}
+								: null,
+							brinson: {
+								benchmark_code: "000300.SH",
+								benchmark_caliber: "equal_weight_fallback",
+								periods_count: source === "empty" ? 0 : 3,
+								benchmark_fallback_reason:
+									source === "empty"
+										? "no_active_portfolio_periods"
+										: cashProxy
+											? "cash_proxy_missing_prices(1/3 periods)+equal_weight_fallback(2/3 periods)"
+											: source === "mixed"
+												? "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)+no_pit_visible_index_weights(1/3 periods)"
+												: "missing_index_weights_for_window",
+								portfolio_return: source === "empty" ? 0 : source === "flat" ? 0.01 : 0.02,
+								benchmark_return: source === "empty" ? 0 : 0.01,
+								excess_return: source === "empty" || source === "flat" ? 0 : 0.01,
+								total_allocation: source === "empty" || source === "flat" ? 0 : 0.004,
+								total_selection: source === "empty" || source === "flat" ? 0 : 0.005,
+								total_interaction: source === "empty" || source === "flat" ? 0 : 0.001,
+								residual_error: 0,
+								buckets: [],
+							},
+							top_contributors: [
+								{
+									instrument_id: 100002,
+									ticker: "600519.SH",
+									name: "贵州茅台",
+									pnl_amount: 4000,
+									return_contribution_pct: 2.0,
+								},
+							],
+							segment_returns: [],
+							plan_deviations: [
+								{
+									plan_id: "plan-1",
+									observation_date: "2026-10-14",
+									instrument_id: 100002,
+									account_id: "manual-a",
+									plan_text: "等待回踩均线低吸",
+									status: "confirmed_deviation",
+									status_note: "追高提前买入",
+									matched_event_ids: [],
+								},
+							],
+							trade_count: 1,
+							r_sample_count: 1,
+						},
+					});
 				}),
-			),
-			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
-				const sp = new URL(request.url).searchParams;
-				requestedParams.push(sp);
-				const hasBoth = Boolean(sp.get("paper_account_id") && sp.get("strategy_id"));
-				return HttpResponse.json({
-					data: {
-						account_id: "manual-a",
-						account_kind: "manual",
-						start_date: "2026-10-01",
-						end_date: "2026-10-15",
-						cash_identity: {
-							opening_equity: 200_000,
-							net_external_inflow: 0,
-							net_pnl_after_fees: 4_000,
-							ending_equity: 204_000,
-							total_change: 4_000,
-							is_zero_change: false,
-							reconciles: true,
-							discrepancy: 0,
-						},
-						comparability: {
-							is_comparable: hasBoth,
-							missing_comparators: hasBoth ? [] : ["paper_account_id", "strategy_id"],
-							model_basis: hasBoth ? "rebalanced_signals" : "none",
-							veto_counterfactual_rule: "fixed_horizon_t5_with_paper_costs",
-							veto_evaluated_count: 1,
-							veto_total_count: 1,
-							veto_coverage_ratio: 1,
-						},
-						alpha_waterfall: hasBoth
-							? {
-									model_return: 0.03,
-									paper_return: 0.025,
-									manual_return: 0.02,
-									delta_friction: -0.005,
-									delta_timing: -0.002,
-									delta_veto: 0.001,
-									delta_override_exit: -0.003,
-									delta_unexplained_residual: -0.001,
-									discretionary_return: -0.005,
-									early_exit_return: -0.003,
-									residual_override_return: -0.001,
-									total_gap_return: -0.01,
-									identity_error: 0,
-									steps: [],
-									legs: [
-										{
-											leg_id: "unexplained_residual",
-											label: "未解释残差",
-											delta_return: -0.001,
-											linked_trade_ids: [],
-											linked_veto_ids: [],
-											detail_note: "残差独立拆柱",
-										},
-									],
-								}
-							: null,
-						brinson: {
-							benchmark_code: "000300.SH",
-							benchmark_caliber: "equal_weight_fallback",
-							benchmark_fallback_reason: "missing_index_weights_for_window",
-							portfolio_return: 0.02,
-							benchmark_return: 0.01,
-							excess_return: 0.01,
-							total_allocation: 0.004,
-							total_selection: 0.005,
-							total_interaction: 0.001,
-							residual_error: 0,
-							buckets: [],
-						},
-						top_contributors: [
-							{
-								instrument_id: 100002,
-								ticker: "600519.SH",
-								name: "贵州茅台",
-								pnl_amount: 4000,
-								return_contribution_pct: 2.0,
-							},
-						],
-						segment_returns: [],
-						plan_deviations: [
-							{
-								plan_id: "plan-1",
-								observation_date: "2026-10-14",
-								instrument_id: 100002,
-								account_id: "manual-a",
-								plan_text: "等待回踩均线低吸",
-								status: "confirmed_deviation",
-								status_note: "追高提前买入",
-								matched_event_ids: [],
-							},
-						],
-						trade_count: 1,
-						r_sample_count: 1,
-					},
-				});
-			}),
-		);
+			);
 
-		render(
-			<ReviewCockpitPage
-				initialStartDate="2026-10-01"
-				initialEndDate="2026-10-15"
-				strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势轮动 v3" }]}
-			/>,
-			{ wrapper: createWrapper() },
-		);
+			render(
+				<ReviewCockpitPage
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+					strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势轮动 v3" }]}
+				/>,
+				{ wrapper: createWrapper() },
+			);
 
-		// When incomparable: waterfall hidden, missing-comparator banner shown, cash identity & contributors kept
-		const banner = await screen.findByTestId("execution-alpha-waterfall-incomparable");
-		expect(banner).toBeInTheDocument();
-		expect(screen.queryByTestId("execution-alpha-waterfall")).not.toBeInTheDocument();
-		expect(screen.getByTestId("review-cash-identity")).toBeInTheDocument();
-		expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("周复盘 B");
-		expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("资金栏 A");
+			// When incomparable: waterfall hidden, missing-comparator banner shown, cash identity & contributors kept
+			const banner = await screen.findByTestId("execution-alpha-waterfall-incomparable");
+			expect(banner).toBeInTheDocument();
+			expect(screen.queryByTestId("execution-alpha-waterfall")).not.toBeInTheDocument();
+			expect(screen.getByTestId("review-cash-identity")).toBeInTheDocument();
+			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("周复盘 B");
+			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("资金栏 A");
 
-		// Brinson fallback caliber disclosure visible
-		expect(screen.getByTestId("brinson-benchmark-caliber")).toHaveTextContent("等权降级");
+			// Brinson fallback caliber disclosure visible
+			if (source === "empty") {
+				expect(screen.getByText(/没有可供比较的归因时段/)).toBeVisible();
+				expect(screen.queryByTestId("brinson-benchmark-caliber")).toBeNull();
+				const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
+				const cockpit = await fetchReviewCockpit(window);
+				const md = buildReviewMarkdown({ ...window, cockpit, tagRows: [] });
+				expect(md).toContain("没有可供比较的归因时段");
+				expect(md).not.toMatch(/没有持仓|超额 0\.00%/);
+			} else
+				expect(screen.getByTestId("brinson-benchmark-caliber")).toHaveTextContent(
+					cashProxy ? "含现金代理" : "等权降级",
+				);
+			if (cashProxy) expect(screen.getByText(/缺少可用市场行情.*1\/3.*行业等权.*2\/3/)).toBeVisible();
+			if (source === "mixed") {
+				expect(screen.getByTestId("brinson-benchmark-caliber")).not.toHaveTextContent("非真实宽基权重");
+				const mixed = /行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/;
+				expect(screen.getByText(mixed)).toBeVisible();
+				const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
+				const cockpit = await fetchReviewCockpit(window);
+				expect(buildReviewMarkdown({ ...window, cockpit, tagRows: [] })).toMatch(mixed);
+			}
 
-		// Plan row displays security name + ticker + observation_date (NO bare #100002!)
-		const planCard = screen.getByTestId("review-plan-plan-1");
-		expect(planCard).toHaveTextContent("贵州茅台");
-		expect(planCard).toHaveTextContent("600519.SH");
-		expect(planCard).not.toHaveTextContent("#100002");
+			// Plan row displays security name + ticker + observation_date (NO bare #100002!)
+			const planCard = screen.getByTestId("review-plan-plan-1");
+			expect(planCard).toHaveTextContent("贵州茅台");
+			expect(planCard).toHaveTextContent("600519.SH");
+			expect(planCard).not.toHaveTextContent("#100002");
 
-		// Bind Paper account + Model strategy via comparator selectors -> refetches & renders waterfall
-		fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
-		fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
-		expect(await screen.findByTestId("execution-alpha-waterfall")).toBeInTheDocument();
-		expect(requestedParams.at(-1)?.get("paper_account_id")).toBe("paper-1");
-		expect(requestedParams.at(-1)?.get("strategy_id")).toBe("strat-v3-1");
-	});
+			// Bind Paper account + Model strategy via comparator selectors -> refetches & renders waterfall
+			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
+			expect(await screen.findByTestId("execution-alpha-waterfall")).toBeInTheDocument();
+			const summary = screen.getByTestId("review-secondary-diagnostics").querySelector("summary");
+			if (source === "empty") {
+				expect(summary).toHaveTextContent("没有可供比较的归因时段");
+				expect(summary).not.toHaveTextContent(/没有持仓|超额/);
+			}
+			if (source === "flat") expect(summary).toHaveTextContent("超额 0.00%");
+			if (source === "mixed")
+				expect(summary).toHaveTextContent(/行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/);
+			expect(requestedParams.at(-1)?.get("paper_account_id")).toBe("paper-1");
+			expect(requestedParams.at(-1)?.get("strategy_id")).toBe("strat-v3-1");
+		},
+	);
 
 	it("RiskPage handles missing_account & empty_positions honestly, distinguishes realized vs 120d simulated risk, and renders factor sample denominator", async () => {
 		server.use(

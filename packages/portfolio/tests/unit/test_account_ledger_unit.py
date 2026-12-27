@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -22,6 +23,7 @@ from ditto_portfolio.account_ledger import (
     ledger_event_values,
 )
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
+from ditto_portfolio.ledger_capital import ledger_capital_changes
 
 RECORDED_AT = datetime(2026, 8, 31, 9, 30, tzinfo=UTC)
 
@@ -51,6 +53,7 @@ def _event(
     reverses_event_id: str | None = None,
     corrects_event_id: str | None = None,
     replacement_event_type: AccountEventType | None = None,
+    trade_date: str = "2026-08-31",
     settlement_date: str = "2026-08-31",
 ):
     resolved = account or _account()
@@ -59,7 +62,7 @@ def _event(
         draft=AccountEventDraft(
             event_type=event_type,
             event_id=event_id,
-            trade_date="2026-08-31",
+            trade_date=trade_date,
             settlement_date=settlement_date,
             recorded_at=RECORDED_AT,
             idempotency_key=f"idem-{event_id}",
@@ -489,3 +492,93 @@ def test_unset_flow_position_keeps_pre260_event_hash_byte_stable() -> None:
     assert "flow_position" not in ledger_event_values(legacy)
     assert "flow_position" in ledger_event_values(positioned)
     assert positioned.event_hash != legacy.event_hash
+
+
+def test_daily_control_flows_keep_their_own_clock_and_account() -> None:
+    other = replace(_account(), account_id="other")
+    deposit = _event(
+        event_id="a",
+        event_type=AccountEventType.DEPOSIT,
+        trade_date="2026-08-22",
+        gross_amount="800",
+        flow_position=FlowPosition.END_OF_DAY,
+    )
+    removed = _event(
+        event_id="b",
+        event_type=AccountEventType.REVERSAL,
+        trade_date="2026-08-23",
+        reverses_event_id="a",
+    )
+    charge = _event(
+        event_id="fee",
+        event_type=AccountEventType.FEE,
+        trade_date="2026-08-24",
+        gross_amount="1",
+        account=other,
+    )
+    restored = _event(
+        event_id="c",
+        event_type=AccountEventType.REVERSAL,
+        trade_date="2026-08-25",
+        reverses_event_id="b",
+    )
+    distinct = _event(
+        event_id="a",
+        event_type=AccountEventType.OPENING_CASH,
+        trade_date="2026-08-22",
+        gross_amount="900",
+        account=other,
+    )
+    changes = ledger_capital_changes(
+        (deposit, removed, distinct, charge, restored),
+        start="2026-08-23",
+        end="2026-08-25",
+    )
+    assert [(c.flow.on_date, c.signed_value, c.flow.position) for c in changes] == [
+        ("2026-08-23", -800, FlowPosition.END_OF_DAY),
+        ("2026-08-25", 800, None),
+    ]
+    assert changes[:1] == ledger_capital_changes(
+        (deposit, removed, distinct), start="2026-08-23", end="2026-08-23"
+    )
+
+
+def test_cash_correction_and_transfer_cancellation_are_differenced_at_each_close() -> (
+    None
+):
+    events = [
+        _event(
+            event_id="a",
+            event_type=AccountEventType.DEPOSIT,
+            trade_date="2026-08-22",
+            gross_amount="800",
+            flow_position=FlowPosition.END_OF_DAY,
+        ),
+        _event(
+            event_id="b",
+            event_type=AccountEventType.CORRECTION,
+            corrects_event_id="a",
+            replacement_event_type=AccountEventType.DEPOSIT,
+            trade_date="2026-08-23",
+            gross_amount="600",
+            flow_position=FlowPosition.END_OF_DAY,
+        ),
+        _event(
+            event_id="transfer",
+            event_type=AccountEventType.TRANSFER_IN,
+            trade_date="2026-08-24",
+            instrument_id=InstrumentId(1),
+            quantity="100",
+            price="1",
+            gross_amount="100",
+        ),
+        _event(
+            event_id="without",
+            event_type=AccountEventType.REVERSAL,
+            trade_date="2026-08-25",
+            reverses_event_id="transfer",
+        ),
+    ]
+    changes = ledger_capital_changes(events, start="2026-08-22", end="2026-08-25")
+    assert [c.signed_value for c in changes] == [800, -800, 600, 100, -100]
+    assert [c.flow.amount for c in changes] == [800, -800, 600, 0, 0]

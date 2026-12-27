@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ApiError } from "@/api/errors";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
@@ -157,7 +158,8 @@ export function ManualStatementImportPanel({
 				sourceLabel = "粘贴内容";
 			}
 			const result = await previewManualStatementImport(accountId, body);
-			setActivePayload({ body, sourceLabel });
+			if (result.account_id !== accountId || !result.ledger_hash) throw new Error("交割单预览与当前账户不匹配，请重试");
+			setActivePayload({ body: { ...body, expected_ledger_hash: result.ledger_hash }, sourceLabel });
 			setPreview(result);
 		} catch (cause) {
 			setPreview(null);
@@ -169,15 +171,20 @@ export function ManualStatementImportPanel({
 	}
 
 	async function confirmImport(): Promise<void> {
-		if (!preview || !activePayload || !preview.can_commit) return;
+		if (busy || outcome || !preview || !activePayload || preview.can_commit !== true) return;
 		setBusy(true);
 		setError(null);
 		try {
 			const result = await importManualStatement(accountId, activePayload.body);
+			if (result.account_id !== accountId) throw new Error("交割单回执账户不符，请核对账本");
 			setOutcome(result);
-			await onImported();
+			if (result.failed_count === 0) await onImported();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "确认入账失败");
+			if (cause instanceof ApiError && cause.status === 409) {
+				setPreview(null);
+				setActivePayload(null);
+				setError("账本已更新，请核对原输入并重新解析预览");
+			} else setError(cause instanceof Error ? cause.message : "确认入账失败");
 		} finally {
 			setBusy(false);
 		}
@@ -251,13 +258,20 @@ export function ManualStatementImportPanel({
 						选择对账单 CSV / Excel 文件
 						<input
 							aria-label="选择对账单 CSV 文件"
+							disabled={busy}
 							type="file"
+							key={file ? "selected" : "empty"}
 							accept=".xlsx,.xls,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/tab-separated-values,text/plain"
 							className="font-data text-xs text-(--color-foreground-secondary)"
-							onChange={(event) => setFile(event.currentTarget.files?.[0] ?? null)}
+							onChange={(event) => {
+								const next = event.currentTarget.files?.[0] ?? null;
+								setFile(next);
+								if (next) setPasted("");
+							}}
 						/>
 						<span className="text-(--color-foreground-tertiary)">
-							文件将以原始字节 Base64 无损传输，原生支持二进制 .xlsx / .xls 工作簿与 GBK / GB18030 / UTF-8 编码。
+							{file && <strong>本次使用文件 {file.name}。粘贴文本将取消选择。</strong>}文件将以原始字节 Base64
+							无损传输，原生支持二进制 .xlsx / .xls 工作簿与 GBK / GB18030 / UTF-8 编码。
 						</span>
 					</label>
 
@@ -265,10 +279,14 @@ export function ManualStatementImportPanel({
 						或粘贴 CSV 内容
 						<textarea
 							aria-label="或粘贴 CSV 内容"
+							disabled={busy}
 							className={`${INPUT_CLASS} min-h-24 resize-y font-sans`}
 							placeholder="支持粘贴 Ditto 标准 CSV 或同花顺制表符交割单文本…"
 							value={pasted}
-							onChange={(event) => setPasted(event.currentTarget.value)}
+							onChange={(event) => {
+								setFile(null);
+								setPasted(event.currentTarget.value);
+							}}
 						/>
 					</label>
 
@@ -487,7 +505,7 @@ export function ManualStatementImportPanel({
 						<Button
 							type="button"
 							data-testid="statement-confirm-import-btn"
-							disabled={busy || !preview.can_commit || preview.items.length === 0}
+							disabled={busy || outcome !== null || preview.can_commit !== true || preview.items.length === 0}
 							onClick={() => void confirmImport()}
 						>
 							{busy
@@ -499,7 +517,7 @@ export function ManualStatementImportPanel({
 						<Button type="button" variant="outline" disabled={busy} onClick={resetToInput}>
 							重新选择文件
 						</Button>
-						{!preview.can_commit && (
+						{preview.can_commit !== true && (
 							<span role="alert" className="text-xs text-(--color-risk-critical-fg)">
 								存在冲突或阻断性错误，暂不可提交入账，请先修正源文件后重新预览。
 							</span>
