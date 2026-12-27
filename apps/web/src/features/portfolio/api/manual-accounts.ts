@@ -1,6 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import { matchesEvent, requireLiveManualAccount } from "@/entities/account";
+import { isManualEventHash, matchesEvent, requireLiveManualAccount } from "@/entities/account";
 import {
 	type AccountCatalogEntry,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -137,11 +137,13 @@ export function postedEvent(accountId: string, receipt: ManualAccountReceipt, ke
 	const event = receipt.event;
 	if (
 		receipt.account?.account_id !== accountId ||
+		receipt.account.kind !== "manual" ||
+		receipt.account.currency !== "CNY" ||
 		(receipt.status !== "created" && receipt.status !== "replayed") ||
 		!event ||
 		event.account_id !== accountId ||
 		!event.event_id?.trim() ||
-		!event.event_hash?.trim() ||
+		!isManualEventHash(event.event_hash) ||
 		event.idempotency_key !== key
 	)
 		throw new Error("入账回执与原请求不符");

@@ -101,6 +101,8 @@ export async function bookManualCorporateAction(item: PendingCorporateActionView
 	if (
 		!matchesEvent(item.accountId, event, { ...body, idempotency_key: item.idempotencyKey }) ||
 		receipt.account?.account_id !== item.accountId ||
+		receipt.account.kind !== "manual" ||
+		receipt.account.currency !== "CNY" ||
 		(receipt.status !== "created" && receipt.status !== "replayed")
 	) {
 		throw new Error("公司行动回执待核对，请刷新账本");

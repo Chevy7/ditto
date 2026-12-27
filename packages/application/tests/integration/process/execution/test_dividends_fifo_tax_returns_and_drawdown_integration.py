@@ -680,6 +680,42 @@ def test_paper_auto_follow_books_dividend_and_sell_fifo_tax_and_manual_pending_c
         item.action_id for item in stale
     ]
 
+    journal.append(
+        create_account_event(
+            account=manual_acct,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.DEPOSIT,
+                event_id="late-deposit",
+                trade_date="2026-05-15",
+                settlement_date="2026-05-15",
+                recorded_at=_NOW + timedelta(seconds=63),
+                idempotency_key="late-deposit",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=Decimal("60"),
+            ),
+        )
+    )
+    historical_again = today.get_summary(
+        account_id="manual-div",
+        clock=QueryClock.post_close(date(2026, 5, 15)),
+        historical_at=_NOW + timedelta(seconds=61),
+    )
+    late = today.get_summary(
+        account_id="manual-div",
+        clock=QueryClock.post_close(date(2026, 5, 15)),
+        historical_at=_NOW + timedelta(seconds=63),
+    )
+    assert historical.account_pnl is not None
+    assert historical_again.account_pnl == historical.account_pnl
+    assert late.account_pnl is not None
+    assert (
+        late.account_pnl.net_external_flow - historical.account_pnl.net_external_flow
+        == Decimal("60")
+    )
+    assert late.account_pnl.curr_equity - historical.account_pnl.curr_equity == Decimal(
+        "60"
+    )
     perf = trust_svc.get_performance_summary(
         account_id="paper-div",
         start_date=date(2026, 5, 4),
@@ -1165,6 +1201,29 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                     source=AccountEventSource.MANUAL_ENTRY,
                     instrument_id=InstrumentId(101),
                     gross_amount=Decimal("80.00"),
+                ),
+            )
+        )
+        assert pending_taxes() == {other: other}
+        journal.append(
+            create_account_event(
+                account=m1,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.CORRECTION,
+                    event_id="sale-note",
+                    corrects_event_id="m1-sell-2",
+                    replacement_event_type=AccountEventType.SELL,
+                    trade_date="2026-05-11",
+                    settlement_date="2026-05-11",
+                    recorded_at=_NOW + timedelta(seconds=26),
+                    idempotency_key="manual-correction:sale-note",
+                    actor="user",
+                    note="仅更正备注",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(101),
+                    quantity=Decimal("400"),
+                    price=Decimal("22.00"),
+                    gross_amount=Decimal("8800.00"),
                 ),
             )
         )

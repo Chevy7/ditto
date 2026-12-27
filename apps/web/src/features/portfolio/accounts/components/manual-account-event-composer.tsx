@@ -448,6 +448,8 @@ export function ManualAccountEventComposer({
 
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
 	const [draftKey, setDraftKey] = useState<string>(() => pending?.key ?? idempotencyKey(keyPrefix));
+	const [restoredSourceDate, setRestoredSourceDate] = useState<string | null>(null);
+	const reviewingPreviousDay = Boolean(restoredSourceDate && restoredSourceDate !== asOf);
 	const matchesPending = pending && JSON.stringify(toBody(form, pending.key)) === pending.payload;
 
 	async function submit() {
@@ -482,7 +484,7 @@ export function ManualAccountEventComposer({
 	}
 
 	const persistIfDirectionDraft = (next: EventFormState) => {
-		if (isCorrection || isHistoricalReadOnly) return;
+		if (isCorrection || isHistoricalReadOnly || reviewingPreviousDay) return;
 		const dir = toManualDraftDirection(next.eventType);
 		if (dir) {
 			setStoredDraft(draftAccountKey, dir, next, asOf);
@@ -496,12 +498,13 @@ export function ManualAccountEventComposer({
 			return;
 		}
 		const currentDir = toManualDraftDirection(form.eventType);
-		if (currentDir && !isHistoricalReadOnly && !matchesPending && confirmedKey !== draftKey) {
+		if (currentDir && !isHistoricalReadOnly && !reviewingPreviousDay && !matchesPending && confirmedKey !== draftKey) {
 			const existingCurrent = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, currentDir, asOf).draft;
 			if (isManualDraftPopulated(form) || isManualDraftPopulated(existingCurrent)) {
 				setStoredDraft(draftAccountKey, currentDir, form, asOf);
 			}
 		}
+		setRestoredSourceDate(null);
 		const targetDir = toManualDraftDirection(nextType);
 		if (pending?.sourceDate === asOf && pending.form.eventType === nextType) {
 			setForm(pending.form);
@@ -672,6 +675,7 @@ export function ManualAccountEventComposer({
 							variant="outline"
 							disabled={busy}
 							onClick={() => {
+								setRestoredSourceDate(pending.sourceDate);
 								setForm(pending.form);
 								setDraftKey(pending.key);
 							}}

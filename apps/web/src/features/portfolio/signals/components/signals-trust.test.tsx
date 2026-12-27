@@ -125,7 +125,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 					{
 						data: {
 							status: "created",
-							account: { account_id: params["accountId"] },
+							account: { account_id: params["accountId"], kind: "manual", currency: "CNY" },
 							event: {
 								...body,
 								...Object.fromEntries(
@@ -148,7 +148,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 								source: "manual_entry",
 								currency: "CNY",
 								event_id: "evt-1",
-								event_hash: "digest",
+								event_hash: `account-event:sha256:${"a".repeat(64)}`,
 								net_cash: String(-Number(body["gross_amount"]) - Number(body["fees"]) - Number(body["tax"])),
 								external_reference: null,
 								reverses_event_id: null,
@@ -280,7 +280,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: String(params["accountId"]) },
+							account: { account_id: String(params["accountId"]), kind: "manual", currency: "CNY" },
 							event: { event_id: "evt-1" },
 							status: "created",
 						},

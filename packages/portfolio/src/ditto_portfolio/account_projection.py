@@ -66,6 +66,7 @@ __all__ = [
     "CashSnapshot",
     "PortfolioPositionSnapshot",
     "PortfolioSnapshot",
+    "account_streams_through",
     "consolidate_cash_flow_decompositions",
     "consolidate_ledger_hash",
     "consolidate_portfolio_snapshots",
@@ -516,9 +517,11 @@ def _apply_position_inflow(
     as_of: str,
 ) -> None:
     total_quantity = _quantity(state.quantity + event.quantity)
-    acquisition_cost = event.gross_amount
-    if effective_type is AccountEventType.BUY:
-        acquisition_cost = _money(acquisition_cost + event.fees + event.tax)
+    acquisition_cost = (
+        _money(event.gross_amount + event.fees + event.tax)
+        if effective_type is AccountEventType.BUY
+        else event.security_transfer_value
+    )
     total_cost = state.average_cost * state.quantity + acquisition_cost
     positions[instrument_id] = _PositionState(
         quantity=total_quantity,
@@ -607,6 +610,17 @@ def resolve_control_state(
     active, replacements = _resolve_controls(retained)
     suppressed = {event.event_id for event in retained} - active
     return suppressed, set(replacements)
+
+
+def account_streams_through(
+    events: Iterable[AccountEvent], end: str
+) -> dict[str, list[AccountEvent]]:
+    """Keep journal order and account-local control identities through end."""
+    accounts: dict[str, list[AccountEvent]] = {}
+    for event in events:
+        if event.trade_date <= end:
+            accounts.setdefault(event.account_id, []).append(event)
+    return accounts
 
 
 def resolve_effective_events(

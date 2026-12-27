@@ -155,6 +155,10 @@ function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
 	);
 }
 
+export function isManualEventHash(hash: unknown): boolean {
+	return typeof hash === "string" && /^account-event:sha256:[a-f0-9]{64}$/.test(hash);
+}
+
 export function matchesEvent(
 	accountId: string,
 	event: ManualAccountEvent | null | undefined,
@@ -182,7 +186,7 @@ export function matchesEvent(
 		event.currency !== "CNY" ||
 		event.source !== "manual_entry" ||
 		!event.event_id?.trim() ||
-		!event.event_hash?.trim() ||
+		!isManualEventHash(event.event_hash) ||
 		event.idempotency_key !== body.idempotency_key ||
 		event.event_type !== (corrects ? "correction" : body.event_type) ||
 		event.corrects_event_id !== (corrects ?? null) ||

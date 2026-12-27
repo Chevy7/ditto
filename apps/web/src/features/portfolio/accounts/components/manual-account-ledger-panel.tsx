@@ -190,15 +190,22 @@ export function LedgerPanel({
 		const reversed = new Set<string>();
 		const corrected = new Set<string>();
 		const corrections = new Map<string, ManualAccountEvent[]>();
-		for (const event of events) {
-			if (event.reverses_event_id) reversed.add(event.reverses_event_id);
-		}
-		for (const event of events) {
-			if (event.corrects_event_id && !reversed.has(event.event_id)) {
+		// Control events are appended after their targets, including controls
+		// which reverse a prior reversal. Resolve them in reverse journal order.
+		for (const event of events.toReversed()) {
+			if (reversed.has(event.event_id)) continue;
+			if (event.reverses_event_id) {
+				reversed.add(event.reverses_event_id);
+				corrected.delete(event.reverses_event_id);
+				corrections.delete(event.reverses_event_id);
+			}
+			if (
+				event.corrects_event_id &&
+				!reversed.has(event.corrects_event_id) &&
+				!corrected.has(event.corrects_event_id)
+			) {
 				corrected.add(event.corrects_event_id);
-				const chain = corrections.get(event.corrects_event_id);
-				if (chain) chain.push(event);
-				else corrections.set(event.corrects_event_id, [event]);
+				corrections.set(event.corrects_event_id, [event]);
 			}
 		}
 		return { reversedIds: reversed, correctedIds: corrected, correctingByTarget: corrections };

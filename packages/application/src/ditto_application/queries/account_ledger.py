@@ -480,11 +480,17 @@ class AccountLedgerQuery:
             ),
         )
         try:
-            after_snap = self._rebuilder.rebuild(
-                account=account,
-                events=(*existing_events, preview_event),
-                as_of=as_of,
+            # In working mode a backfill must also leave later entries replayable.
+            prefix = tuple(stream) if historical_at is None else existing_events
+            after_snap = self._rebuilder.validate_append(
+                account, prefix, (preview_event,)
             )
+            if len(prefix) != len(existing_events):
+                after_snap = self._rebuilder.rebuild(
+                    account=account,
+                    events=(*existing_events, preview_event),
+                    as_of=as_of,
+                )
         except AccountLedgerError as exc:
             return ReversalPreviewResult(
                 account_id=account_id,

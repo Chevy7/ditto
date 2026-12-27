@@ -7,6 +7,7 @@ import { server } from "@/test/setup-msw";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
+import { pendingCorporateActionsQueryOptions } from "../queries/accounts-queries";
 import { UnifiedAccountsPage } from "./unified-accounts-page";
 
 vi.mock("@/components/chart", async () => {
@@ -182,6 +183,48 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-a" } });
 	});
 
+	it("isolates a late empty list from the new ledger revision", async () => {
+		let release: () => void = () => {};
+		const late = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let calls = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/pending-corporate-actions", async () => {
+				const original = ++calls === 1;
+				if (original) await late;
+				return HttpResponse.json({
+					data: {
+						as_of_date: "2026-05-15",
+						items: original ? [] : [{ account_id: "manual-a", ledger_hash: "new", action_id: "tax" }],
+					},
+				});
+			}),
+		);
+		const client = new QueryClient();
+		const params = { accountId: "manual-a", asOfDate: "2026-05-15" } as const;
+		const old = client.fetchQuery(pendingCorporateActionsQueryOptions(params, "old"));
+		await waitFor(() => expect(calls).toBe(1));
+		const options = pendingCorporateActionsQueryOptions(params, "new");
+		const latest = client.fetchQuery(options);
+		try {
+			await waitFor(() => expect(calls).toBe(2));
+		} finally {
+			release();
+		}
+		await Promise.all([latest, old]);
+		expect(client.getQueryData(options.queryKey)?.items).toMatchObject([{ ledger_hash: "new", action_id: "tax" }]);
+		client.clear();
+	});
+	it("treats malformed actions as a read error, not as a successful empty list", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/pending-corporate-actions", () =>
+				HttpResponse.json({ data: { as_of_date: "2026-05-15" } }),
+			),
+		);
+		render(<UnifiedAccountsPage activeTab="manual" initialAccountId="manual-a" />, { wrapper: createWrapper() });
+		expect(await screen.findByRole("button", { name: "重试公司行动" })).toBeVisible();
+	});
 	it("hides stale corporate actions until both reads agree and distinguishes a real empty result", async () => {
 		let requests = 0;
 		server.use(

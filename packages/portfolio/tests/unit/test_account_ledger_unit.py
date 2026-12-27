@@ -23,7 +23,7 @@ from ditto_portfolio.account_ledger import (
     ledger_event_values,
 )
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
-from ditto_portfolio.account_returns import ledger_capital_changes
+from ditto_portfolio.ledger_capital import ledger_capital_changes
 
 RECORDED_AT = datetime(2026, 8, 31, 9, 30, tzinfo=UTC)
 

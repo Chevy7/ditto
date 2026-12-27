@@ -294,16 +294,14 @@ export function accountPerformanceSummaryQueryOptions(
 }
 
 export function pendingCorporateActionsQueryOptions(
-	accountId: string,
-	asOfDate: string,
-	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
-	ledgerView?: "working" | "historical",
+	{ accountId, asOfDate, phase, ledgerView }: Parameters<typeof fetchPendingCorporateActions>[0],
+	revision: string | undefined,
 ) {
 	return queryOptions({
-		queryKey: ["pending-corporate-actions", accountId || "unselected", asOfDate, phase, ledgerView] as const,
+		queryKey: ["pending-corporate-actions", accountId || "unselected", asOfDate, phase, ledgerView, revision] as const,
 		queryFn: () => fetchPendingCorporateActions({ accountId, asOfDate, phase, ledgerView }),
 		select: mapPendingCorporateActionListDtoToViewModels,
-		enabled: Boolean(accountId),
+		enabled: Boolean(accountId && revision),
 		retry: false,
 	});
 }

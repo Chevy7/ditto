@@ -424,6 +424,7 @@ class TodaySummaryQueryService:
             resolved_clock,
             account_id=account_id,
             latest_market_date=breadth.trade_date,
+            historical_at=historical_at,
         )
         macro_pulse = self._build_macro_pulse(resolved_clock, breadth=breadth)
         watchlist_alerts = self._build_watchlist_alerts(
@@ -816,6 +817,7 @@ class TodaySummaryQueryService:
         *,
         account_id: str | None,
         latest_market_date: date | None,
+        historical_at: datetime | None = None,
     ) -> TodayAccountPnlView | None:
         account = self._select_account(account_id)
         if account is None or self._journal is None:
@@ -832,7 +834,11 @@ class TodaySummaryQueryService:
         except LookupError:
             prev_as_of_day = None
 
-        events = self._journal.list_events(account.account_id)
+        events = tuple(
+            e
+            for e in self._journal.list_events(account.account_id)
+            if historical_at is None or e.recorded_at <= historical_at
+        )
         involved_ids = sorted(
             {int(e.instrument_id) for e in events if e.instrument_id is not None}
         )

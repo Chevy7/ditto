@@ -175,7 +175,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: "manual-1" },
+							account: { account_id: "manual-1", kind: "manual", currency: "CNY" },
 							event: {
 								currency: "CNY",
 								source: "manual_entry",
@@ -188,7 +188,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 								event_id: "ev-ca-1",
 								event_type: "dividend",
 								account_id: "manual-1",
-								event_hash: "ev-ca-1:hash",
+								event_hash: `account-event:sha256:${"a".repeat(64)}`,
 								idempotency_key: request.headers.get("Idempotency-Key"),
 								net_cash: "1000.00",
 								quantity: "0",
@@ -297,7 +297,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: "manual-1" },
+							account: { account_id: "manual-1", kind: "manual", currency: "CNY" },
 							event: {
 								currency: "CNY",
 								source: "manual_entry",
@@ -311,7 +311,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 								event_id: "ev-mv-1",
 								event_type: "tax",
 								account_id: "manual-1",
-								event_hash: "ev-mv-1:hash",
+								event_hash: `account-event:sha256:${"a".repeat(64)}`,
 								idempotency_key: request.headers.get("Idempotency-Key"),
 							},
 							status: "created",

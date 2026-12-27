@@ -13,12 +13,14 @@ from threading import Barrier, Event
 
 import pytest
 from ditto_application.commands.account_ledger import (
+    CorrectManualEventCommand,
     ManualAccountCommandHandler,
     ManualEventInput,
     RecordManualEventCommand,
     ReverseManualEventCommand,
 )
 from ditto_application.exceptions import AppCommandError, AppConflictError
+from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_execution.storage.sqlite.account_journal import (
     AccountJournalConflictError,
     SqliteAccountEventJournal,
@@ -430,6 +432,18 @@ def test_backfilled_reversal_rechecks_prior_controls_at_its_own_date(
         (initial,) = store.list_events("cash")
         first = reverse("2026-12-23", "first", initial)
         reverse("2026-12-25", "restore", first)
+        with pytest.raises(AppConflictError, match="already corrected or reversed"):
+            handler.correct(
+                CorrectManualEventCommand(
+                    account_id="cash",
+                    corrects_event_id=initial.event_id,
+                    replacement=replace(
+                        _cash("open", "900", day="2026-12-24").event,
+                        idempotency_key="late-note",
+                    ),
+                    expected_ledger_hash=ledger_hash(store.list_events("cash")),
+                )
+            )
         with pytest.raises(AppCommandError, match="already reversed"):
             reverse("2026-12-24", "backfill", initial)
 
@@ -481,3 +495,53 @@ def test_settled_debit_cannot_precede_funding_but_same_day_clearing_is_valid(
                 .cash.settled
                 == 100
             )
+
+
+def test_reversal_preview_uses_the_same_settlement_check_as_commit(
+    tmp_path: Path,
+) -> None:
+    with SqliteAccountEventJournal(str(tmp_path / "reversal.sqlite")) as store:
+        store.create_account(_ACCOUNT)
+        handler = _handler(store)
+        opening = handler.record(_cash("open", "800", day="2026-12-22")).event
+        assert opening is not None
+        funding = _cash("fund", "800")
+        handler.record(
+            replace(
+                funding,
+                event=replace(
+                    funding.event,
+                    event_type=AccountEventType.DEPOSIT,
+                    settlement_date="2026-12-25",
+                ),
+            )
+        )
+        debit = _cash("debit", "800", day="2026-12-24")
+        handler.record(debit)
+        for day in ("2026-12-24", "2026-12-25"):
+            preview = AccountLedgerQuery(journal=store).preview_reversal(
+                account_id="cash",
+                reverses_event_id=opening.event_id,
+                trade_date=day,
+                settlement_date=day,
+            )
+            assert preview.ledger_hash == ledger_hash(store.list_events("cash"))
+            reverse = ReverseManualEventCommand(
+                account_id="cash",
+                actor="user",
+                note="retry",
+                trade_date=day,
+                settlement_date=day,
+                idempotency_key=day,
+                reverses_event_id=opening.event_id,
+                expected_ledger_hash=preview.ledger_hash,
+            )
+            if day == "2026-12-24":
+                assert not preview.can_reverse
+                assert "settled cash" in (preview.reason or "")
+                with pytest.raises(AppCommandError, match="settled cash"):
+                    handler.reverse(reverse)
+            else:
+                assert preview.can_reverse
+                assert preview.after_cash_available == 0
+                assert handler.reverse(reverse).event is not None

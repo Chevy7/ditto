@@ -89,7 +89,7 @@ const posted = {
 	account_id: "manual-a",
 	account_kind: "manual",
 	event_id: "event",
-	event_hash: "hash",
+	event_hash: `account-event:sha256:${"a".repeat(64)}`,
 	currency: "CNY",
 	source: "manual_entry",
 	net_cash: "-1005.00",
@@ -110,9 +110,16 @@ const reversed = {
 	quantity: "0",
 	fees: "0",
 };
-const postedReceipt = { account: { account_id: "manual-a" }, status: "created", event: posted };
+const postedReceipt = {
+	account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+	status: "created",
+	event: posted,
+};
 describe("manual account typed API boundary", () => {
 	it.each([
+		{ event_hash: "hash" },
+		{ event_hash: `account-event:sha256:${"0".repeat(63)}` },
+		{ event_hash: `account-event:sha256:${"g".repeat(64)}` },
 		{ instrument_id: 999 },
 		{ quantity: "101" },
 		{ price: "11" },
@@ -133,6 +140,14 @@ describe("manual account typed API boundary", () => {
 		{ attachment_refs: ["other"] },
 	])("keeps an intent open when a matching key has different data %j", async (change) => {
 		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...posted, ...change } }, 201));
+		await expect(recordManualAccountEvent("manual-a", manualEventBody)).rejects.toThrow(/回执/);
+	});
+	it.each([
+		{ account_id: "manual-a" },
+		{ ...postedReceipt.account, kind: "paper" },
+		{ ...postedReceipt.account, currency: "USD" },
+	])("rejects a write envelope for the wrong account kind or currency %j", async (account) => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, account }, 201));
 		await expect(recordManualAccountEvent("manual-a", manualEventBody)).rejects.toThrow(/回执/);
 	});
 	it("rejects mismatched correction payloads and non-boolean preview permissions", async () => {
@@ -211,7 +226,10 @@ describe("manual account typed API boundary", () => {
 		expect((await recordManualAccountEvent("manual-a", request)).event?.event_id).toBe("event");
 	});
 	it("routes create, catalog, ledger, events, corrections, reversals, preview, csv import, and attachments", async () => {
-		const createFetch = respondWith({ account: { account_id: "manual-a" }, event: null, status: "created" }, 201);
+		const createFetch = respondWith(
+			{ account: { account_id: "manual-a", kind: "manual", currency: "CNY" }, event: null, status: "created" },
+			201,
+		);
 		vi.stubGlobal("fetch", createFetch);
 		await createManualAccount({
 			account_id: "manual-a",
@@ -226,14 +244,20 @@ describe("manual account typed API boundary", () => {
 		expect(await fetchManualAccounts()).toHaveLength(1);
 		expect(requestPath(capturedRequest(listFetch.mock.calls))).toBe("/api/v1/portfolio/accounts");
 
-		const ledgerFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		const ledgerFetch = respondWith({
+			account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", ledgerFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04");
 		expect(requestPath(capturedRequest(ledgerFetch.mock.calls))).toBe(
 			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04",
 		);
 
-		const recordedThroughFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
+		const recordedThroughFetch = respondWith({
+			account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", recordedThroughFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04", "2026-09-04T15:00:00+08:00");
 		expect(requestPath(capturedRequest(recordedThroughFetch.mock.calls))).toBe(
@@ -319,7 +343,10 @@ describe("manual account typed API boundary", () => {
 
 describe("paper account typed API boundary", () => {
 	it("routes paper account, session, order, auto-follow, reconcile, and recover endpoints", async () => {
-		const createFetch = respondWith({ account: { account_id: "paper-a" }, status: "created" }, 201);
+		const createFetch = respondWith(
+			{ account: { account_id: "paper-a", kind: "manual", currency: "CNY" }, status: "created" },
+			201,
+		);
 		vi.stubGlobal("fetch", createFetch);
 		await createPaperAccount({
 			account_id: "paper-a",
@@ -340,7 +367,10 @@ describe("paper account typed API boundary", () => {
 		vi.stubGlobal("fetch", sessionsFetch);
 		expect(await fetchPaperSessions("paper-a")).toEqual([]);
 
-		const ledgerFetch = respondWith({ account: { account_id: "paper-a" }, events: [] });
+		const ledgerFetch = respondWith({
+			account: { account_id: "paper-a", kind: "manual", currency: "CNY" },
+			events: [],
+		});
 		vi.stubGlobal("fetch", ledgerFetch);
 		await fetchPaperAccountLedger("paper-a", "2026-09-04");
 		await fetchPaperAccountLedger("paper-a", "2026-09-04", "2026-09-04T15:00:00Z");

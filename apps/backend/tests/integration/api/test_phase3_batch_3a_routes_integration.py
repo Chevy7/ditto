@@ -1130,3 +1130,22 @@ def test_reversing_external_cash_does_not_create_investment_returns(
                 assert result["conservation"]["is_reconciled"]
                 assert result["twr_rate"] == 0.0
                 assert result["mwr_xirr_rate"] == pytest.approx(0, abs=1e-7)
+
+                if end_day == 25:
+                    review = client.get(
+                        "/api/v1/portfolio/reviews/cockpit",
+                        params={
+                            "account_id": identity.rsplit("/", 1)[1],
+                            "start_date": f"2026-12-{start_day}",
+                            "end_date": end,
+                        },
+                    )
+                    assert review.status_code == 200, review.text
+                    cockpit = review.json()["data"]
+                    assert cockpit["twr_rate"] == pytest.approx(0, abs=1e-9)
+                    cash = cockpit["cash_identity"]
+                    assert cash["reconciles"]
+                    assert cash["net_external_inflow"] == (
+                        1200 if start_day == 22 else -600
+                    )
+                    assert cash["net_pnl_after_fees"] == 0

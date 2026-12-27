@@ -296,6 +296,11 @@ class AccountEvent:
     dividend_basis_status: str | None = None
     event_hash: str
 
+    @property
+    def security_transfer_value(self) -> Decimal:
+        """Value an in-kind transfer without changing the signed journal payload."""
+        return self.gross_amount or ledger_money(self.quantity * self.price)
+
 
 @dataclass(frozen=True, kw_only=True)
 class ManualLedgerEvent(AccountEvent):

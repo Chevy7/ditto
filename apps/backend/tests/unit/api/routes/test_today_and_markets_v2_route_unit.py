@@ -400,7 +400,8 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 event_type=etype,
                 trade_date=td,
                 settlement_date=td,
-                recorded_at=datetime(2026, 6, 2, 16, 0, tzinfo=UTC),
+                # Available by the Shanghai close. 16:00 UTC would be June 3.
+                recorded_at=datetime(2026, 6, 2, 7, 0, tzinfo=UTC),
                 idempotency_key=f"rk-{eid}",
                 actor="user",
                 source=AccountEventSource.MANUAL_ENTRY,

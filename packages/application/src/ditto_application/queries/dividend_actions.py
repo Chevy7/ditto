@@ -45,14 +45,8 @@ from ditto_portfolio.account_projection import (
     resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
-    CapitalChange,
-    ExternalFlowKind,
     SevenTermEquityConservation,
-    ValuationObservation,
-    compute_return_series,
     compute_seven_term_equity_conservation,
-    compute_xirr_rate,
-    ledger_capital_changes,
 )
 from ditto_portfolio.accounting.dividend_tax import (
     AssetTaxClass,
@@ -69,16 +63,21 @@ from ditto_portfolio.accounting.lots import (
     PositionLot,
     apply_ledger_event_to_lots,
 )
+from ditto_portfolio.ledger_capital import ledger_capital_changes
 
 from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
+from ditto_application.queries.account_period_returns import (
+    PeriodReturnInputs,
+    period_returns,
+    prices_on_day,
+)
 
 __all__ = [
     "AccountPerformanceSummary",
     "AccountTrustQueryService",
     "PendingCorporateActionItem",
     "PendingCorporateActionKind",
-    "compute_period_xirr_rate",
     "to_statutory_dividend_events",
 ]
 
@@ -112,26 +111,6 @@ def to_statutory_dividend_events(
         )
         for r in records
     )
-
-
-def compute_period_xirr_rate(
-    *,
-    changes: Sequence[CapitalChange],
-    start_date: date,
-    end_date: date,
-    opening_equity: Decimal,
-    ending_equity: Decimal,
-) -> float | None:
-    """Compute annualized MWR/XIRR (0..1) over ``[start_date, end_date]``."""
-    prior_day = start_date - timedelta(days=1)
-    flows: list[tuple[date, Decimal]] = []
-    if opening_equity > _ZERO:
-        flows.append((prior_day, -opening_equity))
-    flows.extend((date.fromisoformat(c.flow.on_date), -c.signed_value) for c in changes)
-    if ending_equity > _ZERO:
-        flows.append((end_date, ending_equity))
-    xirr_dec = compute_xirr_rate(flows)
-    return float(xirr_dec) if xirr_dec is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,23 +155,11 @@ class AccountPerformanceSummary:
 
 @dataclass(slots=True)
 class _BookedMarkers:
+    sale_ids: Mapping[str, str]
     dividends: frozenset[tuple[int, str]]
     splits: frozenset[tuple[int, str]]
     tax_idems: frozenset[str]
     unlinked_tax_counts: Counter[tuple[int, str]]
-
-
-@dataclass(frozen=True, slots=True)
-class _DualReturnInputs:
-    account: AccountDefinition
-    visible: tuple[AccountEvent, ...]
-    effective: tuple[AccountEvent, ...]
-    raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]]
-    start_date: date
-    end_date: date
-    opening_equity: Decimal
-    ending_equity: Decimal
-    rebuilder: AccountLedgerRebuilder
 
 
 class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
@@ -285,30 +252,6 @@ def _load_raw_closes_by_date(
     }
 
 
-def _latest_price_on_or_before(
-    series: Sequence[tuple[date, Decimal]],
-    target: date,
-) -> Decimal | None:
-    found: Decimal | None = None
-    for d, px in series:
-        if d <= target:
-            found = px
-        else:
-            break
-    return found
-
-
-def _build_price_map(
-    raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]],
-    target: date,
-) -> dict[InstrumentId, Decimal]:
-    return {
-        InstrumentId(iid): px
-        for iid, pts in raw_closes.items()
-        if (px := _latest_price_on_or_before(pts, target)) is not None
-    }
-
-
 def _asset_tax_class(raw: str | None) -> AssetTaxClass:
     val = (raw or "stock").strip().lower()
     if val == "etf":
@@ -380,9 +323,31 @@ def _booking_keys(
     return originals, next_key
 
 
+def _sale_reference_ids(stream: Sequence[AccountEvent]) -> dict[str, str]:
+    """Keep a sale's tax identity if a correction preserves the disposal."""
+    sales: dict[str, AccountEvent] = {}
+    references: dict[str, str] = {}
+    for event in stream:
+        if event.event_type is AccountEventType.SELL:
+            sales[event.event_id] = event
+        elif (
+            event.corrects_event_id
+            and event.replacement_event_type is AccountEventType.SELL
+        ):
+            target = sales.get(event.corrects_event_id)
+            if target is not None and (
+                target.instrument_id == event.instrument_id
+                and target.trade_date == event.trade_date
+                and target.quantity == event.quantity
+            ):
+                references[event.event_id] = target.event_id
+    return references
+
+
 def _index_booked_markers(
     effective: Sequence[AccountEvent],
     originals: Mapping[str, str],
+    sale_ids: Mapping[str, str],
 ) -> tuple[dict[str, list[AccountEvent]], _BookedMarkers]:
     booked_div: set[tuple[int, str]] = set()
     booked_split: set[tuple[int, str]] = set()
@@ -406,6 +371,7 @@ def _index_booked_markers(
             else:
                 unlinked_tax_counts[key] += 1
     return by_date, _BookedMarkers(
+        sale_ids=sale_ids,
         dividends=frozenset(booked_div),
         splits=frozenset(booked_split),
         tax_idems=frozenset(tax_idems),
@@ -664,9 +630,10 @@ def _process_day_events(
             except ValueError:
                 continue
             updated = tax_res.remaining_lots
+            sale_id = markers.sale_ids.get(ev.event_id, ev.event_id)
             idem = (
                 f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}"
-                f"{acct.account_id}:{iid}:{d_iso}:{ev.event_id}"
+                f"{acct.account_id}:{iid}:{d_iso}:{sale_id}"
             )
             if _is_sell_tax_already_booked(
                 idem=idem, iid=iid, d_iso=d_iso, markers=markers
@@ -842,7 +809,9 @@ class AccountTrustQueryService:
                 divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
         originals, next_key = _booking_keys(raw_events)
-        events_by_date, markers = _index_booked_markers(effective, originals)
+        events_by_date, markers = _index_booked_markers(
+            effective, originals, _sale_reference_ids(raw_events)
+        )
         lots: tuple[PositionLot, ...] = ()
         pending: list[PendingCorporateActionItem] = []
         for d_iso in sorted(set(events_by_date) | set(divs_by_date)):
@@ -1016,22 +985,25 @@ class AccountTrustQueryService:
             events=visible,
             opening_as_of=prior_day.isoformat(),
             ending_as_of=end_date.isoformat(),
-            opening_prices=_build_price_map(raw_closes, prior_day),
-            ending_prices=_build_price_map(raw_closes, end_date),
+            opening_prices=prices_on_day(raw_closes, prior_day),
+            ending_prices=prices_on_day(raw_closes, end_date),
             rebuilder=rebuilder,
         )
-        twr_rate, mwr_xirr_rate = self._compute_dual_returns(
-            _DualReturnInputs(
+        twr_rate, mwr_xirr_rate = period_returns(
+            self._reference_store,
+            PeriodReturnInputs(
                 account=acct,
                 visible=visible,
-                effective=effective,
+                changes=ledger_capital_changes(
+                    visible, start=eff_start.isoformat(), end=end_date.isoformat()
+                ),
                 raw_closes=raw_closes,
                 start_date=eff_start,
                 end_date=end_date,
                 opening_equity=conservation.opening_equity,
                 ending_equity=conservation.ending_equity,
                 rebuilder=rebuilder,
-            )
+            ),
         )
         require_lake_generation(self._lake_query.latest_generation_id(), generation)
         return AccountPerformanceSummary(
@@ -1046,75 +1018,3 @@ class AccountTrustQueryService:
             mwr_xirr_rate=mwr_xirr_rate,
             conservation=conservation,
         )
-
-    def _compute_dual_returns(
-        self,
-        inputs: _DualReturnInputs,
-    ) -> tuple[float | None, float | None]:
-        if not inputs.effective:
-            return None, None
-        changes = ledger_capital_changes(
-            inputs.visible,
-            start=inputs.start_date.isoformat(),
-            end=inputs.end_date.isoformat(),
-        )
-        mwr_xirr_rate = compute_period_xirr_rate(
-            changes=changes,
-            start_date=inputs.start_date,
-            end_date=inputs.end_date,
-            opening_equity=inputs.opening_equity,
-            ending_equity=inputs.ending_equity,
-        )
-        s_iso = inputs.start_date.isoformat()
-        e_iso = inputs.end_date.isoformat()
-        prior_day = inputs.start_date - timedelta(days=1)
-
-        # When opening_equity == 0 on prior_day and OPENING_CASH occurs on start_date,
-        # seed prior_day's base observation with that OPENING_CASH so Day-1 trading
-        # P&L is linked into TWR rather than silently dropped.
-        day1_opening_cash = sum(
-            (c.signed_value for c in changes if c.flow.on_date == s_iso and c.opening),
-            _ZERO,
-        )
-        seed_day1 = inputs.opening_equity == _ZERO and day1_opening_cash > _ZERO
-        flows = tuple(
-            c.flow
-            for c in changes
-            if not (seed_day1 and c.opening and c.flow.on_date == s_iso)
-        )
-        if any(flow.kind is ExternalFlowKind.SECURITY_TRANSFER for flow in flows):
-            return None, mwr_xirr_rate
-
-        cal_days = self._reference_store.list_trading_days(
-            inputs.start_date, inputs.end_date
-        )
-        ev_days = {
-            date.fromisoformat(ev.trade_date)
-            for ev in inputs.visible
-            if s_iso <= ev.trade_date <= e_iso
-        }
-        obs_days = sorted({prior_day, *cal_days, *ev_days, inputs.end_date})
-        valuations: list[ValuationObservation] = []
-        for d in obs_days:
-            if d == prior_day and seed_day1:
-                val = day1_opening_cash
-            else:
-                val = inputs.rebuilder.rebuild(
-                    account=inputs.account,
-                    events=inputs.visible,
-                    as_of=d.isoformat(),
-                    valuation_prices=_build_price_map(inputs.raw_closes, d),
-                ).total_value
-            valuations.append(
-                ValuationObservation(on_date=d.isoformat(), total_value=val)
-            )
-
-        series = compute_return_series(
-            observations=tuple(valuations),
-            flows=flows,
-        )
-        # Fail closed: only return linked TWR when the entire range is one
-        # unbroken known segment (never mask a failed segment with another).
-        if len(series.segments) == 1 and series.segments[0].linked_return is not None:
-            return float(series.segments[0].linked_return), mwr_xirr_rate
-        return None, mwr_xirr_rate

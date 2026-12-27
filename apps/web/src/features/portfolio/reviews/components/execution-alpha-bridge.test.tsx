@@ -170,11 +170,11 @@ describe("Stage A3A Execution Bridge UI", () => {
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: "manual-a" },
+							account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
 							event: {
 								account_kind: "manual",
 								account_id: "manual-a",
-								event_hash: "digest",
+								event_hash: `account-event:sha256:${"a".repeat(64)}`,
 								event_id: "posted",
 								instrument_id: null,
 								currency: "CNY",
@@ -520,11 +520,11 @@ describe("Stage A3A Execution Bridge UI", () => {
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: "manual-a" },
+							account: { account_id: "manual-a", kind: "manual", currency: "CNY" },
 							event: {
 								account_kind: "manual",
 								account_id: "manual-a",
-								event_hash: "digest",
+								event_hash: `account-event:sha256:${"a".repeat(64)}`,
 								event_id: "posted",
 								instrument_id: null,
 								currency: "CNY",

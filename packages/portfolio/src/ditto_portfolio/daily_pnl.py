@@ -171,12 +171,7 @@ def _record_transfer_flow(
     iid = event.instrument_id
     if iid is None:
         return
-    transfer_value = (
-        event.gross_amount
-        if event.gross_amount != _ZERO
-        else _money(event.quantity * event.price)
-    )
-    delta = _money(sign * transfer_value)
+    delta = _money(sign * event.security_transfer_value)
     flows.transfers_net[iid] = _money(flows.transfers_net.get(iid, _ZERO) + delta)
     flows.net_security_transfers = _money(flows.net_security_transfers + delta)
 

@@ -31,7 +31,7 @@ const ledger: Ledger = {
 			attachment_refs: ["broker-confirmation-001"],
 			corrects_event_id: null,
 			currency: "CNY",
-			event_hash: "account-event:sha256:event-001",
+			event_hash: `account-event:sha256:${"a".repeat(64)}`,
 			event_id: "event-001",
 			event_type: "opening_cash",
 			external_reference: null,
@@ -137,7 +137,7 @@ function responseEvent(overrides: Partial<Ledger["events"][number]>): Ledger["ev
 	if (original === undefined) throw new Error("manual account fixture requires an event");
 	return {
 		...original,
-		event_hash: "account-event:sha256:response-event",
+		event_hash: `account-event:sha256:${"a".repeat(64)}`,
 		event_id: "response-event",
 		...overrides,
 	};
@@ -1678,6 +1678,20 @@ describe("Manual preview and posting recovery", () => {
 		expect(writes).toEqual(["manual-a"]);
 		expect(screen.queryByText(/回执待核对/)).toBeNull();
 	});
+	it("restores the original controls when a reversal is itself reversed", async () => {
+		const restored = {
+			...ledger,
+			events: [
+				...ledger.events,
+				responseEvent({ event_id: "undo", event_type: "reversal", reverses_event_id: "event-001" }),
+				responseEvent({ event_id: "restore", event_type: "reversal", reverses_event_id: "undo" }),
+			],
+		};
+		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: restored })));
+		render(account, { wrapper: createWrapper() });
+		expect(await screen.findByRole("button", { name: "冲正 event-001" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "更正 event-001" })).toBeVisible();
+	});
 	it("requires explicit restoration of the previous day's intent, never sends the new date", async () => {
 		const writes: { key: string | null; body: string }[] = [];
 		server.use(
@@ -1704,6 +1718,8 @@ describe("Manual preview and posting recovery", () => {
 		expect(writes).toHaveLength(1);
 		fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
 		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
+		fireEvent.change(screen.getByLabelText("备注"), { target: { value: "x" } });
+		fireEvent.change(screen.getByLabelText("备注"), { target: { value: "" } });
 		const switchBack = () => {
 			fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
 			fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));

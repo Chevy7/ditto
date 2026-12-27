@@ -81,5 +81,6 @@ export function mapAccountPerformanceDtoToViewModel(
 export function mapPendingCorporateActionListDtoToViewModels(
 	dto: PendingCorporateActionListDto,
 ): readonly PendingCorporateActionViewModel[] {
-	return (dto.items ?? []).map(mapPendingCorporateActionDtoToViewModel);
+	if (!Array.isArray(dto.items)) throw new Error("待办列表缺失，请重试");
+	return dto.items.map(mapPendingCorporateActionDtoToViewModel);
 }

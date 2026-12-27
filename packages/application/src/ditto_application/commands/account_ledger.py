@@ -1703,6 +1703,13 @@ class ManualAccountCommandHandler:
             self._validate_attachment_refs(input_.attachment_refs)
             if corrects_event_id is not None or reverses_event_id is not None:
                 suppressed, replaced = resolve_control_state(prefix)
+                if corrects_event_id is not None and any(
+                    e.trade_date > event.trade_date for e in prefix
+                ):
+                    suppressed_at_date, _ = resolve_control_state(
+                        e for e in prefix if e.trade_date <= event.trade_date
+                    )
+                    suppressed.update(suppressed_at_date)
                 if corrects_event_id in suppressed:
                     raise AppConflictError(
                         "correction target is already corrected or reversed: "

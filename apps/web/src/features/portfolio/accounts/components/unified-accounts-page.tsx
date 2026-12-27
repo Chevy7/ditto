@@ -431,17 +431,22 @@ export function UnifiedAccountsPage({
 			currentTab === "manual" ? ledgerView : undefined,
 		),
 	);
-	const pendingCorporateActionsQuery = useQuery(
-		pendingCorporateActionsQueryOptions(
-			currentTab === "manual" ? activeManualId : "",
-			effectiveAsOf,
-			clockPhase,
-			ledgerView,
-		),
-	);
-
 	const manualReady = manualSummaryLedger.isSuccess && !manualSummaryLedger.isFetching;
 	const currentRevision = manualReady ? manualSummaryLedger.data?.ledger_revision?.ledger_hash : undefined;
+	const pendingCorporateActionsQuery = useQuery(
+		pendingCorporateActionsQueryOptions(
+			{
+				accountId:
+					currentTab === "manual" && clockMode !== "historical" && !isConsolidatedManualAccountId(activeManualId)
+						? activeManualId
+						: "",
+				asOfDate: effectiveAsOf,
+				phase: clockPhase,
+				ledgerView,
+			},
+			manualSummaryLedger.data?.ledger_revision?.ledger_hash,
+		),
+	);
 	const actionItems = pendingCorporateActionsQuery.data ?? [];
 	const actionsMismatch =
 		manualReady &&

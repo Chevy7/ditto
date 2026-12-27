@@ -50,9 +50,9 @@ from ditto_portfolio.account_returns import (
     ReturnSeries,
     ValuationObservation,
     compute_return_series,
-    ledger_capital_changes,
 )
 from ditto_portfolio.errors import PortfolioError
+from ditto_portfolio.ledger_capital import ledger_capital_changes
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_ledger import LedgerRevision
