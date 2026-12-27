@@ -103,9 +103,9 @@ export function resolveSignalSide(row: {
 	return (row.weight_delta_vs_manual ?? 0) < 0 ? "sell" : "buy";
 }
 
-export function fmtSignalPct(fraction: number): string {
+export function fmtSignalWeightPoints(fraction: number): string {
 	const val = fraction * 100;
-	return `${val >= 0 ? "+" : "−"}${Math.abs(val).toFixed(1)}%`;
+	return `${val > 0 ? "+" : val < 0 ? "−" : ""}${Math.abs(val).toFixed(1)}`;
 }
 
 export function defaultPlanForSignal(row: TodaySignalRowResponse): SignalPlanParams {

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as signalPlansApi from "@/entities/account";
+import { useQueryClockStore } from "@/features/shell";
 import * as screenerApi from "../api/screener";
 import { ScreenerPage } from "./screener-page";
 
@@ -11,7 +12,12 @@ function renderWithQuery(ui: React.ReactNode) {
 }
 
 describe("ScreenerPage", () => {
+	beforeEach(() => {
+		sessionStorage.clear();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "POST_CLOSE");
+	});
 	afterEach(() => {
+		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
 	});
 
@@ -82,6 +88,13 @@ describe("ScreenerPage", () => {
 		expect(screen.getByText("动量精选 · 新增")).toBeInTheDocument();
 		expect(screen.getByText("低波反转 · 退出")).toBeInTheDocument();
 		expect(screen.getByTestId("screener-change-status")).toHaveTextContent("发现候选变化");
+
+		expect(screen.getByRole("button", { name: /收盘价/ })).toBeVisible();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "PRE_OPEN");
+		expect(await screen.findByRole("button", { name: /观察价/ })).toBeVisible();
+		expect(screen.getByText(/观察价.*1520\.50/u)).toBeVisible();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "POST_CLOSE");
+		expect(await screen.findByRole("button", { name: /收盘价/ })).toBeVisible();
 
 		// Expand row via Enter to inspect individual screener provenance & open Next-Day Plan modal.
 		const row = screen.getByTestId("ditto-table-row");

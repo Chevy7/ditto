@@ -275,9 +275,10 @@
 	--color-progress: var(--brand-500);
 	--height-progress: 2px;
 
-	/* ── 字号（V15 整数对齐 rem 字阶，严格 0.75rem / 12px 硬底线 — PF-3） ── */
-	--text-xs: var(--font-size-12);
-	--text-sm: var(--font-size-13);
+	/* ── 字号（V15 工作字阶。12px 仅给辅助时间、快捷键和轴刻度，保留 PF-3 下限） ── */
+	--text-meta: var(--font-size-12);
+	--text-xs: var(--font-size-13);
+	--text-sm: var(--font-size-13-5);
 	--text-base: var(--font-size-14);
 	--text-md: var(--font-size-15);
 	--text-lg: var(--font-size-16);
@@ -555,6 +556,12 @@ tr[data-selected="true"],
 	color: var(--text-tertiary);
 }
 
+.ditto-page-title {
+	font-family: var(--font-heading);
+	font-size: var(--font-size-20);
+	line-height: 1.2;
+}
+
 .ditto-verdict {
 	font-family: var(--font-heading);
 	font-size: 1.5rem;
@@ -565,7 +572,7 @@ tr[data-selected="true"],
 
 .ditto-sec-title {
 	font-family: var(--font-heading);
-	font-size: var(--font-size-15);
+	font-size: var(--font-size-14-5);
 	font-weight: var(--font-weight-semibold);
 	line-height: 1.3;
 	letter-spacing: 0;

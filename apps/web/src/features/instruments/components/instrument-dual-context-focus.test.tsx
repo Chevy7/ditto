@@ -205,7 +205,10 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		"vetoed",
 		"historical",
 		"wrong-date",
+		"future-close",
 		"wrong-version",
+		"screener-return",
+		"screener-stale",
 		"live",
 	] as const)("keeps the source decision and prohibits a second draft for %s", async (kind) => {
 		const date = "2026-12-15";
@@ -220,7 +223,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				reads.push(new URL(request.url).searchParams);
 			}),
 		);
-		if (kind === "live") useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
+		if (kind === "future-close") useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
+		if (kind.startsWith("screener") || kind === "live")
+			useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
 		if (kind === "historical") useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
 		if (kind !== "no-plan") {
 			await upsertSignalPlan({
@@ -228,7 +233,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				signal_id: "src",
 				account_id: "manual-a",
 				signal_date: kind === "wrong-date" ? "2026-12-14" : date,
-				basis_close_date: "2026-12-14",
+				basis_close_date: kind === "future-close" ? date : "2026-12-14",
 				earliest_executable_date: date,
 				instrument_id: 1000001,
 				side: "sell",
@@ -241,12 +246,12 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 		const identity = {
 			id: "1000001",
-			source: "signals" as const,
+			source: kind.startsWith("screener") ? ("screener" as const) : ("signals" as const),
 			accountId: kind === "no-account" ? undefined : "manual-a",
 			observeDate: date,
 			returnTo,
 			planId: kind === "no-plan" || kind === "no-id" ? undefined : "chart-plan",
-			planVersion: kind === "no-version" ? undefined : kind === "wrong-version" ? 5 : 1,
+			planVersion: kind === "no-version" ? undefined : kind === "wrong-version" || kind === "screener-stale" ? 5 : 1,
 		};
 		render(
 			<>
@@ -265,7 +270,10 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			vetoed: "该计划已否决",
 			historical: "历史只读",
 			"wrong-date": "原计划已过期",
+			"future-close": "原计划已过期",
 			"wrong-version": "原计划已过期",
+			"screener-return": "12-15 计划 · 依据 12-14 收盘",
+			"screener-stale": "原计划已过期",
 			live: "12-15 计划 · 依据 12-14 收盘",
 		};
 		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
@@ -277,10 +285,20 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			]);
 			expect(await screen.findByTestId("instrument-meta-plan-progress")).toHaveTextContent("12-15 计划");
 		}
-		expect(screen.getByTestId("chart-review-plan")).toHaveAttribute("href", returnTo);
+		if (kind === "screener-return") {
+			expect(screen.getByTestId("chart-review-plan")).toHaveAttribute(
+				"href",
+				expect.stringContaining("plan_id=chart-plan"),
+			);
+		} else if (kind === "screener-stale") {
+			expect(screen.queryByTestId("chart-review-plan")).toBeNull();
+			expect(rail).not.toHaveTextContent("60.00");
+		} else expect(screen.getByTestId("chart-review-plan")).toHaveAttribute("href", returnTo);
 		expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
 		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
-		if (["no-plan", "no-id", "no-version", "no-account", "wrong-date", "wrong-version"].includes(kind)) {
+		if (
+			["no-plan", "no-id", "no-version", "no-account", "wrong-date", "future-close", "wrong-version"].includes(kind)
+		) {
 			expect(screen.queryByTestId("instrument-meta-plan-progress")).toBeNull();
 			expect(rail).not.toHaveTextContent("60.00");
 			expect(screen.queryByTestId("chart-dual-object-switch-btn")).toBeNull();

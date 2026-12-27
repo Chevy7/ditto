@@ -869,6 +869,20 @@ class LakeCatalogStore:
             updated_at=str(row["updated_at"]),
         )
 
+    def last_success_by_wave(self) -> dict[str, str]:
+        """Last successful dataset completion per wave, across the retained log."""
+        with self._connect(readonly=True) as conn:
+            # All completion stamps are UTC ISO strings produced by _now_iso.
+            rows = conn.execute(
+                """
+                SELECT wave, MAX(finished_at) AS last_success
+                FROM ingestion_run
+                WHERE status = 'success' AND finished_at IS NOT NULL
+                GROUP BY wave
+                """
+            ).fetchall()
+        return {str(row["wave"]): str(row["last_success"]) for row in rows}
+
     def list_ingestion_runs(
         self,
         *,

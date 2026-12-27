@@ -37,7 +37,7 @@ from ditto_application.queries.portfolio_history import (
     AccountHistoryRequest,
     GetManualHistoryQuery,
 )
-from ditto_kernel.query_clock import QueryPhase
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.query_clock import (
@@ -518,6 +518,12 @@ async def get_manual_account_ledger(
     account_id: Annotated[str, Path(min_length=1)],
     as_of_date: Annotated[date, Query()],
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+    mark_to_market: Annotated[
+        bool,
+        Query(
+            description="Value positions at the latest visible closes for this clock."
+        ),
+    ] = False,
     recorded_through: Annotated[datetime | None, Query()] = None,
     consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
@@ -525,7 +531,9 @@ async def get_manual_account_ledger(
     effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     result = await asyncio.to_thread(
-        query.get_manual,
+        query.get_for_display,
+        kind="manual",
+        valuation_clock=QueryClock(as_of_date, phase) if mark_to_market else None,
         account_id=target_account_id,
         as_of=effective_as_of,
         recorded_through=recorded_through,

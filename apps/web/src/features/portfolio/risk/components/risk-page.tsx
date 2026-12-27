@@ -987,6 +987,20 @@ export function RiskPage({
 		</div>
 	);
 
+	const holdingDetails = overview && (overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
+		<Suspense
+			fallback={
+				<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+					正在加载 120 日持仓相关性矩阵与流动性退清天数…
+				</div>
+			}
+		>
+			<LazyRiskCorrelationLiquidityPanel
+				correlationMatrix={overview.correlation_matrix_120d}
+				liquidity={overview.liquidity_days_to_liquidate}
+			/>
+		</Suspense>
+	);
 	const rightPane = overview ? (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
 			{showPlan && (
@@ -996,22 +1010,22 @@ export function RiskPage({
 				</>
 			)}
 			<RiskTailSection overview={overview} />
-			{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
-				<Suspense
-					fallback={
-						<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
-							正在加载 120 日持仓相关性矩阵与流动性退清天数…
-						</div>
-					}
-				>
-					<LazyRiskCorrelationLiquidityPanel
-						correlationMatrix={overview.correlation_matrix_120d}
-						liquidity={overview.liquidity_days_to_liquidate}
-					/>
-				</Suspense>
+			{showPlan ? (
+				<details key={focusedPlan?.plan_id}>
+					<summary className="cursor-pointer px-4 py-2 text-sm font-medium text-(--text-primary) hover:text-(--text-link)">
+						组合明细 · {(overview.correlation_matrix_120d?.instrument_ids.length ?? 0) >= 2 && "相关性 · "}
+						退清{" "}
+						{overview.liquidity_days_to_liquidate
+							? `${overview.liquidity_days_to_liquidate.holdings.length} 只`
+							: "待核"}
+						{" · "}因子健康 {overview.factor_health.length} 项
+					</summary>
+					{holdingDetails}
+					{factorHealth}
+				</details>
+			) : (
+				holdingDetails
 			)}
-
-			{showPlan && factorHealth}
 		</div>
 	) : undefined;
 
@@ -1023,7 +1037,7 @@ export function RiskPage({
 				className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-2"
 			>
 				<div className="flex flex-wrap items-baseline gap-2.5">
-					<h1 className="text-xl font-semibold text-(--text-primary)">组合风险与增量约束</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">组合风险与增量约束</h1>
 					{isConsolidatedManual && (
 						<span
 							data-testid="risk-consolidated-readonly-badge"

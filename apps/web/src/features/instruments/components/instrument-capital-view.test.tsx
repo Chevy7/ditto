@@ -1,13 +1,44 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 
+afterEach(() => useQueryClockStore.getState().reset());
+
+it("does not request latest facts while the business clock loads, then uses the visible date and phase", async () => {
+	const seen: URLSearchParams[] = [];
+	server.use(
+		...instrumentsHandlers,
+		http.get("/api/v1/instruments/:id/capital-profile", ({ request }) => {
+			seen.push(new URL(request.url).searchParams);
+			return HttpResponse.json({ error: "probe" }, { status: 503 });
+		}),
+	);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(
+		<QueryClientProvider client={client}>
+			<InstrumentCapitalView id="1000001" />
+		</QueryClientProvider>,
+	);
+	expect(screen.getByText(/等待业务时钟/)).toBeVisible();
+	act(() => useQueryClockStore.getState().setLiveBoundary("2026-05-15", "PRE_OPEN"));
+	await screen.findByText(/资金画像不可用/);
+	expect(screen.getByLabelText("截至日期")).toHaveValue("2026-05-14");
+	expect(seen.map((q) => [q.get("as_of_date"), q.get("phase"), q.get("end_date")])).toEqual([
+		["2026-05-15", "PRE_OPEN", "2026-05-14"],
+	]);
+	act(() => useQueryClockStore.getState().setLiveBoundary("2026-05-15", "POST_CLOSE"));
+	expect(screen.getByLabelText("截至日期")).toHaveValue("2026-05-15");
+	client.clear();
+});
+
 it("展示降序响应中最新十条，显式刷新仅更新当前资金画像", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-12-04", "POST_CLOSE");
 	let corrected = false;
 	const days = [
 		"11-03",

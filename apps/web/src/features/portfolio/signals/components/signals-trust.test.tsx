@@ -74,6 +74,10 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
 		await waitFor(() => expect(screen.getByLabelText("总资金")).toHaveValue(50000));
+		expect(screen.getByRole("columnheader", { name: /参考价/ })).toHaveTextContent("元");
+		expect(screen.getByRole("columnheader", { name: /较实盘/ })).toHaveTextContent("百分点");
+		expect(screen.queryByText("正常可交易")).not.toBeInTheDocument();
+
 		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "1000000" } });
 		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeDisabled();
 		expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeDisabled();

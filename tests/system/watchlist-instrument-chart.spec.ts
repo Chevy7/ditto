@@ -245,22 +245,53 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 			.poll(async () => (await answer.locator("[data-answer-scope]").innerText()).trim())
 			.not.toBe(rawScope);
 
-		// Capital profile tab: newest 10 facts + live refresh
-		await page.goto(`${webOrigin}/instruments/${STOCK_ID}?tab=capital`);
-		await page.getByLabel("开始日期").fill("2026-10-19");
-		await page.getByLabel("截至日期").fill("2026-11-06");
-		const block = page.locator('[data-info-unit="capital-block-两融"]');
-		await expect(block).toContainText("2026-11-03");
-		await expect(block).toContainText("2026-10-21");
-		await expect(block).not.toContainText("2026-10-20");
+		// The unbound API sees November. The page must use the same May 15
+		// business clock as the chart, including on a manual refresh.
+		const direct = await page.request.get(`${apiOrigin}/api/v1/instruments/${STOCK_ID}/capital-profile`, {
+			params: { start_date: "2026-10-19", end_date: "2026-11-06" },
+			headers: { "X-Ditto-API-Contract-Version": "v1" },
+		});
+		expect(direct.ok()).toBe(true);
+		const november = (await direct.json()).data.margin_trading;
+		expect(november.read_semantics).toBe("latest_available");
+		expect(november.rows).toHaveLength(12);
+		expect(november.rows[0].trade_date).toBe("2026-11-03");
+		expect(november.rows[9].trade_date).toBe("2026-10-21");
+		expect(november.rows[10].trade_date).toBe("2026-10-20");
 
+		const requests: URLSearchParams[] = [];
+		const endpoint = `/api/v1/instruments/${STOCK_ID}/capital-profile`;
+		page.on("request", (req) => {
+			const url = new URL(req.url());
+			if (url.pathname === endpoint && req.method() === "GET") requests.push(url.searchParams);
+		});
+		await page.goto(`${webOrigin}/instruments/${STOCK_ID}?tab=capital`, { waitUntil:"networkidle" });
+		await expect(page.getByTestId("query-clock-pill")).toContainText("05-15");
+		await expect(page.getByLabel("截至日期")).toHaveValue("2026-05-14");
+		await page.getByLabel("开始日期").fill("2026-04-23");
+		const block = page.locator('[data-info-unit="capital-block-两融"]');
+		// The margin window is resolved at May 14 close. D+1 availability
+		// makes the 14th pending, not an observed margin balance.
+		await expect(page.getByTestId("capital-margin-pending")).toContainText("2026-05-14");
+		await expect(block).toContainText("2026-05-13");
+		await expect(block).toContainText("2026-04-27");
+		await expect(block).not.toContainText("2026-04-24");
+		await expect(block).not.toContainText("2026-11-03");
 		const response = page.waitForResponse(
-			(res) => res.url().includes(`/api/v1/instruments/${STOCK_ID}/capital-profile`) && res.request().method() === "GET",
+			(res) => res.url().includes(endpoint) && res.request().method() === "GET" && new URL(res.url()).searchParams.get("start_date")==="2026-04-23",
 		);
 		await page.getByRole("button", { name: "刷新资金画像" }).click();
-		const payload = (await (await response).json()).data.margin_trading;
-		expect(payload.read_semantics).toBe("latest_available");
-		expect(payload.rows).toHaveLength(12);
+		const reply = await (await response).json();
+		expect(reply.read_semantics).toBe("pit_asof");
+		expect(reply.data.window.end).toBe("2026-05-14");
+		expect(reply.data.margin_trading.read_semantics).toBe("latest_available");
+		expect(reply.data.margin_trading.rows).toHaveLength(12);
+		expect(reply.data.margin_trading.rows[0].trade_date).toBe("2026-05-13");
+		expect(requests.length).toBeGreaterThanOrEqual(3);
+		for (const params of requests) {
+			expect(params.get("as_of_date")).toBe("2026-05-15");
+			expect(params.get("phase")).toBe("PRE_OPEN");
+		}
 		await expect(block.locator("tbody tr")).toHaveCount(10);
 
 		await expectNoSeriousA11yBothThemes(page);

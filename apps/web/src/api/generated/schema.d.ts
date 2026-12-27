@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 361a43f3e7583a1cf312bad58a2ff1110dcc96ffd0dd5d29853601dc1be41817
+ * Schema SHA-256: c4d8cc92f5e70514ec7bb88e8e39f116b6e149d17d77e6a9f2ab2f333ae5889c
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -20476,6 +20476,28 @@ export interface components {
             share_type: string;
         };
         /**
+         * SignalDispatchResponse
+         * @description Verified package outcome, distinct from input readiness.
+         */
+        SignalDispatchResponse: {
+            /** Issued At */
+            issued_at?: string | null;
+            /** Item Count */
+            item_count?: number | null;
+            /** Recovered At */
+            recovered_at?: string | null;
+            /**
+             * Scheduled At
+             * Format: date-time
+             */
+            scheduled_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "missing" | "recovered_not_sent" | "sent" | "reissued" | "unknown";
+        };
+        /**
          * SignalPlanDetailResponse
          * @description Signal execution plan with fill legs, confirmed pending leg, and progress.
          */
@@ -21027,6 +21049,7 @@ export interface components {
             blocked_by_datasets?: string[];
             /** Degraded Datasets */
             degraded_datasets?: string[];
+            dispatch?: components["schemas"]["SignalDispatchResponse"] | null;
             /** Required Datasets */
             required_datasets?: string[];
             /**
@@ -23684,6 +23707,8 @@ export interface components {
             failed_datasets?: string[];
             /** Label */
             label: string;
+            /** Last Dataset Success At */
+            last_dataset_success_at?: string | null;
             /** Last Duration Ms */
             last_duration_ms?: number | null;
             /** Last Run At */
@@ -26311,6 +26336,8 @@ export interface operations {
                 exchange?: string | null;
                 is_active?: boolean | null;
                 search?: string | null;
+                /** @description 按主档编号过滤后再分页 */
+                instrument_ids?: number[] | null;
                 /** @description 每页数量 */
                 limit?: number;
                 /** @description 偏移量 */
@@ -29996,9 +30023,10 @@ export interface operations {
     markets_screener_get_changes: {
         parameters: {
             query: {
-                /** @description 收盘观察日 (YYYY-MM-DD) */
+                /** @description 观察日 (YYYY-MM-DD) */
                 observation_date: string;
                 screener_id?: string[] | null;
+                phase?: "PRE_OPEN" | "POST_CLOSE";
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -32773,6 +32801,8 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                /** @description Value positions at the latest visible closes for this clock. */
+                mark_to_market?: boolean;
                 recorded_through?: string | null;
                 consolidated_manual?: boolean;
             };
@@ -34728,6 +34758,8 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                /** @description Value positions at the latest visible closes for this clock. */
+                mark_to_market?: boolean;
                 recorded_through?: string | null;
             };
             header?: {

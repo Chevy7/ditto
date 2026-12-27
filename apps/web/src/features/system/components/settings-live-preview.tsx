@@ -14,7 +14,7 @@ const PREVIEW_ROWS = [
 	{
 		code: "512880.SH",
 		name: "国泰中证全指证券公司交易型开放式指数证券投资基金 ETF",
-		note: "长名称折行",
+		note: "长名称",
 		price: "1.184",
 		change: "+2.15%",
 		up: true,
@@ -36,7 +36,7 @@ const PREVIEW_ROWS = [
 	{
 		code: "603501.SH",
 		name: "韦尔股份",
-		note: "近零资金缺口",
+		note: "三买资金缺口",
 		price: "96.45",
 		change: "−0.74%",
 		up: false,
@@ -51,7 +51,7 @@ const PREVIEW_ROWS = [
 		price: "88.20",
 		change: "+0.96%",
 		up: true,
-		status: "超限 +9.1 pp",
+		status: "超限 9.1 个百分点",
 		statusTone: "danger" as const,
 		selected: false,
 	},
@@ -77,19 +77,42 @@ const PREVIEW_ROWS = [
 		statusTone: "warn" as const,
 		selected: false,
 	},
+	{
+		code: "示例甲",
+		name: "近零变动",
+		note: "比较时保留原始精度",
+		price: "1.000",
+		change: "+0.003536%",
+		up: true,
+		status: "微涨",
+		statusTone: "neutral",
+		selected: false,
+	},
+	{
+		code: "示例乙",
+		name: "价格未到",
+		note: "无有效收盘价",
+		price: "—",
+		change: "—",
+		up: null,
+		status: "报价缺测",
+		statusTone: "warn",
+		selected: false,
+	},
 ] as const;
 
 export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLivePreviewProps) {
+	const [focused, setFocused] = useState<(typeof PREVIEW_ROWS)[number]>(PREVIEW_ROWS[0]);
 	const [devDiagnosticsOpen, setDevDiagnosticsOpen] = useState(false);
 
 	const densityMeta =
 		density === "ultra-compact"
-			? { label: "极密 (28px)", rowHeight: "h-[28px]", visibleRows: 8 }
+			? { label: "极密 (28px)", rowHeight: "h-[28px]" }
 			: density === "compact"
-				? { label: "紧凑 (35px)", rowHeight: "h-[35px]", visibleRows: 6 }
+				? { label: "紧凑 (35px)", rowHeight: "h-[35px]" }
 				: density === "relaxed"
-					? { label: "宽松 (50px)", rowHeight: "h-[50px]", visibleRows: 4 }
-					: { label: "标准 (42px)", rowHeight: "h-[42px]", visibleRows: 5 };
+					? { label: "宽松 (50px)", rowHeight: "h-[50px]" }
+					: { label: "标准 (42px)", rowHeight: "h-[42px]" };
 
 	return (
 		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
@@ -102,16 +125,15 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h2 className="text-md font-semibold text-(--text-primary)">界面密度与可读性预览</h2>
 					<span className="font-data text-(--text-tertiary)">
-						{theme === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} ·{" "}
-						{marketRegion === "cn" ? "A 股红涨绿跌" : "国际绿涨红跌"} · {densityMeta.label}（220px 可见{" "}
-						{densityMeta.visibleRows} 行）
+						{theme === "mist" ? "银雾" : "纯炭"} · {marketRegion === "cn" ? "A 股红涨绿跌" : "国际绿涨红跌"} ·{" "}
+						{densityMeta.label}
 					</span>
 				</div>
 
 				{/* 34px Hero Figure + Drawdown Sample */}
 				<div className="flex flex-wrap items-end justify-between gap-4 border-y border-(--border-subtle) py-3 font-data tabular-nums">
 					<div>
-						<div className="text-(--text-tertiary)">当日实盘浮盈（主数字 34px）</div>
+						<div className="text-(--text-tertiary)">当日浮盈示例</div>
 						<div className="ditto-figure mt-0.5 text-(--market-up-fg)">
 							+<span className="num-currency">¥</span>8,530<span className="num-decimal">.00</span>
 						</div>
@@ -124,12 +146,17 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 					</div>
 				</div>
 
-				{/* 5-Row Live Density Holdings Table */}
+				{/* Each row uses the selected density, with a shared full-name line. */}
 				<div className="overflow-x-auto border-b border-(--border-subtle)">
-					<table className="w-full border-collapse text-sm">
+					<table className="w-full table-fixed border-collapse text-sm">
+						<colgroup>
+							<col />
+							<col className="w-44" />
+							<col className="w-36" />
+						</colgroup>
 						<thead>
 							<tr className="border-b border-(--border-subtle) text-(--text-tertiary)">
-								<th className="py-1.5 pr-2 text-left font-medium">标的 / 边角样例</th>
+								<th className="py-1.5 pr-2 text-left font-medium">标的与代码</th>
 								<th className="px-2 py-1.5 text-right font-medium">报价 / 涨跌</th>
 								<th className="py-1.5 pl-2 text-right font-medium">状态</th>
 							</tr>
@@ -141,17 +168,20 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 									data-row-selected={row.selected ? "true" : undefined}
 									className={`${densityMeta.rowHeight} ${row.selected ? "bg-(--interaction-selected-bg)" : ""}`}
 								>
-									<td className="max-w-56 pr-2 align-middle">
-										<div className="break-words font-medium text-(--text-primary)">{row.name}</div>
-										<div
-											className={`font-data ${
-												row.selected ? "text-(--text-muted-on-selected)" : "text-(--text-tertiary)"
-											}`}
+									<td className="pr-1 align-middle">
+										<button
+											type="button"
+											aria-controls="settings-row-detail"
+											data-testid={`preview-name-${row.code}`}
+											className="flex w-full items-center gap-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--border-focus)"
+											onFocus={() => setFocused(row)}
+											onClick={() => setFocused(row)}
 										>
-											{row.code} · {row.note}
-										</div>
+											<span className="min-w-0 truncate font-medium text-(--text-primary)">{row.name}</span>
+											<span className="shrink-0 font-data text-(--text-secondary)">{row.code}</span>
+										</button>
 									</td>
-									<td className="px-2 align-middle text-right font-data tabular-nums">
+									<td className="whitespace-nowrap px-1 align-middle text-right font-data tabular-nums">
 										<span className={row.up === null ? "text-(--status-warn-fg)" : "text-(--text-primary)"}>
 											{row.price}
 										</span>{" "}
@@ -190,9 +220,13 @@ export function SettingsLivePreview({ theme, density, marketRegion }: SettingsLi
 					</table>
 				</div>
 
+				<p id="settings-row-detail" data-testid="settings-row-detail" className="min-h-10 text-(--text-secondary)">
+					<strong className="text-(--text-primary)">{focused.name}</strong> · {focused.code} · {focused.note}
+				</p>
+
 				{/* Semantic Status & Contrast Samples */}
 				<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-					<span className="text-(--text-tertiary)">临界语义状态样板</span>
+					<span className="text-(--text-tertiary)">状态示例</span>
 					<div className="flex flex-wrap items-center gap-1.5">
 						<StatusBadge label="就绪 / 对平" variant="healthy" size="sm" />
 						<StatusBadge label="L2 隔离 / 临界" variant="warning" size="sm" />

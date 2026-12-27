@@ -1159,6 +1159,7 @@ app = importlib.import_module("ditto_apps.main").app
 _live_now = datetime(2026, 6, 4, 10, 15, 0, tzinfo=SHANGHAI_TZ)
 install_fixture_intraday_provider(
     app,
+    business_clock=lambda: _live_now,
     stub=StubIntradaySource(
         now_cst=_live_now,
         default_price_by_symbol={

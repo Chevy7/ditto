@@ -174,6 +174,27 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(screen.getByRole("link", { name: /查看系统隔离表/ })).toHaveAttribute("href", "/system");
 	});
 
+	it("keeps the live ETF clock on both the daily chart and NAV risk, including a manual rollback", async () => {
+		mockRouteId = "1000004";
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-12-23", "PRE_OPEN");
+		const reads: string[] = [];
+		for (const endpoint of ["risk-profile", "chart"]) {
+			server.use(
+				http.get(`/api/v1/instruments/:id/${endpoint}`, ({ request }) => {
+					const q = new URL(request.url).searchParams;
+					reads.push(`${endpoint} ${q.get("as_of_date")} ${q.get("phase")}`);
+				}),
+			);
+		}
+		render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+		await screen.findByTestId("instrument-qdii-lag-badge");
+		const pair = (when: string) => [`risk-profile ${when}`, `chart ${when}`];
+		await vi.waitFor(() => expect(reads).toEqual(expect.arrayContaining(pair("2026-12-23 PRE_OPEN"))));
+		act(() => clock.enterHistorical("2026-12-22", "POST_CLOSE"));
+		await vi.waitFor(() => expect(reads).toEqual(expect.arrayContaining(pair("2026-12-22 POST_CLOSE"))));
+	});
+
 	it("renders cross-border QDII NAV lag and clear risk pills for clean ETFs", async () => {
 		mockRouteId = "1000004";
 		render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });

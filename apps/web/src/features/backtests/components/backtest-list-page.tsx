@@ -304,7 +304,7 @@ function BacktestDirectory({
 		<section aria-label="受控回测目录" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--border-subtle) px-4 py-2">
 				<div className="min-w-0">
-					<h1 className="text-base font-semibold text-(--text-primary)">回测记录与绩效对比</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">回测记录与绩效对比</h1>
 					{effectiveAsOf && (
 						<p className="text-xs text-(--status-warn-fg)">独立报告目录 · 不计入 {effectiveAsOf} 当时可知信息</p>
 					)}

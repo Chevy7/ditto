@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
-import { toDisplayRegime } from "@/entities/query-clock";
+import { studyContext, studyQuestion, studyTopic, toDisplayRegime } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { factorLabQueries } from "../queries/factor-lab-queries";
 
@@ -37,7 +37,10 @@ export function StudyMonthTable({
 	return (
 		<section aria-label="保存的研究月表" className="border-b border-(--border-subtle) px-4 py-2 text-xs">
 			<h2 className="text-sm font-semibold">
-				{draft.preset_key} · {draft.universe_scope} · {draft.start_date} 至 {draft.end_date}
+				{studyTopic(draft.preset_key)} · {studyQuestion(draft)}
+				<span className="block font-normal text-(--text-secondary)">
+					{studyContext(draft)} · {draft.start_date} 至 {draft.end_date}
+				</span>
 			</h2>
 			<p>
 				{scope.validation_scope === "full"

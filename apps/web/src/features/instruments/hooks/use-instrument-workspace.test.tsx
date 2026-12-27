@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { clampIndicatorEndDate, useIndicatorSeries } from "./use-instrument-workspace";
+import { clampDailyEndDate, useCapitalProfile, useEtfNav, useIndicatorSeries } from "./use-instrument-workspace";
 
 function createWrapper() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -19,19 +19,41 @@ describe("useIndicatorSeries QueryClock PIT truncation", () => {
 		useQueryClockStore.getState().reset();
 	});
 
+	it("caps live indicators before the opening auction, without advancing beyond the request", () => {
+		const clock = { mode: "live", asOfDate: "2026-12-23", phase: "PRE_OPEN" } as const;
+		expect(clampDailyEndDate("2026-12-23", clock)).toBe("2026-12-22");
+		expect(clampDailyEndDate("2026-12-18", clock)).toBe("2026-12-18");
+	});
+
+	it("keeps live ETF NAV and capital overlays on the same date and phase as the chart", async () => {
+		const reads = new Map<string, (string | null)[]>();
+		for (const endpoint of ["etf-nav", "capital-profile"]) {
+			server.use(
+				http.get(`/api/v1/instruments/:id/${endpoint}`, ({ request }) => {
+					const q = new URL(request.url).searchParams;
+					reads.set(endpoint, [q.get("as_of_date"), q.get("phase")]);
+				}),
+			);
+		}
+		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "PRE_OPEN");
+		const range = { startDate: "2026-10-01", endDate: "2026-12-23" };
+		renderHook(() => [useEtfNav("1000004", range), useCapitalProfile("1000001", range)], { wrapper: createWrapper() });
+		await waitFor(() => expect(reads.size).toBe(2));
+		expect(reads.get("etf-nav")).toEqual(["2026-12-23", "PRE_OPEN"]);
+		expect(reads.get("capital-profile")).toEqual(["2026-12-23", "PRE_OPEN"]);
+	});
+
 	it("clamps indicator endDate strictly to QueryClock POST_CLOSE and PRE_OPEN bounds", () => {
-		expect(clampIndicatorEndDate("2026-12-12", { mode: "live", asOfDate: null, phase: "POST_CLOSE" })).toBe(
-			"2026-12-12",
+		expect(clampDailyEndDate("2026-12-12", { mode: "live", asOfDate: null, phase: "POST_CLOSE" })).toBe("2026-12-12");
+		expect(clampDailyEndDate("2026-12-12", { mode: "historical", asOfDate: "2026-06-01", phase: "POST_CLOSE" })).toBe(
+			"2026-06-01",
 		);
-		expect(
-			clampIndicatorEndDate("2026-12-12", { mode: "historical", asOfDate: "2026-06-01", phase: "POST_CLOSE" }),
-		).toBe("2026-06-01");
-		expect(clampIndicatorEndDate("2026-12-12", { mode: "historical", asOfDate: "2026-06-01", phase: "PRE_OPEN" })).toBe(
+		expect(clampDailyEndDate("2026-12-12", { mode: "historical", asOfDate: "2026-06-01", phase: "PRE_OPEN" })).toBe(
 			"2026-05-31",
 		);
-		expect(
-			clampIndicatorEndDate("2026-05-01", { mode: "historical", asOfDate: "2026-06-01", phase: "POST_CLOSE" }),
-		).toBe("2026-05-01");
+		expect(clampDailyEndDate("2026-05-01", { mode: "historical", asOfDate: "2026-06-01", phase: "POST_CLOSE" })).toBe(
+			"2026-05-01",
+		);
 	});
 
 	it("sends clamped end_date in historical QueryClock mode and disables queries when clamped end < start", async () => {

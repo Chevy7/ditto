@@ -35,7 +35,7 @@ export function ShellHeader({ activeDomain = "home", onOpenCommand, statusSlot, 
 					>
 						<span aria-hidden="true">←</span>
 						<span className="max-w-28 truncate">{topTrailFrame.label}</span>
-						<kbd className="font-data text-xs text-(--text-tertiary)">Esc</kbd>
+						<kbd className="font-data text-meta text-(--text-tertiary)">Esc</kbd>
 					</button>
 				)}
 

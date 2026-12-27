@@ -64,7 +64,7 @@ describe("SystemAlertCapsule", () => {
 		]);
 		renderCapsule();
 		const capsule = await screen.findByTestId("system-alert-capsule");
-		expect(capsule).toHaveTextContent("2 条警示");
+		expect(capsule).toHaveTextContent("系统 2 条警示");
 		expect(capsule).toHaveAttribute("href", "/system");
 		expect(capsule.className).toContain("bg-(--color-risk-critical-bg)");
 	});

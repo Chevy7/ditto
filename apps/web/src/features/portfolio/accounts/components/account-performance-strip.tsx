@@ -79,6 +79,7 @@ export function AccountPerformanceStrip({
 					<button
 						type="button"
 						data-testid="account-perf-conservation-toggle"
+						aria-expanded={expanded}
 						onClick={() => setExpanded((prev) => !prev)}
 						className="text-(--text-secondary) underline underline-offset-2 hover:text-(--text-primary)"
 					>

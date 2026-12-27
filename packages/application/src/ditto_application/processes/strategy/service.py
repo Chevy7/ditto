@@ -1334,6 +1334,7 @@ class ScreenerService:
         *,
         observation_date: date,
         screener_ids: tuple[str, ...] | None = None,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
     ) -> ScreenerChangeList:
         """Compute multi-screener Added/Exited change list on ``observation_date``."""
         watched = self._screener_store.list_watched_filters(enabled_only=True)
@@ -1347,7 +1348,7 @@ class ScreenerService:
                 spec.screener_id,
                 spec_hash=spec.spec_hash,
                 trade_date=observation_date,
-                as_of_phase="POST_CLOSE",
+                as_of_phase=phase,
             )
             prior = self._screener_store.get_latest_prior_same_spec_run(
                 spec.screener_id,
@@ -1356,12 +1357,21 @@ class ScreenerService:
                 as_of_phase="POST_CLOSE",
             )
             pairs.append((current, prior))
+        # A morning run may already be executable today. A missing snapshot
+        # only gives the target for the upcoming close, never a confirmed run.
+        contexts = {
+            current.temporal_context for current, _ in pairs if current is not None
+        }
+        if not contexts or contexts == {None}:
+            context = self._build_temporal_context(observation_date)
+        elif len(contexts) == 1:
+            context = contexts.pop()
+        else:
+            context = None
         return self._runner.compute_change_list(
             observation_date=observation_date,
             watched_pairs=pairs,
-            temporal_context=self._build_temporal_context(
-                observation_date, phase="POST_CLOSE"
-            ),
+            temporal_context=context,
         )
 
     def upsert_watched_filter_from_input(

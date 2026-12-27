@@ -211,7 +211,7 @@ function ReportWorkspace({
 				className="flex h-full min-h-0 items-center justify-center p-(--density-panel-padding)"
 			>
 				<div className="flex w-full max-w-xl flex-col gap-2 rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-sm">
-					<h1 className="text-base font-semibold text-(--color-foreground)">回测结果</h1>
+					<h1 className="ditto-page-title font-semibold text-(--color-foreground)">回测结果</h1>
 					<p role="alert" className="text-(--color-led-danger)">
 						{message}
 					</p>
@@ -308,7 +308,7 @@ function ReportWorkspace({
 								data-testid="backtest-detail-identity"
 								className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs"
 							>
-								<h1 className="shrink-0 font-heading text-base font-semibold text-(--color-foreground)">
+								<h1 className="shrink-0 font-heading ditto-page-title font-semibold text-(--color-foreground)">
 									{run.strategyId}{" "}
 									<span className="font-data font-normal text-(--color-foreground-secondary)">
 										v{run.strategyVersion || "—"}

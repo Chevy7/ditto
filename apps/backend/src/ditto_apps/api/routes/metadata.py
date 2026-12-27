@@ -13,6 +13,7 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_kernel.instrument import AssetClass
 from fastapi import APIRouter, Depends, Path, Query
+from pydantic import Field
 
 from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.query_clock import clock_daily_end_bound, clock_to_shanghai_cutoff
@@ -156,12 +157,21 @@ async def list_instruments(
     exchange: str | None = None,
     is_active: bool | None = None,
     search: str | None = None,
+    instrument_ids: Annotated[
+        list[Annotated[int, Field(gt=0, le=9_007_199_254_740_991)]] | None,
+        Query(
+            min_length=1,
+            max_length=100,
+            description="按主档编号过滤后再分页",
+        ),
+    ] = None,
     pagination: PaginationRequest = Depends(pagination_params),
 ) -> APIResponse[list[Instrument]]:
     """查询标的列表."""
     asset_class_str = asset_class.value if asset_class else None
     df = await asyncio.to_thread(
         facade.find_securities,
+        instrument_ids=instrument_ids,
         asset_class=asset_class_str,
         exchange=exchange,
         is_active=is_active,

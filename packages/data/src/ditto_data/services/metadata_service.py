@@ -246,6 +246,7 @@ class InstrumentFacade:
         self,
         *,
         source_tickers: Sequence[str] | None = None,
+        instrument_ids: Sequence[int] | None = None,
         asset_class: str | None = None,
         exchange: str | None = None,
         is_active: bool | None = None,
@@ -253,12 +254,15 @@ class InstrumentFacade:
         search: str | None = None,
     ) -> pl.DataFrame:
         """Query instruments from Tier 2 ``instrument_master``."""
-        ids: list[int] | None = None
+        ids = list(instrument_ids) if instrument_ids is not None else None
         if source_tickers is not None:
             resolved = self.resolve_instrument_ids_batch(
                 list(source_tickers), asof=asof
             )
-            ids = list(resolved.values())
+            matches = set(resolved.values())
+            ids = (
+                list(matches) if ids is None else [iid for iid in ids if iid in matches]
+            )
         rows = self._store.list_instruments(
             asset_class=asset_class,
             exchange=exchange,
@@ -902,6 +906,7 @@ class MetadataService:
         self,
         *,
         source_tickers: Sequence[str] | None = None,
+        instrument_ids: Sequence[int] | None = None,
         asset_class: str | None = None,
         exchange: str | None = None,
         is_active: bool | None = None,
@@ -910,6 +915,7 @@ class MetadataService:
     ) -> pl.DataFrame:
         """Delegate to :meth:`InstrumentFacade.find_securities`."""
         return self._instrument.find_securities(
+            instrument_ids=instrument_ids,
             source_tickers=source_tickers,
             asset_class=asset_class,
             exchange=exchange,

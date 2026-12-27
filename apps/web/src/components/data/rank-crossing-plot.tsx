@@ -33,7 +33,7 @@ export function RankCrossingLegend({ k1 = 10, k2 = 30 }: RankCrossingLegendProps
 	return (
 		<div
 			data-testid="rank-crossing-legend"
-			className="flex flex-wrap items-center gap-2 text-xs font-normal text-(--text-secondary)"
+			className="flex flex-wrap items-center gap-2 text-sm font-normal text-(--text-secondary)"
 		>
 			<span>○ 昨日 → ● 今日 · 右移升名</span>
 			<span className="font-data text-(--text-tertiary)">
@@ -101,7 +101,11 @@ export function RankCrossingPlot({
 				: "";
 
 	return (
-		<div className="flex h-6 items-center">
+		<div className="flex flex-col items-start gap-0.5">
+			<span className="font-tabular text-sm font-medium text-(--text-primary)">
+				{prevRank ?? "榜外"} → {rank ?? "榜外"}
+				{crossedEntry ? ` · 进入前 ${k1}` : crossedExit ? ` · 跌出前 ${k2}` : ""}
+			</span>
 			<svg
 				role="img"
 				aria-label={ariaLabel}

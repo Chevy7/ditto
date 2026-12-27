@@ -50,6 +50,14 @@ describe("RiskPage Stage N3A — Same-Starting-Point Mutually Exclusive Comparis
 		);
 
 		const section = await screen.findByTestId("risk-same-origin-section");
+		const more = screen.getByText(/组合明细.*因子健康/);
+		const health = screen.getByText("激活因子健康（滚动 Rank IC）");
+		expect(health).not.toBeVisible();
+		fireEvent.click(more);
+		expect(health).toBeVisible();
+		expect(section).toBeVisible();
+		fireEvent.click(more);
+		expect(health).not.toBeVisible();
 		// 7-view synced live progress label
 		expect(section).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
 

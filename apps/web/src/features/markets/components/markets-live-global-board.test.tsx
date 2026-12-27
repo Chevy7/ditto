@@ -137,7 +137,11 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 
 		render(<MarketsLiveGlobalBoard />, { wrapper: wrapper() });
 		await expect(screen.findByTestId("live-market-degraded-banner")).resolves.toHaveTextContent("部分源降级：CNBC");
-		expect(screen.getAllByTestId("live-freshness-stale").length).toBeGreaterThan(0);
+		expect(screen.getAllByTestId("live-freshness-stale")).toHaveLength(1);
+		const stale = screen.getByTestId("live-quote-row-DXY");
+		expect(stale).toHaveTextContent("12-23 09:00");
+		expect(stale).toHaveTextContent("不可作当前报价");
+		expect(stale).toHaveTextContent("CNBC");
 		expect(screen.getByTestId("markets-live-global-board").textContent ?? "").not.toContain("cnbc_batch");
 	});
 

@@ -157,6 +157,23 @@ class TestListInstruments:
         assert data["pagination"]["limit"] == 20  # 默认 limit
         assert data["pagination"]["offset"] == 0
 
+    def test_list_by_identity_filters_before_pagination(
+        self, client: TestClient, mock_facade: MagicMock
+    ) -> None:
+        mock_facade.find_securities.return_value = pl.DataFrame()
+        response = client.get(
+            "/api/v1/instruments?instrument_ids=100001&instrument_ids=100004"
+        )
+        assert response.status_code == 200
+        assert mock_facade.find_securities.call_args.kwargs["instrument_ids"] == [
+            100001,
+            100004,
+        ]
+        for ids in [["0"], ["-1"], [""], ["bad"], ["1"] * 101]:
+            response = client.get("/api/v1/instruments", params={"instrument_ids": ids})
+            assert response.status_code == 422
+        mock_facade.find_securities.assert_called_once()
+
     def test_list_instruments_with_asset_class_filter(
         self,
         client: TestClient,

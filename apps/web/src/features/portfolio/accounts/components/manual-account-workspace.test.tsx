@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -208,7 +208,7 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getAllByText("80,885.00")).toHaveLength(3);
 		expect(screen.getByText("资金构成与来源")).toBeInTheDocument();
 		expect(screen.getByText("现金构成对平")).toBeInTheDocument();
-		expect(screen.getByText("42")).toBeInTheDocument();
+		expect(await screen.findByText("待解析 #42")).toBeInTheDocument();
 		expect(screen.getByText("account-ledger:sha256:ledger-001")).toBeInTheDocument();
 		expect(screen.getByText("不可直接编辑；冲正和更正会追加新事件")).toBeInTheDocument();
 	});
@@ -1059,6 +1059,11 @@ describe("ManualAccountWorkspace", () => {
 
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("更正事件已追加"));
 		const strip = screen.getByRole("region", { name: "本次更正影响" });
+		expect(strip.querySelector("details")).not.toHaveAttribute("open");
+		expect(strip.querySelector("details")).toHaveTextContent("event-001");
+		expect(strip.querySelector("details")).not.toHaveTextContent("账面现金");
+		await user.click(within(strip).getByText(/项差异与审计编号/));
+		expect(strip.querySelector("details")).toHaveAttribute("open");
 		expect(strip.textContent).toContain("event-001");
 		expect(strip.textContent).toContain("账本事件 3 → 4");
 		expect(strip.textContent).toContain("期初现金 100,000.00 → 120,000.00（+20,000.00）");
@@ -1131,6 +1136,11 @@ describe("ManualAccountWorkspace", () => {
 
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
 		const strip = screen.getByRole("region", { name: "本次冲正影响" });
+		expect(strip.querySelector("details")).not.toHaveAttribute("open");
+		expect(strip.querySelector("details")).toHaveTextContent("event-001");
+		expect(strip.querySelector("details")).not.toHaveTextContent("账面现金");
+		await user.click(within(strip).getByText(/项差异与审计编号/));
+		expect(strip.querySelector("details")).toHaveAttribute("open");
 		expect(strip.textContent).toContain("event-001");
 		expect(strip.textContent).toContain("账本事件 3 → 4");
 		expect(strip.textContent).toContain("期初现金 100,000.00 → 0.00（-100,000.00）");

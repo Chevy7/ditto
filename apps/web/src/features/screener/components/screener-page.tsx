@@ -8,7 +8,6 @@ import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 
 import { describeApiError } from "@/lib/api-error-text";
-import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { shortIdentity } from "@/lib/short-identity";
@@ -121,7 +120,7 @@ export function ScreenerPage({
 	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
-	const clockPhase = useQueryClockStore((s) => s.phase);
+	const clockPhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -140,9 +139,9 @@ export function ScreenerPage({
 	const initialObsDate = useMemo(() => {
 		const saved = readScopedSessionDraft<{ observationDate: string }>(screenerObsScope);
 		if (saved.draft?.payload.observationDate) return saved.draft.payload.observationDate;
-		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? "");
 	}, [clockAsOfDate, clockLiveDate, clockMode, screenerObsScope]);
-	const [observationDate, setObservationDate] = useState(initialObsDate);
+	const [requestedDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTabState] = useState<ScreenerViewTab>(initialTab);
 	const [changeFilter, setChangeFilterState] = useState<ScreenerChangeFilter>(initialFilter);
 	const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
@@ -196,24 +195,33 @@ export function ScreenerPage({
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [planModal, setPlanModal] = useState<PlanDraftModalState | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
-	const [latestRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
+	const [savedRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
 
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
-	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
+	const observationDate = effectiveClockDate && requestedDate > effectiveClockDate ? effectiveClockDate : requestedDate;
+	const observationPhase = !effectiveClockDate
+		? null
+		: observationDate < effectiveClockDate
+			? "POST_CLOSE"
+			: clockPhase;
+	const latestRun =
+		savedRun?.trade_date === observationDate && savedRun.as_of_phase === observationPhase ? savedRun : null;
+	const prevClock = useRef({ clockMode, effectiveClockDate, clockPhase });
 	useEffect(() => {
-		const prevSig = prevClockSigRef.current;
-		const nextSig = `${clockMode}|${effectiveClockDate}`;
-		if (nextSig === prevSig) return;
-		prevClockSigRef.current = nextSig;
-		if (prevSig === "live|" && clockMode === "live") return;
+		const previous = prevClock.current;
+		const changedDay = previous.clockMode !== clockMode || previous.effectiveClockDate !== effectiveClockDate;
+		if (!changedDay && previous.clockPhase === clockPhase) return;
+		prevClock.current = { clockMode, effectiveClockDate, clockPhase };
+		if (previous.clockMode === "live" && !previous.effectiveClockDate && clockMode === "live") {
+			if (effectiveClockDate && !requestedDate) setObservationDate(effectiveClockDate);
+			return;
+		}
 		setLatestRun(null);
 		setPlanModal(null);
 		setSelectedInstrumentId(null);
 		setQuickChartOpen(false);
-		if (effectiveClockDate) {
-			setObservationDate(effectiveClockDate);
-		}
-	}, [clockMode, effectiveClockDate]);
+		if (changedDay && effectiveClockDate) setObservationDate(effectiveClockDate);
+	}, [clockMode, clockPhase, effectiveClockDate, requestedDate]);
 
 	const currentSpec = useMemo<ScreenerSpecRequest>(
 		() => ({
@@ -286,6 +294,7 @@ export function ScreenerPage({
 	const changesQuery = useQuery(
 		screenerQueries.dailyChanges({
 			observationDate,
+			phase: observationPhase,
 			clockMode,
 			clockAsOfDate,
 		}),
@@ -331,14 +340,17 @@ export function ScreenerPage({
 	}, [queryClient, screenerId, screenerName]);
 
 	const runMutation = useMutation({
-		mutationFn: () =>
-			runScreener({
+		mutationFn: () => {
+			if (!observationDate || !observationPhase) throw new Error("选股时点待确认");
+			return runScreener({
 				spec: currentSpec,
 				as_of_date: observationDate,
-				phase: clockPhase,
+				phase: observationPhase,
 				save_run: !isHistoricalReadOnly,
-			}),
+			});
+		},
 		onSuccess: (snapshot) => {
+			if (snapshot.trade_date !== observationDate || snapshot.as_of_phase !== observationPhase) return;
 			setLatestRun(snapshot);
 			setActiveTab("run");
 			setFeedback({
@@ -587,8 +599,16 @@ export function ScreenerPage({
 		[selectedInstrumentId],
 	);
 
+	const priceLabel = observationPhase === "POST_CLOSE" ? "收盘价" : "观察价";
 	const leftPane = (
 		<ScreenerResultsPane
+			priceLabel={priceLabel}
+			observationPhase={observationPhase}
+			hasObservation={
+				activeTab === "changes"
+					? Boolean(changesQuery.data && changesQuery.data.status !== "waiting_close")
+					: Boolean(latestRun)
+			}
 			restoredInstrument={initialDetail ? (initialInstrument ?? null) : null}
 			activeTab={activeTab}
 			observationDate={observationDate}
@@ -618,6 +638,7 @@ export function ScreenerPage({
 
 	const rightPane = !quickChartOpen ? (
 		<ScreenerInspectorPane
+			priceLabel={priceLabel}
 			mode={activeTab}
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
@@ -659,7 +680,7 @@ export function ScreenerPage({
 				clockAsOfDate={clockAsOfDate}
 				observationDate={observationDate}
 				onObservationDateChange={(raw) => {
-					const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+					const clamped = effectiveClockDate && raw > effectiveClockDate ? effectiveClockDate : raw;
 					setObservationDate(clamped);
 					writeScopedSessionDraft(screenerObsScope, { observationDate: clamped }, `选股观察日 ${clamped}`);
 					setLatestRun(null);

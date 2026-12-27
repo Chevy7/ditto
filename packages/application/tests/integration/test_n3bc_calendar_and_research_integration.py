@@ -1314,6 +1314,63 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
         assert morning.temporal_context.observation_date == "2026-12-15"
         assert morning.temporal_context.basis_close_date == "2026-12-14"
         assert morning.temporal_context.earliest_executable_date == "2026-12-15"
+
+        # A D plan using yesterday's close must outrank an old plan. A D
+        # post-close sentinel must not mask it even if loaded first.
+        active = SignalExecutionPlanRecord(
+            plan_id="smic-morning",
+            account_id="manual-1",
+            signal_date="2026-12-15",
+            basis_close_date="2026-12-14",
+            earliest_executable_date="2026-12-15",
+            instrument_id=688981,
+            side="buy",
+            planned_shares=1600,
+            plan_price=Decimal("94.80"),
+            stop_price=Decimal("87.40"),
+            target_price=Decimal("113.30"),
+            risk_1r=Decimal("11840"),
+            plan_version=1,
+            status="pending",
+            confirmed_pending=None,
+            legs=(),
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+        store = ctx["plan_store"]
+        store.save_plan(
+            replace(
+                active,
+                plan_id="old-smic",
+                signal_date="2026-12-14",
+                basis_close_date="2026-12-11",
+                earliest_executable_date="2026-12-14",
+            )
+        )
+        store.save_plan(
+            replace(
+                active,
+                plan_id="after-close",
+                basis_close_date="2026-12-15",
+                earliest_executable_date="2026-12-16",
+            )
+        )
+        store.save_plan(active)
+        pre = ws.get_instrument_dual_context(688981, clock=QueryClock.pre_open(day_d))
+        assert pre.today_plan_object is not None
+        assert pre.today_plan_object.plan_id == "smic-morning"
+        assert pre.today_plan_object.planned_shares == 1600
+        store.save_plan(
+            replace(active, plan_id="second-account", account_id="manual-2")
+        )
+        ambiguous = ws.get_instrument_dual_context(
+            688981, clock=QueryClock.pre_open(day_d)
+        )
+        assert ambiguous.today_plan_object is None
+        owned = ws.get_instrument_dual_context(
+            688981, clock=QueryClock.pre_open(day_d), account_id="manual-1"
+        )
+        assert owned.today_plan_object == pre.today_plan_object
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

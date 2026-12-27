@@ -6,10 +6,11 @@ import { FormattedFigure, HairlineBand, HairlineBandCell } from "@/components/la
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { MarketContext } from "../api/market-evidence";
 import { ETF_BUCKET_LABELS, type ETFRotationItemResponse } from "../api/markets";
 import { useEtfRotation, useIndustryHeatmap, useMacroQuadrants } from "../hooks/use-markets";
-import type { MarketsViewMode } from "./market-view-contracts";
+import { type MarketsViewMode, regimeLabel } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
 
@@ -38,60 +39,15 @@ function heatBucket(rate: number | null | undefined): string {
 
 function buildVerdict(
 	context: MarketContext | undefined,
+	tradeDate: string | null | undefined,
 	advancing: number,
-	totalIndustries: number,
-	erpPctRank: number | null | undefined,
-): { readonly headline: string; readonly summary: string } {
-	const breadthText =
-		totalIndustries > 0
-			? `申万一级 ${advancing}/${totalIndustries} 上涨（宽度 ${Math.round((advancing / totalIndustries) * 100)}%）`
-			: "等待申万行业行情截面";
-	const erpText =
-		erpPctRank !== null && erpPctRank !== undefined
-			? `沪深300 ERP 位于近 10 年 ${(erpPctRank * 100).toFixed(0)}% 分位`
-			: "ERP 分位待补全";
-
-	if (context?.status === "blocked") {
-		return {
-			headline: `市场结论已阻断 · 缺 ${context.missing_inputs.length} 项核心输入`,
-			summary: `${breadthText} · 系统按 fail-closed 原则不输出伪完整判断。`,
-		};
-	}
-	if (context?.regime_label === "risk_on") {
-		return {
-			headline: "风险偏好占优 · 顺势跟踪强势行业与动量 ETF",
-			summary: `${breadthText} · ${erpText}。`,
-		};
-	}
-	if (context?.regime_label === "risk_off") {
-		return {
-			headline: "风险规避主导 · 收缩弹性敞口，优先红利与债金防御",
-			summary: `${breadthText} · ${erpText}。`,
-		};
-	}
-	if (totalIndustries > 0) {
-		const ratio = advancing / totalIndustries;
-		if (ratio >= 0.65) {
-			return {
-				headline: `市场普涨扩散 · ${advancing}/${totalIndustries} 申万行业收红`,
-				summary: `${erpText} · 结构偏多，注意拥挤度与单票风险预算。`,
-			};
-		}
-		if (ratio <= 0.35) {
-			return {
-				headline: `市场承压收缩 · 仅 ${advancing}/${totalIndustries} 行业上涨`,
-				summary: `${erpText} · 严守止损位与组合 1R 上限。`,
-			};
-		}
-		return {
-			headline: `市场结构分化 · ${advancing}/${totalIndustries} 行业上涨`,
-			summary: `${erpText} · 聚焦相对强势板块与高斜率 R² ETF。`,
-		};
-	}
-	return {
-		headline: "市场均衡运行 · 跨资产与行业全景同步中",
-		summary: `${breadthText} · ${erpText}。`,
-	};
+	total: number,
+) {
+	const day = tradeDate?.slice(5, 10) ?? "日期待核";
+	const headline = total > 0 ? `申万一级 · ${day} · ${advancing}/${total} 行业上涨` : "申万一级行情待补齐";
+	const label = context?.status === "blocked" ? "输入不全，暂停判断" : regimeLabel(context?.regime_label);
+	const summary = `跨资产环境 · ${sessionDateTime(context?.as_of ?? "")?.slice(5, 10) ?? "日期待核"} · ${label}${context?.status === "degraded" ? "（降级）" : ""}`;
+	return { headline, summary };
 }
 
 export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart }: MarketsOverviewViewProps) {
@@ -103,12 +59,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		() => (industryQuery.data?.industries ?? []).filter((g) => g.industry_code !== "UNCLASSIFIED"),
 		[industryQuery.data?.industries],
 	);
-	const advancingCount = useMemo(
-		() =>
-			industryQuery.data?.advancing_formal_count ?? industries.filter((g) => (g.weighted_change_rate ?? 0) > 0).length,
-		[industries, industryQuery.data?.advancing_formal_count],
-	);
-	const formalCount = industryQuery.data?.effective_formal_count ?? industries.length;
+	const advancingCount = industryQuery.data?.advancing_formal_count ?? 0;
+	const formalCount = industryQuery.data?.effective_formal_count ?? 0;
 	const expectedFormalCount = industryQuery.data?.expected_formal_count ?? 31;
 	const unclassifiedSummary = industryQuery.data?.unclassified_summary ?? null;
 	const sortedIndustries = useMemo(
@@ -171,12 +123,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		return null;
 	}, [q2Points, q3Points]);
 
-	const verdict = buildVerdict(
-		context,
-		advancingCount,
-		formalCount,
-		macroQuery.isLoading ? null : q1?.current_percentile_rank,
-	);
+	const verdict = buildVerdict(context, industryQuery.data?.trade_date, advancingCount, formalCount);
 
 	return (
 		<div data-testid="markets-overview-view" className="flex min-h-0 flex-1 flex-col bg-(--surface-panel-base)">
@@ -193,7 +140,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				</HairlineBandCell>
 
 				<HairlineBandCell
-					label="沪深300 ERP"
+					label="沪深300 ERP · 近 10 年"
 					meta={
 						q1?.current_percentile_rank != null ? `${(q1.current_percentile_rank * 100).toFixed(0)}% 分位` : "待补全"
 					}
@@ -209,12 +156,8 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 				</HairlineBandCell>
 
 				<HairlineBandCell
-					label="行业扩散宽度"
-					meta={
-						formalCount > 0
-							? `${advancingCount}/${formalCount}${formalCount < expectedFormalCount ? `（应有 ${expectedFormalCount}）` : ""}`
-							: "—"
-					}
+					label="行业上涨占比"
+					meta={formalCount > 0 ? `有效 ${formalCount} / 应有 ${expectedFormalCount}` : "—"}
 				>
 					<FormattedFigure
 						size="md"
@@ -223,10 +166,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						suffix="%"
 						className="text-(--text-primary)"
 					/>
-					<span className="truncate text-sm text-(--text-tertiary)">
+					<span className="text-sm text-(--text-tertiary)">
 						{topIndustryName ? `领涨：${topIndustryName} ${formatSignedPct(topIndustryRate)}` : "等待申万截面"}
 						{unclassifiedSummary && unclassifiedSummary.stock_count > 0
-							? ` · 未分类 ${unclassifiedSummary.stock_count} 只另列`
+							? ` · 未分类单列 ${unclassifiedSummary.stock_count} 只`
 							: ""}
 					</span>
 				</HairlineBandCell>

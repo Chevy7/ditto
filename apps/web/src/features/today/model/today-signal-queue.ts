@@ -3,6 +3,7 @@ import type { QueryClockPhase } from "@/entities/query-clock";
 
 interface QueueInput {
 	readonly accountId: string;
+	readonly accountNotice?: string | undefined;
 	readonly paper?: boolean;
 	readonly date: string;
 	readonly phase: QueryClockPhase;
@@ -23,7 +24,7 @@ export function buildSignalQueue(input: QueueInput) {
 	const { accountId, date, active, packageDate, busy, failed, total, pending } = input;
 	const unavailable = (label: string, retryable = false) => ({ label, description: label, search: null, retryable });
 	if (input.paper) return unavailable("模拟账户 · 切换到手工账户核对信号");
-	if (!accountId) return unavailable("待建账 · 请先选择手工账户");
+	if (!accountId) return unavailable(input.accountNotice ?? "待建账 · 请先选择手工账户");
 	if (failed) return unavailable("待办读取失败", true);
 	if (busy || !date) return unavailable("待办核对中");
 	if (!packageDate) return unavailable(active === 0 ? "未启用策略" : "信号待生成");

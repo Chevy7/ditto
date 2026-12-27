@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
@@ -16,7 +17,10 @@ from ditto_application.processes.alerts.service import (
     AlertChannelReadiness,
     TieredAlertService,
 )
-from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_application.queries.system_data_health import (
+    SignalReadinessSources,
+    SystemDataHealthQueryService,
+)
 from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
     LakeCatalogStore,
@@ -634,9 +638,30 @@ def test_c0_eltdx_emergency_provenance_5d_slo_and_new_q11_alerts(
         catalog_store=cat,
         fallback_guard=fb_guard,
         lake_reader=reader,
-        strategy_store=strat_store,
+        signal_sources=SignalReadinessSources(strat_store, sig_store),
     )
+    # An identically dated, identically numbered receipt for a different spec
+    # must never become evidence that this active strategy shipped.
+    assert (
+        health_svc.get_data_health().signal_dispatches[active_spec.strategy_id].state
+        == "missing"
+    )
+    sig_store.save_package(replace(pkg, spec_hash=active_spec.spec_hash))
     view = health_svc.get_data_health()
+    receipt = view.signal_dispatches[active_spec.strategy_id]
+    assert (receipt.scheduled_at.date(), receipt.item_count, receipt.issued_at) == (
+        d2,
+        1,
+        now,
+    )
+    assert receipt.state == "sent"
+    # A source outage must not turn a known delivery into a missing package
+    # or hide the independently computed eligibility for this strategy.
+    with patch.object(sig_store, "list_by_date", side_effect=OSError("unavailable")):
+        disconnected = health_svc.get_data_health()
+    assert disconnected.strategy_gate_decisions == view.strategy_gate_decisions
+    assert active_spec.strategy_id not in disconnected.signal_dispatches
+    assert health_svc.get_data_health().signal_dispatches == view.signal_dispatches
     by_ds = {d.dataset_key: d for d in view.datasets}
     assert (
         by_ds["eq_bar_daily"].criticality_tier,

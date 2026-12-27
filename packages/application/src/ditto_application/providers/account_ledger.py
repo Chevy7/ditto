@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from dishka import Provider, Scope, provide
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 from ditto_application.commands.account_ledger import (
@@ -45,9 +46,10 @@ class AppAccountLedgerProvider(Provider):
     def account_ledger_query(
         self,
         journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
     ) -> AccountLedgerQuery:
         """Expose exact as-of account rebuilds over the shared journal."""
-        return AccountLedgerQuery(journal=journal)
+        return AccountLedgerQuery(journal=journal, lake_query=lake_query)
 
     @provide
     def manual_accounts_query(

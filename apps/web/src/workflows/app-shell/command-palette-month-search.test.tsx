@@ -67,7 +67,10 @@ describe("CommandPaletteWorkflow month search for study drafts (US 22)", () => {
 		await user.type(input, "2026-09");
 
 		const item = await screen.findByTestId("command-item-study-study-small-cap-3of3-2026-09");
-		expect(item).toHaveTextContent("small-cap-quality-rev");
+		expect(item).toHaveTextContent("小市值质量反转");
+		expect(item).toHaveTextContent("中证 800");
+		expect(item).toHaveTextContent("急跌");
+		expect(item).not.toHaveTextContent("study-small-cap-3of3");
 		expect(item).toHaveTextContent("2026-09");
 
 		await user.click(item);

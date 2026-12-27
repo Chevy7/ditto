@@ -152,7 +152,9 @@ export function InstrumentHubPage({
 				data-info-unit="instrument-missing"
 				className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center"
 			>
-				<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">标的主表里没有这只标的</h1>
+				<h1 className="ditto-page-title font-semibold leading-tight text-(--color-foreground)">
+					标的主表里没有这只标的
+				</h1>
 				<p className="max-w-xl text-sm text-(--color-foreground-secondary)">
 					标的 <span className="font-mono">#{instrumentId}</span>{" "}
 					不在当前的标的主表里，行情、财务与风险数据都无从读取。常见原因：数据还没有初始化，或者这条引用来自旧账户的历史持仓。
@@ -170,7 +172,7 @@ export function InstrumentHubPage({
 		);
 	}
 	// Loading and failure keep the page title: every state has exactly one h1.
-	const pageTitle = <h1 className="text-base font-semibold text-(--color-foreground)">标的详情</h1>;
+	const pageTitle = <h1 className="ditto-page-title font-semibold text-(--color-foreground)">标的详情</h1>;
 	// A failed background refetch must not replace a working page: only a missing identity is an error state.
 	if (detailQuery.error && !detailQuery.data) {
 		return (

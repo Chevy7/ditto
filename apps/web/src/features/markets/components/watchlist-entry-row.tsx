@@ -198,7 +198,7 @@ export function WatchlistEntryRow({
 							data-testid={`watchlist-plan-progress-${instrument.instrument_id}`}
 							className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-(--brand-accent-stamp-fg)"
 						>
-							今日计划 · {linkedPlanProgressLabel}
+							{syncedPlan ? `信号 ${syncedPlan.signal_date}` : "已关联计划"} · {linkedPlanProgressLabel}
 						</span>
 					)}
 				</div>

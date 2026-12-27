@@ -135,7 +135,7 @@ export function TodayContinueRail({
 			{/* Section 1: Risk Reminders */}
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">风险提醒</h2>
+					<h2 className="ditto-sec-title text-(--text-primary)">组合待办</h2>
 				</div>
 				{queue?.search ? (
 					<Link
@@ -262,7 +262,7 @@ export function TodayContinueRail({
 					</Link>
 				</div>
 				{watchlistAlerts.length > 0 ? (
-					<ul aria-label="近期持仓告警" className="space-y-1.5">
+					<ul aria-label="自选提醒" className="space-y-1.5">
 						{watchlistAlerts.slice(0, 5).map((alert) => (
 							<li key={alert.instrument_id}>
 								<Link

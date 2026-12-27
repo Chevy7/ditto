@@ -48,6 +48,59 @@ afterEach(() => {
 });
 
 describe("MarketsCalendarPage (/markets/calendar)", () => {
+	it("keeps the server reference date across months and surfaces overlapping holding events before macro news", async () => {
+		const common = {
+			event_date: "2027-01-01",
+			days_remaining: 2,
+			category: "share_unlock",
+			source: "lake_corporate",
+			summary: "预告",
+			importance: "medium",
+			holding_alert_active: true,
+			holding_alert_status: "holding",
+			instrument_id: 123,
+			current_shares: 100,
+			editable: false,
+		};
+		server.use(
+			http.get("/api/v1/markets/calendar", () =>
+				HttpResponse.json({
+					data: {
+						clock: { as_of_date: "2026-12-30", phase: "POST_CLOSE" },
+						start_date: "2027-01-01",
+						end_date: "2027-01-31",
+						events: [
+							{
+								...common,
+								event_id: "m",
+								instrument_id: null,
+								source: "macro_calendar",
+								category: "pmi",
+								holding_alert_active: false,
+								holding_alert_status: "none",
+								title: "宏观报告",
+							},
+							{ ...common, event_id: "e1", title: "甲股解禁" },
+							{ ...common, event_id: "e2", category: "earnings", title: "甲股业绩" },
+						],
+						active_holding_alert_count: 2,
+						exited_holding_event_count: 0,
+					},
+				}),
+			),
+		);
+		render(<MarketsCalendarPage initialMonth="2027-01" />, { wrapper: createWrapper() });
+		const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
+		await within(list).findByText("甲股业绩");
+		expect(list).toHaveTextContent("距 2026-12-30");
+		expect(list).toHaveTextContent("2 天后");
+		const first = screen.getByTestId("calendar-grid-day-2027-01-01");
+		expect(first).toHaveTextContent("甲股解禁");
+		expect(first).toHaveTextContent("甲股业绩");
+		expect(first).toHaveTextContent("持仓冲突待核");
+		expect(screen.getByTestId("calendar-selected-day-detail")).toHaveTextContent("同一持仓 2 项");
+		expect(within(list).getAllByRole("listitem")[0]).toHaveAttribute("data-holding-alert-active", "true");
+	});
 	it("renders macro, dividend with estimated payout, unlock, earnings, synced exit progress, and exited holding without active alert", async () => {
 		render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
 
@@ -246,7 +299,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 
 			expect(within(list).getByText("3 天前")).toBeInTheDocument();
 			expect(within(list).getByText("今天")).toBeInTheDocument();
-			expect(within(list).getByText("T-4 天")).toBeInTheDocument();
+			expect(within(list).getByText("4 天后")).toBeInTheDocument();
 			for (const label of ["美联储议息", "LPR 报价", "通胀 CPI/PPI", "PMI", "限售解禁"]) {
 				expect(within(list).getByText(label)).toBeInTheDocument();
 			}
@@ -313,6 +366,8 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		fireEvent.click(juneDay);
 		fireEvent.click(screen.getByRole("button", { name: "下一月" }));
 		await screen.findByTestId("calendar-grid-day-2026-07-01");
-		expect(screen.queryByText(/2026-06-15/)).toBeNull();
+		expect(screen.getByTestId("calendar-selected-day-detail")).toHaveTextContent("2026-07-01 联动明细");
+		expect(screen.getByTestId("calendar-selected-day-detail")).not.toHaveTextContent("2026-06-15");
+		expect(screen.getByText(/距 2026-06-15/)).toBeInTheDocument();
 	});
 });

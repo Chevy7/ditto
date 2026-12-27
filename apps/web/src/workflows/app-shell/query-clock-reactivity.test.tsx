@@ -112,10 +112,12 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 	it("ScreenerPage reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 		const requestedDates: string[] = [];
+		const requestedPhases: string[] = [];
 
 		server.use(
 			http.get("/api/v1/markets/screener/changes", ({ request }) => {
 				const d = new URL(request.url).searchParams.get("observation_date") ?? "";
+				requestedPhases.push(`${d}|${new URL(request.url).searchParams.get("phase")}`);
 				requestedDates.push(d);
 				return HttpResponse.json({
 					data: {
@@ -185,6 +187,12 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		await waitFor(() => expect(screen.getAllByText("历史标的520").length).toBeGreaterThanOrEqual(1));
 		expect(screen.queryByText("未来标的605")).not.toBeInTheDocument();
 		expect(requestedDates).toContain("2026-05-20");
+		act(() => {
+			useQueryClockStore.getState().setPhase("PRE_OPEN");
+		});
+		await waitFor(() =>
+			expect(requestedPhases).toEqual(["2026-06-05|POST_CLOSE", "2026-05-20|POST_CLOSE", "2026-05-20|PRE_OPEN"]),
+		);
 
 		// Write actions are disabled in historical mode
 		expect(screen.getByTestId("screener-historical-readonly-badge")).toBeInTheDocument();

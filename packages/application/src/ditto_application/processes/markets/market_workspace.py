@@ -618,15 +618,20 @@ class MarketWorkspaceService:
                 account_id=account_id,
                 instrument_id=instrument_id,
             )
-            if (
-                p.signal_date < as_of_iso if is_pre_open else p.signal_date <= as_of_iso
+            if p.signal_date <= as_of_iso
+            and (
+                p.basis_close_date < as_of_iso
+                or (not is_pre_open and p.basis_close_date == as_of_iso)
             )
         ]
         if plans:
-            chosen = next(
-                (p for p in plans if p.earliest_executable_date == as_of_iso),
-                plans[0],
-            )
+            due = [p for p in plans if p.earliest_executable_date == as_of_iso]
+            # A screener entry can lack account context. Never silently
+            # substitute another account's plan or break a tie by row order.
+            candidates = due or plans
+            if len(candidates) != 1:
+                return None
+            chosen = candidates[0]
             progress = _plan_progress_from_record(chosen)
             return DualContextTodayPlanView(
                 source="signal_execution_plan",

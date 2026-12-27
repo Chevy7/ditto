@@ -341,6 +341,14 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument();
 		expect(within(execPanel).getByTestId("plan-1r-resize-btn")).toBeInTheDocument();
 
+		const resize = within(execPanel).getByTestId("plan-1r-resize-btn");
+		expect(screen.getByLabelText("总资金")).not.toBeVisible();
+		await user.click(resize);
+		expect(screen.getByLabelText("总资金")).toBeVisible();
+		expect(screen.getByText("展开 1R 头寸试算器")).toHaveFocus();
+		await user.tab();
+		expect(screen.getByLabelText("总资金")).toHaveFocus();
+
 		// Set executed_at and check "已成交" -> confirms pending leg, hides veto & 1R resize
 		const timeInput = within(execPanel).getByTestId("plan-executed-at-input");
 		fireEvent.change(timeInput, { target: { value: "10:15:00" } });
@@ -379,6 +387,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		// Test "撤回本笔确认" (draft-only, zero ledger writes)
 		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument());
+
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		expect(screen.getByLabelText("总资金")).not.toBeVisible();
+		await user.click(screen.getByTestId("plan-1r-resize-btn"));
+		expect(screen.getByLabelText("总资金")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "核对" }));
+		expect(within(execPanel).getByLabelText("本笔成交股数")).toHaveDisplayValue("400");
 
 		// Re-confirm 400 @ 10:15:00 and BOOK leg #1
 		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));

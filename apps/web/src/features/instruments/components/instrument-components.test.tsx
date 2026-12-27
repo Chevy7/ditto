@@ -86,7 +86,10 @@ describe("InstrumentChartView", () => {
 		await expect(screen.findByText("行情图表")).resolves.toBeInTheDocument();
 		expect(screen.getByTestId("instrument-chart-two-row-toolbar")).toBeInTheDocument();
 		expect(screen.getByTestId("chart-周期-control")).toBeInTheDocument();
-		expect(screen.getByTestId("chart-benchmark-select")).toBeInTheDocument();
+		const controls = screen.getByTestId("instrument-chart-toolbar-row2");
+		for (const id of ["chart-benchmark-select", "chart-focus-mode-btn", "chart-layout-mode"]) {
+			expect(controls).toContainElement(screen.getByTestId(id));
+		}
 		expect(screen.getByTestId("chart-layout-mode")).toBeInTheDocument();
 		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		expect(screen.getByTestId("chart-复权-control")).toBeInTheDocument();

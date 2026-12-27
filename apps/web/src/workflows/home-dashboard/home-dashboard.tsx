@@ -20,6 +20,7 @@ export function HomePage({
 		<HomeView
 			availableAccounts={availableAccounts}
 			accountsDegraded={accountsDegraded}
+			accountsLoading={accountsQuery.isPending}
 			initialSortMode={initialSortMode}
 			{...(onSortModeChange ? { onSortModeChange } : {})}
 			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (

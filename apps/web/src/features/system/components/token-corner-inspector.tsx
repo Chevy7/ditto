@@ -52,8 +52,8 @@ export function TokenCornerInspector() {
 						)}
 					</p>
 					<p className="text-xs text-(--text-tertiary)">
-						实时核验 {theme === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} ×{" "}
-						{marketRegion === "cn" ? "A 股红涨" : "国际绿涨"} 四向对比度、色盲去色层次与极端边角样例
+						实时核验 {theme === "mist" ? "银雾" : "纯炭"} × {marketRegion === "cn" ? "A 股红涨" : "国际绿涨"}{" "}
+						四向对比度、色盲去色层次与极端边角样例
 					</p>
 				</div>
 				<div className="flex items-center gap-2">

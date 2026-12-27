@@ -32,7 +32,7 @@ export function SystemAlertCapsule() {
 	const label = health.isError
 		? "系统状态读取失败"
 		: outlook && outlook.issueCount > 0
-			? `${outlook.issueCount} 条警示`
+			? `系统 ${outlook.issueCount} 条警示`
 			: outlook?.intradaySourceOpen
 				? "盘中主源熔断"
 				: "系统状态异常";
@@ -44,7 +44,7 @@ export function SystemAlertCapsule() {
 			data-testid="system-alert-capsule"
 			title={titleText}
 			aria-label={`${label}，前往系统页处理`}
-			className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-tabular text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+			className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-tabular text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 				critical
 					? "border-(--color-risk-critical-fg)/60 bg-(--color-risk-critical-bg) text-(--color-risk-critical-fg)"
 					: "border-(--color-risk-warning-fg)/60 bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)"

@@ -353,6 +353,82 @@ describe("Markets v2 three views", () => {
 		);
 	});
 
+	it("carries the business clock to ETF rotation even when the last bar closed yesterday", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "PRE_OPEN");
+		const pairs: string[] = [];
+		server.use(
+			http.get("*/api/v1/markets/etf-rotation", ({ request }) => {
+				const q = new URL(request.url).searchParams;
+				pairs.push(`${q.get("as_of_date")} ${q.get("phase")}`);
+			}),
+		);
+		render(<MarketsETFView />, { wrapper: createWrapper() });
+		await screen.findByText("沪深300ETF");
+		expect(pairs).toEqual(["2026-12-23 PRE_OPEN"]);
+	});
+
+	it("keeps the raw slope order, near-zero digits, zero and a missing observation distinct", async () => {
+		const items = [0.003475, 0, 0.003536, null].map((slope_r2_20d, i) => ({
+			instrument_id: 1100000 + i,
+			ticker: `51000${i}.SH`,
+			name: `精度${i}`,
+			asset_class_group: "broad_index",
+			trade_date: "2026-12-25",
+			close: 4,
+			change_rate: 0,
+			amount: 0,
+			return_5d: 0,
+			return_20d: i / 10,
+			return_60d: 0,
+			return_ytd: 0,
+			slope_r2_20d,
+			vol_20d: 0,
+			net_flow_5d_cny: 0,
+			share_change_5d: 0,
+			nav_premium_rate: null,
+			lagged_premium_rate: null,
+			nav_lag_days: 0,
+			nav_as_of_date: null,
+			settlement_cycle: 1,
+			limit_rate: 0.1,
+			adj_status: "OK",
+			raw_etf_category: "宽基",
+		}));
+		server.use(
+			http.get("*/api/v1/markets/etf-rotation", () =>
+				HttpResponse.json({
+					success: true,
+					data: {
+						clock: { as_of_date: "2026-12-25", phase: "close" },
+						trade_date: "2026-12-25",
+						data_available: true,
+						groups: [{ asset_class_group: "broad_index", count: items.length, items }],
+					},
+				}),
+			),
+		);
+		render(<MarketsETFView />, { wrapper: createWrapper() });
+		const sort = await screen.findByRole("button", { name: "斜率 R²" });
+		const column = screen.getAllByRole("columnheader").findIndex((c) => c.contains(sort));
+		expect(column).toBeGreaterThan(0);
+		const values = () =>
+			screen
+				.getAllByRole("row")
+				.filter((row) => row.textContent?.includes("精度"))
+				.map((row) => within(row).getAllByRole("cell")[column]?.textContent);
+		fireEvent.click(sort);
+		const first = values();
+		fireEvent.click(sort);
+		const second = values();
+		const ascending = ["0", "0.003475", "0.003536"];
+		expect([first, second]).toEqual(
+			expect.arrayContaining([
+				[...ascending, "—"],
+				[...ascending.reverse(), "—"],
+			]),
+		);
+	});
+
 	it("handles ETF rotation error retry cleanly", async () => {
 		let failFirst = true;
 		server.use(

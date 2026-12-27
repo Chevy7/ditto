@@ -22,6 +22,7 @@ import {
 	useLiveMicrostructure,
 } from "@/entities/instrument";
 import { type DecisionContextAnomaly, PrivateResearchNotesPanel } from "@/entities/query-clock";
+import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
 import { useBarReplay } from "@/hooks/use-bar-replay";
 import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -133,11 +134,21 @@ export function InstrumentChartView({
 	const [multiPinnedTime, setMultiPinnedTime] = useState<number | null>(null);
 
 	const syncSearchParam = (
-		patch: Partial<{ period: BarPeriod; compare: ChartBenchmarkKey; layout: ChartLayoutMode }>,
+		patch: Partial<{
+			period: BarPeriod;
+			compare: ChartBenchmarkKey;
+			layout: ChartLayoutMode;
+			plan: { plan_id: string; account_id: string; plan_version: number };
+		}>,
 	) => {
 		if (!router) return;
 		try {
 			const url = new URL(window.location.href);
+			if (patch.plan) {
+				url.searchParams.set("plan_id", patch.plan.plan_id);
+				url.searchParams.set("plan_version", String(patch.plan.plan_version));
+				url.searchParams.set("account_id", patch.plan.account_id);
+			}
 			if (patch.period !== undefined) {
 				if (patch.period === "daily") url.searchParams.delete("period");
 				else url.searchParams.set("period", patch.period);
@@ -441,9 +452,9 @@ export function InstrumentChartView({
 
 	const hasBothObjects = Boolean(dualContext?.candidate_object && (syncedPlan || dualContext.today_plan_object));
 	const defaultObjectMode: ChartObjectMode =
-		source === "screener"
+		source === "screener" && !planId
 			? "tomorrow_candidate"
-			: source === "signals"
+			: source === "signals" || planId
 				? "today_plan"
 				: dualContext?.today_plan_object || syncedPlan
 					? "today_plan"
@@ -791,6 +802,36 @@ export function InstrumentChartView({
 										? "历史只读，仅供核对"
 										: transferIssue;
 	const reviewHref = source === "signals" && returnTo?.startsWith("/portfolio/signals?") ? returnTo : planHref;
+	const reviewPlan = (event: React.MouseEvent<HTMLAnchorElement>) => {
+		if (
+			!router ||
+			!reviewHref ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return;
+		if (source === "signals") {
+			if (returnThroughHistory("/portfolio/signals")) event.preventDefault();
+			return;
+		}
+		if (!syncedPlan) return;
+		event.preventDefault();
+		// Bind this history entry to the reviewed version before leaving the chart.
+		syncSearchParam({ plan: syncedPlan });
+		useNavigationTrailStore.getState().pushFrame({
+			route: `/instruments/${id}`,
+			destination: "/portfolio/signals",
+			label: "已有计划",
+			planId: syncedPlan.plan_id,
+			planVersion: syncedPlan.plan_version,
+			accountId: syncedPlan.account_id,
+			focusSelector: '[data-testid="chart-review-plan"]',
+		});
+		void router.navigate({ href: reviewHref });
+	};
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
 
@@ -1082,6 +1123,7 @@ export function InstrumentChartView({
 					{showRightRail && (
 						<InstrumentChartDecisionRail
 							reviewHref={reviewHref}
+							onReviewPlan={reviewPlan}
 							planError={planError}
 							isHalted={isHalted}
 							actionableShares={actionable}

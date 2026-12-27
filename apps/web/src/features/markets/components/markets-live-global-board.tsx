@@ -3,6 +3,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { LiveQuoteFreshnessState } from "../api/markets";
 import { useLiveMarketOverview } from "../hooks/use-markets";
 import type { LiveMarketGroupViewModel, LiveMarketQuoteViewModel } from "../model/live-overview";
@@ -45,6 +46,7 @@ function formatUtcClockShort(iso: string | null | undefined): string {
 	if (Number.isNaN(parsed.getTime())) return "—";
 	return parsed.toLocaleTimeString("zh-CN", {
 		hour12: false,
+		timeZone: "Asia/Shanghai",
 		hour: "2-digit",
 		minute: "2-digit",
 		second: "2-digit",
@@ -63,7 +65,7 @@ function freshnessMeta(
 	const sourceSuffix = sourceBadge ? ` · 来源 ${sourceBadge}` : "";
 	if (state === "live") {
 		return {
-			label: "LIVE",
+			label: "实时",
 			title: `实时报价${sourceSuffix}`,
 			dotClass: "bg-(--color-system-healthy)",
 			textClass: "text-(--color-system-healthy)",
@@ -71,7 +73,7 @@ function freshnessMeta(
 	}
 	if (state === "delayed_10m") {
 		return {
-			label: "10M",
+			label: "延迟 10 分",
 			title: `免费 10 分钟延迟口径${sourceSuffix}`,
 			dotClass: null,
 			textClass: "text-(--text-secondary)",
@@ -79,7 +81,7 @@ function freshnessMeta(
 	}
 	if (state === "stale") {
 		return {
-			label: "STALE",
+			label: "陈旧",
 			title: `上游陈旧或不可达，已回退最近有效内存快照${sourceSuffix}`,
 			dotClass: "bg-(--color-risk-warning)",
 			textClass: "text-(--color-risk-warning)",
@@ -113,16 +115,15 @@ function FreshnessBadge({
 	);
 }
 
-function groupSummaryState(items: readonly LiveMarketQuoteViewModel[]): LiveQuoteFreshnessState {
-	if (items.some((item) => item.freshnessState === "stale")) return "stale";
-	if (items.some((item) => item.freshnessState === "live")) return "live";
-	if (items.some((item) => item.freshnessState === "delayed_10m")) return "delayed_10m";
-	return "market_closed";
-}
-
-function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel }) {
-	const headerState = groupSummaryState(group.items);
-
+function LiveGroupPanel({
+	group,
+	degraded,
+}: {
+	readonly group: LiveMarketGroupViewModel;
+	readonly degraded: readonly string[];
+}) {
+	const first = group.items[0]?.freshnessState;
+	const headerState = first && group.items.every((item) => item.freshnessState === first) ? first : null;
 	return (
 		<section
 			data-testid={`live-market-group-${group.groupKey}`}
@@ -134,14 +135,20 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel })
 					<h3 className="truncate text-sm font-semibold text-(--text-primary)">{group.title}</h3>
 					<span className="shrink-0 font-tabular text-sm text-(--text-tertiary)">{group.items.length}</span>
 				</div>
-				<FreshnessBadge state={headerState} />
+				{headerState ? (
+					<FreshnessBadge state={headerState} />
+				) : (
+					<span className="text-sm text-(--text-tertiary)">分项时效</span>
+				)}
 			</div>
 
 			<div className="flex flex-col divide-y divide-(--border-subtle)">
 				{group.items.map((item) => {
 					const spreadText = formatPairedSpread(item);
 					const hasHistoryLink = item.instrumentId !== null && item.instrumentId > 0;
-					const showSourceBadge = BACKUP_SOURCE_BADGES.has(item.sourceBadge);
+					const stale = item.freshnessState === "stale";
+					const impaired = degraded.includes(item.sourceBadge);
+					const showSourceBadge = stale || impaired || BACKUP_SOURCE_BADGES.has(item.sourceBadge);
 					return (
 						<div
 							key={item.ticker}
@@ -189,8 +196,14 @@ function LiveGroupPanel({ group }: { readonly group: LiveMarketGroupViewModel })
 								<span className={`font-tabular ${pctDirectionClass(item.changeRate)}`}>
 									{formatSignedPct(item.changeRate)}
 								</span>
-								<FreshnessBadge state={item.freshnessState} sourceBadge={item.sourceBadge} />
+								{!headerState && <FreshnessBadge state={item.freshnessState} sourceBadge={item.sourceBadge} />}
 							</div>
+							{(stale || impaired) && (
+								<p className="col-span-full text-sm text-(--color-risk-warning)">
+									{sessionDateTime(item.quoteTime ?? "")?.slice(5) ?? "报价时间未知"} 北京时间 ·{" "}
+									{stale ? "陈旧，不可作当前报价" : "来源降级，交叉核对后使用"}
+								</p>
+							)}
 						</div>
 					);
 				})}
@@ -269,7 +282,7 @@ export function MarketsLiveGlobalBoard() {
 			) : (
 				<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
 					{groups.map((group) => (
-						<LiveGroupPanel key={group.groupKey} group={group} />
+						<LiveGroupPanel key={group.groupKey} group={group} degraded={degradedLabels} />
 					))}
 				</div>
 			)}

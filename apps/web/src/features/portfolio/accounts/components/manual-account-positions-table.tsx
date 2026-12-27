@@ -1,6 +1,7 @@
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import type { LiveQuoteItemResponse } from "@/entities/instrument";
+import { type InstrumentLabels, instrumentCaption } from "@/entities/instrument";
 import type { ManualAccountLedger } from "../../api/manual-accounts";
 import type { PortfolioRiskOverviewResponse } from "../../api/risk";
 
@@ -110,12 +111,14 @@ export function ConsolidatedIndustryExposure({ risk }: { readonly risk: Portfoli
 }
 
 export function PositionsTable({
+	labels,
 	snapshot,
 	liveQuotes,
 	liveQuotesActive,
 	liveQuotesFetching,
 	planByInstrumentId,
 }: {
+	readonly labels: InstrumentLabels;
 	readonly snapshot: ManualAccountLedger["snapshot"];
 	readonly liveQuotes: ReadonlyMap<number, LiveQuoteItemResponse>;
 	readonly liveQuotesActive: boolean;
@@ -156,7 +159,7 @@ export function PositionsTable({
 								const plan = planByInstrumentId.get(p.instrument_id);
 								return (
 									<div className="flex flex-col gap-0.5">
-										<span className="font-data font-semibold">{p.instrument_id}</span>
+										<span className="font-semibold select-text">{instrumentCaption(labels, p.instrument_id)}</span>
 										{plan && (
 											<span
 												data-testid={`manual-position-plan-progress-${p.instrument_id}`}

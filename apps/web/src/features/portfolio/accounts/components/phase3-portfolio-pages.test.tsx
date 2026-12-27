@@ -785,7 +785,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(screen.getByText("持有")).toBeInTheDocument();
 		expect(screen.getByText("停牌")).toBeInTheDocument();
 		expect(screen.getByText(/已否决 · /)).toBeInTheDocument();
-		expect(screen.getByText("正常可交易")).toBeInTheDocument();
+		expect(screen.getByText("未见排雷标记")).toBeInTheDocument();
 		// Hold row disables veto button and exposes explicit buy/sell side selector when opened for fill
 		expect(screen.getByTestId("signal-veto-btn-sig-hold")).toBeDisabled();
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-hold"));
@@ -973,7 +973,9 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 			),
 		);
 		render(<ReviewCockpitPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
-		expect(await screen.findByText(/−5\.00% \/ \+20\.00%/)).toBeInTheDocument();
+		const replay = await screen.findByTestId("review-replay-btn-trd-scale-1");
+		expect(replay.closest("tr")).toHaveTextContent("MAE −5.00%");
+		expect(replay.closest("tr")).toHaveTextContent("MFE +20.00%");
 		fireEvent.click(screen.getByTestId("review-replay-btn-trd-scale-1"));
 		const drawer = await screen.findByTestId("review-trade-replay-drawer");
 		expect(within(drawer).getByLabelText("Swing H/L")).not.toBeChecked();

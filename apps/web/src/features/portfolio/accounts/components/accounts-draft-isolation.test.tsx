@@ -187,6 +187,7 @@ describe("Accounts Stage N3A — 4 Independent Direction Drafts, Overwrite Guard
 		});
 
 		await waitFor(() => {
+			expect(screen.getByText("待解析 #42")).toBeInTheDocument();
 			expect(screen.getByTestId("manual-position-plan-progress-42")).toHaveTextContent(
 				"已登记 400 / 700 股 · 余 300 股",
 			);

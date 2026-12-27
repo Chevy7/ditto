@@ -8,12 +8,14 @@ import { HairlineBand, HairlineBandCell, WorkspaceSplitLayout } from "@/componen
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useSignalPlansProgress } from "@/entities/account";
+import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import {
 	deleteWatchlistItem,
+	instrumentCaption,
 	instrumentEntityQueries,
 	type UpsertWatchlistItemInput,
 	upsertWatchlistItem,
+	useInstrumentLabels,
 	useLiveQuotes,
 	type WatchlistItemResponse,
 	watchlistItemsKeys,
@@ -122,6 +124,10 @@ export function WatchlistPage({
 
 	const sqliteItemsQuery = useQuery(instrumentEntityQueries.watchlistItems({ retry: false }));
 	const signalPlansProgress = useSignalPlansProgress();
+	const [showPlans, setShowPlans] = useState(false);
+	const planTrigger = useRef<HTMLButtonElement>(null);
+	const { plans, query: planQuery } = signalPlansProgress;
+	const planNames = useInstrumentLabels(showPlans ? plans.map((p) => p.instrument_id) : []);
 
 	const sqliteItemById = useMemo(() => {
 		const map = new Map<number, WatchlistItemResponse>();
@@ -153,8 +159,10 @@ export function WatchlistPage({
 	const upsertMutation = useMutation({
 		mutationFn: ({ instrumentId, body }: { readonly instrumentId: number; readonly body: UpsertWatchlistItemInput }) =>
 			upsertWatchlistItem(instrumentId, body),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+		onSuccess: async (_, variables) => {
+			await queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+			setSelectedId(variables.instrumentId);
+			setActiveOverlay(null);
 		},
 	});
 
@@ -256,7 +264,7 @@ export function WatchlistPage({
 	}, [commonTradeDate, mode, navigate, selectedId]);
 
 	useEffect(() => {
-		if (activeOverlay !== null || nextDayPlanDrawerOpen || ids.length === 0) return;
+		if (activeOverlay !== null || nextDayPlanDrawerOpen || showPlans || ids.length === 0) return;
 		return attachGlobalShortcuts({
 			onListKey: (key) => {
 				if (key === "j") {
@@ -285,12 +293,11 @@ export function WatchlistPage({
 				}
 			},
 		});
-	}, [activeOverlay, nextDayPlanDrawerOpen, ids, openSelectedInstrument, selectedId]);
+	}, [activeOverlay, nextDayPlanDrawerOpen, showPlans, ids, openSelectedInstrument, selectedId]);
 
 	function addInstrument(instrumentId: number): void {
+		if (!sqliteItemsQuery.isSuccess || upsertMutation.isPending || sqliteItemById.has(instrumentId)) return;
 		upsertMutation.mutate({ instrumentId, body: { sort_order: ids.length } });
-		setSelectedId(instrumentId);
-		setActiveOverlay(null);
 	}
 
 	const selectedQuote = selectedId !== null ? quoteByInstrument.get(selectedId) : undefined;
@@ -305,7 +312,7 @@ export function WatchlistPage({
 				className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs"
 			>
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="text-sm font-semibold text-(--text-primary)">混合自选</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">混合自选</h1>
 					<SegmentedControl
 						testId="watchlist-mode-toggle"
 						ariaLabel="日期对齐模式"
@@ -359,7 +366,13 @@ export function WatchlistPage({
 				<HairlineBand testId="watchlist-summary" className="grid-cols-2 md:grid-cols-3">
 					<HairlineBandCell label="当前清单" meta={liveQuotes.isActive ? "盘中实时参考" : "本机保存"}>
 						<div className="flex items-baseline gap-2">
-							<span className="font-tabular text-sm font-semibold text-(--text-primary)">{ids.length} 个自选标的</span>
+							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{sqliteItemsQuery.isSuccess
+									? `${ids.length} 个自选标的`
+									: sqliteItemsQuery.isError
+										? "读取失败"
+										: "读取中"}
+							</span>
 							{liveQuotes.isActive && (
 								<span
 									data-testid="watchlist-live-reference-badge"
@@ -373,10 +386,27 @@ export function WatchlistPage({
 					<HairlineBandCell label="快捷键">
 						<span className="font-data text-xs text-(--text-secondary)">J/K 聚焦 · Space 联动 K 线 · P 切对齐</span>
 					</HairlineBandCell>
-					<HairlineBandCell label="计划关联">
-						<span className="font-tabular text-xs text-(--text-secondary)">
-							已同步 {signalPlansProgress.byInstrumentId.size} 条今日执行计划
-						</span>
+					<HairlineBandCell label="执行计划">
+						{planQuery.isError ? (
+							<Button size="xs" variant="outline" onClick={() => void planQuery.refetch()}>
+								重试读取计划
+							</Button>
+						) : planQuery.isPending ? (
+							<span>计划结果未到</span>
+						) : plans.length === 0 ? (
+							<span>暂无执行计划</span>
+						) : (
+							<Button
+								ref={planTrigger}
+								type="button"
+								size="xs"
+								variant="outline"
+								aria-haspopup="dialog"
+								onClick={() => setShowPlans(true)}
+							>
+								快看已有计划 · {plans.length} 笔
+							</Button>
+						)}
 					</HairlineBandCell>
 				</HairlineBand>
 			</div>
@@ -387,10 +417,29 @@ export function WatchlistPage({
 				data-info-unit="watchlist-catalog"
 				data-testid="watchlist-catalog"
 			>
-				{ids.length === 0 ? (
+				{sqliteItemsQuery.isError ? (
+					<div role="alert" className="p-5 text-sm">
+						自选清单读取失败{" "}
+						<Button type="button" variant="outline" onClick={() => void sqliteItemsQuery.refetch()}>
+							重试读取自选
+						</Button>
+					</div>
+				) : sqliteItemsQuery.isPending ? (
+					<p role="status" className="p-5 text-sm">
+						正在读取自选清单
+					</p>
+				) : ids.length === 0 ? (
 					<div className="p-12 text-center">
 						<p className="text-sm font-medium text-(--text-primary)">尚未添加标的</p>
-						<p className="mt-1 text-xs text-(--text-tertiary)">使用「添加标的」按名称或代码检索真实目录。</p>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							className="mt-2"
+							onClick={() => setActiveOverlay("add-instrument")}
+						>
+							按名称或代码添加
+						</Button>
 					</div>
 				) : (
 					<ul aria-label="自选标的列表" className="divide-y divide-(--border-subtle)">
@@ -481,6 +530,59 @@ export function WatchlistPage({
 		<>
 			<div className="h-full min-h-0 w-full">{splitBody}</div>
 
+			<Sheet open={showPlans} onOpenChange={setShowPlans}>
+				<SheetContent side="right" className="w-full max-w-[520px] overflow-y-auto" finalFocus={planTrigger}>
+					<SheetHeader>
+						<SheetTitle>已有执行计划</SheetTitle>
+						<SheetDescription>
+							各账户已保存的计划 · {isHistoricalClock ? "独立于历史行情，按计划原日期显示" : "计划价与行情分列"}
+						</SheetDescription>
+					</SheetHeader>
+					<ul className="divide-y divide-(--border-subtle) px-4 text-sm">
+						{plans.map((plan) => {
+							const id = plan.instrument_id;
+							const label = planNames.get(id);
+							const name = label?.name ?? `待解析 #${id}`;
+							const saved = sqliteItemById.has(id);
+							return (
+								<li key={plan.plan_id} className="space-y-1.5 py-3" data-testid={`watchlist-saved-${plan.plan_id}`}>
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<strong>{instrumentCaption(planNames, id)}</strong>
+										{!sqliteItemsQuery.isSuccess ? (
+											<span>清单待核</span>
+										) : saved ? (
+											<span>已在自选</span>
+										) : (
+											<Button
+												size="xs"
+												variant="outline"
+												disabled={upsertMutation.isPending || !label}
+												aria-label={`添加${name}到自选`}
+												onClick={() => addInstrument(id)}
+											>
+												未添加 · 加入自选
+											</Button>
+										)}
+									</div>
+									<p className="font-tabular">
+										{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股 · 计划价 ¥{plan.plan_price} ·{" "}
+										{plan.status === "blocked" ? "已拦截" : formatPlanProgressShort(plan.progress)}
+									</p>
+									<p className="text-(--text-secondary)">
+										信号 {plan.signal_date} · 最早 {plan.earliest_executable_date}
+									</p>
+									<p className="break-all text-(--text-secondary)">
+										账户 {plan.account_id} · 版本 {plan.plan_version}
+									</p>
+									{upsertMutation.isError && upsertMutation.variables?.instrumentId === id && (
+										<p role="alert">加入自选失败，请重试</p>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+				</SheetContent>
+			</Sheet>
 			{/* On-demand Next-Day Plan Drawer (auto-opened on ?judgment= deep links) */}
 			<Sheet open={nextDayPlanDrawerOpen} onOpenChange={setNextDayPlanDrawerOpen}>
 				<SheetContent side="right" className="w-full max-w-[520px] overflow-y-auto">

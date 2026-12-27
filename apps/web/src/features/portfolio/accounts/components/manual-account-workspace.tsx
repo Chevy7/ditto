@@ -7,7 +7,7 @@ import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useSignalPlansProgress } from "@/entities/account";
-import { useLiveQuotes } from "@/entities/instrument";
+import { useInstrumentLabels, useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import {
@@ -143,6 +143,18 @@ export function ManualAccountWorkspace({
 			isConsolidated,
 		}),
 	);
+
+	const labelIds = useMemo(
+		() => [
+			...positionInstrumentIds,
+			...(ledgerQuery.data?.events ?? []).flatMap((event) =>
+				event.instrument_id == null ? [] : [event.instrument_id],
+			),
+			...(reversalPreviewQuery.data?.position_deltas ?? []).map((delta) => delta.instrument_id),
+		],
+		[positionInstrumentIds, ledgerQuery.data?.events, reversalPreviewQuery.data?.position_deltas],
+	);
+	const labels = useInstrumentLabels(labelIds);
 
 	const refresh = async () => {
 		if (accountId) {
@@ -453,6 +465,7 @@ export function ManualAccountWorkspace({
 			{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 
 			<PositionsTable
+				labels={labels}
 				snapshot={snapshot}
 				liveQuotes={liveQuotes.quoteByInstrumentId}
 				liveQuotesActive={liveQuotes.isActive}
@@ -475,6 +488,7 @@ export function ManualAccountWorkspace({
 			/>
 
 			<LedgerPanel
+				labels={labels}
 				events={events}
 				snapshotEventCount={snapshot.event_count}
 				ledgerHash={snapshot.ledger_hash}

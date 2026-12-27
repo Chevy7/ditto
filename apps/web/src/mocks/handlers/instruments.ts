@@ -78,6 +78,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 	}),
 
 	http.get("/api/v1/instruments", ({ request }) => {
+		const ids = new Set(new URL(request.url).searchParams.getAll("instrument_ids").map(Number));
 		const query = new URL(request.url).searchParams;
 		const assetClass = query.get("asset_class");
 		const exchange = query.get("exchange");
@@ -87,6 +88,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		const limit = Number(query.get("limit") ?? 100);
 		const filtered = INSTRUMENTS.filter(
 			(item) =>
+				(!ids.size || ids.has(item.instrument_id)) &&
 				(assetClass == null || item.asset_class === assetClass) &&
 				(exchange == null || item.exchange === exchange) &&
 				(isActive == null || item.is_active === (isActive === "true")) &&

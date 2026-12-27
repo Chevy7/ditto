@@ -9,6 +9,7 @@ import { SignalsPage } from "@/features/portfolio";
 import { RiskScenarioRecomputePanel } from "@/features/portfolio/risk/components/risk-scenario-recompute-panel";
 import { FactorUniverseDrawer } from "@/features/research/factor-lab/factor-lab-drawers";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import { server } from "@/test/setup-msw";
 import { SystemPage } from "./system-page";
 
@@ -23,7 +24,7 @@ function createWrapper() {
 
 afterEach(() => {
 	server.resetHandlers();
-	useQueryClockStore.getState().returnToLive();
+	useQueryClockStore.getState().reset();
 	vi.restoreAllMocks();
 });
 
@@ -335,12 +336,13 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		await waitFor(() => expect(putPayload?.members).toEqual(["101", "102"]));
 	});
 
-	it("defaults InstrumentCapitalView endDate to Asia/Shanghai UTC+8 date during early CST morning", async () => {
+	it("separates the Shanghai business date from the prior close in the early morning", async () => {
 		// 2026-12-16T20:00:00Z == 2026-12-17 04:00:00 Asia/Shanghai
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		vi.setSystemTime(new Date("2026-12-16T20:00:00Z"));
 		try {
-			let capturedEnd: string | null = null;
+			useQueryClockStore.getState().setLiveBoundary(shanghaiTodayIso(), "PRE_OPEN");
+			const captured: string[][] = [];
 			server.use(
 				http.get("/api/v1/instruments/600519", () =>
 					HttpResponse.json({
@@ -355,10 +357,11 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 					}),
 				),
 				http.get("/api/v1/instruments/:id/capital-profile", ({ request }) => {
-					capturedEnd = new URL(request.url).searchParams.get("end_date");
+					const params = new URL(request.url).searchParams;
+					captured.push(["as_of_date", "phase", "start_date", "end_date"].map((key) => params.get(key) ?? ""));
 					return HttpResponse.json({
 						data: {
-							window: { start: "2026-11-17", end: "2026-12-17" },
+							window: { start: "2026-11-16", end: "2026-12-16" },
 							moneyflow: { rows: [], latest_trade_date: null, data_coverage: null },
 							top_list: { rows: [], latest_trade_date: null, data_coverage: null },
 							top_inst: { rows: [], latest_trade_date: null, data_coverage: null },
@@ -376,7 +379,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 			);
 
 			render(<InstrumentCapitalView id="600519" />, { wrapper: createWrapper() });
-			await waitFor(() => expect(capturedEnd).toBe("2026-12-17"));
+			await waitFor(() => expect(captured).toEqual([["2026-12-17", "PRE_OPEN", "2026-11-16", "2026-12-16"]]));
 		} finally {
 			vi.useRealTimers();
 		}

@@ -114,7 +114,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 			{/* Compact Row 1: Identity + Price + Status + Master Popover + Inline Risk Pills + Trailing Tabs/Actions */}
 			<div className="hairline-band flex min-h-7 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap px-3 py-0">
 				<div className="flex shrink-0 items-baseline gap-2">
-					<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">{instrument.name}</h1>
+					<h1 className="ditto-page-title font-semibold leading-tight text-(--color-foreground)">{instrument.name}</h1>
 					<span className="font-data text-xs text-(--color-foreground-tertiary)">
 						{instrument.ticker} · {instrument.exchange}
 					</span>

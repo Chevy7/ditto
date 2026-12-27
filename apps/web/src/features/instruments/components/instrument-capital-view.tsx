@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { IdentityText } from "@/components/ui/identity-text";
-import { useQueryClockStore } from "@/features/shell";
+import type { QueryClockKey } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
-import { shanghaiTodayIso } from "@/lib/format-market";
+
 import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
-import { useCapitalProfile, useInstrumentDetail } from "../hooks/use-instrument-workspace";
+import {
+	clampDailyEndDate,
+	useActiveQueryClockKey,
+	useCapitalProfile,
+	useInstrumentDetail,
+} from "../hooks/use-instrument-workspace";
 
 function shiftIsoDays(isoDate: string, deltaDays: number): string {
 	const base = new Date(`${isoDate}T00:00:00Z`);
@@ -149,19 +154,22 @@ function formatInstrumentDisplayCode(ticker: string, exchange?: string | null): 
 }
 
 export function InstrumentCapitalView({ id }: { readonly id: string }) {
-	const rawClockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const clockAsOfDate = rawClockAsOfDate ?? shanghaiTodayIso();
-	const clockPhase = useQueryClockStore((s) => s.phase);
-	const clockMode = useQueryClockStore((s) => s.mode);
-	const [startDate, setStartDate] = useState(() => shiftIsoDays(clockAsOfDate, -30));
-	const [endDate, setEndDate] = useState(() => clockAsOfDate);
+	const clock = useActiveQueryClockKey();
+	if (!clock.asOfDate)
+		return (
+			<p role="status" className="p-4 text-sm">
+				资金画像等待业务时钟，暂不读取最新记录。
+			</p>
+		);
+	const through = clampDailyEndDate(clock.asOfDate, clock);
+	return <CapitalAtDate key={`${clock.asOfDate}-${clock.phase}`} id={id} through={through} clock={clock} />;
+}
 
-	useEffect(() => {
-		setEndDate(clockAsOfDate);
-		setStartDate(shiftIsoDays(clockAsOfDate, -30));
-	}, [clockAsOfDate]);
+function CapitalAtDate({ id, through, clock }: { id: string; through: string; clock: QueryClockKey }) {
+	const [startDate, setStartDate] = useState(() => shiftIsoDays(through, -30));
+	const [endDate, setEndDate] = useState(through);
 
-	const effectiveEndDate = endDate > clockAsOfDate ? clockAsOfDate : endDate;
+	const effectiveEndDate = endDate > through ? through : endDate;
 	const effectiveStartDate = startDate > effectiveEndDate ? shiftIsoDays(effectiveEndDate, -30) : startDate;
 
 	const detail = useInstrumentDetail(id);
@@ -196,9 +204,9 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					data-info-unit="capital-profile-toolbar"
 				>
 					<span>
-						QueryClock 截止日 <strong className="font-data text-(--color-foreground)">{clockAsOfDate}</strong> ·{" "}
-						{clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}
-						{clockMode === "historical" ? "（历史回放严格 PIT 截断）" : ""}
+						查询日 <strong className="font-data text-(--color-foreground)">{clock.asOfDate}</strong> ·{" "}
+						{clock.phase === "PRE_OPEN" ? "盘前" : "盘后"}
+						{clock.mode === "historical" ? "（历史窗口 · 各项按所示截止与版本）" : ""}
 					</span>
 					<button
 						type="button"
@@ -210,16 +218,11 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					</button>
 					<div className="grid gap-1">
 						<span>开始日期</span>
-						<DittoDateInput
-							ariaLabel="开始日期"
-							max={clockAsOfDate}
-							value={effectiveStartDate}
-							onChange={setStartDate}
-						/>
+						<DittoDateInput ariaLabel="开始日期" max={through} value={effectiveStartDate} onChange={setStartDate} />
 					</div>
 					<div className="grid gap-1">
 						<span>截至日期</span>
-						<DittoDateInput ariaLabel="截至日期" max={clockAsOfDate} value={effectiveEndDate} onChange={setEndDate} />
+						<DittoDateInput ariaLabel="截至日期" max={through} value={effectiveEndDate} onChange={setEndDate} />
 					</div>
 				</div>
 
@@ -240,7 +243,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 								{detail.data?.name ?? ""}）
 							</span>
 							<span className="font-data text-(--text-tertiary)">
-								窗口 {effectiveStartDate} ~ {effectiveEndDate} · 严格遵守 QueryClock PIT 截断
+								窗口 {effectiveStartDate} ~ {effectiveEndDate} · 按交易日截取，采用库内有效版本
 							</span>
 						</div>
 						<div className="mt-2 grid gap-3 sm:grid-cols-3 font-data tabular-nums">

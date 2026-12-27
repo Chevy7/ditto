@@ -220,8 +220,9 @@ describe("ManualAccountWorkspace Stage N4 — ALL_MANUAL Consolidated Read-Only 
 		expect(summary).toHaveTextContent("50.0%");
 
 		// Merged positions
-		expect(screen.getByText("42")).toBeInTheDocument();
-		expect(screen.getByText("1000002")).toBeInTheDocument();
+		const holdings = screen.getByRole("table", { name: "手工账户持仓" });
+		expect(await within(holdings).findByText("待解析 #42")).toBeInTheDocument();
+		expect(await within(holdings).findByText("宁德时代 300750")).toBeInTheDocument();
 
 		// Merged Shenwan L1 industry concentration
 		const industryCard = await screen.findByTestId("manual-consolidated-industry-exposure");

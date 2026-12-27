@@ -152,7 +152,7 @@ describe("screener-v2 API adapter", () => {
 		expect(run.run_id).toBe("r1");
 
 		await fetchScreenerDailyChanges("2026-12-12");
-		await fetchScreenerDailyChanges("2026-12-12", ["mom-smallcap"]);
+		await fetchScreenerDailyChanges("2026-12-12", ["mom-smallcap"], "PRE_OPEN");
 		const draft = await convertScreenerToStrategyDraft({ spec: SAMPLE_SPEC, strategy_id: "strat-mom" });
 		expect(draft.strategy_id).toBe("strat-mom");
 
@@ -164,7 +164,7 @@ describe("screener-v2 API adapter", () => {
 		expect(seenUrls).toEqual([
 			"/api/v1/markets/screener/run",
 			"/api/v1/markets/screener/changes?observation_date=2026-12-12",
-			"/api/v1/markets/screener/changes?observation_date=2026-12-12&screener_id=mom-smallcap",
+			"/api/v1/markets/screener/changes?observation_date=2026-12-12&phase=PRE_OPEN&screener_id=mom-smallcap",
 			"/api/v1/markets/screener/to-strategy-draft",
 			"/api/v1/markets/screener/watched?enabled_only=false",
 			"/api/v1/markets/screener/watched?enabled_only=true",

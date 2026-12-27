@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import { useQueryClockStore } from "@/features/shell";
 import * as screenerApi from "../api/screener";
 import { ScreenerPage } from "./screener-page";
 
@@ -14,7 +15,11 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot PF-4 & 7-View Plan Sync", () => {
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "PRE_OPEN");
+	});
 	afterEach(() => {
+		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
 	});
 
@@ -105,11 +110,12 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 
 		// Explicit dual-temporal separation banner
 		const banner = await screen.findByTestId("screener-dual-temporal-banner");
-		expect(banner).toHaveTextContent("观察中 · 待今日收盘确认 · 最早明日开盘");
-		expect(banner).toHaveTextContent("今日计划 · 依据昨日收盘");
+		expect(banner).toHaveTextContent("观察中 · 待今日收盘确认");
+		await waitFor(() => expect(banner).toHaveTextContent("最早可执行 2026-10-16 开盘"));
+		expect(banner).toHaveTextContent("今日计划 · 依据前一交易日收盘");
 
-		// PF-4 header legend
-		const legend = screen.getByTestId("rank-crossing-legend");
+		// PF-4 legend loads with the current selection.
+		const legend = await screen.findByTestId("rank-crossing-legend");
 		expect(legend).toHaveTextContent("○ 昨日 → ● 今日 · 右移升名");
 
 		// Synced 7-view live plan progress on 600519.SH (View 2 of 7-view sync)
@@ -122,6 +128,9 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 		// Record K1/K2 pixel coords under "全部" filter
 		const plotsAll = screen.getAllByTestId("rank-crossing-plot");
 		expect(plotsAll).toHaveLength(2);
+		expect(banner).toHaveTextContent("观察日 2026-10-15 · 最早可执行 2026-10-16");
+		expect(plotsAll[0]?.parentElement).toHaveTextContent("16 → 4 · 进入前 10");
+
 		const k1Before = plotsAll[0]!.getAttribute("data-k1-x");
 		const k2Before = plotsAll[0]!.getAttribute("data-k2-x");
 		expect(plotsAll[0]!.getAttribute("data-crossing")).toBe("entry");

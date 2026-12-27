@@ -78,19 +78,19 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByTestId("screener-to-strategy-draft").click();
 		await expect(page).toHaveURL(/\/research\/strategies\/strat-/);
 		await expect(page.getByTestId("strategy-studio-v3-page")).toBeVisible();
-		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Draft/i);
+		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText("草稿");
 
 		// Verify /research/strategies catalog lists active strat-v3-live + draft strat-v3-draft
 		await page.goto(`${webOrigin}/research/strategies`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("strategy-list-v3-page")).toBeVisible();
-		await expect(page.getByText("A股动量精选 Live")).toBeVisible();
-		await expect(page.getByText("趋势反转观察 Draft")).toBeVisible();
+		await expect(page.getByRole("link",{name:"A股动量精选 Live",exact:true})).toBeVisible();
+		await expect(page.getByRole("link",{name:"趋势反转观察 Draft",exact:true})).toBeVisible();
 		await expectNoSeriousA11yBothThemes(page);
 
 		// Open seeded draft strategy in 5-Block Strategy Studio v3 -> Track 2 Full Backtest -> Stale Guard -> Auto-Save No-Revert -> 1:1 Dedicated Paper Activation -> Persisted Run Readback -> Clone -> Archive
 		await page.goto(`${webOrigin}/research/strategies/strat-v3-draft`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("strategy-studio-v3-page")).toBeVisible();
-		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Draft/i);
+		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText("草稿");
 
 		await page.getByLabel("回测开始日").fill("2026-01-15");
 		await page.getByLabel("回测结束日").fill("2026-06-05");
@@ -121,7 +121,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		// Activate Draft -> Active with 1:1 dedicated Paper account (editable initial cash 300,000) + step readback
 		await page.getByLabel("专属模拟盘初始资金").fill("300000");
 		await page.getByTestId("strategy-v3-activate").click();
-		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Active/i);
+		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText("已激活");
 		const readback = page.getByTestId("strategy-v3-activation-readback");
 		await expect(readback).toBeVisible();
 		await expect(readback).toContainText("300,000");
@@ -134,13 +134,13 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("strategy-studio-v3-page")).toBeVisible();
 
 		await page.getByTestId("strategy-v3-clone").click();
-		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Draft/i);
+		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText("草稿");
 		await expect(page.getByTestId("strategy-v3-parent-diff")).toBeVisible();
 
 		// Archive newly cloned Draft with explicit confirmation
 		await page.getByTestId("strategy-v3-archive").click();
 		await page.getByTestId("strategy-v3-archive-confirm").click();
-		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText(/Archived/i);
+		await expect(page.getByTestId("strategy-v3-state-pill")).toContainText("已归档");
 
 		expect(browserErrors).toEqual([]);
 	});

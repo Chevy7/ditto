@@ -158,7 +158,7 @@ def _make_client(
         lake_query=lake_query,
         reference_store=ref_store,
     )
-    ledger_query = AccountLedgerQuery(journal=journal)
+    ledger_query = AccountLedgerQuery(journal=journal, lake_query=lake_query)
 
     app = create_openapi_app(include_debug=False)
     container = make_async_container(
@@ -2537,6 +2537,68 @@ def test_offline_sector_reads_deduplicated_holdings_and_withholds_unpriced_weigh
         assert by_id["etf"].manual_industry_weight is None
         del industries[603501]
         assert all(row.manual_industry_weight is None for row in read())
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_chart_sizing_requests_visible_marks_without_changing_ledger_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ditto_data.services import lake_market_lookup
+    from ditto_kernel.query_clock import QueryClock
+
+    client, pool, _ = _make_client(
+        tmp_path,
+        opening="250000",
+        holding_price="60",
+        opening_date="2026-06-01",
+        holding_date="2026-06-04",
+    )
+    clocks: list[QueryClock] = []
+
+    def quote(
+        source: LakeQueryService, clock: QueryClock
+    ) -> dict[InstrumentId, Decimal]:
+        clocks.append(clock)
+        if clock.as_of_date != date(2026, 6, 5):
+            return {}
+        return {
+            InstrumentId(603501): Decimal("61" if clock.phase == "PRE_OPEN" else "65")
+        }
+
+    monkeypatch.setattr(lake_market_lookup, "load_close_prices_on", quote)
+
+    def snapshot(**options: str):
+        params = {"as_of_date": "2026-06-05", "phase": "PRE_OPEN", **options}
+        response = client.get(
+            "/api/v1/portfolio/accounts/manual-1/ledger", params=params
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]["snapshot"]
+
+    try:
+        plain = snapshot()
+        assert not plain["valuation_complete"]
+        assert not clocks
+        before = snapshot(mark_to_market="true")
+        assert before["valuation_complete"]
+        assert before["as_of"] == "2026-06-04"
+        assert Decimal(before["total_value"]) == Decimal("250700")
+        after = snapshot(mark_to_market="true", phase="POST_CLOSE")
+        assert after["valuation_complete"]
+        assert after["as_of"] == "2026-06-05"
+        assert Decimal(after["total_value"]) == Decimal("253500")
+        assert before["ledger_hash"] == plain["ledger_hash"]
+        assert not snapshot(mark_to_market="true", as_of_date="2026-06-06")[
+            "valuation_complete"
+        ]
+        assert clocks == [
+            QueryClock.pre_open(date(2026, 6, 5)),
+            QueryClock.post_close(date(2026, 6, 5)),
+            QueryClock.pre_open(date(2026, 6, 6)),
+        ]
     finally:
         client.close()
         pool.close_all()

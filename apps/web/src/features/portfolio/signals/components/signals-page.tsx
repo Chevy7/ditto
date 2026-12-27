@@ -29,7 +29,7 @@ import {
 	resolveEffectiveDiffStrategyId,
 } from "../model/generation-diff-view-model";
 import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-receipt";
-import { fmtSignalPct, type SignalsViewMode, VETO_REASONS, wholeVetoBlock } from "../model/signals-view-model";
+import { fmtSignalWeightPoints, type SignalsViewMode, VETO_REASONS, wholeVetoBlock } from "../model/signals-view-model";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 import { SignalsEmptyState } from "./signals-empty-state";
@@ -114,7 +114,7 @@ function SignalsPageSession({
 	renderQuickChartSplit,
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
-	const calcSectionRef = useRef<HTMLDivElement | null>(null);
+	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
 
 	const {
@@ -300,34 +300,16 @@ function SignalsPageSession({
 	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
 		() => [
 			{
-				id: "batch",
-				header: "批量",
-				alwaysVisible: true,
-				render: (row) => {
-					const plan = getPlanForSignal(row);
-					const isRowVetoed =
-						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
-					return (
-						<DittoCheckbox
-							ariaLabel={`加入批量试算 ${row.ticker}`}
-							testId={`signal-batch-check-${row.signal_id}`}
-							checked={batchSelectedIds.includes(row.signal_id)}
-							disabled={isRowVetoed}
-							onClick={(e) => e.stopPropagation()}
-							onCheckedChange={() => toggleBatchSelection(row.signal_id)}
-						/>
-					);
-				},
-			},
-			{
 				id: "instrument",
-				header: "标的 / 策略",
+				header: "批量 · 标的 / 方向与策略",
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ticker,
 				render: (row) => {
 					const plan = getPlanForSignal(row);
+					const isRowVetoed =
+						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
 					const glyphState =
 						plan?.progress.booked_shares && plan.progress.booked_shares > 0
@@ -345,9 +327,17 @@ function SignalsPageSession({
 					return (
 						<div className="flex flex-col gap-0.5">
 							<div className="flex items-center gap-1.5">
+								<DittoCheckbox
+									ariaLabel={`加入批量试算 ${row.ticker}`}
+									testId={`signal-batch-check-${row.signal_id}`}
+									checked={batchSelectedIds.includes(row.signal_id)}
+									disabled={isRowVetoed}
+									onClick={(e) => e.stopPropagation()}
+									onCheckedChange={() => toggleBatchSelection(row.signal_id)}
+								/>
 								<TriStateDecisionGlyph state={glyphState} />
-								<span className="font-data font-medium text-(--text-primary)">
-									{row.ticker} {row.name}
+								<span className="max-w-44 font-data font-medium whitespace-normal break-all text-(--text-primary) @max-[880px]/queue:max-w-28">
+									{row.name} {row.ticker}
 								</span>
 								{router ? (
 									<Link
@@ -357,7 +347,7 @@ function SignalsPageSession({
 										data-testid={`signal-open-chart-${row.instrument_id}`}
 										data-trail-selection-key={row.signal_id}
 										onClick={pushSignalsTrail}
-										className="inline-flex items-center gap-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+										className="inline-flex items-center gap-0.5 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 									>
 										<span>看图</span>
 										<DittoIcon name="arrow-right" size={11} />
@@ -368,18 +358,44 @@ function SignalsPageSession({
 										data-testid={`signal-open-chart-${row.instrument_id}`}
 										data-trail-selection-key={row.signal_id}
 										onClick={pushSignalsTrail}
-										className="inline-flex items-center gap-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+										className="inline-flex items-center gap-0.5 text-sm text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 									>
 										<span>看图</span>
 										<DittoIcon name="arrow-right" size={11} />
 									</a>
 								)}
 							</div>
-							<span className="text-xs text-(--text-tertiary)">
+							<span className="max-w-64 whitespace-normal break-all text-(--text-tertiary) @max-[880px]/queue:max-w-44">
+								<span className="mr-1">
+									<span
+										className={`rounded-(--radius-2) border px-1.5 py-0.5 text-sm font-medium ${
+											row.direction === "buy"
+												? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
+												: row.direction === "sell"
+													? "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
+													: "border-(--border-subtle) text-(--text-secondary)"
+										}`}
+									>
+										{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : "持有"}
+									</span>
+								</span>
 								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
 							</span>
+							<details
+								className="hidden max-w-48 font-tabular whitespace-normal text-(--text-secondary) @max-[1050px]/queue:block"
+								onClick={(e) => e.stopPropagation()}
+								onKeyDown={(e) => {
+									if (e.key === " " || e.key === "Enter") e.stopPropagation();
+								}}
+							>
+								<summary className="cursor-pointer">
+									较实盘 {fmtSignalWeightPoints(row.weight_delta_vs_manual)} 个百分点
+								</summary>
+								模型 {(row.target_weight * 100).toFixed(1)}% · 模拟 {(row.paper_current_weight * 100).toFixed(1)}% ·
+								实盘 {(row.manual_current_weight * 100).toFixed(1)}%
+							</details>
 							{plan && progressLabel && (
-								<div className="flex items-center gap-2">
+								<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-44">
 									<ShareConservationBar
 										plannedShares={plan.progress.planned_shares}
 										bookedShares={plan.progress.booked_shares}
@@ -387,7 +403,7 @@ function SignalsPageSession({
 									/>
 									<span
 										data-testid={`signal-row-progress-${row.instrument_id}`}
-										className="font-tabular text-xs text-(--brand-accent-stamp-fg)"
+										className="font-tabular text-sm text-(--brand-accent-stamp-fg)"
 									>
 										{progressLabel}
 									</span>
@@ -398,29 +414,12 @@ function SignalsPageSession({
 				},
 			},
 			{
-				id: "direction",
-				header: "方向",
-				alwaysVisible: true,
-				render: (row) => (
-					<span
-						className={`rounded-(--radius-2) border px-1.5 py-0.5 text-xs font-medium ${
-							row.direction === "buy"
-								? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
-								: row.direction === "sell"
-									? "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
-									: "border-(--border-subtle) text-(--text-secondary)"
-						}`}
-					>
-						{row.direction === "buy" ? "买入" : row.direction === "sell" ? "卖出" : "持有"}
-					</span>
-				),
-			},
-			{
 				id: "weights",
-				header: "M / P / 实盘权重",
+				header: "模型 / 模拟 / 实盘权重",
+				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
 				render: (row) => (
-					<div className="flex items-center justify-end gap-1 font-tabular text-xs">
+					<div className="flex items-center justify-end gap-1 font-tabular text-sm">
 						<span className="text-(--chart-combo-model)">{(row.target_weight * 100).toFixed(1)}%</span>
 						<span className="text-(--text-tertiary)">/</span>
 						<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
@@ -431,15 +430,16 @@ function SignalsPageSession({
 			},
 			{
 				id: "delta",
-				header: "较实盘差值",
+				header: "较实盘（百分点）",
+				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
 				sortable: true,
 				accessor: (row) => row.weight_delta_vs_manual,
-				render: (row) => <span className="font-tabular">{fmtSignalPct(row.weight_delta_vs_manual)}</span>,
+				render: (row) => <span className="font-tabular">{fmtSignalWeightPoints(row.weight_delta_vs_manual)}</span>,
 			},
 			{
 				id: "price",
-				header: liveQuotes.isActive ? "参考价 / 盘中" : "参考价",
+				header: liveQuotes.isActive ? "盘中（元）" : "参考价（元）",
 				numeric: true,
 				render: (row) => {
 					const showPrice = (value: number) =>
@@ -460,7 +460,7 @@ function SignalsPageSession({
 					return (
 						<div className="flex flex-col items-end font-tabular leading-tight">
 							<span className="text-(--text-primary)">{showPrice(quote.last_price)}</span>
-							<span className={`text-xs ${toneClass}`}>
+							<span className={`text-sm ${toneClass}`}>
 								{pct !== null ? `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%` : `参考 ${showPrice(row.reference_price)}`}
 							</span>
 						</div>
@@ -473,7 +473,7 @@ function SignalsPageSession({
 				render: (row) => {
 					const precheck = preOpenByInstrumentId.get(row.instrument_id);
 					return (
-						<div className="flex flex-wrap items-center gap-1">
+						<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-32">
 							{precheck && (
 								<AuctionPrecheckBadge
 									verdict={precheck.verdict}
@@ -493,7 +493,7 @@ function SignalsPageSession({
 							{precheck?.has_near_up_limit_warning && (
 								<span
 									data-testid={`signal-near-up-limit-${row.instrument_id}`}
-									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-sm text-(--risk-medium-fg)"
 								>
 									逼近涨停 ≤0.5%
 								</span>
@@ -501,7 +501,7 @@ function SignalsPageSession({
 							{precheck?.has_etf_nav_premium_warning && (
 								<span
 									data-testid={`signal-etf-premium-${row.instrument_id}`}
-									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)"
+									className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-sm text-(--risk-medium-fg)"
 								>
 									ETF 折溢价{" "}
 									{precheck.etf_nav_premium_rate != null
@@ -512,7 +512,7 @@ function SignalsPageSession({
 							{precheck?.has_gap_below_stop_loss_warning && (
 								<span
 									data-testid={`signal-gap-stop-${row.instrument_id}`}
-									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)"
 								>
 									跳空破 1R 止损
 								</span>
@@ -522,7 +522,7 @@ function SignalsPageSession({
 									key={`${mf.dataset_key}-${mf.category}-${mf.available_date}-${mf.summary}`}
 									data-testid={`signal-overnight-mf-${row.instrument_id}-${mf.category}`}
 									title={mf.summary}
-									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)"
+									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)"
 								>
 									{mf.category === "earnings_warning"
 										? "隔夜业绩预警"
@@ -532,22 +532,22 @@ function SignalsPageSession({
 								</span>
 							))}
 							{row.is_one_word_limit && (
-								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)">
 									一字板
 								</span>
 							)}
 							{row.is_suspended && (
-								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-xs text-(--risk-critical-fg)">
+								<span className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)">
 									停牌
 								</span>
 							)}
 							{row.has_recent_unlock_30d && (
-								<span className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs text-(--risk-medium-fg)">
+								<span className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-sm text-(--risk-medium-fg)">
 									近30日解禁
 								</span>
 							)}
 							{row.is_vetoed && (
-								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-xs text-(--text-secondary)">
+								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-sm text-(--text-secondary)">
 									已否决 · {VETO_REASONS.find((item) => item.code === row.veto_reason_code)?.label ?? "已记录否决"}
 								</span>
 							)}
@@ -555,7 +555,7 @@ function SignalsPageSession({
 								!row.is_one_word_limit &&
 								!row.is_suspended &&
 								!row.has_recent_unlock_30d &&
-								!row.is_vetoed && <span className="text-xs text-(--text-tertiary)">正常可交易</span>}
+								!row.is_vetoed && <span className="text-sm text-(--text-tertiary)">未见排雷标记</span>}
 						</div>
 					);
 				},
@@ -570,7 +570,7 @@ function SignalsPageSession({
 					const isRowVetoed =
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					return (
-						<div className="flex items-center gap-1.5">
+						<div className="flex items-center gap-1.5 @max-[1210px]/queue:flex-col">
 							<Button
 								size="xs"
 								variant="default"
@@ -848,7 +848,7 @@ function SignalsPageSession({
 				</div>
 			)}
 
-			<section aria-label="今日策略目标信号列表" className="min-h-0 flex-1">
+			<section aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
 				{signalsQuery.isLoading ? (
 					<div className="p-6 text-center text-xs text-(--text-secondary)">正在读取 Active 策略今日信号包…</div>
 				) : isSignalsError ? (
@@ -1015,28 +1015,25 @@ function SignalsPageSession({
 						}
 						isHistoricalReadOnly={writesUnavailable}
 						onOpenVeto={() => openVetoForRow(selectedSignal)}
-						onOpen1RResize={() => calcSectionRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" })}
+						onOpen1RResize={() => {
+							const calculator = calcSectionRef.current;
+							if (!calculator) return;
+							calculator.open = true;
+							calculator.querySelector("summary")?.focus();
+							calculator.scrollIntoView?.({ block: "nearest" });
+						}}
 						onFeedback={wb.setFeedback}
 					/>
 				</div>
 
-				{!wb.factsPending &&
-					!wb.factsError &&
-					preTradeCalculatorNode &&
-					(wb.viewMode === "verify" ? (
-						<details className="px-4 py-1.5">
-							<summary className="cursor-pointer select-none text-xs font-medium text-(--text-secondary) hover:text-(--text-primary)">
-								展开 1R 头寸试算器
-							</summary>
-							<div ref={calcSectionRef} className="pt-2">
-								{preTradeCalculatorNode}
-							</div>
-						</details>
-					) : (
-						<div ref={calcSectionRef} className="p-3.5">
-							{preTradeCalculatorNode}
-						</div>
-					))}
+				{!wb.factsPending && !wb.factsError && preTradeCalculatorNode && (
+					<details ref={calcSectionRef} key={selectedSignal.signal_id} className="px-4 py-1.5">
+						<summary className="cursor-pointer select-none text-sm font-medium text-(--text-secondary) hover:text-(--text-primary)">
+							展开 1R 头寸试算器
+						</summary>
+						<div className="pt-2">{preTradeCalculatorNode}</div>
+					</details>
+				)}
 
 				{/* Auction & 5-level Order Book Accordion (collapsed by default in verify stage per C4.2) */}
 				<div className="px-4 py-1">

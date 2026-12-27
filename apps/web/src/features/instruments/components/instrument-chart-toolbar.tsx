@@ -192,10 +192,10 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 			data-info-unit="instrument-chart-toolbar"
 			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-sm"
 		>
-			{/* Row 1 (<= 32px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
+			{/* Row 1 (<= 32px): Live/close prices, sources and the active decision */}
 			<div
 				data-testid="instrument-chart-toolbar-row1"
-				className="flex min-h-6 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0"
+				className="flex min-h-7 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0"
 			>
 				<div className="flex shrink-0 flex-nowrap items-center gap-2.5">
 					{isHalted && (
@@ -290,68 +290,13 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						</Button>
 					)}
 				</div>
-
-				<div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-					<select
-						aria-label="叠加对比基准"
-						data-testid="chart-benchmark-select"
-						value={benchmark}
-						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
-						className="h-6 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-					>
-						<optgroup label="宽基指数">
-							{BENCHMARK_OPTIONS.map((opt) => (
-								<option key={opt.value} value={opt.value}>
-									{opt.label}
-								</option>
-							))}
-						</optgroup>
-						{watchlistCompareOptions.length > 0 && (
-							<optgroup label="自选标的">
-								{watchlistCompareOptions.map((opt) => (
-									<option key={opt.instrumentId} value={`watchlist:${opt.instrumentId}`}>
-										自选 · {opt.label}
-									</option>
-								))}
-							</optgroup>
-						)}
-					</select>
-					{benchmarkStatusNote && (
-						<span data-testid="chart-benchmark-status" className="text-(--status-warn-fg)">
-							{benchmarkStatusNote}
-						</span>
-					)}
-
-					<SegmentedControl
-						testId="chart-layout-mode"
-						ariaLabel="图表布局模式"
-						size="xs"
-						value={layoutMode}
-						onValueChange={onLayoutModeChange}
-						options={[
-							{ value: "single", label: "单图" },
-							{ value: "1+2", label: "1+2 主从" },
-						]}
-					/>
-
-					<Button
-						type="button"
-						size="xs"
-						variant={focusMode ? "default" : "outline"}
-						aria-pressed={focusMode}
-						data-testid="chart-focus-mode-btn"
-						onClick={onToggleFocusMode}
-					>
-						{focusMode ? "退出专注 (F)" : "专注 (F)"}
-					</Button>
-				</div>
 			</div>
 
-			{/* Row 2 (<= 32px): 5 Timeframes, Quick Layer Toggles, Indicators Popover, Range/Adjustment Popover */}
+			{/* Row 2 (<= 32px): Period, layers, range, comparison and layout controls */}
 			<div
 				data-testid="instrument-chart-toolbar-row2"
 				data-info-unit="instrument-chart-indicators"
-				className="flex min-h-6 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-3 py-0"
+				className="flex min-h-8 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-3 py-0"
 			>
 				<div data-testid="chart-周期-control">
 					<SegmentedControl
@@ -529,6 +474,60 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 					</PopoverContent>
 				</Popover>
 
+				<div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+					<select
+						aria-label="叠加对比基准"
+						data-testid="chart-benchmark-select"
+						value={benchmark}
+						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
+						className="h-6 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+					>
+						<optgroup label="宽基指数">
+							{BENCHMARK_OPTIONS.map((opt) => (
+								<option key={opt.value} value={opt.value}>
+									{opt.label}
+								</option>
+							))}
+						</optgroup>
+						{watchlistCompareOptions.length > 0 && (
+							<optgroup label="自选标的">
+								{watchlistCompareOptions.map((opt) => (
+									<option key={opt.instrumentId} value={`watchlist:${opt.instrumentId}`}>
+										自选 · {opt.label}
+									</option>
+								))}
+							</optgroup>
+						)}
+					</select>
+					{benchmarkStatusNote && (
+						<span data-testid="chart-benchmark-status" className="text-(--status-warn-fg)">
+							{benchmarkStatusNote}
+						</span>
+					)}
+
+					<SegmentedControl
+						testId="chart-layout-mode"
+						ariaLabel="图表布局模式"
+						size="xs"
+						value={layoutMode}
+						onValueChange={onLayoutModeChange}
+						options={[
+							{ value: "single", label: "单图" },
+							{ value: "1+2", label: "1+2 主从" },
+						]}
+					/>
+
+					<Button
+						type="button"
+						size="xs"
+						variant={focusMode ? "default" : "outline"}
+						aria-pressed={focusMode}
+						data-testid="chart-focus-mode-btn"
+						onClick={onToggleFocusMode}
+					>
+						{focusMode ? "退出专注 (F)" : "专注 (F)"}
+					</Button>
+				</div>
 				{/* Hidden accessible metadata reflecting exact PIT contract for tests & screen readers */}
 				<span className="sr-only">
 					{minuteAdjustment ? `分钟复权：${minuteAdjustment} · 日线` : ""}复权：{adjustment}

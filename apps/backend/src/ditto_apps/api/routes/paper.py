@@ -45,7 +45,7 @@ from ditto_application.queries.portfolio_history import (
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
-from ditto_kernel.query_clock import QueryPhase
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Header, Path, Query, status
 
 from ditto_apps.api.query_clock import (
@@ -122,12 +122,20 @@ async def get_paper_account_ledger(
     as_of_date: Annotated[date, Query()],
     query: Annotated[AccountLedgerQuery, FromComponent()],
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+    mark_to_market: Annotated[
+        bool,
+        Query(
+            description="Value positions at the latest visible closes for this clock."
+        ),
+    ] = False,
     recorded_through: Annotated[datetime | None, Query()] = None,
 ) -> APIResponse[PaperAccountLedgerResponse]:
     """Rebuild one exact PAPER account ledger at the requested date."""
     effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     result = await asyncio.to_thread(
-        query.get_paper,
+        query.get_for_display,
+        kind="paper",
+        valuation_clock=QueryClock(as_of_date, phase) if mark_to_market else None,
         account_id=account_id,
         as_of=effective_as_of,
         recorded_through=recorded_through,

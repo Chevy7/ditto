@@ -314,6 +314,7 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		await expect(page.getByRole("navigation", { name: "市场子导航" })).toBeVisible();
 		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
 		await expect(page.getByRole("tab", { name: "概览" })).toHaveCount(0);
+		await expect(page.getByTestId("query-clock-pill")).toContainText("06-04");
 		await expect(page.getByTestId("risk-pill-share-float")).toContainText("3.20%");
 		await expect(page.getByTestId("risk-pill-holder-trade")).toBeVisible();
 		await expect(page.getByTestId("risk-pill-earnings")).toBeVisible();

@@ -63,6 +63,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 	});
 
 	it("pushes trail frame when drilling down from Screener to instrument chart", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "POST_CLOSE");
 		server.use(
 			http.get("/api/v1/markets/screener/changes", () =>
 				HttpResponse.json({

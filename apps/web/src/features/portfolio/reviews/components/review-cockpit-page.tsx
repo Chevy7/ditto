@@ -83,7 +83,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					<span className="inline-flex items-center gap-1.5 font-medium text-(--text-primary)">
 						{r.tag}
 						{r.is_discipline_violation && (
-							<span className="rounded-xs bg-(--risk-critical-bg) px-1 text-xs text-(--risk-critical-fg)">违纪</span>
+							<span className="rounded-xs bg-(--risk-critical-bg) px-1 text-sm text-(--risk-critical-fg)">违纪</span>
 						)}
 					</span>
 				),
@@ -158,7 +158,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 							rc.setLastReadTag(r.tag);
 							rc.setActiveTab("tca");
 						}}
-						className="inline-flex items-center gap-0.5 text-xs font-medium text-(--text-link) hover:underline"
+						className="inline-flex items-center gap-0.5 text-sm font-medium text-(--text-link) hover:underline"
 					>
 						<span>联动 TCA</span>
 						<DittoIcon name="arrow-right" size={11} />
@@ -180,7 +180,12 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				accessor: (t) => t.ticker,
 				render: (t) => (
 					<span className="font-data font-medium text-(--text-primary)">
-						{t.ticker} {t.name}
+						<span className="block max-w-40 whitespace-normal break-all">
+							{t.name} {t.ticker}
+						</span>
+						<span className="font-tabular">
+							{t.quantity} 股 · {t.is_closed ? "已平仓" : "持仓"}
+						</span>
 					</span>
 				),
 			},
@@ -188,14 +193,16 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				id: "dates",
 				header: "入 / 离场日",
 				render: (t) => (
-					<span className="font-tabular text-xs text-(--text-tertiary)">
-						{t.entry_date} / {t.exit_date ?? "持仓"}
+					<span className="font-tabular text-sm text-(--text-tertiary)">
+						{t.entry_date}
+						<br />
+						{t.exit_date ?? "持仓"}
 					</span>
 				),
 			},
 			{
 				id: "net_pnl",
-				header: "净损益",
+				header: "净损益（元）",
 				numeric: true,
 				sortable: true,
 				accessor: (t) => t.net_pnl,
@@ -213,10 +220,15 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			},
 			{
 				id: "mae_mfe",
-				header: "MAE / MFE",
+				header: "最大不利／有利",
+				alwaysVisible: true,
 				numeric: true,
-				render: (t) =>
-					`${t.mae_rate !== null ? fmtReviewSignedPct(t.mae_rate) : "—"} / ${t.mfe_rate !== null ? fmtReviewSignedPct(t.mfe_rate) : "—"}`,
+				render: (t) => (
+					<div className="grid justify-items-end">
+						<span>MAE {t.mae_rate !== null ? fmtReviewSignedPct(t.mae_rate) : "—"}</span>
+						<span>MFE {t.mfe_rate !== null ? fmtReviewSignedPct(t.mfe_rate) : "—"}</span>
+					</div>
+				),
 			},
 			{
 				id: "replay",
@@ -247,7 +259,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 		return (
 			<Suspense
 				fallback={
-					<div className="flex min-h-screen items-center justify-center bg-(--surface-canvas) p-8 text-xs text-(--text-secondary)">
+					<div className="flex min-h-screen items-center justify-center bg-(--surface-canvas) p-8 text-sm text-(--text-secondary)">
 						正在启动全画布反偷看盲测训练营…
 					</div>
 				}
@@ -301,7 +313,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 
 			<div className="min-h-0 flex-1">
 				{!rc.effectiveAccountId ? (
-					<div className="p-8 text-center text-xs text-(--text-secondary)">
+					<div className="p-8 text-center text-sm text-(--text-secondary)">
 						请先在{" "}
 						<Link
 							to="/portfolio/accounts"
@@ -313,11 +325,11 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						创建一个 Manual 实盘账户后再查看复盘驾驶舱。
 					</div>
 				) : rc.cockpitQuery.isLoading ? (
-					<div className="p-8 text-center text-xs text-(--text-secondary)">
+					<div className="p-8 text-center text-sm text-(--text-secondary)">
 						正在聚合资金恒等式、四腿执行 Alpha 与 Brinson 归因…
 					</div>
 				) : rc.cockpitQuery.isError || !cockpit || !cash ? (
-					<div role="alert" className="p-6 text-xs text-(--risk-critical-fg)">
+					<div role="alert" className="p-6 text-sm text-(--risk-critical-fg)">
 						复盘数据加载失败：{describeApiError(rc.cockpitQuery.error)}
 					</div>
 				) : rc.activeTab === "attribution" ? (
@@ -406,7 +418,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			{rc.activeTrade && (
 				<Suspense
 					fallback={
-						<div className="border-t border-(--border-subtle) p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+						<div className="border-t border-(--border-subtle) p-(--density-panel-padding) text-center text-sm text-(--text-secondary)">
 							正在加载 K 线交易回放抽屉…
 						</div>
 					}
@@ -432,7 +444,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			{rc.markdownModalOpen && (
 				<Suspense
 					fallback={
-						<div className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-canvas)/80 text-xs text-(--text-secondary)">
+						<div className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-canvas)/80 text-sm text-(--text-secondary)">
 							正在加载结构化 Markdown 复盘报告…
 						</div>
 					}

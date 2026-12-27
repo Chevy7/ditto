@@ -6,7 +6,10 @@ import {
 	createStudyDraft,
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
+	STUDY_SCOPE_LABELS,
 	type StudyValidationScopeLiteral,
+	studyContext,
+	studyTopic,
 	toDisplayRegime,
 	updateStudyDraft,
 } from "@/entities/query-clock";
@@ -21,13 +24,6 @@ export interface StrategyStudyDraftPanelProps {
 	readonly initialStudyId?: string | undefined;
 	readonly initialMonth?: string | undefined;
 }
-
-export const STUDY_SCOPE_LABELS: Readonly<Record<StudyValidationScopeLiteral, string>> = {
-	all_target_regime: "全部目标环境月",
-	failed_only: "仅验证失效月",
-	inversion_pair: "Q4 / Q5 倒挂对照",
-	full: "全样本对照",
-};
 
 function formatSignedIc(value: number): string {
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
@@ -109,6 +105,17 @@ export function StrategyStudyDraftPanel({
 	const missing =
 		scopeEval?.rows.filter((row) => row.included && (row.raw_ic == null || row.post_filter_ic == null)) ?? [];
 	const selectedMonth = activeMonth ?? activeDraft?.active_month;
+	const target =
+		scopeEval && (scopeEval.validation_scope === "all_target_regime" || scopeEval.validation_scope === "failed_only")
+			? toDisplayRegime(scopeEval.target_regime)
+			: null;
+	// Use the target (including its counterexamples), never the highlight or inclusion flag.
+	const months = scopeEval?.rows ?? [];
+	const targeted = target ? months.filter((row) => toDisplayRegime(row.regime) === target) : [];
+	const byTarget = targeted.length > 0 && targeted.length < months.length;
+	const monthRows = byTarget
+		? [...targeted, ...months.filter((row) => toDisplayRegime(row.regime) !== target)]
+		: months;
 	const question = !scopeEval
 		? "研究草稿"
 		: scopeEval.validation_scope === "inversion_pair"
@@ -191,7 +198,7 @@ export function StrategyStudyDraftPanel({
 								setActiveMonth(null);
 							}}
 							disabled={updateScopeMutation.isPending || saveAsDistinctDraftMutation.isPending}
-							className="h-7 rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2 font-data text-xs text-(--text-primary)"
+							className="h-7 max-w-full min-w-0 rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2 font-data text-xs text-(--text-primary)"
 						>
 							{!activeDraft && (
 								<option value="" disabled>
@@ -200,7 +207,7 @@ export function StrategyStudyDraftPanel({
 							)}
 							{drafts.map((d) => (
 								<option key={d.study_id} value={d.study_id}>
-									{d.preset_key} · {STUDY_SCOPE_LABELS[d.validation_scope]} ({d.study_id})
+									{studyTopic(d.preset_key)} · {STUDY_SCOPE_LABELS[d.validation_scope]} · {studyContext(d)}
 								</option>
 							))}
 						</select>
@@ -305,13 +312,19 @@ export function StrategyStudyDraftPanel({
 						</div>
 					</div>
 
-					{activeDraft.validation_scope === "failed_only" && (
-						<p
-							data-testid="study-scope-narrowed-note"
-							className="rounded-(--radius-3) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
-						>
-							结论适用范围已收窄：仅基于失效目标环境月评估（
-							{scopeEval?.scope_ratio_label ?? "—"}），正值和零值月份保留在表内，不计入均值。
+					{target && (
+						<p className="text-sm text-(--text-secondary)">
+							{byTarget && `${target}月在前 · ${months.length} 个月均保留 · `}
+							{activeDraft.validation_scope === "failed_only" ? (
+								<span data-testid="study-scope-narrowed-note" className="font-medium text-(--status-warn-fg)">
+									仅纳入{target}失效月，方向校正后非负的月份保留读数。
+								</span>
+							) : (
+								`验证全部${target}月，正例也计入范围。`
+							)}
+							{scopeEval &&
+								scopeEval.paired_post_filter_month_count < scopeEval.included_count &&
+								" 缺少同月对照，无法判断整体改善。"}
 						</p>
 					)}
 					{activeDraft.requires_reevaluation && (
@@ -336,7 +349,7 @@ export function StrategyStudyDraftPanel({
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
-									{scopeEval.rows.map((row) => (
+									{monthRows.map((row) => (
 										<tr
 											key={row.month}
 											data-testid={`study-scope-row-${row.month}`}

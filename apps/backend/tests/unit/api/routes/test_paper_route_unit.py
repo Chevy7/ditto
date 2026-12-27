@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from ditto_application.commands.paper_account import CreatePaperAccountHandler
@@ -58,8 +58,11 @@ from ditto_apps.models.paper import (
     PaperMarketSnapshotRequest,
     PausePaperSessionRequest,
 )
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
     AccountEventDraft,
     AccountEventSource,
@@ -294,6 +297,30 @@ def test_paper_routes_complete_local_workflow(
                 query=AccountLedgerQuery(journal=journal),
             )
         )
+        if reason is None:
+            lake = Mock(spec=LakeQueryService)
+            with patch(
+                "ditto_data.services.lake_market_lookup.load_close_prices_on",
+                return_value={InstrumentId(600519): Decimal("12.34")},
+            ) as close:
+                marked = asyncio.run(
+                    _original(get_paper_account_ledger)(
+                        account_id="paper-account-1",
+                        as_of_date=date(2026, 8, 31),
+                        mark_to_market=True,
+                        query=AccountLedgerQuery(journal=journal, lake_query=lake),
+                    )
+                )
+            close.assert_called_once_with(
+                lake, QueryClock.post_close(date(2026, 8, 31))
+            )
+            assert not ledger.data.snapshot.valuation_complete
+            assert marked.data.snapshot.valuation_complete
+            assert (
+                marked.data.snapshot.total_value
+                == ledger.data.snapshot.cash.total + Decimal("1234")
+            )
+            assert marked.data.snapshot.ledger_hash == ledger.data.snapshot.ledger_hash
         read = asyncio.run(
             _original(get_paper_session)(
                 session_id="paper-session-1",

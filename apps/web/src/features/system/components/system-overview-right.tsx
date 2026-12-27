@@ -1,6 +1,7 @@
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { BootstrapStatus, SystemDataHealth, WaveHealthSummary } from "../api/system";
 import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
 
@@ -19,6 +20,29 @@ export interface SystemOverviewRightProps {
 	readonly onStartBootstrap: () => void;
 	readonly onTriggerWave: (waveKey: string) => void;
 	readonly onPruneIntradayCache: () => void;
+}
+
+type Dispatch = NonNullable<SystemDataHealth["strategy_gate_decisions"]>[number]["dispatch"];
+
+function signalOutcome(dispatch: Dispatch) {
+	if (!dispatch) return "发包待核";
+	const count = dispatch.item_count;
+	switch (dispatch.state) {
+		case "pending":
+			return "未到";
+		case "missing":
+			return "应到缺失";
+		case "recovered_not_sent":
+			return "已补未发";
+		case "sent":
+		case "reissued": {
+			if (count == null || !dispatch.issued_at) return "发包待核";
+			const label = dispatch.state === "reissued" ? "补发" : "已发";
+			return `${label} · ${count === 0 ? "空包 · " : ""}${count} 笔 · ${sessionDateTime(dispatch.issued_at) ?? "时间待核"}`;
+		}
+		default:
+			return "发包待核";
+	}
 }
 
 export function SystemOverviewRight({
@@ -60,7 +84,7 @@ export function SystemOverviewRight({
 		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* 1. Selected Wave Inspector */}
 			{selectedWave && (
-				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-3">
+				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-2">
 					<div className="flex items-center justify-between gap-2">
 						<div className="flex items-center gap-2">
 							<h2 className="font-semibold text-(--text-primary)">{selectedWave.label}</h2>
@@ -91,10 +115,20 @@ export function SystemOverviewRight({
 							</span>
 						</div>
 						<div>
-							最近 <span className="text-(--text-primary)">{formatIsoShort(selectedWave.last_run_at)}</span>
+							最近启动{" "}
+							<span className="text-(--text-primary)">{sessionDateTime(selectedWave.last_run_at ?? "") ?? "待核"}</span>
 						</div>
 						<div>
-							下次 <span className="text-(--text-primary)">{formatIsoShort(selectedWave.next_run_at)}</span>
+							表最后成功{" "}
+							<span className="text-(--text-primary)">
+								{sessionDateTime(selectedWave.last_dataset_success_at ?? "") ?? "暂无记录"}
+							</span>
+						</div>
+						<div>
+							下次目标{" "}
+							<span className="text-(--text-primary)">
+								{sessionDateTime(selectedWave.next_run_at ?? "") ?? "待调度"}
+							</span>
 						</div>
 						<div>
 							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
@@ -104,7 +138,7 @@ export function SystemOverviewRight({
 			)}
 
 			{/* 2. ADR 0024 3-SQLite Storage + Embedded Scheduler + Daily Backup */}
-			<section aria-label="三库存储与调度热备" data-testid="system-runtime-strip" className="space-y-2.5 px-4 py-3">
+			<section aria-label="三库存储与调度热备" data-testid="system-runtime-strip" className="space-y-1.5 px-4 py-2">
 				{health.databases && health.databases.length > 0 && (
 					<div data-testid="system-databases-card">
 						<div className="flex items-center justify-between gap-2">
@@ -144,7 +178,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.scheduler && (
-					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-2">
+					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-1.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
 							<StatusBadge
@@ -165,7 +199,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.latest_backup && (
-					<div data-testid="system-backup-card" className="border-t border-(--border-subtle) pt-2">
+					<div data-testid="system-backup-card" className="border-t border-(--border-subtle) pt-1.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">每日分级热备回执</span>
 							<StatusBadge
@@ -190,7 +224,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.ingestion_telemetry && (
-					<div data-testid="system-ingestion-telemetry" className="border-t border-(--border-subtle) pt-2">
+					<div data-testid="system-ingestion-telemetry" className="border-t border-(--border-subtle) pt-1.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">摄取传输遥测（AIMD / 熔断）</span>
 							<StatusBadge
@@ -227,7 +261,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.strategy_gate_decisions && health.strategy_gate_decisions.length > 0 && (
-					<div data-testid="system-strategy-gate-decisions" className="border-t border-(--border-subtle) pt-2">
+					<div data-testid="system-strategy-gate-decisions" className="border-t border-(--border-subtle) pt-1.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">
 								单策略信号放行矩阵（{health.strategy_gate_decisions.length} 策略）
@@ -236,29 +270,37 @@ export function SystemOverviewRight({
 						<ul className="mt-1.5 space-y-1 font-data tabular-nums">
 							{health.strategy_gate_decisions.map((decision) => (
 								<li key={decision.strategy_id} className="flex items-center justify-between gap-2">
-									<span className="min-w-0 truncate text-(--text-primary)">
+									<span className="min-w-0 break-all text-(--text-primary)">
 										{decision.strategy_name}
 										{decision.blocked_by_datasets && decision.blocked_by_datasets.length > 0
 											? ` · 缺 ${decision.blocked_by_datasets.join(",")}`
 											: ""}
+										<span className="block text-(--text-secondary)">
+											{signalOutcome(decision.dispatch)}
+											{decision.dispatch && ` · 原定 ${sessionDateTime(decision.dispatch.scheduled_at) ?? "待核"}`}
+											{decision.dispatch?.recovered_at &&
+												` · 补齐 ${sessionDateTime(decision.dispatch.recovered_at) ?? "待核"}`}
+										</span>
 									</span>
-									<StatusBadge
-										label={
-											decision.status === "emitted"
-												? "已放行"
-												: decision.status === "held_pending_recovery"
-													? "待 Wave3 补发"
-													: "C0 阻断"
-										}
-										variant={
-											decision.status === "emitted"
-												? "healthy"
-												: decision.status === "held_pending_recovery"
-													? "warning"
-													: "critical"
-										}
-										size="sm"
-									/>
+									<span className="shrink-0 whitespace-nowrap">
+										<StatusBadge
+											label={
+												decision.status === "emitted"
+													? "数据已放行"
+													: decision.status === "held_pending_recovery"
+														? "待 Wave3 补发"
+														: "C0 阻断"
+											}
+											variant={
+												decision.status === "emitted"
+													? "healthy"
+													: decision.status === "held_pending_recovery"
+														? "warning"
+														: "critical"
+											}
+											size="sm"
+										/>
+									</span>
 								</li>
 							))}
 						</ul>
@@ -268,7 +310,7 @@ export function SystemOverviewRight({
 
 			{/* 3. Intraday High-Speed Source & Tier-2 Cache */}
 			{intraday && (
-				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-3">
+				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-2">
 					<div className="flex items-center justify-between gap-2">
 						<h2 className="font-semibold text-(--text-primary)">日内通道与行情缓存</h2>
 						<Button
@@ -334,7 +376,7 @@ export function SystemOverviewRight({
 			)}
 
 			{/* 4. Cold-Start 26-Table Bootstrap */}
-			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-3">
+			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-2">
 				<div className="flex items-center justify-between gap-2">
 					<h2 className="font-semibold text-(--text-primary)">冷启动 26 表全量历史回补</h2>
 					<Button

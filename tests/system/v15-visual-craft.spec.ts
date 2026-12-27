@@ -152,6 +152,21 @@ function isExpectedOfflineTca422(line: string): boolean {
 	return line.includes("status of 422");
 }
 
+test("count only exposed text, including the visible portion beside a fixed overlay", async ({ page }) => {
+	await page.setContent(`<style>body{margin:0}main{margin-top:100px;font:14px/22px sans-serif}span{font-size:12px}</style>
+<main>
+<div>完整<span style="opacity:0">透明</span></div>
+<div style="height:22px;overflow:hidden"><div>第一行</div><span>裁剪</span></div>
+<span style="position:absolute;top:180px;left:20px">浮层遮住</span>
+<span style="position:absolute;top:220px;left:0">保留左侧可见读数</span>
+</main>
+<div style="position:fixed;top:180px;left:20px;width:240px;height:64px;background:black"></div>`);
+	const { typography } = await page.evaluate(runDomVisualCraftAudit, 736);
+	expect(typography.totalCount).toBe(3);
+	expect(typography.smallCount).toBe(1);
+	expect(typography.sampleSmall[0]).toContain("保留左侧");
+});
+
 test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Contrast & Self-Test Gates", () => {
 	test("1. C5.1 & C5.2: 68 base screens (17 routes x Mist/Carbon x 1366x768 & 1536x920) pass hygiene, jargon/UTC purge, scroll ratios, clip bounds, Axe AA, and <=45% <=12px typography", async ({
 		page,
@@ -215,12 +230,25 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 				await expect(page.getByText("Not Found"), `route ${route.id} @ ${vp.label} not 404`).toHaveCount(0);
 
 				for (const theme of THEMES) {
+					const key = `base-${route.id.replace(/[^a-z0-9-]+/gi, "_")}-${vp.label}-${theme}`;
+					await page.getByTestId(`theme-pair-${theme}`).click();
+					await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+					await test.info().attach(`arrival-${key}`, { body: await page.screenshot(), contentType: "image/png" });
 					await applyThemeAndSettle(page, theme);
 					const audit = await page.evaluate(runDomVisualCraftAudit, viewportMaxBottom);
+					await test
+						.info()
+						.attach(key, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+					await test.info().attach(`${key}-audit`, {
+						body: JSON.stringify({ route: route.id, path: route.e2ePath, theme, viewport: vp, ...audit }),
+						contentType: "application/json",
+					});
 					measuredScreens += 1;
 
 					const tag = `${route.id} [${theme} ${vp.label}]`;
 					expect(audit.h1Count, `${tag} single visible h1`).toBe(1);
+					expect(audit.titlePx, tag).toBeGreaterThanOrEqual(20);
+					expect(audit.titlePx, tag).toBeLessThanOrEqual(24);
 					expect(audit.skippedHeading, `${tag} heading levels ${audit.headings.join(",")}`).toBe(false);
 					expect(audit.overflowPx, `${tag} zero horizontal overflow`).toBeLessThanOrEqual(2);
 					expect(audit.nativeDateInputs, `${tag} zero native date inputs`).toBe(0);
@@ -261,15 +289,34 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 				// Run Axe WCAG 2.2 AA on both themes at BOTH 1366x768 and 1536x920 (all 68 base screens)
 				await expectNoSeriousA11yBothThemes(page);
 
-				// Screener row 1 y <= 145px check at 1366x768 with populated 2026-06-05 snapshot (no silent skip)
-				if (route.id === "/markets/screener" && vp.label === "1366x768") {
-					await page.getByLabel("选股观察日").fill("2026-06-05");
-					await page.getByLabel("选股观察日").blur();
+				// Measure populated rows separately from the unmodified 68 entry screens.
+				if (route.id === "/markets/screener" || route.id === "/portfolio/accounts") {
+					const screener = route.id === "/markets/screener";
+					if (screener) {
+						await page.getByLabel("选股观察日").fill("2026-06-05");
+						await page.getByLabel("选股观察日").blur();
+					} else {
+						await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
+							waitUntil: "networkidle",
+						});
+					}
 					const firstRow = page.getByTestId("ditto-table-row").first();
-					await expect(firstRow, "/markets/screener first row MUST be visible").toBeVisible();
-					const rowBox = await firstRow.boundingBox();
-					expect(rowBox, "/markets/screener first row bounding box").not.toBeNull();
-					expect(rowBox!.y, "/markets/screener first row y <= 145px").toBeLessThanOrEqual(145);
+					await expect(firstRow).toBeVisible();
+					const maxY = screener ? 145 : 380;
+					for (const theme of THEMES) {
+						await applyThemeAndSettle(page, theme);
+						const key = `${screener ? "rank" : "positions"}-${vp.label}-${theme}`;
+						const rect = await firstRow.boundingBox();
+						await test
+							.info()
+							.attach(key, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+						await test.info().attach(`${key}-geometry`, {
+							body: JSON.stringify({ rect, maxY, text: await firstRow.innerText() }),
+							contentType: "application/json",
+						});
+						expect(rect, key).not.toBeNull();
+						expect(rect?.y, key).toBeLessThanOrEqual(maxY);
+					}
 				}
 			}
 		}

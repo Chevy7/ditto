@@ -2,7 +2,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "@/components/shell";
-import { parseMonthQueryToken, researchWorkspaceQueries } from "@/entities/query-clock";
+import {
+	parseMonthQueryToken,
+	researchWorkspaceQueries,
+	STUDY_SCOPE_LABELS,
+	studyContext,
+	studyQuestion,
+	studyTopic,
+} from "@/entities/query-clock";
 import { instrumentQueries } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
@@ -131,19 +138,13 @@ export function CommandPaletteWorkflow({
 					? matchedMonthQuery
 					: (draft.active_month ?? matchedMonthQuery);
 				const shortMonth = targetMonth.slice(2);
-				const scopeLabel =
-					draft.scope_evaluation?.scope_ratio_label ??
-					(draft.validation_scope === "failed_only"
-						? "仅失效月"
-						: draft.validation_scope === "all_target_regime"
-							? "全部目标月"
-							: draft.validation_scope);
+				const scopeLabel = draft.scope_evaluation?.scope_ratio_label ?? STUDY_SCOPE_LABELS[draft.validation_scope];
 				studyItems.push({
 					id: `study-${draft.study_id}-${targetMonth}`,
 					kind: "study",
-					label: `${draft.preset_key} · ${targetMonth}`,
+					label: `${studyTopic(draft.preset_key)} · ${targetMonth}`,
 					badge: scopeLabel,
-					description: `研究草稿 ${draft.study_id} · 直达观察月 ${targetMonth}`,
+					description: `${studyQuestion(draft)} ${studyContext(draft, targetMonth)}`,
 					keywords: [draft.study_id, draft.preset_key, targetMonth, shortMonth, trimmedQuery, ...allMonths],
 					onSelect: () => {
 						useNavigationTrailStore.getState().clearTrail();
@@ -287,7 +288,7 @@ export function CommandPaletteWorkflow({
 				onSelect: () => {
 					const next = theme === "mist" ? "carbon" : "mist";
 					setTheme(next);
-					onActionFeedback(`已切换为 ${next === "mist" ? "冰川银雾 (Mist)" : "纯炭 (Carbon)"} 主题`);
+					onActionFeedback(`已切换为 ${next === "mist" ? "银雾" : "纯炭"} 主题`);
 				},
 			},
 			{

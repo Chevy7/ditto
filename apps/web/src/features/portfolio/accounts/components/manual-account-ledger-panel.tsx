@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { type InstrumentLabels, instrumentCaption } from "@/entities/instrument";
 import type { ManualAccountEvent, ManualAccountLedger, ReversalPreviewResponse } from "../../api/manual-accounts";
 import { formatMoney, formatQuantity } from "./manual-account-positions-table";
 
@@ -116,33 +117,38 @@ export function LedgerChangeExplanationStrip({ explanation }: { readonly explana
 			aria-label={`本次${actionLabel}影响`}
 			className="border-l-2 border-(--brand-accent) bg-(--surface-canvas) px-3 py-2 text-xs text-(--text-secondary)"
 		>
-			<p className="font-medium text-(--text-primary)">本次{actionLabel}影响（服务端两次账本读数对比）</p>
-			<p className="mt-1">
-				已{actionLabel}事件 <span className="font-data">{explanation.targetEventId}</span>
-				；原事件保留可审计，账本按重放结果重建。
+			<p className="font-medium text-sm text-(--text-primary)">
+				本次{actionLabel} · 账面现金 {formatMoney(explanation.cashBefore)} → {formatMoney(explanation.cashAfter)}
 			</p>
-			<p className="mt-1 font-data tabular-nums">
-				账本事件 {explanation.eventCountBefore} → {explanation.eventCountAfter}
-				{explanation.ledgerHashChanged ? "；账本哈希已更新" : ""}
-			</p>
-			{explanation.bucketChanges.map((change) => (
-				<p key={change.label} className="mt-1 font-data tabular-nums">
-					{change.label} {formatMoney(change.before)} → {formatMoney(change.after)}（{formatSignedDelta(change.delta)}）
+			<details className="mt-1 break-all text-sm">
+				<summary className="cursor-pointer">
+					查看 {explanation.bucketChanges.length + explanation.countChanges.length} 项差异与审计编号
+				</summary>
+				<p className="mt-1">
+					已{actionLabel}事件 <span className="font-data">{explanation.targetEventId}</span> · 原事件保留
 				</p>
-			))}
-			{explanation.countChanges.map((change) => (
-				<p key={change.label} className="mt-1 font-data tabular-nums">
-					{change.label} {change.before} → {change.after} 笔
+				<p className="mt-1 font-data tabular-nums">
+					账本事件 {explanation.eventCountBefore} → {explanation.eventCountAfter}
+					{explanation.ledgerHashChanged ? " · 账本哈希已更新" : ""}
 				</p>
-			))}
-			<p className="mt-1 font-data tabular-nums">
-				账面现金 {formatMoney(explanation.cashBefore)} → {formatMoney(explanation.cashAfter)}
-			</p>
+				{explanation.bucketChanges.map((change) => (
+					<p key={change.label} className="mt-1 font-data tabular-nums">
+						{change.label} {formatMoney(change.before)} → {formatMoney(change.after)}（{formatSignedDelta(change.delta)}
+						）
+					</p>
+				))}
+				{explanation.countChanges.map((change) => (
+					<p key={change.label} className="mt-1 font-data tabular-nums">
+						{change.label} {change.before} → {change.after} 笔
+					</p>
+				))}
+			</details>
 		</section>
 	);
 }
 
 export function LedgerPanel({
+	labels,
 	events,
 	snapshotEventCount,
 	ledgerHash,
@@ -159,6 +165,7 @@ export function LedgerPanel({
 	onCancelReversal,
 	onStartCorrection,
 }: {
+	readonly labels: InstrumentLabels;
 	readonly events: readonly ManualAccountEvent[];
 	readonly snapshotEventCount: number;
 	readonly ledgerHash: string;
@@ -207,9 +214,10 @@ export function LedgerPanel({
 					</p>
 				</div>
 				<div className="flex items-center gap-2 text-xs">
-					<span className="font-data text-(--text-tertiary)">
+					<details className="font-data text-sm text-(--text-tertiary)">
+						<summary className="cursor-pointer">账本哈希</summary>
 						<IdentityText value={ledgerHash} />
-					</span>
+					</details>
 					<span
 						className={`rounded-full px-2 py-0.5 text-xs ${
 							events.length === snapshotEventCount && valuationComplete
@@ -237,7 +245,7 @@ export function LedgerPanel({
 								<ul className="mt-1 space-y-0.5 font-data text-(--text-secondary)">
 									{reversalPreview.position_deltas.map((delta) => (
 										<li key={delta.instrument_id}>
-											#{delta.instrument_id}: {formatQuantity(String(delta.before_quantity))} →{" "}
+											{instrumentCaption(labels, delta.instrument_id)} {formatQuantity(String(delta.before_quantity))} →{" "}
 											{formatQuantity(String(delta.after_quantity))}（Δ{formatQuantity(String(delta.delta_quantity))}）
 										</li>
 									))}
@@ -289,14 +297,20 @@ export function LedgerPanel({
 					const canCorrect = !readOnly && isBusinessEvent && !reversed && !corrected;
 					const canReverse = !readOnly && isBusinessEvent && !reversed;
 					return (
-						<article key={event.event_id} className="py-2.5 text-xs">
+						<article key={event.event_id} className="py-2.5 text-sm">
 							<div className="flex items-start justify-between gap-3">
 								<div className="min-w-0">
 									<div className="flex flex-wrap items-center gap-2">
 										<span className="font-semibold text-(--text-primary)">
 											{EVENT_LABELS[event.event_type] ?? event.event_type}
 										</span>
-										<span className="font-data text-(--text-tertiary)">{event.event_id}</span>
+										{event.instrument_id != null && (
+											<span className="font-medium select-text">{instrumentCaption(labels, event.instrument_id)}</span>
+										)}
+										<details className="text-(--text-tertiary)">
+											<summary className="cursor-pointer">审计编号</summary>
+											<span className="select-text break-all font-data">{event.event_id}</span>
+										</details>
 									</div>
 									<p className="mt-0.5 text-(--text-secondary)">{event.note || "无备注"}</p>
 									<p className="mt-0.5 font-data tabular-nums text-(--text-tertiary)">

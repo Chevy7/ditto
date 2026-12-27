@@ -298,7 +298,7 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 
 				{!correlationMatrix || correlationMatrix.instrument_ids.length < 2 ? (
 					<p className="text-xs text-(--text-secondary)">
-						当前持仓少于 2 只或有效收益重叠天数不足，暂无法构建 120 日持仓相关性矩阵。
+						{correlationMatrix ? "持仓不足 2 只，无法计算两两相关性。" : "未取得相关性数据，请核对持仓与收益重叠天数。"}
 					</p>
 				) : (
 					<div className="space-y-2">

@@ -58,6 +58,7 @@ export {
 	type PricePrecisionSpec,
 	resolvePricePrecision,
 } from "./model/price-precision";
+export { type InstrumentLabels, instrumentCaption, useInstrumentLabels } from "./model/use-instrument-labels";
 export { useInstrumentSearchOptions } from "./model/use-instrument-search";
 export { useLiveMicrostructure, useLiveQuotes, useTodayLivePulse } from "./model/use-live-quotes";
 export { chartMinuteClock, instrumentEntityQueries } from "./queries/instrument-entity-queries";

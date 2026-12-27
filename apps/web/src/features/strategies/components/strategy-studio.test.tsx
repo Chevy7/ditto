@@ -218,7 +218,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 
 		fireEvent.click(screen.getByTestId("strategy-v3-activate"));
 		await waitFor(() => expect(activateSpy).toHaveBeenCalledTimes(1));
-		expect(screen.getByTestId("strategy-v3-state-pill")).toHaveTextContent("ACTIVE");
+		expect(screen.getByTestId("strategy-v3-state-pill")).toHaveTextContent("已激活 · v");
 	});
 
 	it("runs Track 2 realistic backtest with WF + capacity curve, archives, clones, and filters strategy list states", async () => {

@@ -95,8 +95,20 @@ function formatCnyCompact(value: number): string {
 
 function countdownLabel(daysRemaining: number): string {
 	if (daysRemaining === 0) return "今天";
-	if (daysRemaining > 0) return `T-${daysRemaining} 天`;
+	if (daysRemaining > 0) return `${daysRemaining} 天后`;
 	return `${Math.abs(daysRemaining)} 天前`;
+}
+
+function overlappingHoldings(events: readonly CalendarEventItemResponse[]) {
+	const counts = new Map<number, number>();
+	let max = 0;
+	for (const event of events) {
+		if (!event.holding_alert_active || event.instrument_id == null) continue;
+		const next = (counts.get(event.instrument_id) ?? 0) + 1;
+		counts.set(event.instrument_id, next);
+		max = Math.max(max, next);
+	}
+	return max > 1 ? max : 0;
 }
 
 export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendarPageProps = {}) {
@@ -109,7 +121,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const isHistorical = clockMode === "historical";
 	const snapshotClock = toQueryClockParams({ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase });
 
-	const anchorDate = (isHistorical && clockAsOfDate) || shanghaiTodayIso();
+	const anchorDate = (isHistorical ? clockAsOfDate : clockLiveDate) || shanghaiTodayIso();
 	const [monthIso, setMonthIso] = useState<string>(() => initialMonth ?? anchorDate.slice(0, 7));
 	const [category, setCategory] = useState<CategoryFilter>("all");
 	const [holdingsOnly, setHoldingsOnly] = useState(false);
@@ -213,7 +225,12 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 
 	const events = useMemo(() => {
 		const raw = calendarQuery.data?.events ?? [];
-		return [...raw].sort((a, b) => a.days_remaining - b.days_remaining || a.event_date.localeCompare(b.event_date));
+		return [...raw].sort(
+			(a, b) =>
+				a.days_remaining - b.days_remaining ||
+				a.event_date.localeCompare(b.event_date) ||
+				Number(b.holding_alert_active) - Number(a.holding_alert_active),
+		);
 	}, [calendarQuery.data?.events]);
 
 	const eventsByDate = useMemo(() => {
@@ -228,8 +245,15 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 
 	const validSelectedDate =
 		selectedDate !== null && selectedDate >= bounds.startDate && selectedDate <= bounds.endDate ? selectedDate : null;
-	const activeSelectedDate = validSelectedDate ?? events[0]?.event_date ?? bounds.startDate;
+	const firstHolding = events.find((item) => item.holding_alert_active && item.days_remaining >= 0);
+	const activeSelectedDate =
+		validSelectedDate ??
+		firstHolding?.event_date ??
+		events.find((item) => item.days_remaining >= 0)?.event_date ??
+		events[0]?.event_date ??
+		bounds.startDate;
 	const selectedDayEvents = eventsByDate.get(activeSelectedDate) ?? [];
+	const overlaps = overlappingHoldings(selectedDayEvents);
 
 	const resolveLiveProgress = (ev: CalendarEventItemResponse) => {
 		const livePlan = ev.instrument_id ? plansProgress.byInstrumentId.get(ev.instrument_id) : undefined;
@@ -287,7 +311,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
 			>
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="text-base font-semibold text-(--text-primary)">事件日历</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">事件日历</h1>
 					<SegmentedControl
 						ariaLabel="事件类别筛选"
 						value={category}
@@ -425,6 +449,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 							</span>
 							{dayEvents.length > 0 && (
 								<div className="w-full space-y-0.5">
+									{overlappingHoldings(dayEvents) > 0 && (
+										<span className="font-semibold text-(--status-warn-fg)">持仓冲突待核</span>
+									)}
 									{dayEvents.slice(0, 2).map((ev) => (
 										<div
 											key={ev.event_id}
@@ -436,6 +463,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 														: "bg-(--brand-accent-subtle) text-(--brand-accent-stamp-fg)"
 											}`}
 										>
+											{ev.holding_alert_active ? "持仓 · " : ""}
 											{ev.instrument_name ?? ev.title}
 										</div>
 									))}
@@ -463,6 +491,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 					<h2 className="text-sm font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
 					<span className="font-tabular text-(--text-tertiary)">{selectedDayEvents.length} 项</span>
 				</div>
+				{overlaps > 0 && (
+					<p className="text-(--status-warn-fg)">同一持仓 {overlaps} 项 · 请核对同日事件与原计划是否冲突</p>
+				)}
 				{selectedDayEvents.length === 0 ? (
 					<p className="text-(--text-tertiary)">该日期无记录事件；点击月历标记日或点击「新增个人事件」。</p>
 				) : (
@@ -530,6 +561,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			>
 				<header className="flex items-center justify-between border-b border-(--border-subtle) px-3 py-2">
 					<h2 className="text-sm font-semibold text-(--text-primary)">本月事件倒计时</h2>
+					<span className="font-tabular">距 {calendarQuery.data?.clock.as_of_date ?? "基准日待核"} · 自然日</span>
 					<span className="font-tabular text-(--text-tertiary)">共 {events.length} 项</span>
 				</header>
 
@@ -565,7 +597,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 									<div className="flex flex-wrap items-center justify-between gap-1.5">
 										<div className="flex flex-wrap items-center gap-1.5">
 											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data font-medium text-(--text-primary)">
-												{countdownLabel(ev.days_remaining)}
+												{ev.days_remaining === 0 && isHistorical ? "基准日" : countdownLabel(ev.days_remaining)}
 											</span>
 											<span className="rounded-(--radius-2) bg-(--surface-muted) px-1.5 py-0.5 text-(--text-secondary)">
 												{CATEGORY_LABELS[ev.category] ?? ev.category}

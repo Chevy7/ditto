@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import create_autospec
 
 from dishka import Provider, Scope, make_container, provide
 from ditto_application.commands.account_ledger import (
@@ -12,6 +13,7 @@ from ditto_application.commands.account_ledger import (
 )
 from ditto_application.providers.account_ledger import AppAccountLedgerProvider
 from ditto_application.queries.account_ledger import AccountLedgerQuery
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_execution.di import ExecutionStorageProvider
 from ditto_platform.foundation import (
     SQLitePool,
@@ -26,6 +28,10 @@ class _TestSqliteProvider(Provider):
     def __init__(self, database: Path) -> None:
         super().__init__()
         self._database = database
+
+    @provide
+    def lake_query(self) -> LakeQueryService:
+        return create_autospec(LakeQueryService, instance=True)
 
     @provide
     def sqlite_pool(self) -> Iterator[SQLitePool]:

@@ -53,7 +53,9 @@ export function useInstrumentPlan(
 					(!wanted || plan.plan_id === wanted) &&
 					(planVersion === undefined || plan.plan_version === planVersion) &&
 					(source !== "signals" || plan.signal_date === anchor) &&
-					(!historical || (date && plan.signal_date <= date)),
+					(!date ||
+						(plan.signal_date <= date &&
+							(plan.basis_close_date < date || (phase === "POST_CLOSE" && plan.basis_close_date === date)))),
 			)
 		: [];
 	const failed = contextQuery.isError || (enabled && progress.query.isError);
