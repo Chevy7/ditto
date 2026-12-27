@@ -9,10 +9,12 @@ import { TradeReplayDrawer } from "./review-trade-replay-drawer";
 vi.mock("@/components/chart", () => ({
 	ChartCockpit: ({
 		ariaLabel,
+		markers = [],
 		series = [],
 		initialFocusTime,
 		offsetBracket,
 	}: {
+		readonly markers?: readonly { readonly kind: string }[];
 		readonly ariaLabel?: string;
 		readonly series?: readonly { readonly bars?: readonly { readonly time: number | string }[] }[];
 		readonly initialFocusTime?: number | string | null;
@@ -24,6 +26,7 @@ vi.mock("@/components/chart", () => ({
 				data-testid="mock-replay-chart"
 				aria-label={ariaLabel}
 				data-bar-count={count}
+				data-markers={markers.map((m) => m.kind).join(",")}
 				data-focus-time={initialFocusTime != null ? String(initialFocusTime) : ""}
 				data-bracket-label={offsetBracket?.label ?? ""}
 				data-bracket-kind={offsetBracket?.kind ?? ""}
@@ -75,96 +78,119 @@ const SAMPLE_TRADE = {
 };
 
 describe("TradeReplayDrawer intraday minute drill-down", () => {
-	it("loads 5m bars anchored to executedAt, toggles intraday overlays, switches to daily, and handles source fallback + retry", async () => {
-		const onClose = vi.fn();
-		let failBars = false;
-		server.use(
-			http.get("/api/v1/instruments/:id/intraday/bars", () => {
-				if (failBars) {
-					return HttpResponse.json({ detail: "intraday source offline" }, { status: 503 });
-				}
-				return HttpResponse.json({
-					data: {
-						instrument_id: 1,
-						ticker: "600519.SH",
-						name: "贵州茅台",
-						period: "5m",
-						adjustment: "none",
-						as_of_date: "2026-10-14",
-						freshness_semantics: "intraday_cached_non_pit",
-						source: "eltdx",
-						fallback_to_daily: false,
-						cache_hit: true,
-						is_partial_depth: false,
-						fetched_at: "2026-10-14T15:00:00+08:00",
-						bars: [
-							{
-								trade_date: "2026-10-14",
-								bar_end: "2026-10-14T10:15:00+08:00",
-								open: 1508,
-								high: 1512,
-								low: 1506,
-								close: 1510,
-								volume: 10_000,
-								amount: 15_100_000,
-								is_complete: true,
-							},
-							{
-								trade_date: "2026-10-14",
-								bar_end: "2026-10-14T10:20:00+08:00",
-								open: 1510,
-								high: 1516,
-								low: 1509,
-								close: 1515,
-								volume: 12_000,
-								amount: 18_180_000,
-								is_complete: true,
-							},
-						],
-						vwap_bands: [],
-						session_reference_levels: [],
-						structure_events: { fvgs: [], sweeps: [], wyckoff_events: [] },
-					},
-				});
-			}),
-		);
+	it.each(["sell", "buy", "round"] as const)(
+		"anchors %s replay markers and recovers unavailable intraday bars",
+		async (side) => {
+			const onClose = vi.fn();
+			let failBars = false;
+			server.use(
+				http.get("/api/v1/instruments/:id/intraday/bars", () => {
+					if (failBars) {
+						return HttpResponse.json({ detail: "intraday source offline" }, { status: 503 });
+					}
+					return HttpResponse.json({
+						data: {
+							instrument_id: 1,
+							ticker: "600519.SH",
+							name: "贵州茅台",
+							period: "5m",
+							adjustment: "none",
+							as_of_date: "2026-10-14",
+							freshness_semantics: "intraday_cached_non_pit",
+							source: "eltdx",
+							fallback_to_daily: false,
+							cache_hit: true,
+							is_partial_depth: false,
+							fetched_at: "2026-10-14T15:00:00+08:00",
+							bars: [
+								{
+									trade_date: "2026-10-14",
+									bar_end: "2026-10-14T10:15:00+08:00",
+									open: 1508,
+									high: 1512,
+									low: 1506,
+									close: 1510,
+									volume: 10_000,
+									amount: 15_100_000,
+									is_complete: true,
+								},
+								{
+									trade_date: "2026-10-14",
+									bar_end: "2026-10-14T10:20:00+08:00",
+									open: 1510,
+									high: 1516,
+									low: 1509,
+									close: 1515,
+									volume: 12_000,
+									amount: 18_180_000,
+									is_complete: true,
+								},
+							],
+							vwap_bands: [],
+							session_reference_levels: [],
+							structure_events: { fvgs: [], sweeps: [], wyckoff_events: [] },
+						},
+					});
+				}),
+			);
 
-		render(
-			<TradeReplayDrawer
-				trade={SAMPLE_TRADE}
-				overlayBundle={null}
-				initialPeriod="5m"
-				executedAt="10:15:20"
-				referencePrice={1500}
-				onClose={onClose}
-			/>,
-			{ wrapper: createWrapper() },
-		);
+			render(
+				<TradeReplayDrawer
+					trade={
+						side === "round"
+							? SAMPLE_TRADE
+							: {
+									trade_id: SAMPLE_TRADE.trade_id,
+									instrument_id: 1,
+									name: "贵州茅台",
+									ticker: "600519.SH",
+									side,
+									trade_date: "2026-10-14",
+									fill_price: 1510,
+									quantity: 100,
+								}
+					}
+					overlayBundle={null}
+					initialPeriod="5m"
+					executedAt="10:15:20"
+					referencePrice={1500}
+					onClose={onClose}
+				/>,
+				{ wrapper: createWrapper() },
+			);
 
-		expect(screen.getByTestId("review-replay-period-5m")).toHaveAttribute("aria-pressed", "true");
-		await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
-		expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
-			"data-focus-time",
-			String(Math.floor(Date.parse("2026-10-14T10:20:00+08:00") / 1000)),
-		);
-		expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-kind", "fill");
-		expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-label", "成交偏离 +0.67%");
+			expect(screen.getByTestId("review-replay-period-5m")).toHaveAttribute("aria-pressed", "true");
+			await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
+			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
+				"data-focus-time",
+				String(Math.floor(Date.parse("2026-10-14T10:20:00+08:00") / 1000)),
+			);
+			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-kind", "fill");
+			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-label", "成交偏离 +0.67%");
 
-		// Toggle intraday checkboxes and switch to daily
-		fireEvent.click(screen.getByLabelText("VWAP"));
-		fireEvent.click(screen.getByLabelText("VPOC"));
-		fireEvent.click(screen.getByTestId("review-replay-period-daily"));
-		expect(screen.getByTestId("review-replay-period-daily")).toHaveAttribute("aria-pressed", "true");
+			const markers = screen.getByTestId("mock-replay-chart").getAttribute("data-markers");
+			expect(markers).toContain(side === "sell" ? "sell" : "buy");
+			if (side !== "round") {
+				expect(markers).not.toContain(side === "sell" ? "buy" : "sell");
+				expect(screen.getByTestId("review-replay-header-metrics")).not.toHaveTextContent(/持仓中|未记录理由/u);
+			}
+			// Toggle intraday checkboxes and switch to daily
+			fireEvent.click(screen.getByLabelText("VWAP"));
+			fireEvent.click(screen.getByLabelText("VPOC"));
+			fireEvent.click(screen.getByTestId("review-replay-period-daily"));
+			expect(screen.getByTestId("review-replay-period-daily")).toHaveAttribute("aria-pressed", "true");
 
-		// Trigger intraday failure -> fallback banner -> retry recovery
-		failBars = true;
-		fireEvent.click(screen.getByTestId("review-replay-period-15m"));
-		expect(await screen.findByTestId("review-replay-intraday-fallback")).toBeInTheDocument();
-		failBars = false;
-		fireEvent.click(screen.getByRole("button", { name: "恢复分钟源" }));
-		await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
+			// Trigger intraday failure -> fallback banner -> retry recovery
+			failBars = true;
+			fireEvent.click(screen.getByTestId("review-replay-period-15m"));
+			expect(await screen.findByTestId("review-replay-intraday-fallback")).not.toHaveTextContent(/已自动回退/u);
+			expect(screen.queryByTestId("mock-replay-chart")).not.toBeInTheDocument();
+			failBars = false;
+			fireEvent.click(screen.getByRole("button", { name: "恢复分钟源" }));
+			await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
 
-		fireEvent.click(screen.getByRole("button", { name: /关闭/ }));
-		expect(onClose).toHaveBeenCalledTimes(1);
-	});
+			fireEvent.click(screen.getByRole("button", { name: /关闭/ }));
+			expect(onClose).toHaveBeenCalledTimes(1);
+		},
+	);
 });

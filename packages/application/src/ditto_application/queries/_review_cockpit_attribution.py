@@ -679,7 +679,11 @@ def _build_day_portfolio_buckets(
         # No residual weight. Preserve NAV without attributing the adjustment
         # to a currently held security or inventing a zero-capital return.
         total_return = (sum(ind_pnl.values()) + unallocated) / nav_basis
-        return (BrinsonBucketInput("未分配损益", 1.0, total_return),)
+        return (
+            BrinsonBucketInput(
+                "组合总收益含未分配损益 · 当日行业拆分不可用", 1.0, total_return
+            ),
+        )
     return tuple(buckets)
 
 
@@ -725,7 +729,6 @@ def _build_day_index_benchmark_buckets(
 
 def _build_day_equal_weight_fallback_buckets(
     *,
-    p_buckets: Sequence[BrinsonBucketInput],
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     prev_d: date,
@@ -739,17 +742,17 @@ def _build_day_equal_weight_fallback_buckets(
             ind = resolve_industry_on(ind_intervals, iid, curr_d)
             univ_rets.setdefault(ind, []).append((p1 - p0) / p0)
     bench_ret = {ind: sum(vals) / len(vals) for ind, vals in univ_rets.items() if vals}
-    non_cash = sorted({b.bucket for b in p_buckets if b.bucket != "Cash"})
-    bench_inds = sorted(set(non_cash) | set(bench_ret))
+    # The benchmark depends only on observable market prices. Portfolio-only
+    # cash, corrections and industries without quotes cannot provide its returns.
+    bench_inds = sorted(bench_ret)
     if not bench_inds:
         return (BrinsonBucketInput("Cash", 1.0, 0.0),)
     bw = 1.0 / len(bench_inds)
-    p_ret_map = {b.bucket: b.period_return for b in p_buckets}
     return tuple(
         BrinsonBucketInput(
             bucket=ind,
             weight=bw,
-            period_return=bench_ret.get(ind, p_ret_map.get(ind, 0.0)),
+            period_return=bench_ret[ind],
         )
         for ind in bench_inds
     )
@@ -850,7 +853,6 @@ def build_multi_period_brinson_inputs(
         if b_buckets is None:
             fallback_reasons.append(fb_reason or "index_weights_missing")
             b_buckets = _build_day_equal_weight_fallback_buckets(
-                p_buckets=p_buckets,
                 adj_closes=adj_closes,
                 ind_intervals=ind_intervals,
                 prev_d=prev_d,

@@ -5,7 +5,6 @@ import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
-import type { TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { isoDateOffset, type ReviewPeriodPreset, type ReviewTabId } from "../model/review-view-model";
 import { reviewsQueries } from "../queries/reviews-queries";
 
@@ -299,52 +298,13 @@ export function useReviewCockpit({
 		return map;
 	}, [tcaRows]);
 
-	const activeTrade = useMemo<TradeReplayMetricsResponse | null>(() => {
+	const activeTrade = useMemo(() => {
 		if (!selectedTradeId) return null;
-		if (selectedTradeInitialPeriod !== "5m") return allTrades.find((t) => t.trade_id === selectedTradeId) ?? null;
-		const tcaRow = tcaTradeById.get(selectedTradeId);
-		if (!tcaRow) return null;
-		// C1.7: Never fabricate closed exits at day VWAP for buy-only TCA fills.
-		return {
-			trade_id: tcaRow.trade_id,
-			instrument_id: tcaRow.instrument_id,
-			ticker: tcaRow.ticker,
-			name: tcaRow.name,
-			entry_date: tcaRow.trade_date,
-			exit_date: null,
-			entry_price: tcaRow.fill_price,
-			exit_price: tcaRow.fill_price,
-			quantity: tcaRow.quantity,
-			net_pnl: tcaRow.net_excess_cny ?? 0,
-			return_rate: tcaRow.timing_vs_vwap_bps != null ? tcaRow.timing_vs_vwap_bps / 10_000 : 0,
-			mae_rate: tcaRow.t0_lockin_mae_rate ?? null,
-			mae_price: null,
-			mae_r: tcaRow.t0_lockin_mae_r ?? null,
-			mfe_rate: tcaRow.t0_lockin_mfe_rate ?? null,
-			mfe_price: null,
-			mfe_r: tcaRow.t0_lockin_mfe_r ?? null,
-			planned_stop: null,
-			planned_target: null,
-			risk_1r: null,
-			realized_r: null,
-			signal_id: null,
-			attachment_refs: [],
-			is_closed: false,
-			tags: [],
-			note: "",
-		};
+		if (selectedTradeInitialPeriod === "5m") return tcaTradeById.get(selectedTradeId) ?? null;
+		return allTrades.find((t) => t.trade_id === selectedTradeId) ?? null;
 	}, [allTrades, selectedTradeId, selectedTradeInitialPeriod, tcaTradeById]);
 
-	const activeTradeTca = useMemo(() => {
-		if (!activeTrade) return null;
-		const byId = tcaTradeById.get(activeTrade.trade_id);
-		if (byId) return byId;
-		return (
-			(tcaRows ?? []).find(
-				(item) => item.instrument_id === activeTrade.instrument_id && item.trade_date === activeTrade.entry_date,
-			) ?? null
-		);
-	}, [activeTrade, tcaRows, tcaTradeById]);
+	const activeTradeTca = activeTrade && "side" in activeTrade ? activeTrade : null;
 
 	const activeOverlayBundle = useMemo(() => {
 		if (!activeTrade || !tradesQuery.data || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;

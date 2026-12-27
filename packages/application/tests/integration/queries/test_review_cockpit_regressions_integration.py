@@ -1717,6 +1717,17 @@ def test_review_uses_original_slot_for_paper_timing(
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
         )
+        before = svc.get_cockpit(
+            account_id="manual",
+            paper_account_id="paper",
+            strategy_id="s1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 3),
+        )
+        assert before.alpha_waterfall is not None
+        assert before.alpha_waterfall.delta_timing == pytest.approx(
+            0.01 if correct == "manual" else -0.02
+        )
         actual = svc.get_cockpit(
             account_id="manual",
             paper_account_id="paper",
@@ -1726,6 +1737,75 @@ def test_review_uses_original_slot_for_paper_timing(
         )
         assert actual.alpha_waterfall is not None
         assert actual.alpha_waterfall.delta_timing == pytest.approx(-100 / 10000)
+    finally:
+        journal.close()
+        pool.close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("invested", [False, True])
+def test_brinson_fallback_market_is_independent_of_unallocated_income(
+    tmp_path: Path, invested: bool
+) -> None:
+    control, lake = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    pool = SQLitePool(str(tmp_path / "meta.sqlite"))
+    try:
+        store = SQLiteEodSignalStore(pool)
+        store.init_schema()
+        account = AccountDefinition(
+            account_id="manual", kind=AccountKind.MANUAL, name="Income", opened_at=_NOW
+        )
+        journal.create_account(account)
+        d0, d1 = "2026-03-02", "2026-03-03"
+        journal.append(
+            _make_ev(
+                account, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000"
+            )
+        )
+        if invested:
+            journal.append(
+                _make_ev(
+                    account,
+                    "all",
+                    AccountEventType.BUY,
+                    d0,
+                    d0,
+                    iid=2,
+                    qty="1000",
+                    px="10",
+                    gross="10000",
+                )
+            )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake,
+            reference_store=control,
+            signal_store=store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+
+        def report():
+            return service.get_cockpit(
+                account_id="manual",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 3),
+            ).brinson
+
+        before = report()
+        journal.append(
+            _make_ev(
+                account, "income", AccountEventType.DIVIDEND, d1, d1, iid=1, gross="10"
+            )
+        )
+        after = report()
+        # The two eligible industries rose 15% and 0% respectively.
+        assert before.benchmark_return == pytest.approx(0.075)
+        assert after.portfolio_return == pytest.approx(0.001)
+        assert after.benchmark_return == pytest.approx(before.benchmark_return)
+        assert after.excess_return == pytest.approx(0.001 - 0.075)
+        if invested:
+            assert any("当日行业拆分不可用" in b.bucket for b in after.buckets)
     finally:
         journal.close()
         pool.close_all()
