@@ -155,6 +155,22 @@ function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
 	);
 }
 
+/** Validate the account and outcome before any caller accepts a posting receipt. */
+export function matchesPostingReceipt(
+	accountId: string,
+	receipt: {
+		readonly account: { readonly account_id: string; readonly kind: string; readonly currency: string };
+		readonly status: string;
+	},
+) {
+	return (
+		receipt.account?.account_id === accountId &&
+		receipt.account.kind === "manual" &&
+		receipt.account.currency === "CNY" &&
+		(receipt.status === "created" || receipt.status === "replayed")
+	);
+}
+
 export function isManualEventHash(hash: unknown): boolean {
 	return typeof hash === "string" && /^account-event:sha256:[a-f0-9]{64}$/.test(hash);
 }

@@ -1,6 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import { isManualEventHash, matchesEvent, requireLiveManualAccount } from "@/entities/account";
+import { isManualEventHash, matchesEvent, matchesPostingReceipt, requireLiveManualAccount } from "@/entities/account";
 import {
 	type AccountCatalogEntry,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -136,10 +136,7 @@ export { matchesEvent };
 export function postedEvent(accountId: string, receipt: ManualAccountReceipt, key: string) {
 	const event = receipt.event;
 	if (
-		receipt.account?.account_id !== accountId ||
-		receipt.account.kind !== "manual" ||
-		receipt.account.currency !== "CNY" ||
-		(receipt.status !== "created" && receipt.status !== "replayed") ||
+		!matchesPostingReceipt(accountId, receipt) ||
 		!event ||
 		event.account_id !== accountId ||
 		!event.event_id?.trim() ||

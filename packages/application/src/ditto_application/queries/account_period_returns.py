@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from ditto_data.services.lake_market_lookup import latest_series_value_on_or_before
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountDefinition, AccountEvent
@@ -35,19 +36,6 @@ class PeriodReturnInputs:
     rebuilder: AccountLedgerRebuilder
 
 
-def _latest_price_on_or_before(
-    series: Sequence[tuple[date, Decimal]],
-    target: date,
-) -> Decimal | None:
-    found: Decimal | None = None
-    for d, px in series:
-        if d <= target:
-            found = px
-        else:
-            break
-    return found
-
-
 def prices_on_day(
     raw_closes: Mapping[int, Sequence[tuple[date, Decimal]]],
     target: date,
@@ -55,7 +43,7 @@ def prices_on_day(
     return {
         InstrumentId(iid): px
         for iid, pts in raw_closes.items()
-        if (px := _latest_price_on_or_before(pts, target)) is not None
+        if (px := latest_series_value_on_or_before(pts, target)) is not None
     }
 
 

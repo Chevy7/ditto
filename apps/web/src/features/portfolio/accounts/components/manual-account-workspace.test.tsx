@@ -1692,50 +1692,83 @@ describe("Manual preview and posting recovery", () => {
 		expect(await screen.findByRole("button", { name: "冲正 event-001" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "更正 event-001" })).toBeVisible();
 	});
-	it("requires explicit restoration of the previous day's intent, never sends the new date", async () => {
-		const writes: { key: string | null; body: string }[] = [];
-		server.use(
-			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
-				const key = request.headers.get("Idempotency-Key");
-				writes.push({ key, body: await request.text() });
-				return writes.length === 1
-					? HttpResponse.error()
-					: HttpResponse.json(
-							{ data: { account: ledger.account, event: deposit(key ?? ""), status: "replayed" } },
-							{ status: 201 },
-						);
-			}),
-		);
-		const view = render(account, { wrapper: createWrapper() });
-		await enterDeposit();
-		await screen.findByText(/回执待核对/);
-		view.unmount();
-		useManualDraftsStore.getState().resetAll();
-		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-09-01" />, { wrapper: createWrapper() });
-		await screen.findByText(/回执待核对.*2026-08-31/);
-		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
-		expect(writes).toHaveLength(1);
-		fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
-		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
-		fireEvent.change(screen.getByLabelText("备注"), { target: { value: "x" } });
-		fireEvent.change(screen.getByLabelText("备注"), { target: { value: "" } });
-		const switchBack = () => {
-			fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
-			fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));
-		};
-		switchBack();
-		if (screen.queryByRole("button", { name: "恢复待核对输入" }))
+	it.each(["plain", "incoming", "replace", "separate"])(
+		"restores yesterday's intent without republishing confirmed money (%s)",
+		async (mode) => {
+			const writes: { key: string | null; body: string }[] = [];
+			server.use(
+				http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+				http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+					const key = request.headers.get("Idempotency-Key");
+					writes.push({ key, body: await request.text() });
+					return writes.length === 1
+						? HttpResponse.error()
+						: HttpResponse.json(
+								{ data: { account: ledger.account, event: deposit(key ?? ""), status: "replayed" } },
+								{ status: 201 },
+							);
+				}),
+			);
+			const view = render(account, { wrapper: createWrapper() });
+			await enterDeposit();
+			await screen.findByText(/回执待核对/);
+			view.unmount();
+			useManualDraftsStore.getState().resetAll();
+			const incoming = mode === "incoming" || mode === "replace";
+			render(
+				<ManualAccountWorkspace
+					accountId="manual-a"
+					asOf="2026-09-01"
+					incomingPlanDraft={
+						incoming
+							? { side: "buy", instrumentId: 600519, tsCode: "600519.SH", name: "贵州茅台", quantity: 100, price: 1500 }
+							: undefined
+					}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+			await screen.findByText(/回执待核对.*2026-08-31/);
+			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
+			expect(writes).toHaveLength(1);
+			if (mode === "replace") fireEvent.change(screen.getByLabelText("数量"), { target: { value: "20" } });
 			fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
-		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
-		fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
-		await screen.findByText(/evt-deposit/);
-		switchBack();
-		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
-		expect(screen.getByLabelText("总额")).not.toHaveValue("800");
-		expect(writes).toHaveLength(2);
-		expect(writes[1]).toEqual(writes[0]);
-	});
+			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
+			fireEvent.change(screen.getByLabelText("备注"), { target: { value: "x" } });
+			fireEvent.change(screen.getByLabelText("备注"), { target: { value: "" } });
+			const switchBack = () => {
+				fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
+				fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));
+			};
+			switchBack();
+			if (screen.queryByRole("button", { name: "恢复待核对输入" }))
+				fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
+			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
+			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+			await screen.findByText(/evt-deposit/);
+			if (incoming) {
+				if (mode === "replace") fireEvent.click(await screen.findByTestId("manual-draft-replace-btn"));
+				await waitFor(() => expect(screen.getByLabelText("数量")).toHaveValue("100"));
+				fireEvent.change(screen.getByLabelText("数量"), { target: { value: "200" } });
+				fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));
+				expect(screen.getByLabelText("总额")).not.toHaveValue("800");
+				fireEvent.click(screen.getByTestId("manual-draft-tab-buy"));
+				expect(screen.getByLabelText("数量")).toHaveValue("200");
+			}
+			if (mode === "separate") {
+				fireEvent.click(screen.getByRole("button", { name: "另录同额" }));
+				fireEvent.change(screen.getByLabelText("总额"), { target: { value: "810" } });
+				switchBack();
+				expect(screen.getByLabelText("总额")).toHaveValue("810");
+				expect(writes).toHaveLength(2);
+				return;
+			}
+			switchBack();
+			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
+			expect(screen.getByLabelText("总额")).not.toHaveValue("800");
+			expect(writes).toHaveLength(2);
+			expect(writes[1]).toEqual(writes[0]);
+		},
+	);
 	it.each(["before", "after", "wrong receipt", "different amount"])(
 		"retains a single deposit through %s delivery, tab change, account switch and reload",
 		async (failure) => {

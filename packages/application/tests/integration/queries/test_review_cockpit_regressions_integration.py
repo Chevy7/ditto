@@ -905,6 +905,8 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
 
 def _seed_two_manual_accounts_with_transfer_out(
     journal: SqliteAccountEventJournal,
+    *,
+    appreciated: bool,
 ) -> None:
     acct_a = AccountDefinition(
         account_id="manual-a",
@@ -970,8 +972,8 @@ def _seed_two_manual_accounts_with_transfer_out(
                     source=AccountEventSource.MANUAL_ENTRY,
                     instrument_id=InstrumentId(1),
                     quantity=Decimal("200"),
-                    price=Decimal("10"),
-                    gross_amount=Decimal("2000"),
+                    price=Decimal("13" if appreciated else "10"),
+                    gross_amount=Decimal("0" if appreciated else "2000"),
                 ),
             ),
         )
@@ -1035,8 +1037,10 @@ def _seed_two_manual_accounts_with_transfer_out(
     )
 
 
+@pytest.mark.parametrize("appreciated", [False, True])
 def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
     tmp_path: Path,
+    appreciated: bool,
 ) -> None:
     """ALL_MANUAL isolates FIFO per account, handles TRANSFER_OUT, & expands filters."""
     from ditto_application.processes.markets.calendar_workspace import (
@@ -1061,7 +1065,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
     sig_store = SQLiteEodSignalStore(meta_pool)
     sig_store.init_schema()
     try:
-        _seed_two_manual_accounts_with_transfer_out(journal)
+        _seed_two_manual_accounts_with_transfer_out(journal, appreciated=appreciated)
 
         # Seed plan, review, veto, and sell execution plan on concrete Manual-A.
         plan = NextDayPlan(
@@ -1133,6 +1137,24 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
                 veto_store=veto_store,
             ),
         )
+        for scope in ("manual-a", "ALL_MANUAL"):
+            day_view = cockpit_svc.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 4), end_date=date(2026, 3, 4)
+            )
+            identity = day_view.cash_identity
+            terms = day_view.equity_conservation
+            assert terms is not None
+            assert terms.is_reconciled
+            assert (
+                terms.net_external_inflow
+                == identity.net_external_inflow
+                == (-2600 if appreciated else -2000)
+            )
+            assert identity.reconciles
+            assert identity.discrepancy == 0
+            if scope == "manual-a" and appreciated:
+                assert identity.net_pnl_after_fees == 1500
+                assert terms.realized_price_pnl == 0
         trades_view = cockpit_svc.list_trades(
             account_id="ALL_MANUAL",
             start_date=date(2026, 3, 2),
@@ -1263,3 +1285,66 @@ def test_get_calendar_fails_closed_when_persisted_review_row_is_tampered(
     finally:
         journal.close()
         pool.close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("gross", ["0", "1000"])
+def test_transfer_review_keeps_cost_and_reversed_prior_day_fee(
+    tmp_path: Path, gross: str
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        a = AccountDefinition(
+            account_id="manual-1",
+            kind=AccountKind.MANUAL,
+            name="Manual 1",
+            opened_at=_NOW,
+        )
+        journal.create_account(a)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        position = _make_ev(
+            a,
+            "stock",
+            AccountEventType.TRANSFER_IN,
+            d0,
+            d0,
+            iid=1,
+            qty="100",
+            px="10",
+            gross=gross,
+        )
+        journal.append_many(
+            (
+                _make_ev(
+                    a, "open", AccountEventType.OPENING_CASH, d0, d0, gross="1000"
+                ),
+                position,
+                _make_ev(a, "fee", AccountEventType.FEE, d1, d1, gross="20"),
+                _make_ev(a, "reverse", AccountEventType.REVERSAL, d2, d2, rev="fee"),
+            )
+        )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        for scope in ("manual-1", "ALL_MANUAL"):
+            day = service.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 4), end_date=date(2026, 3, 4)
+            )
+            assert day.cash_identity.reconciles
+            assert day.cash_identity.discrepancy == 0
+            assert day.equity_conservation is not None
+            assert day.equity_conservation.trading_fees_and_charges == Decimal("-20")
+            assert day.cash_identity.net_pnl_after_fees == 170
+        costs, _ = service._period_buy_and_closed_maps((position,), ())
+        assert costs == {1: 1000.0}
+    finally:
+        journal.close()
+        meta_pool.close_all()

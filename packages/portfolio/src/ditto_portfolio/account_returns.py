@@ -48,6 +48,7 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
+    PortfolioSnapshot,
     account_streams_through,
     resolve_effective_events,
 )
@@ -671,6 +672,7 @@ class _CumulativeConservationState:
         self.pure_cost_by_key: dict[tuple[str, InstrumentId], Decimal] = {}
         self.net_external_inflow = _ZERO
         self.realized_price_pnl = _ZERO
+        self.transferred_unrealized = _ZERO
         self.pretax_cash_dividends = _ZERO
         self.dividend_and_withholding_taxes = _ZERO
         self.trading_fees_and_charges = _ZERO
@@ -741,7 +743,12 @@ class _CumulativeConservationState:
             self._add_position_cost(key, ev.quantity, ev.security_transfer_value)
             self.net_external_inflow += ev.security_transfer_value
         elif eff_type is AccountEventType.TRANSFER_OUT:
-            self.net_external_inflow -= self._consume_pure_cost(key, ev.quantity)
+            cost = self._consume_pure_cost(key, ev.quantity)
+            transferred = ev.security_transfer_value
+            self.net_external_inflow -= transferred
+            # Transfer at the booked value. The difference to book cost leaves
+            # with the position; it is neither a cash sale nor an investment loss.
+            self.transferred_unrealized += transferred - cost
         elif eff_type in {AccountEventType.SPLIT, AccountEventType.MERGE}:
             direction = Decimal("-1") if eff_type is AccountEventType.MERGE else _ONE
             self.qty_by_key[key] = (
@@ -814,6 +821,27 @@ def compute_seven_term_equity_conservation(
         valuation_prices=ending_prices,
     )
 
+    return reconcile_equity_snapshots(
+        events=events, open_snap=open_snap, end_snap=end_snap
+    )
+
+
+def reconcile_equity_snapshots(
+    *,
+    events: Sequence[AccountEvent],
+    open_snap: PortfolioSnapshot,
+    end_snap: PortfolioSnapshot,
+) -> SevenTermEquityConservation:
+    """Check projected balances against independent cost and cash replays."""
+    opening_as_of, ending_as_of = open_snap.as_of, end_snap.as_of
+    if (
+        open_snap.account_id != end_snap.account_id
+        or open_snap.currency != end_snap.currency
+        or ending_as_of < opening_as_of
+    ):
+        raise PortfolioError(
+            "equity reconciliation requires matching account, currency and date order"
+        )
     open_state = _replay_cumulative_conservation(events, as_of=opening_as_of)
     end_state = _replay_cumulative_conservation(events, as_of=ending_as_of)
 
@@ -822,6 +850,7 @@ def compute_seven_term_equity_conservation(
     unrealized_pnl_delta = _money(
         (ending_mv - end_state.total_pure_cost)
         - (opening_mv - open_state.total_pure_cost)
+        + (end_state.transferred_unrealized - open_state.transferred_unrealized)
     )
 
     opening_equity = _money(open_snap.total_value)

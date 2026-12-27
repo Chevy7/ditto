@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
@@ -491,20 +491,35 @@ export function ManualAccountEventComposer({
 		}
 	};
 
+	const leaveDirection = useCallback(() => {
+		const currentDir = toManualDraftDirection(form.eventType);
+		if (currentDir && !isHistoricalReadOnly && !reviewingPreviousDay && !matchesPending && confirmedKey !== draftKey) {
+			const existing = getScopedDraft(draftAccountKey, currentDir, asOf).draft;
+			if (isManualDraftPopulated(form) || isManualDraftPopulated(existing)) {
+				setStoredDraft(draftAccountKey, currentDir, form, asOf);
+			}
+		}
+		setRestoredSourceDate(null);
+	}, [
+		asOf,
+		confirmedKey,
+		draftAccountKey,
+		draftKey,
+		form,
+		getScopedDraft,
+		isHistoricalReadOnly,
+		matchesPending,
+		reviewingPreviousDay,
+		setStoredDraft,
+	]);
+
 	const switchEventType = (nextType: ManualBusinessEventType) => {
 		if (isCorrection) {
 			setForm((current) => ({ ...current, eventType: nextType }));
 			setDraftKey(idempotencyKey(keyPrefix));
 			return;
 		}
-		const currentDir = toManualDraftDirection(form.eventType);
-		if (currentDir && !isHistoricalReadOnly && !reviewingPreviousDay && !matchesPending && confirmedKey !== draftKey) {
-			const existingCurrent = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, currentDir, asOf).draft;
-			if (isManualDraftPopulated(form) || isManualDraftPopulated(existingCurrent)) {
-				setStoredDraft(draftAccountKey, currentDir, form, asOf);
-			}
-		}
-		setRestoredSourceDate(null);
+		leaveDirection();
 		const targetDir = toManualDraftDirection(nextType);
 		if (pending?.sourceDate === asOf && pending.form.eventType === nextType) {
 			setForm(pending.form);
@@ -525,6 +540,20 @@ export function ManualAccountEventComposer({
 		switchEventType(fromManualDraftDirection(dir));
 	};
 
+	const acceptIncoming = useCallback(
+		(incoming: IncomingManualPlanDraft) => {
+			leaveDirection();
+			const nextForm = buildIncomingDraftForm(asOf, incoming);
+			if (!isHistoricalReadOnly) setStoredDraft(draftAccountKey, incoming.side, nextForm, asOf);
+			setForm(nextForm);
+			if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) setAdvancedOpen(true);
+			setDraftKey(idempotencyKey(keyPrefix));
+			setPendingOverwrite(null);
+			onConsumeIncomingDraft?.();
+		},
+		[asOf, draftAccountKey, isHistoricalReadOnly, keyPrefix, leaveDirection, onConsumeIncomingDraft, setStoredDraft],
+	);
+
 	// Guard cross-page "建计划草稿" arrival: apply directly if target direction draft is empty;
 	// otherwise ask explicit "替换为新标的 / 保留原稿" confirmation (never silently overwrite).
 	useEffect(() => {
@@ -534,38 +563,26 @@ export function ManualAccountEventComposer({
 		const targetDir: ManualDraftDirection = incomingPlanDraft.side;
 		const currentDir = toManualDraftDirection(form.eventType);
 		const existingTargetDraft =
-			currentDir === targetDir
+			currentDir === targetDir && !reviewingPreviousDay && confirmedKey !== draftKey
 				? form
 				: useManualDraftsStore.getState().getScopedAccountDrafts(draftAccountKey, asOf)[targetDir];
 		if (isManualDraftPopulated(existingTargetDraft)) {
 			setPendingOverwrite(incomingPlanDraft);
 			return;
 		}
-		if (currentDir && currentDir !== targetDir && !isHistoricalReadOnly && isManualDraftPopulated(form)) {
-			setStoredDraft(draftAccountKey, currentDir, form, asOf);
-		}
-		const nextForm = buildIncomingDraftForm(asOf, incomingPlanDraft);
-		if (!isHistoricalReadOnly) {
-			setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
-		}
-		setForm(nextForm);
-		if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
-			setAdvancedOpen(true);
-		}
-		setDraftKey(idempotencyKey(keyPrefix));
-		onConsumeIncomingDraft?.();
+		acceptIncoming(incomingPlanDraft);
 	}, [
+		acceptIncoming,
 		asOf,
 		busy,
-		pending,
+		confirmedKey,
 		draftAccountKey,
+		draftKey,
 		form,
 		incomingPlanDraft,
 		isCorrection,
-		isHistoricalReadOnly,
-		keyPrefix,
-		onConsumeIncomingDraft,
-		setStoredDraft,
+		pending,
+		reviewingPreviousDay,
 	]);
 
 	const change = <K extends keyof EventFormState>(key: K, value: EventFormState[K]) => {
@@ -758,24 +775,8 @@ export function ManualAccountEventComposer({
 								size="sm"
 								variant="default"
 								data-testid="manual-draft-replace-btn"
-								onClick={() => {
-									const targetDir = pendingOverwrite.side;
-									const currentDir = toManualDraftDirection(form.eventType);
-									if (currentDir && currentDir !== targetDir && !isHistoricalReadOnly && isManualDraftPopulated(form)) {
-										setStoredDraft(draftAccountKey, currentDir, form, asOf);
-									}
-									const nextForm = buildIncomingDraftForm(asOf, pendingOverwrite);
-									if (!isHistoricalReadOnly) {
-										setStoredDraft(draftAccountKey, targetDir, nextForm, asOf);
-									}
-									setForm(nextForm);
-									if (nextForm.plannedEntry || nextForm.plannedStop || nextForm.plannedTarget) {
-										setAdvancedOpen(true);
-									}
-									setDraftKey(idempotencyKey(keyPrefix));
-									setPendingOverwrite(null);
-									onConsumeIncomingDraft?.();
-								}}
+								disabled={busy || Boolean(pending)}
+								onClick={() => acceptIncoming(pendingOverwrite)}
 							>
 								替换为新标的
 							</Button>
@@ -1175,7 +1176,9 @@ export function ManualAccountEventComposer({
 							variant="outline"
 							onClick={() => {
 								setDraftKey(idempotencyKey(keyPrefix));
-								persistIfDirectionDraft(form);
+								setRestoredSourceDate(null);
+								const dir = toManualDraftDirection(form.eventType);
+								if (dir && !isHistoricalReadOnly) setStoredDraft(draftAccountKey, dir, form, asOf);
 							}}
 						>
 							另录同额

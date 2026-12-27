@@ -83,7 +83,7 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.account_returns import (
     SevenTermEquityConservation,
-    compute_seven_term_equity_conservation,
+    reconcile_equity_snapshots,
 )
 from ditto_portfolio.ledger_capital import CapitalChange, ledger_capital_changes
 from ditto_risk.portfolio_risk import classify_market_cap_cny
@@ -427,11 +427,11 @@ class ReviewCockpitQueryService:
         changes = ledger_capital_changes(
             visible_events, start=start_date.isoformat(), end=end_date.isoformat()
         )
+        equity_conservation = reconcile_equity_snapshots(
+            events=visible_events, open_snap=opening_snap, end_snap=ending_snap
+        )
         cash_identity, nav_basis = self._build_cash_identity(
-            changes=changes,
-            opening_snap=opening_snap,
-            ending_snap=ending_snap,
-            period_events=period_events,
+            changes=changes, conservation=equity_conservation
         )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
@@ -504,15 +504,6 @@ class ReviewCockpitQueryService:
             start_date=start_date,
             end_date=end_date,
             strategy_id=strategy_id,
-        )
-        equity_conservation = compute_seven_term_equity_conservation(
-            account=account,
-            events=visible_events,
-            opening_as_of=(start_date - timedelta(days=1)).isoformat(),
-            ending_as_of=end_date.isoformat(),
-            opening_prices=start_prices,
-            ending_prices=end_prices,
-            rebuilder=rebuilder,
         )
         return ReviewCockpitView(
             account_id=account_id,
@@ -875,15 +866,13 @@ class ReviewCockpitQueryService:
                     code="ACCOUNT_NOT_FOUND",
                 )
             accounts_map = {a.account_id: a for a in manual_accounts}
-            sequenced: list[tuple[str, datetime, str, int, AccountEvent]] = []
-            for acct in manual_accounts:
-                acct_events = self._journal.list_events(acct.account_id)
-                for seq_idx, ev in enumerate(acct_events):
-                    sequenced.append(
-                        (ev.trade_date, ev.recorded_at, ev.account_id, seq_idx, ev)
-                    )
-            sequenced.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-            events = [item[4] for item in sequenced]
+            # Preserve journal order within each account. The trading analyses
+            # sort effective events only after the ledger has been projected.
+            events = [
+                ev
+                for acct in manual_accounts
+                for ev in self._journal.list_events(acct.account_id)
+            ]
             virtual = AccountDefinition(
                 account_id=CONSOLIDATED_MANUAL_ACCOUNT_ID,
                 kind=AccountKind.MANUAL,
@@ -934,36 +923,26 @@ class ReviewCockpitQueryService:
     def _build_cash_identity(
         *,
         changes: Sequence[CapitalChange],
-        opening_snap: PortfolioSnapshot,
-        ending_snap: PortfolioSnapshot,
-        period_events: tuple[AccountEvent, ...],
+        conservation: SevenTermEquityConservation,
     ) -> tuple[CashIdentitySummary, float]:
-        opening_eq = float(opening_snap.total_value)
-        ending_eq = float(ending_snap.total_value)
-        net_inflow = float(sum((c.signed_value for c in changes), Decimal("0")))
-        period_income_and_standalone_costs = 0.0
-        for ev in period_events:
-            eff_type = ev.replacement_event_type or ev.event_type
-            if eff_type in {
-                AccountEventType.DIVIDEND,
-                AccountEventType.INTEREST,
-                AccountEventType.FEE,
-                AccountEventType.TAX,
-            }:
-                period_income_and_standalone_costs += float(ev.net_cash)
-
-        total_change = ending_eq - opening_eq
-        # Independent ledger PnL reconciliation (not a tautology!).
-        realized_delta = float(ending_snap.realized_pnl - opening_snap.realized_pnl)
-        unrealized_delta = float(
-            ending_snap.unrealized_pnl - opening_snap.unrealized_pnl
-        )
+        # Compare the independent daily movement stream to the difference
+        # between the two cumulative cost replays. Corrections may remove
+        # income, fees and taxes booked before the requested period.
+        net_capital = sum((c.signed_value for c in changes), Decimal("0"))
         ledger_pnl = (
-            realized_delta + unrealized_delta + period_income_and_standalone_costs
+            conservation.realized_price_pnl
+            + conservation.unrealized_pnl_delta
+            + conservation.pretax_cash_dividends
+            - conservation.dividend_and_withholding_taxes
+            - conservation.trading_fees_and_charges
         )
-        reconstructed = opening_eq + net_inflow + ledger_pnl
-        discrepancy = ending_eq - reconstructed
-        net_pnl = total_change - net_inflow
+        delta = conservation.ending_equity - conservation.opening_equity
+        discrepancy = float(delta - net_capital - ledger_pnl)
+        net_pnl = float(delta - net_capital)
+        total_change = float(delta)
+        opening_eq = float(conservation.opening_equity)
+        ending_eq = float(conservation.ending_equity)
+        net_inflow = float(net_capital)
         summary = CashIdentitySummary(
             opening_equity=round(opening_eq, 2),
             net_external_inflow=round(net_inflow, 2),
@@ -1258,7 +1237,7 @@ class ReviewCockpitQueryService:
                 AccountEventType.TRANSFER_IN,
             }:
                 iid = int(ev.instrument_id)
-                cost = float(ev.gross_amount + ev.fees + ev.tax)
+                cost = float(ev.position_inflow_cost)
                 buy_cost_by_iid[iid] = buy_cost_by_iid.get(iid, 0.0) + max(0.0, cost)
         closed_pnl_by_iid: dict[int, float] = {}
         for t in trades:
@@ -1742,12 +1721,6 @@ class ReviewCockpitQueryService:
             as_of=end_date.isoformat(),
             valuation_prices=end_prices,
         )
-        eff = resolve_effective_events(visible)
-        period_ev = tuple(
-            e
-            for e in eff
-            if start_date.isoformat() <= e.trade_date <= end_date.isoformat()
-        )
         changes = ledger_capital_changes(
             visible, start=start_date.isoformat(), end=end_date.isoformat()
         )
@@ -1763,9 +1736,9 @@ class ReviewCockpitQueryService:
         )
         summary, nav_basis = self._build_cash_identity(
             changes=changes,
-            opening_snap=open_snap,
-            ending_snap=end_snap,
-            period_events=period_ev,
+            conservation=reconcile_equity_snapshots(
+                events=visible, open_snap=open_snap, end_snap=end_snap
+            ),
         )
         return _comparison_return(twr, summary, nav_basis)
 

@@ -1,7 +1,7 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import { useQueryClockStore } from "@/entities/query-clock";
-import { type ManualEventRequest, matchesEvent } from "../model/manual-posting";
+import { type ManualEventRequest, matchesEvent, matchesPostingReceipt } from "../model/manual-posting";
 
 export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
 
@@ -100,10 +100,7 @@ export async function bookManualCorporateAction(item: PendingCorporateActionView
 	const event = receipt.event;
 	if (
 		!matchesEvent(item.accountId, event, { ...body, idempotency_key: item.idempotencyKey }) ||
-		receipt.account?.account_id !== item.accountId ||
-		receipt.account.kind !== "manual" ||
-		receipt.account.currency !== "CNY" ||
-		(receipt.status !== "created" && receipt.status !== "replayed")
+		!matchesPostingReceipt(item.accountId, receipt)
 	) {
 		throw new Error("公司行动回执待核对，请刷新账本");
 	}

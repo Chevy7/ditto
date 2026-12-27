@@ -155,7 +155,7 @@ class AccountPerformanceSummary:
 
 @dataclass(slots=True)
 class _BookedMarkers:
-    sale_ids: Mapping[str, str]
+    sale_aliases: Mapping[str, str]
     dividends: frozenset[tuple[int, str]]
     splits: frozenset[tuple[int, str]]
     tax_idems: frozenset[str]
@@ -284,8 +284,16 @@ def _accrue_tax_base_without_adding_shares(
     )
 
 
+def _sale_tax_key(event: AccountEvent) -> str:
+    return (
+        f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}{event.account_id}:"
+        f"{event.instrument_id}:{event.trade_date}:{event.event_id}"
+    )
+
+
 def _booking_keys(
     stream: Sequence[AccountEvent],
+    sale_aliases: Mapping[str, str],
 ) -> tuple[dict[str, str], dict[str, str]]:
     """
     Map rebookings to their action, and pending actions to their next unused key.
@@ -293,7 +301,9 @@ def _booking_keys(
     Old receipts must remain replayable after reversal. Follow the append order
     so a second reversal of the same action gets another bounded, stable key.
     """
-    originals: dict[str, str] = {}
+    # Receipts written before sale corrections shared the original sale's
+    # identity can reference the replacement event. Match entire keys only.
+    originals = dict(sale_aliases)
     next_key: dict[str, str] = {}
     tax_actions: dict[str, tuple[AccountEvent, str]] = {}
     for event in stream:
@@ -323,7 +333,7 @@ def _booking_keys(
     return originals, next_key
 
 
-def _sale_reference_ids(stream: Sequence[AccountEvent]) -> dict[str, str]:
+def _sale_tax_aliases(stream: Sequence[AccountEvent]) -> dict[str, str]:
     """Keep a sale's tax identity if a correction preserves the disposal."""
     sales: dict[str, AccountEvent] = {}
     references: dict[str, str] = {}
@@ -340,14 +350,18 @@ def _sale_reference_ids(stream: Sequence[AccountEvent]) -> dict[str, str]:
                 and target.trade_date == event.trade_date
                 and target.quantity == event.quantity
             ):
-                references[event.event_id] = target.event_id
+                target_key = _sale_tax_key(target)
+                references[_sale_tax_key(event)] = references.get(
+                    target_key, target_key
+                )
+            sales[event.event_id] = event
     return references
 
 
 def _index_booked_markers(
     effective: Sequence[AccountEvent],
     originals: Mapping[str, str],
-    sale_ids: Mapping[str, str],
+    sale_aliases: Mapping[str, str],
 ) -> tuple[dict[str, list[AccountEvent]], _BookedMarkers]:
     booked_div: set[tuple[int, str]] = set()
     booked_split: set[tuple[int, str]] = set()
@@ -371,7 +385,7 @@ def _index_booked_markers(
             else:
                 unlinked_tax_counts[key] += 1
     return by_date, _BookedMarkers(
-        sale_ids=sale_ids,
+        sale_aliases=sale_aliases,
         dividends=frozenset(booked_div),
         splits=frozenset(booked_split),
         tax_idems=frozenset(tax_idems),
@@ -630,11 +644,8 @@ def _process_day_events(
             except ValueError:
                 continue
             updated = tax_res.remaining_lots
-            sale_id = markers.sale_ids.get(ev.event_id, ev.event_id)
-            idem = (
-                f"{DIVIDEND_TAX_IDEMPOTENCY_PREFIX}"
-                f"{acct.account_id}:{iid}:{d_iso}:{sale_id}"
-            )
+            key = _sale_tax_key(ev)
+            idem = markers.sale_aliases.get(key, key)
             if _is_sell_tax_already_booked(
                 idem=idem, iid=iid, d_iso=d_iso, markers=markers
             ):
@@ -692,6 +703,7 @@ def _process_day_events(
                     trade_date=date.fromisoformat(ev.trade_date),
                     quantity=ev.quantity,
                     gross_amount=ev.gross_amount,
+                    price=ev.price,
                     fees=ev.fees,
                     tax=ev.tax,
                     acquired_date=(
@@ -808,9 +820,10 @@ class AccountTrustQueryService:
                 divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
                 divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
-        originals, next_key = _booking_keys(raw_events)
+        sale_aliases = _sale_tax_aliases(raw_events)
+        originals, next_key = _booking_keys(raw_events, sale_aliases)
         events_by_date, markers = _index_booked_markers(
-            effective, originals, _sale_reference_ids(raw_events)
+            effective, originals, sale_aliases
         )
         lots: tuple[PositionLot, ...] = ()
         pending: list[PendingCorporateActionItem] = []

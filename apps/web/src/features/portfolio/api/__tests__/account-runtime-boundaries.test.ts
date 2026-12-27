@@ -344,7 +344,7 @@ describe("manual account typed API boundary", () => {
 describe("paper account typed API boundary", () => {
 	it("routes paper account, session, order, auto-follow, reconcile, and recover endpoints", async () => {
 		const createFetch = respondWith(
-			{ account: { account_id: "paper-a", kind: "manual", currency: "CNY" }, status: "created" },
+			{ account: { account_id: "paper-a", kind: "paper", currency: "CNY" }, status: "created" },
 			201,
 		);
 		vi.stubGlobal("fetch", createFetch);
@@ -368,7 +368,7 @@ describe("paper account typed API boundary", () => {
 		expect(await fetchPaperSessions("paper-a")).toEqual([]);
 
 		const ledgerFetch = respondWith({
-			account: { account_id: "paper-a", kind: "manual", currency: "CNY" },
+			account: { account_id: "paper-a", kind: "paper", currency: "CNY" },
 			events: [],
 		});
 		vi.stubGlobal("fetch", ledgerFetch);

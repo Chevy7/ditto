@@ -165,6 +165,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 	it("books pending corporate actions idempotently, invalidates Today + ALL_MANUAL caches, and surfaces errors", async () => {
 		const postedHeaders: string[] = [];
 		let failNext = false;
+		let account = { account_id: "manual-1", kind: "manual", currency: "CNY" };
 		server.use(
 			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
 				const body = (await request.json()) as Record<string, unknown>;
@@ -175,7 +176,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				return HttpResponse.json(
 					{
 						data: {
-							account: { account_id: "manual-1", kind: "manual", currency: "CNY" },
+							account,
 							event: {
 								currency: "CNY",
 								source: "manual_entry",
@@ -263,9 +264,21 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		expect(screen.getByTestId("pending-ca-row-cash_dividend")).toHaveTextContent("¥1,000.00");
 		expect(screen.getByTestId("pending-ca-row-stock_distribution")).toHaveTextContent("+500 股");
 
+		const expectedAccount = account;
+		for (const invalid of [
+			{ ...expectedAccount, kind: "paper" },
+			{ ...expectedAccount, currency: "USD" },
+		]) {
+			account = invalid;
+			fireEvent.click(screen.getByTestId("pending-ca-book-act-div"));
+			await waitFor(() => expect(screen.getByTestId("pending-ca-error")).toHaveTextContent(/回执待核对/));
+			expect(onBooked).not.toHaveBeenCalled();
+			expect(screen.queryByTestId("pending-ca-receipt")).not.toBeInTheDocument();
+		}
+		account = expectedAccount;
 		fireEvent.click(screen.getByTestId("pending-ca-book-act-div"));
 		await waitFor(() => expect(onBooked).toHaveBeenCalledTimes(1));
-		expect(postedHeaders).toEqual(["manual-ca:div:manual-1:101:2026-05-08"]);
+		expect(postedHeaders).toEqual(Array(3).fill("manual-ca:div:manual-1:101:2026-05-08"));
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["today", "summary"] });
 		expect(invalidateSpy).toHaveBeenCalledWith({
 			queryKey: ["trading", "manual-account", "ALL_MANUAL"],

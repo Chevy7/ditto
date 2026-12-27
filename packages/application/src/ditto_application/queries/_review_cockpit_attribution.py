@@ -524,18 +524,10 @@ def _day_external_inflow(day_events: Sequence[AccountEvent]) -> float:
             AccountEventType.OPENING_POSITION,
             AccountEventType.TRANSFER_IN,
         }:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
-            )
+            val = float(ev.security_transfer_value)
             inflow += val
         elif eff is AccountEventType.TRANSFER_OUT:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
-            )
+            val = float(ev.security_transfer_value)
             inflow -= val
     return inflow
 
@@ -556,17 +548,13 @@ def _day_instrument_flows(
             AccountEventType.OPENING_POSITION,
             AccountEventType.TRANSFER_IN,
         }:
-            cost = float(ev.gross_amount + ev.fees + ev.tax)
+            cost = float(ev.position_inflow_cost)
             buy_cost[iid] = buy_cost.get(iid, 0.0) + max(0.0, cost)
         elif eff is AccountEventType.SELL:
             proc = float(ev.gross_amount - ev.fees - ev.tax)
             sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, proc)
         elif eff is AccountEventType.TRANSFER_OUT:
-            val = (
-                float(ev.gross_amount)
-                if ev.gross_amount > 0
-                else float(ev.quantity * ev.price)
-            )
+            val = float(ev.security_transfer_value)
             sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, val)
         elif eff is AccountEventType.DIVIDEND:
             div_cash[iid] = div_cash.get(iid, 0.0) + float(ev.net_cash)

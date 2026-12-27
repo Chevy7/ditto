@@ -1149,3 +1149,75 @@ def test_reversing_external_cash_does_not_create_investment_returns(
                         1200 if start_day == 22 else -600
                     )
                     assert cash["net_pnl_after_fees"] == 0
+
+
+@pytest.mark.integration
+def test_legal_backfill_preserves_journal_order_in_consolidated_review(
+    phase3_client: tuple[TestClient, list[date]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = phase3_client
+    root = "/api/v1/portfolio/accounts"
+    account = f"{root}/flows"
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr("ditto_apps.registry.manual_attachments.datetime", clock)
+    assert (
+        client.post(
+            root,
+            json={
+                "account_id": "flows",
+                "name": "cash only",
+                "opened_at": "2026-12-22T08:00:00+08:00",
+            },
+        ).status_code
+        == 201
+    )
+
+    def post(day: int, amount: str, kind: str) -> str:
+        clock.now.return_value = datetime(2026, 12, 24, 6, tzinfo=UTC)
+        response = client.post(
+            f"{account}/events",
+            headers={"Idempotency-Key": f"cash-{day}-{kind}"},
+            json={
+                "event_type": kind,
+                "actor": "user",
+                "trade_date": f"2026-12-{day}",
+                "settlement_date": f"2026-12-{day}",
+                "gross_amount": amount,
+                "flow_position": "end_of_day" if kind == "deposit" else None,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["data"]["event"]["event_id"]
+
+    post(22, "1000", "opening_cash")
+    post(24, "800", "withdrawal")
+    post(24, "800", "deposit")
+    post(23, "800", "withdrawal")
+    for identity in ("flows", "ALL_MANUAL"):
+        window = {"start_date": "2026-12-22", "end_date": "2026-12-24"}
+        ledger = client.get(
+            f"{root}/{identity}/ledger",
+            params={
+                "as_of_date": window["end_date"],
+                "phase": "POST_CLOSE",
+                "ledger_view": "historical",
+            },
+        )
+        assert ledger.status_code == 200, ledger.text
+        assert Decimal(ledger.json()["data"]["snapshot"]["cash"]["total"]) == 200
+        perf = client.get(
+            f"{root}/{identity}/performance-summary",
+            params={**window, "ledger_view": "historical"},
+        )
+        assert perf.status_code == 200, perf.text
+        assert Decimal(perf.json()["data"]["conservation"]["ending_equity"]) == 200
+        response = client.get(
+            "/api/v1/portfolio/reviews/cockpit",
+            params={**window, "account_id": identity},
+        )
+        assert response.status_code == 200, response.text
+        summary = response.json()["data"]["cash_identity"]
+        assert summary["ending_equity"] == summary["net_external_inflow"] == 200
+        assert summary["reconciles"]
+        assert summary["net_pnl_after_fees"] == 0

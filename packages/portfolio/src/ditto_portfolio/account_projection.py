@@ -517,11 +517,7 @@ def _apply_position_inflow(
     as_of: str,
 ) -> None:
     total_quantity = _quantity(state.quantity + event.quantity)
-    acquisition_cost = (
-        _money(event.gross_amount + event.fees + event.tax)
-        if effective_type is AccountEventType.BUY
-        else event.security_transfer_value
-    )
+    acquisition_cost = event.position_inflow_cost
     total_cost = state.average_cost * state.quantity + acquisition_cost
     positions[instrument_id] = _PositionState(
         quantity=total_quantity,
