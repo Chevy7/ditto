@@ -83,6 +83,11 @@ def _render_metadata(
     paper_account_id: str | None,
     strategy_id: str | None,
 ) -> list[str]:
+    reason = cockpit.brinson.benchmark_fallback_reason or ""
+    benchmark = cockpit.brinson.benchmark_caliber
+    if reason.startswith("cash_proxy_missing_prices("):
+        coverage = reason.partition("(")[2].removesuffix(" periods)")
+        benchmark = f"缺少可用市场行情 · {coverage} 个时段以零收益现金代理"
     lines = [
         f"# Ditto 周期复盘报告 — `{cockpit.account_id}`",
         "",
@@ -96,10 +101,7 @@ def _render_metadata(
             f"| 复盘区间 | `{cockpit.start_date.isoformat()}` ~ "
             f"`{cockpit.end_date.isoformat()}` |"
         ),
-        (
-            f"| 基准指数 | `{cockpit.brinson.benchmark_index_code}` "
-            f"({cockpit.brinson.benchmark_caliber}) |"
-        ),
+        (f"| 基准指数 | `{cockpit.brinson.benchmark_index_code}` ({benchmark}) |"),
         f"| 绑定 Paper 参照账户 | `{paper_account_id}` |"
         if paper_account_id
         else "| 绑定 Paper 参照账户 | 未绑定 |",

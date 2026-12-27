@@ -5,7 +5,12 @@ import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
-import { isoDateOffset, type ReviewPeriodPreset, type ReviewTabId } from "../model/review-view-model";
+import {
+	isoDateOffset,
+	type ReviewPeriodPreset,
+	type ReviewTabId,
+	selectReplayTrade,
+} from "../model/review-view-model";
 import { reviewsQueries } from "../queries/reviews-queries";
 
 export interface ReviewStrategyOption {
@@ -292,19 +297,13 @@ export function useReviewCockpit({
 	}, [allTrades, cockpitQuery.data, selectedLegId]);
 
 	const tcaRows = intradayTcaQuery.isSuccess ? intradayTcaQuery.data.trades : undefined;
-	const tcaTradeById = useMemo(() => {
-		const map = new Map<string, NonNullable<NonNullable<typeof intradayTcaQuery.data>["trades"]>[number]>();
-		for (const item of tcaRows ?? []) map.set(item.trade_id, item);
-		return map;
-	}, [tcaRows]);
-
-	const activeTrade = useMemo(() => {
-		if (!selectedTradeId) return null;
-		if (selectedTradeInitialPeriod === "5m") return tcaTradeById.get(selectedTradeId) ?? null;
-		return allTrades.find((t) => t.trade_id === selectedTradeId) ?? null;
-	}, [allTrades, selectedTradeId, selectedTradeInitialPeriod, tcaTradeById]);
-
-	const activeTradeTca = activeTrade && "side" in activeTrade ? activeTrade : null;
+	const { activeTrade, activeTradeTca } = selectReplayTrade({
+		id: selectedTradeId,
+		period: selectedTradeInitialPeriod,
+		trades: allTrades,
+		fills: tcaRows,
+		historical: isHistoricalReadOnly,
+	});
 
 	const activeOverlayBundle = useMemo(() => {
 		if (!activeTrade || !tradesQuery.data || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;

@@ -564,7 +564,8 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
         ),
         brinson=SimpleNamespace(
             benchmark_index_code="000300.SH",
-            benchmark_caliber="price",
+            benchmark_caliber="equal_weight_fallback",
+            benchmark_fallback_reason="cash_proxy_missing_prices(1/3 periods)",
             portfolio_return=0.03,
             benchmark_return=0.01,
             excess_return=0.02,
@@ -624,6 +625,7 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
     assert "暂未生成日内 TCA" in rendered.markdown
     assert "违纪标签整改" in rendered.markdown
     assert "资金恒等式核对" in rendered.markdown
+    assert "1/3 个时段以零收益现金代理" in rendered.markdown
     assert "最新账本修订" in rendered.markdown
     assert "计划偏差复盘" in rendered.markdown
     assert "未关联计划核查" in rendered.markdown

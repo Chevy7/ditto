@@ -746,7 +746,7 @@ def _build_day_equal_weight_fallback_buckets(
     # cash, corrections and industries without quotes cannot provide its returns.
     bench_inds = sorted(bench_ret)
     if not bench_inds:
-        return (BrinsonBucketInput("Cash", 1.0, 0.0),)
+        return ()
     bw = 1.0 / len(bench_inds)
     return tuple(
         BrinsonBucketInput(
@@ -819,6 +819,7 @@ def build_multi_period_brinson_inputs(
 
     periods: list[BrinsonPeriodInput] = []
     fallback_reasons: list[str] = []
+    cash_proxy_days = 0
     for prev_d, curr_d in pairs:
         open_snap = ctx.rebuilder.rebuild(
             account=ctx.account,
@@ -858,6 +859,9 @@ def build_multi_period_brinson_inputs(
                 prev_d=prev_d,
                 curr_d=curr_d,
             )
+            if not b_buckets:
+                cash_proxy_days += 1
+                b_buckets = (BrinsonBucketInput("Cash", 1.0, 0.0),)
         periods.append(
             BrinsonPeriodInput(
                 period_label=curr_d.isoformat(),
@@ -880,8 +884,12 @@ def build_multi_period_brinson_inputs(
             benchmark_caliber="index_weights",
             benchmark_fallback_reason=None,
         )
-    primary_reason = fallback_reasons[0]
-    reason_text = f"{primary_reason}({len(fallback_reasons)}/{len(periods)} periods)"
+    # Distinguish a missing market from observed flat prices in a mixed window.
+    primary_reason = (
+        "cash_proxy_missing_prices" if cash_proxy_days else fallback_reasons[0]
+    )
+    count = cash_proxy_days or len(fallback_reasons)
+    reason_text = f"{primary_reason}({count}/{len(periods)} periods)"
     return BrinsonPeriodsResult(
         periods=tuple(periods),
         benchmark_index_code=ctx.benchmark_index_code,

@@ -127,7 +127,9 @@ class _StubFactorLab:
         return _FakeEvalOut(diagnostics=_FakeDiag(ic_series=pts))
 
 
-def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
+def _seed_lake(
+    tmp_path: Path, *, market: str = "normal"
+) -> tuple[ReferenceStore, LakeQueryService]:
     state_root = tmp_path / "state"
     lake_root = tmp_path / "lake"
     control = ReferenceStore(state_root)
@@ -169,7 +171,7 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
     basic_rows: list[dict[str, object]] = []
     for idx, d in enumerate(days):
         # Stock 1 dips to low=8.0 on day 0 (Mar 2), then rises 10 -> 30!
-        px1 = 10.0 + idx * 1.5
+        px1 = 10.0 if market == "flat" else 10.0 + idx * 1.5
         pre1 = max(1.0, px1 - 1.0)
         low1 = 8.0 if idx == 0 else px1 - 0.5
         eq_rows.append(
@@ -246,7 +248,10 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
                 "volume_ratio": 1.0,
             }
         )
-    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    if market != "missing":
+        writer.write_partition(
+            "eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026"
+        )
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
@@ -1743,11 +1748,14 @@ def test_review_uses_original_slot_for_paper_timing(
 
 
 @pytest.mark.pit
-@pytest.mark.parametrize("invested", [False, True])
+@pytest.mark.parametrize(
+    ("invested", "market"),
+    [(False, "normal"), (True, "normal"), (False, "missing"), (False, "flat")],
+)
 def test_brinson_fallback_market_is_independent_of_unallocated_income(
-    tmp_path: Path, invested: bool
+    tmp_path: Path, invested: bool, market: str
 ) -> None:
-    control, lake = _seed_lake(tmp_path)
+    control, lake = _seed_lake(tmp_path, market=market)
     journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
     try:
@@ -1799,6 +1807,18 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             )
         )
         after = report()
+        if market != "normal":
+            assert after.benchmark_return == 0
+            assert after.portfolio_return == pytest.approx(0.001)
+            assert after.benchmark_fallback_reason is not None
+            if market == "missing":
+                assert (
+                    after.benchmark_fallback_reason
+                    == "cash_proxy_missing_prices(1/1 periods)"
+                )
+            else:
+                assert "cash_proxy" not in after.benchmark_fallback_reason
+            return
         # The two eligible industries rose 15% and 0% respectively.
         assert before.benchmark_return == pytest.approx(0.075)
         assert after.portfolio_return == pytest.approx(0.001)

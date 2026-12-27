@@ -97,6 +97,92 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		}
 	});
 
+	it.each(["exact", "other", "sell", "closed", "repriced"] as const)(
+		"keeps only verified buy evidence from the daily entry (%s)",
+		async (scenario) => {
+			const trade = {
+				trade_id: "trd-1",
+				instrument_id: 1000001,
+				ticker: "600519.SH",
+				name: "贵州茅台",
+				entry_date: "2026-10-08",
+				entry_price: 1500,
+				quantity: 100,
+				return_rate: null,
+				net_pnl: null,
+				realized_r: null,
+				mae_price: null,
+				mfe_price: null,
+				planned_stop: null,
+				planned_target: null,
+				risk_1r: null,
+				mae_r: null,
+				mfe_r: null,
+				mae_rate: null,
+				mfe_rate: null,
+				exit_price: 1532,
+				is_closed: scenario === "closed",
+				exit_date: scenario === "closed" ? "2026-10-12" : null,
+				tags: [],
+				attachment_refs: [],
+				note: "",
+			};
+			const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+			server.use(
+				http.get("/api/v1/portfolio/reviews/trades", () =>
+					HttpResponse.json({ data: { ...range, trades: [trade], overlays_by_instrument: [] } }),
+				),
+				http.get("/api/v1/portfolio/reviews/intraday-tca", () =>
+					HttpResponse.json({
+						data: {
+							...range,
+							as_of_date: "2026-10-15",
+							total_trades: 1,
+							with_executed_at_count: 1,
+							missing_executed_at_count: 0,
+							total_fees_cny: 0,
+							total_price_diff_cny: 0,
+							total_net_excess_cny: 0,
+							time_buckets: [],
+							orthogonality_note: "样本",
+							trades: [
+								{
+									trade_id: scenario === "other" ? "sibling" : trade.trade_id,
+									trade_date: trade.entry_date,
+									instrument_id: trade.instrument_id,
+									ticker: trade.ticker,
+									name: trade.name,
+									quantity: 100,
+									fees_cny: 0,
+									fill_price: scenario === "repriced" ? 1490 : 1500,
+									day_vwap: 1200,
+									executed_at: "10:15:20",
+									has_exact_timestamp: true,
+									side: scenario === "sell" ? "sell" : "buy",
+								},
+							],
+						},
+					}),
+				),
+			);
+			renderWithQuery(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate={range.start_date}
+					initialEndDate={range.end_date}
+				/>,
+			);
+			const slider = await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+			for (let i = 0; i < 3; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+			fireEvent.click(await screen.findByTestId("waterfall-evidence-case-trd-1"));
+			fireEvent.click(await screen.findByTestId("review-replay-period-5m"));
+			if (scenario === "exact") {
+				expect(await screen.findByTestId("review-replay-executed-at")).toHaveTextContent("10:15:20");
+			} else {
+				expect(screen.queryByTestId("review-replay-executed-at")).not.toBeInTheDocument();
+			}
+		},
+	);
 	it("never replaces historical TCA with the latest daily trade, including its five-minute replay", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");

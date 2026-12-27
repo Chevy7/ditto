@@ -78,7 +78,7 @@ const SAMPLE_TRADE = {
 };
 
 describe("TradeReplayDrawer intraday minute drill-down", () => {
-	it.each(["sell", "buy", "round"] as const)(
+	it.each(["sell", "buy", "round", "window"] as const)(
 		"anchors %s replay markers and recovers unavailable intraday bars",
 		async (side) => {
 			const onClose = vi.fn();
@@ -103,6 +103,21 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 							is_partial_depth: false,
 							fetched_at: "2026-10-14T15:00:00+08:00",
 							bars: [
+								...(side === "window"
+									? [
+											{
+												trade_date: "2026-10-13",
+												bar_end: "2026-10-13T10:15:00+08:00",
+												open: 800,
+												high: 900,
+												low: 750,
+												close: 850,
+												volume: 1000,
+												amount: 850000,
+												is_complete: true,
+											},
+										]
+									: []),
 								{
 									trade_date: "2026-10-14",
 									bar_end: "2026-10-14T10:15:00+08:00",
@@ -137,7 +152,7 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 			render(
 				<TradeReplayDrawer
 					trade={
-						side === "round"
+						side === "round" || side === "window"
 							? SAMPLE_TRADE
 							: {
 									trade_id: SAMPLE_TRADE.trade_id,
@@ -153,24 +168,35 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 					overlayBundle={null}
 					initialPeriod="5m"
 					executedAt="10:15:20"
-					referencePrice={1500}
+					referencePrice={side === "window" ? null : 1500}
 					onClose={onClose}
 				/>,
 				{ wrapper: createWrapper() },
 			);
 
 			expect(screen.getByTestId("review-replay-period-5m")).toHaveAttribute("aria-pressed", "true");
-			await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
+			await waitFor(() =>
+				expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
+					"data-bar-count",
+					side === "window" ? "3" : "2",
+				),
+			);
 			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
 				"data-focus-time",
 				String(Math.floor(Date.parse("2026-10-14T10:20:00+08:00") / 1000)),
 			);
-			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-kind", "fill");
-			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bracket-label", "成交偏离 +0.67%");
+			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
+				"data-bracket-kind",
+				side === "window" ? "" : "fill",
+			);
+			expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
+				"data-bracket-label",
+				side === "window" ? "" : "成交偏离 +0.67%",
+			);
 
 			const markers = screen.getByTestId("mock-replay-chart").getAttribute("data-markers");
 			expect(markers).toContain(side === "sell" ? "sell" : "buy");
-			if (side !== "round") {
+			if (side !== "round" && side !== "window") {
 				expect(markers).not.toContain(side === "sell" ? "buy" : "sell");
 				expect(screen.getByTestId("review-replay-header-metrics")).not.toHaveTextContent(/持仓中|未记录理由/u);
 			}
@@ -187,7 +213,12 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 			expect(screen.queryByTestId("mock-replay-chart")).not.toBeInTheDocument();
 			failBars = false;
 			fireEvent.click(screen.getByRole("button", { name: "恢复分钟源" }));
-			await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-bar-count", "2"));
+			await waitFor(() =>
+				expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute(
+					"data-bar-count",
+					side === "window" ? "3" : "2",
+				),
+			);
 
 			fireEvent.click(screen.getByRole("button", { name: /关闭/ }));
 			expect(onClose).toHaveBeenCalledTimes(1);

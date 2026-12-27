@@ -367,8 +367,8 @@ export function TradeReplayDrawer({
 	}, [mappedIntraday?.priceLabels, fillPrice, plannedStop]);
 
 	const tradeOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
-		const entryBarOpen =
-			overlayBundle?.bars.find((b) => b.trade_date === fillDay)?.open ?? mappedIntraday?.bars[0]?.open ?? null;
+		// The minute window can begin before the fill day or midway through a session.
+		const entryBarOpen = overlayBundle?.bars.find((b) => b.trade_date === fillDay)?.open ?? null;
 		const anchorPrice =
 			referencePrice !== null && Number.isFinite(referencePrice) && referencePrice > 0
 				? referencePrice
@@ -393,7 +393,7 @@ export function TradeReplayDrawer({
 			planColor: "var(--brand-accent)",
 			kind: "fill",
 		};
-	}, [mappedIntraday?.bars, overlayBundle?.bars, referencePrice, fillDay, fillPrice]);
+	}, [overlayBundle?.bars, referencePrice, fillDay, fillPrice]);
 
 	const replay = useBarReplay({
 		bars: rawBars,
