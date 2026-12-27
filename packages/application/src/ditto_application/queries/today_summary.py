@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol, cast
 
@@ -393,10 +393,16 @@ class TodaySummaryQueryService:
         self,
         *,
         clock: QueryClock | None = None,
+        working_ledger_date: date | None = None,
+        historical_at: datetime | None = None,
         account_id: str | None = None,
         watchlist_ids: Sequence[int] = (),
     ) -> TodaySummaryView:
         """Assemble Market Breadth, Account P&L, Macro Pulse, Alerts, and Signals."""
+        if working_ledger_date is not None and (
+            clock is not None or historical_at is not None
+        ):
+            raise AppQueryError("working ledger date conflicts with a historical clock")
         resolved_clock = resolve_default_clock(
             self._catalog_store,
             _DEFAULT_CLOCK_DATASETS,
@@ -460,6 +466,8 @@ class TodaySummaryQueryService:
                 pending_corporate_actions = trust_svc.list_pending_corporate_actions(
                     account_id=account_id,
                     as_of_date=as_of_ca,
+                    ledger_date=working_ledger_date,
+                    historical_at=historical_at,
                 )
             except (AppNotFoundError, FileNotFoundError):
                 pending_corporate_actions = ()

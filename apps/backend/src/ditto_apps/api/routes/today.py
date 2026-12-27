@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
 from dishka import FromComponent
@@ -16,6 +16,7 @@ from ditto_application.queries.today_summary import (
 )
 from fastapi import APIRouter, Query
 
+from ditto_apps.api.query_clock import SHANGHAI_TZ, clock_to_shanghai_cutoff
 from ditto_apps.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.account_ledger import PendingCorporateActionResponse
 from ditto_apps.models.envelope import APIResponse
@@ -198,10 +199,17 @@ async def get_today_summary(
     query: Annotated[TodaySummaryQueryParams, Query()],
 ) -> APIResponse[TodaySummaryResponse]:
     """Read PIT-safe Today v2 summary: breadth, holding P&L, macro, alerts."""
+    clock = query.to_query_clock()
     try:
         view = await asyncio.to_thread(
             service.get_summary,
-            clock=query.to_query_clock(),
+            clock=clock,
+            working_ledger_date=datetime.now(SHANGHAI_TZ).date()
+            if clock is None
+            else None,
+            historical_at=clock_to_shanghai_cutoff(clock.as_of_date, clock.phase)
+            if clock
+            else None,
             account_id=query.account_id,
             watchlist_ids=query.watchlist_ids,
         )
@@ -213,5 +221,5 @@ async def get_today_summary(
 
     return APIResponse(
         data=_to_summary_response(view),
-        read_semantics="pit_asof",
+        read_semantics="pit_asof" if clock else "latest_available",
     )

@@ -184,7 +184,7 @@ function AccountSession({
 	const reversalPreviewQuery = useQuery(
 		manualReversalPreviewQueryOptions({
 			accountId,
-			phase: clockMode === "historical" ? clockPhase : "POST_CLOSE",
+			phase: clockPhase,
 			revision: activeReversalDraft?.revision,
 			reversesEventId: readOnly ? undefined : activeReversalDraft?.target.event_id,
 			asOf: effectiveAsOf,
@@ -408,8 +408,6 @@ function AccountSession({
 				key: draft.key,
 			});
 			const event = postedEvent(accountId, receipt, draft.key);
-			if (event.event_type !== "reversal" || event.reverses_event_id !== draft.target.event_id)
-				throw new Error("冲正回执与原请求不符");
 
 			setReversalDraft(undefined);
 			setMessage(

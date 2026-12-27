@@ -568,6 +568,10 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...body,
+								attachment_refs: [],
+								gross_amount: "0",
+								net_cash: "0",
 								event_type: "reversal",
 								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
@@ -995,6 +999,10 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...body,
+								attachment_refs: [],
+								gross_amount: "0",
+								net_cash: attempts === 2 ? "100000" : "0",
 								event_type: "reversal",
 								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
@@ -1016,16 +1024,19 @@ describe("ManualAccountWorkspace", () => {
 
 		// 同一对话框不改原因重试：同键=服务端精确重放，不重复冲正（票 773）。
 		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正回执与原请求不符"));
+		expect(screen.getByLabelText("冲正原因")).toHaveValue("金额记错");
+		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
-		expect(postedKeys).toHaveLength(2);
+		expect(postedKeys).toHaveLength(3);
 		expect(new Set(postedKeys).size).toBe(1);
 
 		// 新对话框=新草稿=新键（原因属于载荷，改原因亦换新键）。
 		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
 		await user.type(screen.getByLabelText("冲正原因"), "另一次冲正");
 		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
-		await waitFor(() => expect(postedKeys).toHaveLength(3));
-		expect(postedKeys[2]).not.toBe(postedKeys[1]);
+		await waitFor(() => expect(postedKeys).toHaveLength(4));
+		expect(postedKeys[3]).not.toBe(postedKeys[2]);
 	});
 
 	// 票 773：更正幂等键仍绑定草稿（对话框以目标事件重挂载），失败重试同键、重开换键。
@@ -1249,6 +1260,10 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...body,
+								attachment_refs: [],
+								gross_amount: "0",
+								net_cash: "0",
 								event_type: "reversal",
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 								reverses_event_id: body.reverses_event_id,
@@ -1353,6 +1368,10 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...body,
+								attachment_refs: [],
+								gross_amount: "0",
+								net_cash: "0",
 								event_type: "reversal",
 								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
@@ -1685,8 +1704,19 @@ describe("Manual preview and posting recovery", () => {
 		expect(writes).toHaveLength(1);
 		fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
 		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
+		const switchBack = () => {
+			fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
+			fireEvent.click(screen.getByTestId("manual-draft-tab-deposit"));
+		};
+		switchBack();
+		if (screen.queryByRole("button", { name: "恢复待核对输入" }))
+			fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
 		fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
 		await screen.findByText(/evt-deposit/);
+		switchBack();
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
+		expect(screen.getByLabelText("总额")).not.toHaveValue("800");
 		expect(writes).toHaveLength(2);
 		expect(writes[1]).toEqual(writes[0]);
 	});

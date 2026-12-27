@@ -31,7 +31,6 @@ from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
     AccountEventJournalPort,
-    AccountEventType,
     AccountKind,
     AccountLedgerError,
     ledger_hash,
@@ -44,7 +43,6 @@ from ditto_portfolio.account_projection import (
     consolidate_ledger_hash,
     consolidate_portfolio_snapshots,
     is_consolidated_manual_account_id,
-    resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
     ExternalFlow,
@@ -52,6 +50,7 @@ from ditto_portfolio.account_returns import (
     ReturnSeries,
     ValuationObservation,
     compute_return_series,
+    ledger_capital_changes,
 )
 from ditto_portfolio.errors import PortfolioError
 
@@ -94,21 +93,6 @@ __all__ = [
 _LEDGER_HASH_PREFIX = "account-ledger:sha256:"
 
 _ZERO = Decimal("0")
-
-_CASH_FLOW_TYPES = frozenset(
-    {
-        AccountEventType.OPENING_CASH,
-        AccountEventType.DEPOSIT,
-        AccountEventType.WITHDRAWAL,
-    }
-)
-_SECURITY_TRANSFER_TYPES = frozenset(
-    {
-        AccountEventType.OPENING_POSITION,
-        AccountEventType.TRANSFER_IN,
-        AccountEventType.TRANSFER_OUT,
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -303,36 +287,21 @@ def _validate_request(request: AccountHistoryRequest, flavor: _HistoryFlavor) ->
         )
 
 
-def _effective_flows(
-    effective_events: tuple[AccountEvent, ...],
-    *,
-    start: str,
-    end: str,
-) -> tuple[ExternalFlow, ...]:
-    flows: list[ExternalFlow] = []
-    for event in effective_events:
-        if not (start <= event.trade_date <= end):
-            continue
-        effective_type = event.replacement_event_type or event.event_type
-        if effective_type in _CASH_FLOW_TYPES:
-            flows.append(
-                ExternalFlow(
-                    on_date=event.trade_date,
-                    amount=event.net_cash,
-                    position=event.flow_position,
-                    kind=ExternalFlowKind.CASH,
-                )
-            )
-        elif effective_type in _SECURITY_TRANSFER_TYPES:
-            flows.append(
-                ExternalFlow(
-                    on_date=event.trade_date,
-                    amount=_ZERO,
-                    position=None,
-                    kind=ExternalFlowKind.SECURITY_TRANSFER,
-                )
-            )
-    return tuple(flows)
+def _valuation_dates(
+    request: AccountHistoryRequest,
+    trading_days: set[date] | frozenset[date],
+    event_dates: set[date],
+    start: date,
+    end: date,
+) -> list[date]:
+    if not event_dates and isinstance(request, ManualDisplayHistoryRequest):
+        return []
+    # An account whose first event is after the window has no valuations,
+    # unlike a genuinely empty stream with a known zero opening balance.
+    inception = min(event_dates, default=start)
+    return sorted(
+        day for day in trading_days | event_dates if max(start, inception) <= day <= end
+    )
 
 
 def _result_id(
@@ -420,12 +389,10 @@ class _AccountHistoryEngine:
             return self._consolidated_manual_history(request)
         account = self._account(request.account_id)
         prefix = self._ledger_prefix(request)
-        effective = resolve_effective_events(prefix)
         return self._build(
             request=request,
             account=account,
             prefix=prefix,
-            effective=effective,
         )
 
     def _visible_manual_events(
@@ -453,9 +420,7 @@ class _AccountHistoryEngine:
     def _load_consolidated_manual_streams(
         self,
         request: AccountHistoryRequest,
-    ) -> list[
-        tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
-    ]:
+    ) -> list[tuple[AccountDefinition, tuple[AccountEvent, ...]]]:
         manual_accounts = sorted(
             (
                 acct
@@ -471,9 +436,7 @@ class _AccountHistoryEngine:
                 "no MANUAL accounts available for ALL_MANUAL history",
                 account_id=request.account_id,
             )
-        streams: list[
-            tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
-        ] = []
+        streams: list[tuple[AccountDefinition, tuple[AccountEvent, ...]]] = []
         full_hashes: list[tuple[str, str]] = []
         total_events = 0
         for acct in manual_accounts:
@@ -481,7 +444,7 @@ class _AccountHistoryEngine:
             total_events += len(evs)
             full_hashes.append((acct.account_id, ledger_hash(evs)))
             visible = self._visible_manual_events(evs, request)
-            streams.append((acct, visible, resolve_effective_events(visible)))
+            streams.append((acct, visible))
 
         composite_hash = consolidate_ledger_hash(full_hashes)
         if total_events != request.ledger_event_count:
@@ -503,9 +466,7 @@ class _AccountHistoryEngine:
     def _collect_consolidated_observations(
         self,
         *,
-        streams: list[
-            tuple[AccountDefinition, tuple[AccountEvent, ...], tuple[AccountEvent, ...]]
-        ],
+        streams: list[tuple[AccountDefinition, tuple[AccountEvent, ...]]],
         valuation: PublishedValuation,
         valuation_dates: list[date],
     ) -> tuple[
@@ -525,8 +486,7 @@ class _AccountHistoryEngine:
         for day in valuation_dates:
             day_iso = day.isoformat()
             unvalued_snaps = [
-                self._rebuild(acct, evs, day_iso, prices=None)
-                for acct, evs, _ in streams
+                self._rebuild(acct, evs, day_iso, prices=None) for acct, evs in streams
             ]
             merged_unvalued = consolidate_portfolio_snapshots(
                 unvalued_snaps, as_of=day_iso
@@ -557,7 +517,7 @@ class _AccountHistoryEngine:
             price_map = {InstrumentId(b.instrument_id): b.price for b in priced}
             valued_snaps = [
                 self._rebuild(acct, evs, day_iso, prices=price_map)
-                for acct, evs, _ in streams
+                for acct, evs in streams
             ]
             merged_snap = consolidate_portfolio_snapshots(valued_snaps, as_of=day_iso)
             observations.append(
@@ -579,17 +539,20 @@ class _AccountHistoryEngine:
         streams = self._load_consolidated_manual_streams(request)
         start = _parse_request_date(request.start_date, "start_date", self._flavor)
         end = _parse_request_date(request.end_date, "end_date", self._flavor)
-        all_effective = tuple(ev for _, _, eff in streams for ev in eff)
-        flows = _effective_flows(
-            all_effective, start=request.start_date, end=request.end_date
+        all_events = tuple(ev for _, events in streams for ev in events)
+        flows = tuple(
+            change.flow
+            for change in ledger_capital_changes(
+                all_events, start=request.start_date, end=request.end_date
+            )
         )
         event_dates = {
-            ledger_parse_date(ev.trade_date, "trade_date") for ev in all_effective
+            ledger_parse_date(ev.trade_date, "trade_date") for ev in all_events
         }
         instrument_ids = {
             int(pos.instrument_id)
             for day in ({start} | {d for d in event_dates if start <= d <= end})
-            for acct, evs, _ in streams
+            for acct, evs in streams
             for pos in self._rebuild(acct, evs, day.isoformat(), prices=None).positions
             if pos.quantity > _ZERO
         }
@@ -602,16 +565,8 @@ class _AccountHistoryEngine:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
         )
-        inception = min(event_dates) if event_dates else None
-        valuation_dates = sorted(
-            day
-            for day in valuation.trading_days | event_dates
-            if start <= day <= end
-            and (
-                inception is not None
-                or not isinstance(request, ManualDisplayHistoryRequest)
-            )
-            and (inception is None or day >= inception)
+        valuation_dates = _valuation_dates(
+            request, valuation.trading_days, event_dates, start, end
         )
         observations, priced_dates, display_cash, gap_quality = (
             self._collect_consolidated_observations(
@@ -736,16 +691,18 @@ class _AccountHistoryEngine:
         request: AccountHistoryRequest,
         account: AccountDefinition,
         prefix: tuple[AccountEvent, ...],
-        effective: tuple[AccountEvent, ...],
     ) -> AccountHistoryView:
         flavor = self._flavor
         start = _parse_request_date(request.start_date, "start_date", flavor)
         end = _parse_request_date(request.end_date, "end_date", flavor)
-        flows = _effective_flows(
-            effective, start=request.start_date, end=request.end_date
+        flows = tuple(
+            change.flow
+            for change in ledger_capital_changes(
+                prefix, start=request.start_date, end=request.end_date
+            )
         )
         event_dates = {
-            ledger_parse_date(event.trade_date, "trade_date") for event in effective
+            ledger_parse_date(event.trade_date, "trade_date") for event in prefix
         }
         # Holdings only change on ledger event dates. Include the opening state,
         # but do not require prices for already closed or future positions.
@@ -766,17 +723,8 @@ class _AccountHistoryEngine:
             knowledge_cutoff=request.knowledge_cutoff,
             publication_cutoff=request.publication_cutoff,
         )
-        bar_dates = valuation.trading_days
-        inception = min(event_dates) if event_dates else None
-        valuation_dates = sorted(
-            day
-            for day in bar_dates | event_dates
-            if start <= day <= end
-            and (
-                inception is not None
-                or not isinstance(request, ManualDisplayHistoryRequest)
-            )
-            and (inception is None or day >= inception)
+        valuation_dates = _valuation_dates(
+            request, valuation.trading_days, event_dates, start, end
         )
         result = self._series(
             request=request,

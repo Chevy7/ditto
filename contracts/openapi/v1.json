@@ -38855,6 +38855,21 @@
             "title": "As Of Date",
             "type": "string"
           },
+          "ledger_view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "working",
+                  "historical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger View"
+          },
           "phase": {
             "$ref": "#/components/schemas/QueryPhase",
             "default": "POST_CLOSE"

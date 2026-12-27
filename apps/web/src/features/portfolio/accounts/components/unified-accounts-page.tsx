@@ -442,6 +442,13 @@ export function UnifiedAccountsPage({
 
 	const manualReady = manualSummaryLedger.isSuccess && !manualSummaryLedger.isFetching;
 	const currentRevision = manualReady ? manualSummaryLedger.data?.ledger_revision?.ledger_hash : undefined;
+	const actionItems = pendingCorporateActionsQuery.data ?? [];
+	const actionsMismatch =
+		manualReady &&
+		!pendingCorporateActionsQuery.isFetching &&
+		actionItems.some(
+			(item) => item.accountId !== activeManualId || !currentRevision || item.ledgerHash !== currentRevision,
+		);
 	const summary = performanceSummaryQuery.data;
 	const mismatch =
 		summary &&
@@ -598,16 +605,21 @@ export function UnifiedAccountsPage({
 						<div className="flex h-full min-h-0 flex-col">
 							{clockMode !== "historical" && activeManualId && !isConsolidatedManualAccountId(activeManualId) && (
 								<>
-									{pendingCorporateActionsQuery.isError && (
+									{(pendingCorporateActionsQuery.isError || actionsMismatch) && (
 										<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
-											公司行动未更新 · {describeApiError(pendingCorporateActionsQuery.error)}
+											{actionsMismatch
+												? "公司行动与账本版本不一致"
+												: `公司行动未更新 · ${describeApiError(pendingCorporateActionsQuery.error)}`}
 											<Button
 												size="xs"
 												variant="outline"
 												disabled={pendingCorporateActionsQuery.isFetching}
-												onClick={() => void pendingCorporateActionsQuery.refetch()}
+												onClick={() => {
+													if (actionsMismatch) void manualSummaryLedger.refetch();
+													void pendingCorporateActionsQuery.refetch();
+												}}
 											>
-												重试公司行动
+												{actionsMismatch ? "重读账本和公司行动" : "重试公司行动"}
 											</Button>
 										</div>
 									)}
@@ -616,11 +628,10 @@ export function UnifiedAccountsPage({
 										items={
 											pendingCorporateActionsQuery.isError ||
 											pendingCorporateActionsQuery.isFetching ||
-											!currentRevision
+											!currentRevision ||
+											actionsMismatch
 												? []
-												: (pendingCorporateActionsQuery.data ?? []).filter(
-														(item) => item.accountId === activeManualId && item.ledgerHash === currentRevision,
-													)
+												: actionItems
 										}
 										asOfDate={effectiveAsOf}
 									/>

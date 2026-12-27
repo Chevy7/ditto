@@ -16,6 +16,7 @@ from ditto_application.commands.account_ledger import (
     ManualAccountCommandHandler,
     ManualEventInput,
     RecordManualEventCommand,
+    ReverseManualEventCommand,
 )
 from ditto_application.exceptions import AppCommandError, AppConflictError
 from ditto_execution.storage.sqlite.account_journal import (
@@ -400,3 +401,83 @@ def test_failed_second_insert_and_busy_writer_leave_the_exact_prefix(
     with SqliteAccountEventJournal(path, ensure_schema=False) as reopened:
         assert reopened.list_events("cash") == prefix
         assert _handler(reopened).record(_cash("A", "800")).status == "created"
+
+
+def test_backfilled_reversal_rechecks_prior_controls_at_its_own_date(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / "ledger.sqlite")
+    _seed(path)
+    with SqliteAccountEventJournal(path, ensure_schema=False) as store:
+        handler = _handler(store)
+
+        def reverse(day: str, key: str, target: AccountEvent) -> AccountEvent:
+            event = handler.reverse(
+                ReverseManualEventCommand(
+                    account_id="cash",
+                    actor="user",
+                    note="duplicate",
+                    trade_date=day,
+                    settlement_date=day,
+                    idempotency_key=key,
+                    reverses_event_id=target.event_id,
+                    expected_ledger_hash=ledger_hash(store.list_events("cash")),
+                )
+            ).event
+            assert event is not None
+            return event
+
+        (initial,) = store.list_events("cash")
+        first = reverse("2026-12-23", "first", initial)
+        reverse("2026-12-25", "restore", first)
+        with pytest.raises(AppCommandError, match="already reversed"):
+            reverse("2026-12-24", "backfill", initial)
+
+    with SqliteAccountEventJournal(path, ensure_schema=False) as reopened:
+        events = reopened.list_events("cash")
+        assert len(events) == 3
+        for day, cash in [(22, 1000), (23, 0), (24, 0), (25, 1000)]:
+            assert (
+                AccountLedgerRebuilder()
+                .rebuild(account=_ACCOUNT, events=events, as_of=f"2026-12-{day}")
+                .cash.available
+                == cash
+            )
+
+
+def test_settled_debit_cannot_precede_funding_but_same_day_clearing_is_valid(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path / "ledger.sqlite")
+    with SqliteAccountEventJournal(path) as store:
+        store.create_account(_ACCOUNT)
+        handler = _handler(store)
+        handler.record(_cash("open", "100", day="2026-12-22"))
+        funding = _cash("fund", "800", day="2026-12-22")
+        handler.record(
+            replace(
+                funding,
+                event=replace(
+                    funding.event,
+                    event_type=AccountEventType.DEPOSIT,
+                    settlement_date="2026-12-25",
+                ),
+            )
+        )
+        debit = _cash("debit", "800")
+        with pytest.raises(AppCommandError, match="settled cash"):
+            handler.record(
+                replace(debit, event=replace(debit.event, settlement_date="2026-12-24"))
+            )
+        handler.record(
+            replace(debit, event=replace(debit.event, settlement_date="2026-12-25"))
+        )
+        events = store.list_events("cash")
+        assert len(events) == 3
+        for day in (23, 24, 25):
+            assert (
+                AccountLedgerRebuilder()
+                .rebuild(account=_ACCOUNT, events=events, as_of=f"2026-12-{day}")
+                .cash.settled
+                == 100
+            )

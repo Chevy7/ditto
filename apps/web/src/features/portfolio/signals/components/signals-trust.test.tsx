@@ -128,6 +128,21 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 							account: { account_id: params["accountId"] },
 							event: {
 								...body,
+								...Object.fromEntries(
+									[
+										"quantity",
+										"price",
+										"gross_amount",
+										"tax",
+										"fees",
+										"risk_1r",
+										"planned_entry",
+										"planned_stop",
+										"planned_target",
+									]
+										.filter((field) => body[field] != null)
+										.map((field) => [field, String(body[field])]),
+								),
 								account_id: params["accountId"],
 								account_kind: "manual",
 								source: "manual_entry",

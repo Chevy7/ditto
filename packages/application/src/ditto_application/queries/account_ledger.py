@@ -403,6 +403,7 @@ class AccountLedgerQuery:
         trade_date: str,
         settlement_date: str,
         actor: str = "preview",
+        historical_at: datetime | None = None,
     ) -> ReversalPreviewResult:
         """Read-only dry-run of reversing an event, returning cash & holding diff."""
         if is_consolidated_manual_account_id(account_id):
@@ -423,11 +424,16 @@ class AccountLedgerQuery:
         stream = self._journal.list_events(account_id)
         revision = ledger_hash(stream)
         as_of = trade_date
-        existing_events = tuple(event for event in stream if event.trade_date <= as_of)
+        existing_events = tuple(
+            event
+            for event in stream
+            if event.trade_date <= as_of
+            and (historical_at is None or event.recorded_at <= historical_at)
+        )
         before_snap = self._rebuilder.rebuild(
             account=account, events=existing_events, as_of=as_of
         )
-        if trade_date < target.trade_date:
+        if target not in existing_events:
             return ReversalPreviewResult(
                 account_id=account_id,
                 reverses_event_id=reverses_event_id,
@@ -435,7 +441,9 @@ class AccountLedgerQuery:
                 ledger_hash=revision,
                 can_reverse=False,
                 reason=(
-                    f"reversal trade_date {trade_date} cannot precede "
+                    "target is unavailable at this cutoff"
+                    if historical_at is not None
+                    else f"reversal trade_date {trade_date} cannot precede "
                     f"target trade_date {target.trade_date}"
                 ),
                 before_cash_available=before_snap.cash.available,

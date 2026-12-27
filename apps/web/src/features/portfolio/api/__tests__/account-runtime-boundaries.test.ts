@@ -99,6 +99,17 @@ const posted = {
 	reverses_event_id: null,
 	replacement_event_type: null,
 };
+const reversed = {
+	...posted,
+	...reverseManualEventBody,
+	event_type: "reversal",
+	instrument_id: null,
+	net_cash: "0",
+	gross_amount: "0",
+	price: "0",
+	quantity: "0",
+	fees: "0",
+};
 const postedReceipt = { account: { account_id: "manual-a" }, status: "created", event: posted };
 describe("manual account typed API boundary", () => {
 	it.each([
@@ -111,6 +122,10 @@ describe("manual account typed API boundary", () => {
 		{ flow_position: "intraday" },
 		{ net_cash: "-900" },
 		{ gross_amount: "NaN" },
+		{ gross_amount: 1000 },
+		{ gross_amount: "999.999" },
+		{ price: "10.00001" },
+		{ net_cash: "-1005.004" },
 		{ actor: "another" },
 		{ signal_id: "other" },
 		{ note: "sell" },
@@ -144,6 +159,27 @@ describe("manual account typed API boundary", () => {
 				replacement: manualEventBody,
 			}),
 		).rejects.toThrow(/回执/);
+	});
+	it.each([
+		{ trade_date: "2026-09-03" },
+		{ settlement_date: "2026-10-04" },
+		{ note: "other" },
+		{ actor: "other" },
+		{ net_cash: "1" },
+		{ gross_amount: "1000" },
+		{ fees: "2" },
+		{ reverses_event_id: "other" },
+		{ instrument_id: 1 },
+		{ event_type: "deposit" },
+	])("keeps the reversal draft when the receipt disagrees %j", async (patch) => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...reversed, ...patch } }, 201));
+		await expect(reverseManualAccountEvent("manual-a", reverseManualEventBody)).rejects.toThrow(/回执/);
+	});
+	it("rejects imprecise optional return values even when they round to the requested amount", async () => {
+		vi.stubGlobal("fetch", respondWith({ ...postedReceipt, event: { ...posted, planned_entry: "1.00001" } }, 201));
+		await expect(recordManualAccountEvent("manual-a", { ...manualEventBody, planned_entry: 1 })).rejects.toThrow(
+			/回执/,
+		);
 	});
 	it("rejects non-boolean preview permissions", async () => {
 		vi.stubGlobal("fetch", respondWith({ can_reverse: "false", can_commit: "false" }));
@@ -224,7 +260,7 @@ describe("manual account typed API boundary", () => {
 		});
 		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/corrections");
 
-		const revFetch = respondWith({ status: "created" }, 201);
+		const revFetch = respondWith({ ...postedReceipt, event: reversed }, 201);
 		vi.stubGlobal("fetch", revFetch);
 		await reverseManualAccountEvent("manual-a", reverseManualEventBody);
 		expect(requestPath(capturedRequest(revFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/reversals");

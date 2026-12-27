@@ -658,8 +658,12 @@ def test_today_route_maps_active_strategy_signals() -> None:
             clock: QueryClock | None = None,
             account_id: str | None = None,
             watchlist_ids: list[int] | None = None,
+            working_ledger_date: date | None = None,
+            historical_at: datetime | None = None,
         ) -> _TodaySummaryViewStub:
             del clock, account_id, watchlist_ids
+            assert working_ledger_date is None
+            assert historical_at == datetime(2026, 6, 2, 12, 30, tzinfo=UTC)
             return view
 
     class _StubProvider(Provider):

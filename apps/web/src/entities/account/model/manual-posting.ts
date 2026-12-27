@@ -46,6 +46,16 @@ export interface ManualEventRequest {
 	executed_at?: string | null;
 }
 
+export interface ReverseManualEventRequest {
+	expected_ledger_hash: string;
+	actor: string;
+	idempotency_key: string;
+	note: string;
+	reverses_event_id: string;
+	settlement_date: string;
+	trade_date: string;
+}
+
 export interface ManualAccountEvent {
 	readonly account_id: string;
 	readonly account_kind: "manual";
@@ -88,7 +98,8 @@ export interface ManualAccountEvent {
 function roundMagnitude(value: bigint, divisor: bigint) {
 	return (value + divisor / 2n) / divisor;
 }
-function units(input: string | number, scale: number) {
+function units(input: string | number, scale: number, source: "request" | "receipt" = "request") {
+	if (source === "receipt" && (typeof input !== "string" || input.trim() !== input)) return null;
 	if (typeof input !== "string" && typeof input !== "number") return null;
 	const value = String(input).trim();
 	if (value.length > 128) return null;
@@ -99,6 +110,9 @@ function units(input: string | number, scale: number) {
 	if (Math.abs(shift) > 256) return null;
 	const raw = BigInt((match[2] ?? "") + fraction);
 	const factor = 10n ** BigInt(Math.abs(shift));
+	// Requests are quantized by the ledger. A receipt is already quantized
+	// and must describe the exact stored amount, without a second rounding.
+	if (source === "receipt" && shift < 0 && raw % factor !== 0n) return null;
 	const magnitude = shift >= 0 ? raw * factor : roundMagnitude(raw, factor);
 	return match[1] === "-" ? -magnitude : magnitude;
 }
@@ -109,9 +123,10 @@ function sameOptional(
 ) {
 	if (requested == null || received == null) return requested == null && received == null;
 	const expected = units(requested, scale);
-	return expected !== null && expected === units(received, scale);
+	return expected !== null && expected === units(received, scale, "receipt");
 }
-function matchesAmounts(event: ManualAccountEvent, body: ManualEventRequest) {
+type PostingPayload = Omit<ManualEventRequest, "event_type"> & { event_type: ManualBusinessEventType | "reversal" };
+function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
 	const quantity = units(body.quantity, 4),
 		price = units(body.price, 4);
 	const fees = units(body.fees, 2),
@@ -127,12 +142,12 @@ function matchesAmounts(event: ManualAccountEvent, body: ManualEventRequest) {
 	else if (["withdrawal", "fee", "tax", "buy"].includes(body.event_type)) cash = -gross - fees - tax;
 	return (
 		cash !== null &&
-		cash === units(event.net_cash, 2) &&
-		gross === units(event.gross_amount, 2) &&
-		quantity === units(event.quantity, 4) &&
-		price === units(event.price, 4) &&
-		fees === units(event.fees, 2) &&
-		tax === units(event.tax, 2) &&
+		cash === units(event.net_cash, 2, "receipt") &&
+		gross === units(event.gross_amount, 2, "receipt") &&
+		quantity === units(event.quantity, 4, "receipt") &&
+		price === units(event.price, 4, "receipt") &&
+		fees === units(event.fees, 2, "receipt") &&
+		tax === units(event.tax, 2, "receipt") &&
 		sameOptional(event.planned_entry, body.planned_entry, 4) &&
 		sameOptional(event.planned_stop, body.planned_stop, 4) &&
 		sameOptional(event.planned_target, body.planned_target, 4) &&
@@ -143,9 +158,23 @@ function matchesAmounts(event: ManualAccountEvent, body: ManualEventRequest) {
 export function matchesEvent(
 	accountId: string,
 	event: ManualAccountEvent | null | undefined,
-	body: ManualEventRequest,
+	request: ManualEventRequest | ReverseManualEventRequest,
 	corrects?: string,
 ) {
+	const reversal = "reverses_event_id" in request ? request.reverses_event_id : null;
+	const body: PostingPayload =
+		"event_type" in request
+			? request
+			: {
+					...request,
+					event_type: "reversal",
+					attachment_refs: [],
+					price: 0,
+					quantity: 0,
+					gross_amount: 0,
+					fees: 0,
+					tax: 0,
+				};
 	if (
 		!event ||
 		event.account_id !== accountId ||
@@ -158,7 +187,7 @@ export function matchesEvent(
 		event.event_type !== (corrects ? "correction" : body.event_type) ||
 		event.corrects_event_id !== (corrects ?? null) ||
 		event.replacement_event_type !== (corrects ? body.event_type : null) ||
-		event.reverses_event_id !== null
+		event.reverses_event_id !== reversal
 	)
 		return false;
 	return (

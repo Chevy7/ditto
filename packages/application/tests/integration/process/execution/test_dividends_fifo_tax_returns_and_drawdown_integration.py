@@ -25,6 +25,7 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
 from ditto_application.queries.dividend_actions import AccountTrustQueryService
+from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -620,6 +621,65 @@ def test_paper_auto_follow_books_dividend_and_sell_fifo_tax_and_manual_pending_c
     assert pending[1].suggested_gross_amount == Decimal("200.00")
     assert pending[1].tax_rate == Decimal("0.20")
 
+    # The latest market observation is 15 May. The working journal already
+    # contains the restoration of a dividend that was reversed on 14 May.
+    for index, (day, event_id, target) in enumerate(
+        (
+            ("2026-05-08", "cash-div", None),
+            ("2026-05-14", "cancel-div", "cash-div"),
+            ("2026-05-18", "restore-div", "cancel-div"),
+        )
+    ):
+        journal.append(
+            create_account_event(
+                account=manual_acct,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.REVERSAL
+                    if target
+                    else AccountEventType.DIVIDEND,
+                    event_id=event_id,
+                    reverses_event_id=target,
+                    trade_date=day,
+                    settlement_date=day,
+                    recorded_at=_NOW + timedelta(seconds=60 + index),
+                    idempotency_key=event_id if target else pending[0].idempotency_key,
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=None if target else InstrumentId(101),
+                    gross_amount=Decimal(0 if target else 1000),
+                    note="核对",
+                ),
+            )
+        )
+    stale = trust_svc.list_pending_corporate_actions(
+        account_id="manual-div", as_of_date=date(2026, 5, 15)
+    )
+    current = trust_svc.list_pending_corporate_actions(
+        account_id="manual-div",
+        as_of_date=date(2026, 5, 15),
+        ledger_date=date(2026, 5, 18),
+    )
+    assert [item.action_kind for item in current] == ["dividend_tax_withholding"]
+    assert stale[0].ledger_hash != current[0].ledger_hash
+    today = TodaySummaryQueryService(
+        lake_query=lake_query,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        account_journal=journal,
+    )
+    working = today.get_summary(
+        account_id="manual-div", working_ledger_date=date(2026, 5, 18)
+    )
+    assert working.pending_corporate_actions == current
+    historical = today.get_summary(
+        account_id="manual-div",
+        clock=QueryClock.post_close(date(2026, 5, 15)),
+        historical_at=_NOW + timedelta(seconds=61),
+    )
+    assert [item.action_id for item in historical.pending_corporate_actions] == [
+        item.action_id for item in stale
+    ]
+
     perf = trust_svc.get_performance_summary(
         account_id="paper-div",
         start_date=date(2026, 5, 4),
@@ -855,8 +915,10 @@ def test_paper_sleep_catchup_missed_ex_dates_and_cash_cap(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("sale", [1, 2])
 def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
     tmp_path: Path,
+    sale: int,
 ) -> None:
     """Same-day sells emit distinct tax items; ALL_MANUAL & strict TWR fail-closed."""
     ref_store, _cat_store, writer, lake_query = _setup_lake(tmp_path)
@@ -972,7 +1034,9 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                 ),
             )
         )
-    # Book tax for ONLY sell-1 -> sell-2 MUST remain pending!
+    # Booking either sale must leave exactly the other tax pending.
+    action = f"manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-{sale}"
+    other = f"manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-{3 - sale}"
     journal.append(
         create_account_event(
             account=m1,
@@ -982,7 +1046,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                 trade_date="2026-05-11",
                 settlement_date="2026-05-11",
                 recorded_at=_NOW + timedelta(seconds=20),
-                idempotency_key="manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-1",
+                idempotency_key=action,
                 actor="user",
                 source=AccountEventSource.MANUAL_ENTRY,
                 instrument_id=InstrumentId(101),
@@ -1037,10 +1101,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
     )
     tax_items = [p for p in pending if p.action_kind == "dividend_tax_withholding"]
     assert len(tax_items) == 1
-    assert (
-        tax_items[0].idempotency_key
-        == "manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-2"
-    )
+    assert tax_items[0].idempotency_key == other
     assert tax_items[0].suggested_gross_amount == Decimal("80.00")
 
     # Day-1 OPENING_CASH captures Day-1 buy/mark-to-market cleanly on m1
@@ -1073,8 +1134,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
     assert perf_all.conservation.residual == Decimal("0.00")
 
     # A reversed booking is no longer effective. The same economic action can
-    # be booked again, without replaying its stale receipt or hiding sale 2.
-    action = "manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-1"
+    # be booked again without replaying its stale receipt or hiding the other sale.
     keys = {action}
 
     def pending_taxes() -> dict[str, str]:
@@ -1087,6 +1147,28 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
         }
 
     target = "m1-tax-1"
+    if sale == 2:
+        journal.append(
+            create_account_event(
+                account=m1,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.CORRECTION,
+                    event_id="tax-note",
+                    corrects_event_id=target,
+                    replacement_event_type=AccountEventType.TAX,
+                    trade_date="2026-05-11",
+                    settlement_date="2026-05-11",
+                    recorded_at=_NOW + timedelta(seconds=25),
+                    idempotency_key="manual-correction:note",
+                    actor="user",
+                    note="核对备注",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(101),
+                    gross_amount=Decimal("80.00"),
+                ),
+            )
+        )
+        assert pending_taxes() == {other: other}
     for i in range(2):
         journal.append(
             create_account_event(
@@ -1124,7 +1206,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                     actor="user",
                     source=AccountEventSource.MANUAL_ENTRY,
                     instrument_id=InstrumentId(101),
-                    gross_amount=Decimal("80.00"),
+                    gross_amount=Decimal("0" if sale == 1 else "80.00"),
                 ),
             )
         )

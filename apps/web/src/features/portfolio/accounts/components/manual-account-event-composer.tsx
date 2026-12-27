@@ -496,7 +496,7 @@ export function ManualAccountEventComposer({
 			return;
 		}
 		const currentDir = toManualDraftDirection(form.eventType);
-		if (currentDir && !isHistoricalReadOnly && confirmedKey !== draftKey) {
+		if (currentDir && !isHistoricalReadOnly && !matchesPending && confirmedKey !== draftKey) {
 			const existingCurrent = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, currentDir, asOf).draft;
 			if (isManualDraftPopulated(form) || isManualDraftPopulated(existingCurrent)) {
 				setStoredDraft(draftAccountKey, currentDir, form, asOf);

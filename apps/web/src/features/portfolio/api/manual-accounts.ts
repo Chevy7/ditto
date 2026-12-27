@@ -195,13 +195,16 @@ export async function reverseManualAccountEvent(
 ): Promise<ManualAccountReceipt> {
 	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...payload } = body;
-	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
+	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
 		body: payload,
 		params: {
 			path: { account_id: accountId },
 			header: { "Idempotency-Key": idempotency_key },
 		},
 	});
+	const event = postedEvent(accountId, receipt, idempotency_key);
+	if (!matchesEvent(accountId, event, body)) throw new Error("冲正回执与原请求不符");
+	return receipt;
 }
 
 export async function previewManualReversal(
@@ -212,7 +215,7 @@ export async function previewManualReversal(
 ): Promise<ReversalPreviewResponse> {
 	const preview = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals/preview", {
 		params: { path: { account_id: accountId } },
-		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase },
+		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase, ledger_view: "working" },
 	});
 	if (typeof preview?.can_reverse !== "boolean") throw new Error("预览结果不完整，请重新预览");
 	return preview;

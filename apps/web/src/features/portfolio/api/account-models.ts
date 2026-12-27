@@ -6,6 +6,7 @@ export type {
 	ManualBusinessEventType,
 	ManualEventRequest,
 	ManualFlowPosition,
+	ReverseManualEventRequest,
 } from "@/entities/account";
 export interface CreateManualAccountRequest {
 	account_id: string;
@@ -18,16 +19,6 @@ export interface CorrectManualEventRequest {
 	expected_ledger_hash: string;
 	corrects_event_id: string;
 	replacement: ManualEventRequest;
-}
-
-export interface ReverseManualEventRequest {
-	expected_ledger_hash: string;
-	actor: string;
-	idempotency_key: string;
-	note: string;
-	reverses_event_id: string;
-	settlement_date: string;
-	trade_date: string;
 }
 
 export interface ManualAccount {

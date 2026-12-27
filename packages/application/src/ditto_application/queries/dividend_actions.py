@@ -32,7 +32,6 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountEventType,
     AccountKind,
-    FlowPosition,
     ledger_hash,
 )
 from ditto_portfolio.account_projection import (
@@ -46,13 +45,14 @@ from ditto_portfolio.account_projection import (
     resolve_effective_events,
 )
 from ditto_portfolio.account_returns import (
-    ExternalFlow,
+    CapitalChange,
     ExternalFlowKind,
     SevenTermEquityConservation,
     ValuationObservation,
     compute_return_series,
     compute_seven_term_equity_conservation,
     compute_xirr_rate,
+    ledger_capital_changes,
 )
 from ditto_portfolio.accounting.dividend_tax import (
     AssetTaxClass,
@@ -116,7 +116,7 @@ def to_statutory_dividend_events(
 
 def compute_period_xirr_rate(
     *,
-    effective_events: Sequence[AccountEvent],
+    changes: Sequence[CapitalChange],
     start_date: date,
     end_date: date,
     opening_equity: Decimal,
@@ -124,26 +124,10 @@ def compute_period_xirr_rate(
 ) -> float | None:
     """Compute annualized MWR/XIRR (0..1) over ``[start_date, end_date]``."""
     prior_day = start_date - timedelta(days=1)
-    s_iso = start_date.isoformat()
-    e_iso = end_date.isoformat()
     flows: list[tuple[date, Decimal]] = []
     if opening_equity > _ZERO:
         flows.append((prior_day, -opening_equity))
-    for ev in effective_events:
-        if not (s_iso <= ev.trade_date <= e_iso):
-            continue
-        ev_d = date.fromisoformat(ev.trade_date)
-        et = _effective_type(ev)
-        if et in {
-            AccountEventType.OPENING_CASH,
-            AccountEventType.DEPOSIT,
-            AccountEventType.WITHDRAWAL,
-        }:
-            flows.append((ev_d, -ev.net_cash))
-        elif et in {AccountEventType.OPENING_POSITION, AccountEventType.TRANSFER_IN}:
-            flows.append((ev_d, -ev.gross_amount))
-        elif et is AccountEventType.TRANSFER_OUT:
-            flows.append((ev_d, ev.gross_amount))
+    flows.extend((date.fromisoformat(c.flow.on_date), -c.signed_value) for c in changes)
     if ending_equity > _ZERO:
         flows.append((end_date, ending_equity))
     xirr_dec = compute_xirr_rate(flows)
@@ -368,12 +352,29 @@ def _booking_keys(
     """
     originals: dict[str, str] = {}
     next_key: dict[str, str] = {}
+    tax_actions: dict[str, tuple[AccountEvent, str]] = {}
     for event in stream:
         key = event.idempotency_key
+        if (
+            event.corrects_event_id is not None
+            and event.corrects_event_id in tax_actions
+        ):
+            target, original = tax_actions[event.corrects_event_id]
+            if (
+                _effective_type(event) is AccountEventType.TAX
+                and event.instrument_id == target.instrument_id
+                and event.trade_date == target.trade_date
+            ):
+                originals[key] = original
+            continue
         if not key.startswith("manual-ca:"):
             continue
         action = originals.get(key, key)
-        successor = f"manual-ca:rebook:{event.event_hash}"
+        prefix = "manual-ca:"
+        if action.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
+            prefix = DIVIDEND_TAX_IDEMPOTENCY_PREFIX
+            tax_actions[event.event_id] = (event, action)
+        successor = f"{prefix}rebook:{event.event_hash}"
         originals[successor] = action
         next_key[action] = successor
     return originals, next_key
@@ -739,49 +740,6 @@ def _process_day_events(
     return updated
 
 
-def _extract_twr_flows(
-    effective: Sequence[AccountEvent],
-    *,
-    s_iso: str,
-    e_iso: str,
-    opening_cash_seeded_on_first_day: bool,
-) -> tuple[tuple[ExternalFlow, ...], bool]:
-    flows: list[ExternalFlow] = []
-    has_transfer = False
-    for ev in effective:
-        if not (s_iso <= ev.trade_date <= e_iso):
-            continue
-        et = _effective_type(ev)
-        if et is AccountEventType.OPENING_CASH:
-            if opening_cash_seeded_on_first_day and ev.trade_date == s_iso:
-                continue
-            flows.append(
-                ExternalFlow(
-                    on_date=ev.trade_date,
-                    amount=ev.net_cash,
-                    kind=ExternalFlowKind.CASH,
-                    position=FlowPosition.START_OF_DAY,
-                )
-            )
-        elif et in {AccountEventType.DEPOSIT, AccountEventType.WITHDRAWAL}:
-            # Preserve declared flow_position (None fails closed as TIMING_UNKNOWN).
-            flows.append(
-                ExternalFlow(
-                    on_date=ev.trade_date,
-                    amount=ev.net_cash,
-                    kind=ExternalFlowKind.CASH,
-                    position=ev.flow_position,
-                )
-            )
-        elif et in {
-            AccountEventType.OPENING_POSITION,
-            AccountEventType.TRANSFER_IN,
-            AccountEventType.TRANSFER_OUT,
-        }:
-            has_transfer = True
-    return tuple(flows), has_transfer
-
-
 class AccountTrustQueryService:
     """Read-only service for Manual pending CA/tax cards and dual-return summaries."""
 
@@ -883,7 +841,7 @@ class AccountTrustQueryService:
                 divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
                 divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
-        originals, next_key = _booking_keys(stream)
+        originals, next_key = _booking_keys(raw_events)
         events_by_date, markers = _index_booked_markers(effective, originals)
         lots: tuple[PositionLot, ...] = ()
         pending: list[PendingCorporateActionItem] = []
@@ -907,7 +865,9 @@ class AccountTrustQueryService:
                 pending=pending,
                 divs_by_iid=divs_by_iid,
             )
-        revision = ledger_hash(stream)
+        # A truncated action must never carry permission to append against
+        # a newer journal that already booked or suppressed it.
+        revision = ledger_hash(raw_events)
         return [
             replace(
                 item,
@@ -1041,7 +1001,7 @@ class AccountTrustQueryService:
 
         prior_day = eff_start - timedelta(days=1)
         held_iids = sorted(
-            {int(ev.instrument_id) for ev in effective if ev.instrument_id is not None}
+            {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
         )
         generation = self._lake_query.latest_generation_id()
         valuation_end = valuation_end_date or end_date
@@ -1093,8 +1053,13 @@ class AccountTrustQueryService:
     ) -> tuple[float | None, float | None]:
         if not inputs.effective:
             return None, None
+        changes = ledger_capital_changes(
+            inputs.visible,
+            start=inputs.start_date.isoformat(),
+            end=inputs.end_date.isoformat(),
+        )
         mwr_xirr_rate = compute_period_xirr_rate(
-            effective_events=inputs.effective,
+            changes=changes,
             start_date=inputs.start_date,
             end_date=inputs.end_date,
             opening_equity=inputs.opening_equity,
@@ -1108,23 +1073,16 @@ class AccountTrustQueryService:
         # seed prior_day's base observation with that OPENING_CASH so Day-1 trading
         # P&L is linked into TWR rather than silently dropped.
         day1_opening_cash = sum(
-            (
-                ev.net_cash
-                for ev in inputs.effective
-                if ev.trade_date == s_iso
-                and _effective_type(ev) is AccountEventType.OPENING_CASH
-            ),
+            (c.signed_value for c in changes if c.flow.on_date == s_iso and c.opening),
             _ZERO,
         )
         seed_day1 = inputs.opening_equity == _ZERO and day1_opening_cash > _ZERO
-
-        flows, has_transfer = _extract_twr_flows(
-            inputs.effective,
-            s_iso=s_iso,
-            e_iso=e_iso,
-            opening_cash_seeded_on_first_day=seed_day1,
+        flows = tuple(
+            c.flow
+            for c in changes
+            if not (seed_day1 and c.opening and c.flow.on_date == s_iso)
         )
-        if has_transfer:
+        if any(flow.kind is ExternalFlowKind.SECURITY_TRANSFER for flow in flows):
             return None, mwr_xirr_rate
 
         cal_days = self._reference_store.list_trading_days(
@@ -1132,7 +1090,7 @@ class AccountTrustQueryService:
         )
         ev_days = {
             date.fromisoformat(ev.trade_date)
-            for ev in inputs.effective
+            for ev in inputs.visible
             if s_iso <= ev.trade_date <= e_iso
         }
         obs_days = sorted({prior_day, *cal_days, *ev_days, inputs.end_date})

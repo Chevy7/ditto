@@ -31,6 +31,7 @@ __all__ = [
     "HistorySegmentResponse",
     "ImportManualCsvRequest",
     "LedgerRevisionResponse",
+    "LedgerView",
     "ManualAccountCatalogEntryResponse",
     "ManualAccountCatalogResponse",
     "ManualAttachmentResponse",
@@ -486,6 +487,9 @@ class ManualHistoryResponse(BaseModel):
     risk: AccountRiskResponse
 
 
+LedgerView = Literal["working", "historical"]
+
+
 class PreviewReversalRequest(BaseModel):
     """Dry-run reversal impact request."""
 
@@ -494,6 +498,7 @@ class PreviewReversalRequest(BaseModel):
     reverses_event_id: str = Field(min_length=1, max_length=256)
     as_of_date: date = Field(strict=False)
     phase: QueryPhase = "POST_CLOSE"
+    ledger_view: LedgerView | None = None
 
 
 class ReversalPositionDeltaResponse(BaseModel):

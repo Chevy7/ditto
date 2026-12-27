@@ -184,7 +184,22 @@ describe("Stage A3A Execution Bridge UI", () => {
 								replacement_event_type: null,
 								external_reference: null,
 								...body,
-								net_cash: body["gross_amount"],
+								...Object.fromEntries(
+									[
+										"quantity",
+										"price",
+										"gross_amount",
+										"tax",
+										"fees",
+										"risk_1r",
+										"planned_entry",
+										"planned_stop",
+										"planned_target",
+									]
+										.filter((field) => body[field] != null)
+										.map((field) => [field, String(body[field])]),
+								),
+								net_cash: String(body["gross_amount"]),
 								event_type: body["event_type"],
 								idempotency_key: request.headers.get("Idempotency-Key"),
 							},
@@ -519,7 +534,22 @@ describe("Stage A3A Execution Bridge UI", () => {
 								replacement_event_type: null,
 								external_reference: null,
 								...body,
-								net_cash: body["gross_amount"],
+								...Object.fromEntries(
+									[
+										"quantity",
+										"price",
+										"gross_amount",
+										"tax",
+										"fees",
+										"risk_1r",
+										"planned_entry",
+										"planned_stop",
+										"planned_target",
+									]
+										.filter((field) => body[field] != null)
+										.map((field) => [field, String(body[field])]),
+								),
+								net_cash: String(body["gross_amount"]),
 								event_type: body["event_type"],
 								idempotency_key: request.headers.get("Idempotency-Key"),
 							},

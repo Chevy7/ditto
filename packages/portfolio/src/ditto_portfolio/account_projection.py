@@ -272,7 +272,7 @@ class AccountLedgerRebuilder:
         additions: tuple[AccountEvent, ...],
     ) -> PortfolioSnapshot:
         """
-        Check a candidate suffix at every affected debit and merge boundary.
+        Check cash, inventory and control targets at each affected boundary.
 
         The committed prefix is replayable. Hashes, ownership and uniqueness
         are independent of the cutoff. Validate them once on the complete stream.
@@ -286,6 +286,8 @@ class AccountLedgerRebuilder:
             e.event_type in _CASH_IN_TYPES and e.net_cash >= _ZERO for e in additions
         ):
             return snapshot
+        if snapshot.cash.settled < _ZERO:
+            raise AccountLedgerError(f"insufficient settled cash on {latest}")
         cutoffs = {e.trade_date for e in prefix if e.trade_date > first}
         if cutoffs:
             cutoffs.update(e.trade_date for e in additions)
@@ -296,8 +298,19 @@ class AccountLedgerRebuilder:
                 if (e.replacement_event_type or e.event_type)
                 in _POSITION_OUT_TYPES
                 | _CORPORATE_ACTION_TYPES
-                | {AccountEventType.SELL}
+                | {
+                    AccountEventType.SELL,
+                    AccountEventType.REVERSAL,
+                    AccountEventType.CORRECTION,
+                }
             )
+        # Debits can settle before their funding. Check the day's net
+        # settlement, so two legs that clear together remain valid.
+        cutoffs.update(
+            e.settlement_date
+            for e in events
+            if e.net_cash < _ZERO and e.settlement_date >= first
+        )
         # A pending merge is the only settlement that can decrease inventory.
         cutoffs.update(
             e.settlement_date
@@ -308,7 +321,14 @@ class AccountLedgerRebuilder:
         )
         for day in sorted(cutoffs - {latest}):
             retained = tuple(e for e in events if e.trade_date <= day)
-            self._project(retained, day)
+            # Reversals can target other reversals. A later control may
+            # revive a target that was already suppressed at this cutoff.
+            if day < latest and any(
+                e.event_type is AccountEventType.REVERSAL for e in additions
+            ):
+                self._validate_stream(account, retained)
+            if self._project(retained, day).settled_cash < _ZERO:
+                raise AccountLedgerError(f"insufficient settled cash on {day}")
         return snapshot
 
     def _project(

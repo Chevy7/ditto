@@ -90,6 +90,7 @@ from ditto_portfolio.account_returns import (
     ValuationObservation,
     compute_return_series,
     compute_seven_term_equity_conservation,
+    ledger_capital_changes,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
 from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
@@ -499,7 +500,9 @@ class ReviewCockpitQueryService:
             end_date=end_date,
         )
         mwr_xirr_rate = compute_period_xirr_rate(
-            effective_events=effective_visible,
+            changes=ledger_capital_changes(
+                visible_events, start=start_date.isoformat(), end=end_date.isoformat()
+            ),
             start_date=start_date,
             end_date=end_date,
             opening_equity=opening_snap.total_value,

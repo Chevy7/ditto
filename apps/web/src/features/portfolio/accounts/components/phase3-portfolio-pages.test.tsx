@@ -182,6 +182,50 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-a" } });
 	});
 
+	it("hides stale corporate actions until both reads agree and distinguishes a real empty result", async () => {
+		let requests = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/pending-corporate-actions", () =>
+				HttpResponse.json({
+					data: {
+						as_of_date: "2026-05-15",
+						items:
+							++requests === 1
+								? [
+										{
+											ledger_hash: "obsolete",
+											action_id: "manual-ca:divtax:manual-a:101:2026-05-15:ev-1",
+											account_id: "manual-a",
+											account_name: "主实盘账本",
+											action_kind: "dividend_tax_withholding",
+											instrument_id: 101,
+											ticker: "600519.SH",
+											instrument_name: "贵州茅台",
+											asset_class: "stock",
+											event_date: "2026-05-15",
+											suggested_event_type: "tax",
+											suggested_quantity: "0",
+											suggested_gross_amount: "200.00",
+											tax_rate: "0.20",
+											holding_period_bucket: "le_1m",
+											taxable_base_cny: "1000.00",
+											idempotency_key: "manual-ca:divtax:manual-a:101:2026-05-15:ev-1",
+											explanation: "卖出触发财税〔2015〕101号 20% 红利税补扣",
+										},
+									]
+								: [],
+					},
+				}),
+			),
+		);
+		render(<UnifiedAccountsPage activeTab="manual" initialAccountId="manual-a" />, { wrapper: createWrapper() });
+		await screen.findByText(/公司行动与账本版本不一致/);
+		expect(screen.queryByTestId("pending-corporate-actions-card")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "重读账本和公司行动" }));
+		await waitFor(() => expect(requests).toBe(2));
+		await waitFor(() => expect(screen.queryByText(/公司行动与账本版本不一致/)).toBeNull());
+		expect(screen.queryByTestId("pending-corporate-actions-card")).toBeNull();
+	});
 	it("UnifiedAccountsPage switches tabs zero-refresh and manages Paper Wave 2 auto-follow", async () => {
 		const onTabChange = vi.fn();
 		server.use(

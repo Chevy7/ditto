@@ -6,8 +6,9 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -59,6 +60,7 @@ from ditto_apps.models.account_ledger import (
     CreateManualAccountRequest,
     CsvImportResponse,
     ImportManualCsvRequest,
+    LedgerView,
     ManualAccountCatalogResponse,
     ManualAttachmentResponse,
     ManualEventRequest,
@@ -80,9 +82,31 @@ from ditto_apps.models.account_ledger import (
     StatementImportPreviewResponse,
     UploadManualAttachmentRequest,
 )
-from ditto_apps.models.envelope import APIResponse
+from ditto_apps.models.envelope import APIResponse, ReadSemantics
 
 router = APIRouter(prefix="/portfolio/accounts", tags=["portfolio"])
+
+
+@dataclass(frozen=True)
+class _LedgerClock:
+    ledger_day: date
+    market_day: date
+    historical_at: datetime | None
+    semantics: ReadSemantics
+
+
+def _ledger_clock(
+    day: date, phase: QueryPhase, view: LedgerView | None
+) -> _LedgerClock:
+    market = clock_daily_end_bound(day, phase)
+    if view == "working":
+        return _LedgerClock(day, market, None, "latest_available")
+    if view == "historical":
+        return _LedgerClock(
+            market, market, clock_to_shanghai_cutoff(day, phase), "pit_asof"
+        )
+    # Clients without a view request the current journal through the market date.
+    return _LedgerClock(market, market, None, "latest_available")
 
 
 def _decode_statement_payload(
@@ -377,17 +401,19 @@ async def preview_manual_reversal(
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ReversalPreviewResponse]:
     """Dry-run reversing one manual event and show before/after cash & holdings diff."""
-    effective_date = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
+    clock = _ledger_clock(body.as_of_date, body.phase, body.ledger_view)
+    effective_date = clock.ledger_day.isoformat()
     preview = await asyncio.to_thread(
         query.preview_reversal,
         account_id=account_id,
         reverses_event_id=body.reverses_event_id,
         trade_date=effective_date,
         settlement_date=effective_date,
+        historical_at=clock.historical_at,
     )
     return APIResponse(
         data=ReversalPreviewResponse.model_validate(preview),
-        read_semantics="pit_asof",
+        read_semantics=clock.semantics,
     )
 
 
@@ -514,9 +540,6 @@ async def upload_manual_attachment(
 
 
 # Unspecified view preserves the original end-of-day API for other consumers.
-LedgerView = Literal["working", "historical"]
-
-
 @router.get(
     "/{account_id}/ledger",
     response_model=APIResponse[AccountLedgerResponse],
@@ -539,26 +562,20 @@ async def get_manual_account_ledger(
     consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
     """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
-    effective_as_of = (
-        as_of_date
-        if ledger_view == "working"
-        else clock_daily_end_bound(as_of_date, phase)
-    ).isoformat()
+    clock = _ledger_clock(as_of_date, phase, ledger_view)
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     result = await asyncio.to_thread(
         query.get_for_display,
         kind="manual",
         valuation_clock=QueryClock(as_of_date, phase) if mark_to_market else None,
         account_id=target_account_id,
-        as_of=effective_as_of,
+        as_of=clock.ledger_day.isoformat(),
         recorded_through=recorded_through,
-        historical_at=clock_to_shanghai_cutoff(as_of_date, phase)
-        if ledger_view == "historical"
-        else None,
+        historical_at=clock.historical_at,
     )
     return APIResponse(
         data=AccountLedgerResponse.model_validate(result),
-        read_semantics="pit_asof",
+        read_semantics=clock.semantics,
     )
 
 
@@ -629,20 +646,18 @@ async def get_account_performance_summary(
     ledger_view: Annotated[LedgerView | None, Query()] = None,
 ) -> APIResponse[AccountPerformanceSummaryResponse]:
     """Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation."""
-    effective_end = clock_daily_end_bound(end_date, phase)
+    clock = _ledger_clock(end_date, phase, ledger_view)
     summary = await asyncio.to_thread(
         query.get_performance_summary,
         account_id=account_id,
         start_date=start_date,
-        end_date=end_date if ledger_view == "working" else effective_end,
-        valuation_end_date=effective_end,
-        historical_at=clock_to_shanghai_cutoff(end_date, phase)
-        if ledger_view == "historical"
-        else None,
+        end_date=clock.ledger_day,
+        valuation_end_date=clock.market_day,
+        historical_at=clock.historical_at,
     )
     return APIResponse(
         data=AccountPerformanceSummaryResponse.model_validate(summary),
-        read_semantics="pit_asof",
+        read_semantics=clock.semantics,
     )
 
 
@@ -660,22 +675,20 @@ async def list_pending_corporate_actions(
     ledger_view: Annotated[LedgerView | None, Query()] = None,
 ) -> APIResponse[PendingCorporateActionListResponse]:
     """List unbooked Manual ex-date dividends/splits and sell-date FIFO dividend tax."""
-    effective_as_of = clock_daily_end_bound(as_of_date, phase)
+    clock = _ledger_clock(as_of_date, phase, ledger_view)
     items = await asyncio.to_thread(
         query.list_pending_corporate_actions,
         account_id=account_id,
-        as_of_date=effective_as_of,
-        ledger_date=as_of_date if ledger_view == "working" else effective_as_of,
-        historical_at=clock_to_shanghai_cutoff(as_of_date, phase)
-        if ledger_view == "historical"
-        else None,
+        as_of_date=clock.market_day,
+        ledger_date=clock.ledger_day,
+        historical_at=clock.historical_at,
     )
     return APIResponse(
         data=PendingCorporateActionListResponse(
-            as_of_date=effective_as_of,
+            as_of_date=clock.market_day,
             items=tuple(
                 PendingCorporateActionResponse.model_validate(item) for item in items
             ),
         ),
-        read_semantics="pit_asof",
+        read_semantics=clock.semantics,
     )
