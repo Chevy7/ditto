@@ -380,7 +380,9 @@ def apply_ledger_event_to_lots(
         cost = (
             event.gross_amount + event.fees + event.tax
             if kind == "BUY"
-            else security_value(event.gross_amount, event.quantity, event.price)
+            else security_value(
+                gross=event.gross_amount, quantity=event.quantity, price=event.price
+            )
         )
         return add_position_lot(
             lots,

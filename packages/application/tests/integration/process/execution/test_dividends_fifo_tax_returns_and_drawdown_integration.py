@@ -1071,7 +1071,8 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                 ),
             )
         )
-    if legacy:
+
+    def correct_sale_note(seconds: int) -> None:
         journal.append(
             create_account_event(
                 account=m1,
@@ -1082,7 +1083,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                     replacement_event_type=AccountEventType.SELL,
                     trade_date="2026-05-11",
                     settlement_date="2026-05-11",
-                    recorded_at=_NOW + timedelta(seconds=15),
+                    recorded_at=_NOW + timedelta(seconds=seconds),
                     idempotency_key="manual-correction:sale-note",
                     actor="user",
                     note="仅更正备注",
@@ -1094,6 +1095,9 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
                 ),
             )
         )
+
+    if legacy:
+        correct_sale_note(15)
     # Booking either sale must leave exactly the other tax pending.
     action = f"manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-{sale}"
     other = f"manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-{3 - sale}"
@@ -1232,28 +1236,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
         )
         assert pending_taxes() == {other: other}
         if not legacy:
-            journal.append(
-                create_account_event(
-                    account=m1,
-                    draft=AccountEventDraft(
-                        event_type=AccountEventType.CORRECTION,
-                        event_id="sale-note",
-                        corrects_event_id="m1-sell-2",
-                        replacement_event_type=AccountEventType.SELL,
-                        trade_date="2026-05-11",
-                        settlement_date="2026-05-11",
-                        recorded_at=_NOW + timedelta(seconds=26),
-                        idempotency_key="manual-correction:sale-note",
-                        actor="user",
-                        note="仅更正备注",
-                        source=AccountEventSource.MANUAL_ENTRY,
-                        instrument_id=InstrumentId(101),
-                        quantity=Decimal("400"),
-                        price=Decimal("22.00"),
-                        gross_amount=Decimal("8800.00"),
-                    ),
-                )
-            )
+            correct_sale_note(26)
         assert pending_taxes() == {other: other}
     for i in range(2):
         journal.append(

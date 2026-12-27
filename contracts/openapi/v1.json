@@ -77258,7 +77258,7 @@
     },
     "/api/v1/portfolio/reviews/cockpit": {
       "get": {
-        "description": "Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Review by trade date using the latest ledger revisions, including backfills.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "portfolio_review_get_cockpit",
         "parameters": [
           {

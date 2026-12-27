@@ -78,9 +78,19 @@ def _capital_change(
     )
 
 
-def ledger_capital_changes(
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LedgerMovement:
+    """One effective entry added to or removed from a closing snapshot."""
+
+    on_date: str
+    event: AccountEvent
+    removed: bool
+    capital: CapitalChange | None
+
+
+def ledger_movements(
     events: Iterable[AccountEvent], *, start: str, end: str
-) -> tuple[CapitalChange, ...]:
+) -> tuple[LedgerMovement, ...]:
     """
     Match daily funding to the same visible stream as each closing valuation.
 
@@ -100,7 +110,19 @@ def ledger_capital_changes(
         ),
         default=None,
     )
-    changes: list[CapitalChange] = []
+    movements: list[LedgerMovement] = []
+
+    def record(event: AccountEvent, day: str, *, removed: bool) -> None:
+        capital = _capital_change(
+            event,
+            day,
+            removed=removed,
+            cash_only=first_non_cash is None or day < first_non_cash,
+        )
+        movements.append(
+            LedgerMovement(on_date=day, event=event, removed=removed, capital=capital)
+        )
+
     for stream in accounts.values():
         control_days = {
             event.trade_date
@@ -112,15 +134,8 @@ def ledger_capital_changes(
         for event in stream:
             if event.trade_date < start or event.trade_date in control_days:
                 continue
-            if change := _capital_change(
-                event,
-                event.trade_date,
-                removed=False,
-                cash_only=first_non_cash is None or event.trade_date < first_non_cash,
-            ):
-                changes.append(change)
+            record(event, event.trade_date, removed=False)
         for day in sorted(control_days):
-            cash_only = first_non_cash is None or day < first_non_cash
             before = {
                 e.event_id: e
                 for e in resolve_effective_events(
@@ -138,10 +153,16 @@ def ledger_capital_changes(
                 (after, before, False),
             ):
                 for key, event in source.items():
-                    if key not in other and (
-                        change := _capital_change(
-                            event, day, removed=removed, cash_only=cash_only
-                        )
-                    ):
-                        changes.append(change)
-    return tuple(sorted(changes, key=lambda change: change.flow.on_date))
+                    if key not in other:
+                        record(event, day, removed=removed)
+    return tuple(sorted(movements, key=lambda movement: movement.on_date))
+
+
+def ledger_capital_changes(
+    events: Iterable[AccountEvent], *, start: str, end: str
+) -> tuple[CapitalChange, ...]:
+    return tuple(
+        movement.capital
+        for movement in ledger_movements(events, start=start, end=end)
+        if movement.capital is not None
+    )

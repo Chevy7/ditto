@@ -298,6 +298,7 @@ def _make_ev(
     risk_1r: str | None = None,
     tags: tuple[str, ...] = (),
     rev: str | None = None,
+    correct_buy: str | None = None,
 ):
     src = (
         AccountEventSource.PAPER_ENGINE
@@ -311,7 +312,7 @@ def _make_ev(
             event_type=etype,
             trade_date=tday,
             settlement_date=sday,
-            recorded_at=_NOW,
+            recorded_at=_NOW + timedelta(seconds=1) if correct_buy else _NOW,
             idempotency_key=f"k-{eid}",
             actor="tester",
             source=src,
@@ -325,6 +326,8 @@ def _make_ev(
             risk_1r=Decimal(risk_1r) if risk_1r is not None else None,
             tags=tags,
             reverses_event_id=rev,
+            corrects_event_id=correct_buy,
+            replacement_event_type=AccountEventType.BUY if correct_buy else None,
         ),
     )
 
@@ -1152,8 +1155,16 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
             )
             assert identity.reconciles
             assert identity.discrepancy == 0
-            if scope == "manual-a" and appreciated:
-                assert identity.net_pnl_after_fees == 1500
+            if scope == "manual-a":
+                earned = 1500 if appreciated else 900
+                assert identity.net_pnl_after_fees == earned
+                assert [c.pnl_amount for c in day_view.top_contributors] == [earned]
+                assert {s.segment_type for s in day_view.segment_returns} == {
+                    "market_cap",
+                    "industry",
+                }
+                for group in day_view.segment_returns:
+                    assert group.compounded_return == pytest.approx(earned / 11500)
                 assert terms.realized_price_pnl == 0
         trades_view = cockpit_svc.list_trades(
             account_id="ALL_MANUAL",
@@ -1343,8 +1354,121 @@ def test_transfer_review_keeps_cost_and_reversed_prior_day_fee(
             assert day.equity_conservation is not None
             assert day.equity_conservation.trading_fees_and_charges == Decimal("-20")
             assert day.cash_identity.net_pnl_after_fees == 170
-        costs, _ = service._period_buy_and_closed_maps((position,), ())
-        assert costs == {1: 1000.0}
+        inception = service.get_cockpit(
+            account_id="manual-1",
+            start_date=date(2026, 3, 2),
+            end_date=date(2026, 3, 2),
+        )
+        assert [item.pnl_amount for item in inception.top_contributors] == [
+            inception.cash_identity.net_pnl_after_fees
+        ]
+        d3 = "2026-03-05"
+        journal.append(
+            _make_ev(
+                a, "cancel-transfer", AccountEventType.REVERSAL, d3, d3, rev="stock"
+            )
+        )
+        for scope in ("manual-1", "ALL_MANUAL"):
+            reverted = service.get_cockpit(
+                account_id=scope, start_date=date(2026, 3, 5), end_date=date(2026, 3, 5)
+            )
+            assert reverted.cash_identity.net_pnl_after_fees == -300
+            assert [item.pnl_amount for item in reverted.top_contributors] == [-300]
+    finally:
+        journal.close()
+        meta_pool.close_all()
+
+
+@pytest.mark.parametrize("same_day_correction", [True, False])
+def test_review_fifo_follows_trade_days_for_late_entries(
+    tmp_path: Path, same_day_correction: bool
+) -> None:
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "review.sqlite"))
+    meta_pool = SQLitePool(str(tmp_path / "review_meta.sqlite"))
+    sig_store = SQLiteEodSignalStore(meta_pool)
+    sig_store.init_schema()
+    try:
+        acc = AccountDefinition(
+            account_id="late",
+            kind=AccountKind.MANUAL,
+            name="Late entry",
+            opened_at=_NOW,
+        )
+        journal.create_account(acc)
+        d0, d1, d2 = "2026-03-02", "2026-03-03", "2026-03-04"
+        journal.append_many(
+            (
+                _make_ev(
+                    acc, "open", AccountEventType.OPENING_CASH, d0, d0, gross="10000"
+                ),
+                _make_ev(
+                    acc,
+                    "first",
+                    AccountEventType.BUY,
+                    d1,
+                    d1,
+                    iid=1,
+                    qty="100",
+                    px="10",
+                    gross="1000",
+                ),
+                _make_ev(
+                    acc,
+                    "late",
+                    AccountEventType.BUY,
+                    d1 if same_day_correction else d0,
+                    d1 if same_day_correction else d0,
+                    iid=1,
+                    qty="100",
+                    px="12",
+                    gross="1200",
+                ),
+                _make_ev(
+                    acc,
+                    "sell",
+                    AccountEventType.SELL,
+                    d2,
+                    d2,
+                    iid=1,
+                    qty="100",
+                    px="13",
+                    gross="1300",
+                ),
+            )
+        )
+        if same_day_correction:
+            journal.append(
+                _make_ev(
+                    acc,
+                    "repriced",
+                    AccountEventType.CORRECTION,
+                    d1,
+                    d1,
+                    iid=1,
+                    qty="100",
+                    px="11",
+                    gross="1100",
+                    correct_buy="first",
+                )
+            )
+        service = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            reference_store=control,
+            signal_store=sig_store,
+            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader(())),
+        )
+        for scope in ("late", "ALL_MANUAL"):
+            view = service.list_trades(
+                account_id=scope,
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 4),
+                include_overlays=False,
+            )
+            assert [item.net_pnl for item in view.trades if item.is_closed] == [
+                200 if same_day_correction else 100
+            ]
     finally:
         journal.close()
         meta_pool.close_all()

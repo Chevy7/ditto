@@ -1221,3 +1221,17 @@ def test_legal_backfill_preserves_journal_order_in_consolidated_review(
         assert summary["ending_equity"] == summary["net_external_inflow"] == 200
         assert summary["reconciles"]
         assert summary["net_pnl_after_fees"] == 0
+        prior = {**window, "end_date": "2026-12-23"}
+        historical = client.get(
+            f"{root}/{identity}/performance-summary",
+            params={**prior, "ledger_view": "historical"},
+        )
+        assert historical.status_code == 200, historical.text
+        assert Decimal(historical.json()["data"]["conservation"]["ending_equity"]) == 0
+        review = client.get(
+            "/api/v1/portfolio/reviews/cockpit",
+            params={**prior, "account_id": identity},
+        )
+        assert review.status_code == 200, review.text
+        assert review.json()["data"]["cash_identity"]["ending_equity"] == 200
+        assert review.json()["read_semantics"] == "latest_available"

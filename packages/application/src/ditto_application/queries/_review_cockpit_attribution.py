@@ -45,6 +45,7 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
 )
+from ditto_portfolio.ledger_capital import LedgerMovement
 from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
 from ditto_application.queries._lake_frames import shift_date_clamped
@@ -59,6 +60,7 @@ __all__ = [
     "build_multi_period_style_attribution_inputs",
     "build_veto_counterfactual_inputs",
     "compute_rebalancing_model_return",
+    "instrument_performance",
     "resolve_benchmark_index_code",
     "resolve_veto_policy",
 ]
@@ -147,7 +149,7 @@ class BrinsonAssemblyContext:
 
     account: AccountDefinition
     visible_events: tuple[AccountEvent, ...]
-    effective_visible: tuple[AccountEvent, ...]
+    movements: tuple[LedgerMovement, ...]
     rebuilder: AccountLedgerRebuilder
     lake_query: LakeQueryService
     reference_store: ReferenceReaderPort
@@ -510,35 +512,20 @@ def _build_subperiod_pairs(
     return pairs
 
 
-def _day_external_inflow(day_events: Sequence[AccountEvent]) -> float:
-    inflow = 0.0
-    for ev in day_events:
-        eff = ev.replacement_event_type or ev.event_type
-        if eff in {
-            AccountEventType.OPENING_CASH,
-            AccountEventType.DEPOSIT,
-            AccountEventType.WITHDRAWAL,
-        }:
-            inflow += float(ev.net_cash)
-        elif eff in {
-            AccountEventType.OPENING_POSITION,
-            AccountEventType.TRANSFER_IN,
-        }:
-            val = float(ev.security_transfer_value)
-            inflow += val
-        elif eff is AccountEventType.TRANSFER_OUT:
-            val = float(ev.security_transfer_value)
-            inflow -= val
-    return inflow
+def _day_external_inflow(day_events: Sequence[LedgerMovement]) -> float:
+    return sum(
+        float(m.capital.signed_value) for m in day_events if m.capital is not None
+    )
 
 
-def _day_instrument_flows(
-    day_events: Sequence[AccountEvent],
+def _instrument_flows(
+    day_events: Sequence[LedgerMovement],
 ) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
     buy_cost: dict[int, float] = {}
     sell_proc: dict[int, float] = {}
     div_cash: dict[int, float] = {}
-    for ev in day_events:
+    for movement in day_events:
+        ev = movement.event
         if ev.instrument_id is None:
             continue
         iid = int(ev.instrument_id)
@@ -548,24 +535,69 @@ def _day_instrument_flows(
             AccountEventType.OPENING_POSITION,
             AccountEventType.TRANSFER_IN,
         }:
-            cost = float(ev.position_inflow_cost)
-            buy_cost[iid] = buy_cost.get(iid, 0.0) + max(0.0, cost)
-        elif eff is AccountEventType.SELL:
-            proc = float(ev.gross_amount - ev.fees - ev.tax)
-            sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, proc)
-        elif eff is AccountEventType.TRANSFER_OUT:
-            val = float(ev.security_transfer_value)
-            sell_proc[iid] = sell_proc.get(iid, 0.0) + max(0.0, val)
+            value = float(ev.position_inflow_cost)
+            target = sell_proc if movement.removed else buy_cost
+        elif eff in (AccountEventType.SELL, AccountEventType.TRANSFER_OUT):
+            value = float(
+                ev.net_cash
+                if eff is AccountEventType.SELL
+                else ev.security_transfer_value
+            )
+            target = buy_cost if movement.removed else sell_proc
         elif eff is AccountEventType.DIVIDEND:
-            div_cash[iid] = div_cash.get(iid, 0.0) + float(ev.net_cash)
+            value = float(-ev.net_cash if movement.removed else ev.net_cash)
+            target = div_cash
+        else:
+            continue
+        target[iid] = target.get(iid, 0.0) + value
     return buy_cost, sell_proc, div_cash
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentPerformance:
+    instrument_id: int
+    capital: float
+    pnl: float
+
+
+def instrument_performance(
+    open_snap: PortfolioSnapshot,
+    end_snap: PortfolioSnapshot,
+    events: Sequence[LedgerMovement],
+) -> tuple[InstrumentPerformance, ...]:
+    """Apply market values and signed flows consistently across attribution views."""
+    opening = {int(p.instrument_id): float(p.market_value) for p in open_snap.positions}
+    ending = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
+    cost, proceeds, dividends = _instrument_flows(events)
+    instruments = sorted(
+        opening.keys()
+        | ending.keys()
+        | cost.keys()
+        | proceeds.keys()
+        | dividends.keys()
+    )
+    result: list[InstrumentPerformance] = []
+    for iid in instruments:
+        invested = opening.get(iid, 0.0) + cost.get(iid, 0.0)
+        end_value = ending.get(iid, 0.0)
+        result.append(
+            InstrumentPerformance(
+                instrument_id=iid,
+                capital=invested or end_value,
+                pnl=end_value
+                + proceeds.get(iid, 0.0)
+                + dividends.get(iid, 0.0)
+                - invested,
+            )
+        )
+    return tuple(result)
 
 
 def _build_day_portfolio_buckets(
     *,
     open_snap: PortfolioSnapshot,
     end_snap: PortfolioSnapshot,
-    day_events: Sequence[AccountEvent],
+    day_events: Sequence[LedgerMovement],
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     curr_d: date,
 ) -> tuple[BrinsonBucketInput, ...] | None:
@@ -574,27 +606,14 @@ def _build_day_portfolio_buckets(
     )
     if nav_basis <= _EPS:
         return None
-    open_pos = {
-        int(p.instrument_id): float(p.market_value) for p in open_snap.positions
-    }
-    end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
-    buy_cost, sell_proc, div_cash = _day_instrument_flows(day_events)
-    all_iids = sorted(set(open_pos) | set(end_pos) | set(buy_cost) | set(sell_proc))
-
     ind_cap: dict[str, float] = {}
     ind_pnl: dict[str, float] = {}
-    for iid in all_iids:
-        o_mv = open_pos.get(iid, 0.0)
-        e_mv = end_pos.get(iid, 0.0)
-        b_c = buy_cost.get(iid, 0.0)
-        s_p = sell_proc.get(iid, 0.0)
-        cap = (o_mv + b_c) or e_mv
-        if cap <= _EPS:
+    for item in instrument_performance(open_snap, end_snap, day_events):
+        if item.capital <= _EPS:
             continue
-        pnl = e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
-        ind = resolve_industry_on(ind_intervals, iid, curr_d)
-        ind_cap[ind] = ind_cap.get(ind, 0.0) + cap
-        ind_pnl[ind] = ind_pnl.get(ind, 0.0) + pnl
+        ind = resolve_industry_on(ind_intervals, item.instrument_id, curr_d)
+        ind_cap[ind] = ind_cap.get(ind, 0.0) + item.capital
+        ind_pnl[ind] = ind_pnl.get(ind, 0.0) + item.pnl
 
     sum_ind_cap = sum(ind_cap.values())
     if sum_ind_cap <= _EPS:
@@ -747,7 +766,7 @@ def build_multi_period_brinson_inputs(
     acct_iids = sorted(
         {
             int(e.instrument_id)
-            for e in ctx.effective_visible
+            for e in ctx.visible_events
             if e.instrument_id is not None
         }
     )
@@ -786,8 +805,8 @@ def build_multi_period_brinson_inputs(
         )
         day_events = tuple(
             e
-            for e in ctx.effective_visible
-            if prev_d.isoformat() < e.trade_date <= curr_d.isoformat()
+            for e in ctx.movements
+            if prev_d.isoformat() < e.on_date <= curr_d.isoformat()
         )
         p_buckets = _build_day_portfolio_buckets(
             open_snap=open_snap,
@@ -851,7 +870,7 @@ def _portfolio_day_weights_and_return(
     *,
     open_snap: PortfolioSnapshot,
     end_snap: PortfolioSnapshot,
-    day_events: Sequence[AccountEvent],
+    day_events: Sequence[LedgerMovement],
 ) -> tuple[dict[int, float], float] | None:
     nav_basis = float(open_snap.total_value) + max(
         _day_external_inflow(day_events), 0.0
@@ -862,21 +881,11 @@ def _portfolio_day_weights_and_return(
         int(p.instrument_id): float(p.market_value) for p in open_snap.positions
     }
     end_pos = {int(p.instrument_id): float(p.market_value) for p in end_snap.positions}
-    buy_cost, sell_proc, div_cash = _day_instrument_flows(day_events)
-    all_iids = sorted(set(open_pos) | set(end_pos) | set(buy_cost) | set(sell_proc))
-
-    cap_by_iid: dict[int, float] = {}
-    total_pnl = 0.0
-    for iid in all_iids:
-        o_mv = open_pos.get(iid, 0.0)
-        e_mv = end_pos.get(iid, 0.0)
-        b_c = buy_cost.get(iid, 0.0)
-        s_p = sell_proc.get(iid, 0.0)
-        cap = (o_mv + b_c) or e_mv
-        if cap <= _EPS:
-            continue
-        cap_by_iid[iid] = cap
-        total_pnl += e_mv + s_p - o_mv - b_c + div_cash.get(iid, 0.0)
+    total_pnl = sum(
+        item.pnl
+        for item in instrument_performance(open_snap, end_snap, day_events)
+        if item.capital > _EPS
+    )
 
     # Always evaluate daily portfolio return against nav_basis (never divide
     # by 2x nav_basis on full-rebalance days!). Use beginning-of-day exposure
@@ -1087,7 +1096,7 @@ def build_multi_period_style_attribution_inputs(
     acct_iids = sorted(
         {
             int(e.instrument_id)
-            for e in ctx.effective_visible
+            for e in ctx.visible_events
             if e.instrument_id is not None
         }
     )
@@ -1129,8 +1138,8 @@ def build_multi_period_style_attribution_inputs(
         )
         day_events = tuple(
             e
-            for e in ctx.effective_visible
-            if prev_d.isoformat() < e.trade_date <= curr_d.isoformat()
+            for e in ctx.movements
+            if prev_d.isoformat() < e.on_date <= curr_d.isoformat()
         )
         port_res = _portfolio_day_weights_and_return(
             open_snap=open_snap,

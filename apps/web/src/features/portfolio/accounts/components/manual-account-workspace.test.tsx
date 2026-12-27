@@ -1715,22 +1715,38 @@ describe("Manual preview and posting recovery", () => {
 			view.unmount();
 			useManualDraftsStore.getState().resetAll();
 			const incoming = mode === "incoming" || mode === "replace";
-			render(
-				<ManualAccountWorkspace
-					accountId="manual-a"
-					asOf="2026-09-01"
-					incomingPlanDraft={
-						incoming
-							? { side: "buy", instrumentId: 600519, tsCode: "600519.SH", name: "贵州茅台", quantity: 100, price: 1500 }
-							: undefined
-					}
-				/>,
-				{ wrapper: createWrapper() },
-			);
+			const mountToday = () =>
+				render(
+					<ManualAccountWorkspace
+						accountId="manual-a"
+						asOf="2026-09-01"
+						incomingPlanDraft={
+							incoming
+								? {
+										side: "buy",
+										instrumentId: 600519,
+										tsCode: "600519.SH",
+										name: "贵州茅台",
+										quantity: 100,
+										price: 1500,
+									}
+								: undefined
+						}
+					/>,
+					{ wrapper: createWrapper() },
+				);
+			const today = mountToday();
 			await screen.findByText(/回执待核对.*2026-08-31/);
 			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
 			expect(writes).toHaveLength(1);
-			if (mode === "replace") fireEvent.change(screen.getByLabelText("数量"), { target: { value: "20" } });
+			if (mode === "replace") {
+				fireEvent.change(screen.getByLabelText("数量"), { target: { value: "20" } });
+				today.unmount();
+				useManualDraftsStore.getState().resetAll();
+				mountToday();
+				await screen.findByText(/回执待核对.*2026-08-31/);
+				expect(screen.getByLabelText("数量")).toHaveValue("20");
+			}
 			fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
 			expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
 			fireEvent.change(screen.getByLabelText("备注"), { target: { value: "x" } });
@@ -1827,6 +1843,14 @@ describe("Manual preview and posting recovery", () => {
 			expect(writes[0]?.key).toMatch(/^manual-event:/);
 			expect(writes[0]).toEqual(writes[1]);
 			expect(committed.size).toBe(1);
+			fireEvent.change(screen.getByLabelText("备注"), { target: { value: "changed" } });
+			fireEvent.change(screen.getByLabelText("备注"), { target: { value: " " } });
+			fireEvent.change(screen.getByLabelText("总额"), { target: { value: "800.00" } });
+			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+			await waitFor(() => expect(writes).toHaveLength(3));
+			expect(writes[2]).toEqual(writes[1]);
+			expect(committed.size).toBe(1);
+			await waitFor(() => expect(screen.getByRole("button", { name: "另录同额" })).toBeEnabled());
 			fireEvent.click(screen.getByRole("button", { name: "另录同额" }));
 			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
 			await waitFor(() => expect(committed.size).toBe(2));

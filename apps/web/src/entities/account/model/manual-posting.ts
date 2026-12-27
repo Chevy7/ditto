@@ -125,6 +125,18 @@ function sameOptional(
 	const expected = units(requested, scale);
 	return expected !== null && expected === units(received, scale, "receipt");
 }
+/** Compare one form's canonical values without changing the stored wire payload. */
+export function sameManualPosting(left: ManualEventRequest, right: ManualEventRequest) {
+	const signature = (body: ManualEventRequest) => {
+		const { price, quantity, gross_amount, fees, tax, ...rest } = body;
+		const amounts = [units(price, 4), units(quantity, 4), units(gross_amount, 2), units(fees, 2), units(tax, 2)];
+		if (amounts.includes(null)) return null;
+		return JSON.stringify([rest, amounts.map(String)]);
+	};
+	const prior = signature(left);
+	return prior !== null && prior === signature(right);
+}
+
 type PostingPayload = Omit<ManualEventRequest, "event_type"> & { event_type: ManualBusinessEventType | "reversal" };
 function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
 	const quantity = units(body.quantity, 4),

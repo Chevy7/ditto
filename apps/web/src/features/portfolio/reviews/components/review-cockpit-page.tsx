@@ -274,7 +274,11 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 
 	return (
 		<div data-testid="review-cockpit-page" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
-			<HistoricalIndependentBanner isHistorical={rc.isHistoricalReadOnly} asOfDate={rc.clockAsOfDate} />
+			<HistoricalIndependentBanner
+				isHistorical={rc.isHistoricalReadOnly}
+				asOfDate={rc.clockAsOfDate}
+				scopeNote="复盘使用最新账本修订，可能包含快照日后补录的流水。"
+			/>
 
 			<ReviewHeader
 				cockpit={cockpit}

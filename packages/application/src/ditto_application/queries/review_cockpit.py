@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
@@ -85,7 +85,12 @@ from ditto_portfolio.account_returns import (
     SevenTermEquityConservation,
     reconcile_equity_snapshots,
 )
-from ditto_portfolio.ledger_capital import CapitalChange, ledger_capital_changes
+from ditto_portfolio.ledger_capital import (
+    CapitalChange,
+    LedgerMovement,
+    ledger_capital_changes,
+    ledger_movements,
+)
 from ditto_risk.portfolio_risk import classify_market_cap_cny
 from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
 
@@ -100,6 +105,7 @@ from ditto_application.queries._review_cockpit_attribution import (
     build_multi_period_style_attribution_inputs,
     build_veto_counterfactual_inputs,
     compute_rebalancing_model_return,
+    instrument_performance,
     resolve_benchmark_index_code,
     resolve_veto_policy,
 )
@@ -183,11 +189,9 @@ class _BrinsonInputs:
 
     account: AccountDefinition
     visible_events: tuple[AccountEvent, ...]
-    effective_visible: tuple[AccountEvent, ...]
+    movements: tuple[LedgerMovement, ...]
     opening_snap: PortfolioSnapshot
     ending_snap: PortfolioSnapshot
-    period_events: tuple[AccountEvent, ...]
-    trades: tuple[TradeReplayMetrics, ...]
     nav_basis: float
     start_date: date
     end_date: date
@@ -415,7 +419,6 @@ class ReviewCockpitQueryService:
         # PIT invariant: strictly truncate control events at trade_date <= end_date!
         visible_events = _events_up_to(all_events, end_date)
         effective_visible = self._resolve_effective_for_stream(
-            account_id=account_id,
             visible_events=visible_events,
         )
         period_events = tuple(
@@ -424,9 +427,10 @@ class ReviewCockpitQueryService:
             if start_date.isoformat() <= e.trade_date <= end_date.isoformat()
         )
 
-        changes = ledger_capital_changes(
+        movements = ledger_movements(
             visible_events, start=start_date.isoformat(), end=end_date.isoformat()
         )
+        changes = tuple(m.capital for m in movements if m.capital is not None)
         equity_conservation = reconcile_equity_snapshots(
             events=visible_events, open_snap=opening_snap, end_snap=ending_snap
         )
@@ -478,11 +482,9 @@ class ReviewCockpitQueryService:
                 _BrinsonInputs(
                     account=account,
                     visible_events=visible_events,
-                    effective_visible=effective_visible,
+                    movements=movements,
                     opening_snap=opening_snap,
                     ending_snap=ending_snap,
-                    period_events=period_events,
-                    trades=trades,
                     nav_basis=nav_basis,
                     start_date=start_date,
                     end_date=end_date,
@@ -669,7 +671,6 @@ class ReviewCockpitQueryService:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
         effective_visible = self._resolve_effective_for_stream(
-            account_id=account_id,
             visible_events=_events_up_to(all_events, end_date),
         )
         end_prices = load_close_prices_on(
@@ -773,7 +774,6 @@ class ReviewCockpitQueryService:
         self._validate_date_range(start_date, end_date)
         _account, all_events, _rebuilder = self._resolve_account_stream(account_id)
         effective_visible = self._resolve_effective_for_stream(
-            account_id=account_id,
             visible_events=_events_up_to(all_events, end_date),
         )
         end_prices = load_close_prices_on(
@@ -893,22 +893,19 @@ class ReviewCockpitQueryService:
     @staticmethod
     def _resolve_effective_for_stream(
         *,
-        account_id: str,
         visible_events: tuple[AccountEvent, ...],
     ) -> tuple[AccountEvent, ...]:
-        if not is_consolidated_manual_account_id(account_id):
-            return resolve_effective_events(visible_events)
         by_acct: dict[str, list[AccountEvent]] = {}
         for ev in visible_events:
             by_acct.setdefault(ev.account_id, []).append(ev)
-        sequenced: list[tuple[str, datetime, str, int, AccountEvent]] = []
-        for acct_id in sorted(by_acct):
-            for seq_idx, ev in enumerate(resolve_effective_events(by_acct[acct_id])):
-                sequenced.append(
-                    (ev.trade_date, ev.recorded_at, ev.account_id, seq_idx, ev)
-                )
-        sequenced.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-        return tuple(item[4] for item in sequenced)
+        # Resolve controls in original append order per journal. Stable trade-date
+        # sorting then preserves the replaced lot's position within each day.
+        effective = (
+            ev
+            for acct_id in sorted(by_acct)
+            for ev in resolve_effective_events(by_acct[acct_id])
+        )
+        return tuple(sorted(effective, key=lambda ev: ev.trade_date))
 
     def _require_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
@@ -930,11 +927,9 @@ class ReviewCockpitQueryService:
         # income, fees and taxes booked before the requested period.
         net_capital = sum((c.signed_value for c in changes), Decimal("0"))
         ledger_pnl = (
-            conservation.realized_price_pnl
-            + conservation.unrealized_pnl_delta
-            + conservation.pretax_cash_dividends
-            - conservation.dividend_and_withholding_taxes
-            - conservation.trading_fees_and_charges
+            conservation.expected_ending_equity
+            - conservation.opening_equity
+            - conservation.net_external_inflow
         )
         delta = conservation.ending_equity - conservation.opening_equity
         discrepancy = float(delta - net_capital - ledger_pnl)
@@ -1221,32 +1216,6 @@ class ReviewCockpitQueryService:
         )
         return comparability, waterfall
 
-    @staticmethod
-    def _period_buy_and_closed_maps(
-        period_events: tuple[AccountEvent, ...],
-        trades: tuple[TradeReplayMetrics, ...],
-    ) -> tuple[dict[int, float], dict[int, float]]:
-        buy_cost_by_iid: dict[int, float] = {}
-        for ev in period_events:
-            eff_type = ev.replacement_event_type or ev.event_type
-            if ev.instrument_id is None:
-                continue
-            if eff_type in {
-                AccountEventType.BUY,
-                AccountEventType.OPENING_POSITION,
-                AccountEventType.TRANSFER_IN,
-            }:
-                iid = int(ev.instrument_id)
-                cost = float(ev.position_inflow_cost)
-                buy_cost_by_iid[iid] = buy_cost_by_iid.get(iid, 0.0) + max(0.0, cost)
-        closed_pnl_by_iid: dict[int, float] = {}
-        for t in trades:
-            if t.is_closed:
-                closed_pnl_by_iid[t.instrument_id] = (
-                    closed_pnl_by_iid.get(t.instrument_id, 0.0) + t.net_pnl
-                )
-        return buy_cost_by_iid, closed_pnl_by_iid
-
     def _build_brinson_contributors_and_segments(
         self,
         ctx: _BrinsonInputs,
@@ -1273,27 +1242,14 @@ class ReviewCockpitQueryService:
             if ctx.nav_basis > _EPS
             else (ending_eq if ending_eq > _EPS else 1.0)
         )
-        open_pos = {int(p.instrument_id): p for p in ctx.opening_snap.positions}
-        end_pos = {int(p.instrument_id): p for p in ctx.ending_snap.positions}
-        buy_cost_by_iid, closed_pnl_by_iid = self._period_buy_and_closed_maps(
-            ctx.period_events, ctx.trades
-        )
-
-        all_iids = sorted(
-            set(open_pos) | set(end_pos) | set(closed_pnl_by_iid) | set(buy_cost_by_iid)
-        )
         contrib_inputs: list[ContributionInput] = []
         segment_obs: list[SegmentReturnInput] = []
-
-        for iid in all_iids:
-            op = open_pos.get(iid)
-            ep = end_pos.get(iid)
-            open_mv = float(op.market_value) if op is not None else 0.0
-            end_mv = float(ep.market_value) if ep is not None else 0.0
-            capital_basis = open_mv + buy_cost_by_iid.get(iid, 0.0) or end_mv
-            open_unr = float(op.unrealized_pnl) if op is not None else 0.0
-            end_unr = float(ep.unrealized_pnl) if ep is not None else 0.0
-            period_pnl = (end_unr - open_unr) + closed_pnl_by_iid.get(iid, 0.0)
+        for item in instrument_performance(
+            ctx.opening_snap, ctx.ending_snap, ctx.movements
+        ):
+            iid = item.instrument_id
+            capital_basis = item.capital
+            period_pnl = item.pnl
             pos_ret = (period_pnl / capital_basis) if capital_basis > _EPS else 0.0
 
             ind = ind_map.get(iid, "Unclassified")
@@ -1320,7 +1276,7 @@ class ReviewCockpitQueryService:
         assembly_ctx = BrinsonAssemblyContext(
             account=ctx.account,
             visible_events=ctx.visible_events,
-            effective_visible=ctx.effective_visible,
+            movements=ctx.movements,
             rebuilder=rebuilder or self._rebuilder,
             lake_query=self._lake_query,
             reference_store=self._reference_store,

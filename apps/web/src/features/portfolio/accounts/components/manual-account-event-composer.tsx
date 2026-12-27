@@ -3,6 +3,7 @@ import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/com
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { sameManualPosting } from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
@@ -265,6 +266,10 @@ function toBody(form: EventFormState, key: string): ManualEventRequest {
 
 export type ManualPostingOutcome = "confirmed" | "rejected" | "unknown";
 
+function matchesPostingForm(intent: ManualPosting, current: EventFormState) {
+	return sameManualPosting(toBody(intent.form, intent.key), toBody(current, intent.key));
+}
+
 function canRestore(intent: ManualPosting): boolean {
 	const { form, key, payload } = intent;
 	if (
@@ -410,7 +415,7 @@ export function ManualAccountEventComposer({
 	const [pending, setPending] = useState(() => (savedPosting && canRestore(savedPosting) ? savedPosting : null));
 	const invalidPosting = Boolean(savedPosting && !canRestore(savedPosting));
 	const [submitting, setSubmitting] = useState(false);
-	const [confirmedKey, setConfirmedKey] = useState<string>();
+	const [confirmed, setConfirmed] = useState<ManualPosting | null>(null);
 	const initialBuyReadRef = useRef<ReturnType<typeof getScopedDraft> | null>(null);
 	if (initialBuyReadRef.current === null && !correctionTarget) {
 		initialBuyReadRef.current = useManualDraftsStore.getState().getScopedDraft(draftAccountKey, "buy", asOf);
@@ -447,21 +452,25 @@ export function ManualAccountEventComposer({
 	accountIdRef.current = accountId;
 
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
-	const [draftKey, setDraftKey] = useState<string>(() => pending?.key ?? idempotencyKey(keyPrefix));
+	const [newKey, setDraftKey] = useState<string>(() => pending?.key ?? idempotencyKey(keyPrefix));
 	const [restoredSourceDate, setRestoredSourceDate] = useState<string | null>(null);
 	const reviewingPreviousDay = Boolean(restoredSourceDate && restoredSourceDate !== asOf);
-	const matchesPending = pending && JSON.stringify(toBody(form, pending.key)) === pending.payload;
+	const matchesPending = pending && matchesPostingForm(pending, form);
+	const confirmedKey = confirmed?.key;
+	const replay = confirmed && matchesPostingForm(confirmed, form) ? confirmed : null;
+	const draftKey = replay?.key ?? newKey;
 
 	async function submit() {
 		if (busy || isHistoricalReadOnly || invalidPosting || (pending && !matchesPending)) return;
-		const key = pending?.key ?? draftKey;
-		const body = toBody(form, key);
+		const original = pending ?? replay;
+		const key = original?.key ?? draftKey;
+		const body = toBody(original?.form ?? form, key);
 		if (isCorrection) {
 			await onSubmit(body);
 			return;
 		}
 		const store = useManualDraftsStore.getState();
-		const intent = pending ?? { sourceDate: asOf, key, form, payload: JSON.stringify(body) };
+		const intent = original ?? { sourceDate: asOf, key, form, payload: JSON.stringify(body) };
 		if (!store.startPosting(draftAccountKey, intent)) return;
 		setSubmitting(true);
 		const result = await onSubmit(body).finally(() => setSubmitting(false));
@@ -473,12 +482,11 @@ export function ManualAccountEventComposer({
 		setPending(null);
 		setDraftKey(key);
 		if (result === "confirmed") {
-			setConfirmedKey(key);
+			setConfirmed(intent);
 			const dir = toManualDraftDirection(form.eventType);
 			if (dir) {
 				const stored = store.getScopedDraft(draftAccountKey, dir, intent.sourceDate).draft;
-				if (stored && JSON.stringify(toBody(stored, key)) === intent.payload)
-					clearStoredDraft(draftAccountKey, dir, intent.sourceDate);
+				if (stored && matchesPostingForm(intent, stored)) clearStoredDraft(draftAccountKey, dir, intent.sourceDate);
 			}
 		}
 	}
@@ -487,6 +495,10 @@ export function ManualAccountEventComposer({
 		if (isCorrection || isHistoricalReadOnly || reviewingPreviousDay) return;
 		const dir = toManualDraftDirection(next.eventType);
 		if (dir) {
+			if (confirmed && matchesPostingForm(confirmed, next)) {
+				clearStoredDraft(draftAccountKey, dir, asOf);
+				return;
+			}
 			setStoredDraft(draftAccountKey, dir, next, asOf);
 		}
 	};
@@ -565,7 +577,7 @@ export function ManualAccountEventComposer({
 		const existingTargetDraft =
 			currentDir === targetDir && !reviewingPreviousDay && confirmedKey !== draftKey
 				? form
-				: useManualDraftsStore.getState().getScopedAccountDrafts(draftAccountKey, asOf)[targetDir];
+				: getScopedDraft(draftAccountKey, targetDir, asOf).draft;
 		if (isManualDraftPopulated(existingTargetDraft)) {
 			setPendingOverwrite(incomingPlanDraft);
 			return;
@@ -579,6 +591,7 @@ export function ManualAccountEventComposer({
 		draftAccountKey,
 		draftKey,
 		form,
+		getScopedDraft,
 		incomingPlanDraft,
 		isCorrection,
 		pending,
@@ -1175,6 +1188,7 @@ export function ManualAccountEventComposer({
 							size="xs"
 							variant="outline"
 							onClick={() => {
+								setConfirmed(null);
 								setDraftKey(idempotencyKey(keyPrefix));
 								setRestoredSourceDate(null);
 								const dir = toManualDraftDirection(form.eventType);

@@ -299,7 +299,9 @@ class AccountEvent:
     @property
     def security_transfer_value(self) -> Decimal:
         """Value an in-kind transfer without changing the signed journal payload."""
-        return security_value(self.gross_amount, self.quantity, self.price)
+        return security_value(
+            gross=self.gross_amount, quantity=self.quantity, price=self.price
+        )
 
     @property
     def position_inflow_cost(self) -> Decimal:
@@ -309,7 +311,7 @@ class AccountEvent:
         return self.security_transfer_value
 
 
-def security_value(gross: Decimal, quantity: Decimal, price: Decimal) -> Decimal:
+def security_value(*, gross: Decimal, quantity: Decimal, price: Decimal) -> Decimal:
     """Value a security transfer with optional gross in the ledger's money scale."""
     return gross or ledger_money(quantity * price)
 
