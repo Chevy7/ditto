@@ -394,7 +394,7 @@ def build_multi_period_brinson_inputs(
             benchmark_fallback_reason="no_active_portfolio_periods",
         )
     reason_text = _coverage(
-        len(periods), fallback_reasons, cash_proxy_days, carried_days
+        len(periods), fallback_reasons, cash=cash_proxy_days, carried=carried_days
     )
     return BrinsonPeriodsResult(
         periods=tuple(periods),

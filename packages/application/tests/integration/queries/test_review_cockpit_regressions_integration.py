@@ -248,6 +248,12 @@ def _seed_lake(
                 "volume_ratio": 1.0,
             }
         )
+    if market == "mixed_reasons":
+        eq_rows = [
+            r
+            for r in eq_rows
+            if r["instrument_id"] != 1 or r["trade_date"] not in days[:2]
+        ]
     if market == "unpriced_basket":
         eq_rows = [r for r in eq_rows if r["instrument_id"] != 1]
     if market in {"stale", "index_stale", "unpriced_basket"}:
@@ -258,8 +264,9 @@ def _seed_lake(
         "index_flat",
         "unpriced_basket",
         "mixed_fresh",
+        "mixed_reasons",
     }:
-        observation = 1 if market == "mixed_fresh" else 0
+        observation = 1 if market in {"mixed_fresh", "mixed_reasons"} else 0
         control.upsert_instruments(
             [
                 InstrumentMasterRow(
@@ -1806,6 +1813,7 @@ def test_review_uses_original_slot_for_paper_timing(
         (False, "mixed_index"),
         (False, "index_stale"),
         (False, "mixed_fresh"),
+        (False, "mixed_reasons"),
         (False, "index_flat"),
         (False, "unpriced_basket"),
         (False, "stale"),
@@ -1862,6 +1870,15 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
                 benchmark_index_code="000300.SH",
             ).brinson
 
+        if invested:
+            first_day = service.get_cockpit(
+                account_id="manual",
+                start_date=date(2026, 3, 2),
+                end_date=date(2026, 3, 2),
+                benchmark_index_code="000300.SH",
+            ).brinson
+            assert first_day.periods_count == 0
+            assert first_day.benchmark_fallback_reason == "no_active_portfolio_periods"
         before = report()
         journal.append(
             _make_ev(
@@ -1869,6 +1886,14 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             )
         )
         after = report()
+        if market == "mixed_reasons":
+            assert after.periods_count == 3
+            assert after.benchmark_fallback_reason == (
+                "equal_weight_fallback(2/3 periods)+index_weights(1/3 periods)"
+                "+index_constituent_prices_missing(1/3 periods)"
+                "+no_pit_visible_index_weights(1/3 periods)"
+            )
+            return
         if market == "mixed_fresh":
             assert after.benchmark_fallback_reason == (
                 "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)"
@@ -1877,6 +1902,7 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             assert after.benchmark_return == pytest.approx(1.075 * 14.5 / 11.5 - 1)
             return
         if market == "index_flat":
+            assert after.periods_count == 1
             assert after.benchmark_return == 0.0
             assert after.benchmark_caliber == "index_weights"
             assert after.benchmark_fallback_reason is None

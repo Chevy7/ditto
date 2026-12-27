@@ -78,14 +78,21 @@ def _fmt_num(val: float | None, digits: int = 2, *, suffix: str = "") -> str:
     return f"{val:.{digits}f}{suffix}"
 
 
+_NO_ATTRIBUTION = "没有可供比较的归因时段"
+
+
 def _render_metadata(
     cockpit: ReviewCockpitView,
     *,
     paper_account_id: str | None,
     strategy_id: str | None,
 ) -> list[str]:
-    benchmark = benchmark_description(
-        cockpit.brinson.benchmark_caliber, cockpit.brinson.benchmark_fallback_reason
+    benchmark = (
+        _NO_ATTRIBUTION
+        if cockpit.brinson.periods_count == 0
+        else benchmark_description(
+            cockpit.brinson.benchmark_caliber, cockpit.brinson.benchmark_fallback_reason
+        )
     )
     lines = [
         f"# Ditto 周期复盘报告 — `{cockpit.account_id}`",
@@ -187,13 +194,11 @@ def _render_waterfall(cockpit: ReviewCockpitView) -> list[str]:
     return lines
 
 
-def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
+def _render_brinson_table(cockpit: ReviewCockpitView) -> list[str]:
     br = cockpit.brinson
+    if br.periods_count == 0:
+        return [f"> {_NO_ATTRIBUTION}", ""]
     lines = [
-        "## 3. Brinson 行业/选股归因与 CNE6-Lite 六大风格归因",
-        "",
-        "### 3.1 Brinson-Fachler 多期 Carino 链接归因",
-        "",
         "| 组合收益 | 基准收益 | 超额收益 | 行业配置 | 个股选择 | 交互项 | 残差 |",
         "|---:|---:|---:|---:|---:|---:|---:|",
         (
@@ -223,6 +228,17 @@ def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
             )
         lines.append("")
 
+    return lines
+
+
+def _render_brinson_and_style(cockpit: ReviewCockpitView) -> list[str]:
+    lines = [
+        "## 3. Brinson 行业/选股归因与 CNE6-Lite 六大风格归因",
+        "",
+        "### 3.1 Brinson-Fachler 多期 Carino 链接归因",
+        "",
+        *_render_brinson_table(cockpit),
+    ]
     lines.extend(["### 3.2 CNE6-Lite 六大风格归因", ""])
     sa = cockpit.style_attribution
     if sa is None:
