@@ -27,7 +27,7 @@ describe("generation refreshes only the market views that consume a repaired sou
 		["etf_nav_daily", ["etf"]],
 		["idx_global_bar_daily", ["context", "macro", "overview", "live"]],
 		["idx_sector_moneyflow_daily", ["industry"]],
-		["macro_cn_indicator_vintages", ["context", "macro"]],
+		["macro_cn_indicator_vintages", ["context", "macro", "overview"]],
 		["idx_valuation_daily", ["macro", "overview"]],
 		["fin_earnings_events", []],
 		["fut_index_basis_daily", ["macro", "live"]],

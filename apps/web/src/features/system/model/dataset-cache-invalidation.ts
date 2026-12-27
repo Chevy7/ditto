@@ -2,7 +2,7 @@ import type { Query, QueryClient } from "@tanstack/react-query";
 import { type QueryClockPhase, useQueryClockStore } from "@/features/shell";
 import type { DatasetHealthEntry } from "../api/system";
 
-export type QueryKeyPrefix = readonly string[];
+export type QueryKeyPrefix = readonly [string, ...string[]];
 
 const TODAY_PREFIX: QueryKeyPrefix = ["today", "summary"];
 const MARKETS_PREFIX: QueryKeyPrefix = ["markets"];
@@ -118,7 +118,13 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	ref_margin_eligibility_intervals: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	// --- Macro Vintages (2 tables) ---
 	macro_us_indicator_vintages: [TODAY_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
-	macro_cn_indicator_vintages: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
+	macro_cn_indicator_vintages: [
+		TODAY_PREFIX,
+		REVIEW_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		MACRO_OVERVIEW_PREFIX,
+		CONTEXT_PREFIX,
+	],
 	// --- Convertible Bonds & Exchange Repo (2 tables) ---
 	cb_bar_daily: [INSTRUMENTS_PREFIX],
 	rate_exchange_repo_daily: [TRADING_PREFIX],
@@ -194,6 +200,9 @@ function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): b
 	return true;
 }
 
+// A paused request may outlive several health polls. Retire it once.
+const retiringReads = new WeakSet<Promise<unknown>>();
+
 function invalidateChangedSources(
 	queryClient: QueryClient,
 	prefixes: readonly QueryKeyPrefix[],
@@ -203,8 +212,20 @@ function invalidateChangedSources(
 	// A late success clears isInvalidated even with no observer. Fence the old
 	// request first, including readers that do not consume their AbortSignal.
 	const predicate = (query: Query) => isLiveDomainQuery(query, prefixes);
-	// Date-only keys may belong to the historical page. Its active readers
-	// receive no replacement fetch below, so let their first reads finish.
+	// Date-only keys may belong to either mode. Let a historical reader
+	// finish, but its success cannot make a pre-refresh response fresh again.
+	if (historical) {
+		for (const query of queryClient.getQueryCache().findAll({ type: "active", predicate })) {
+			const pending = query.promise;
+			if (!pending || retiringReads.has(pending)) continue;
+			retiringReads.add(pending);
+			// A superseded request rejects. Only success clears the invalidation.
+			void pending.then(
+				() => query.invalidate(),
+				() => undefined,
+			);
+		}
+	}
 	void queryClient.cancelQueries({ predicate: (query) => (!historical || !query.isActive()) && predicate(query) });
 	void queryClient.invalidateQueries({ predicate, refetchType: "none" });
 }

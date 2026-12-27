@@ -921,3 +921,78 @@ it("leaves a historical calendar first read usable while retiring an inactive li
 	expect(call).toHaveBeenCalledTimes(1);
 	expect(await client.fetchQuery({ queryKey: live, queryFn: async () => feed.status })).toBe("failed");
 });
+
+it("refreshes overview ERP when only the China macro fallback is repaired", async () => {
+	const { client, feed, refresh } = setupRateHealth("macro_cn_indicator_vintages");
+	feed.status = "failed";
+	const queryKey = marketsQueries.macroOverview(10, {
+		mode: "live",
+		asOfDate: "2026-12-26",
+		phase: "PRE_OPEN",
+	}).queryKey;
+	const load = vi.fn(async () => (feed.status === "ready" ? "7.50%" : "unavailable"));
+	function Overview() {
+		const health = useSystemDataHealth();
+		const result = useQuery({ queryKey, queryFn: load });
+		return (
+			<p>
+				{health.data?.current_clock.as_of_date} {result.data}
+			</p>
+		);
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Overview />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("2026-12-26 unavailable");
+	feed.status = "ready";
+	await refresh();
+	await screen.findByText("2026-12-26 7.50%");
+	expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("retires a late historical result before reopening the same observation in live mode", async () => {
+	const { client, feed, refresh } = setupRateHealth("eq_bar_daily");
+	const current = useQueryClockStore.getState();
+	current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+	current.enterHistorical("2026-12-25", "POST_CLOSE");
+	const queryKey = [
+		"instruments",
+		"2000001",
+		"technical-analysis",
+		"2026-12-25",
+		"POST_CLOSE",
+		{ as_of_date: "2026-12-25", phase: "POST_CLOSE", source_snapshot_ids: [] },
+	];
+	const { read, release } = pendingSnapshot();
+	const load = vi.fn(async () => "repaired").mockImplementationOnce(read);
+	function TechnicalAnalysis() {
+		const health = useSystemDataHealth();
+		const query = useQuery({ queryKey, queryFn: load });
+		return (
+			<p>
+				{health.data?.current_clock.as_of_date} {query.data ?? query.fetchStatus}
+			</p>
+		);
+	}
+	const view = render(
+		<QueryClientProvider client={client}>
+			<TechnicalAnalysis />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("2026-12-26 fetching");
+	try {
+		feed.status = "failed";
+		await refresh();
+		await waitFor(() => expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true));
+	} finally {
+		release();
+	}
+	await screen.findByText("2026-12-26 prior snapshot");
+	expect(load).toHaveBeenCalledTimes(1);
+	view.unmount();
+	act(() => useQueryClockStore.getState().returnToLive());
+	expect(await client.fetchQuery({ queryKey, queryFn: load })).toBe("repaired");
+	expect(load).toHaveBeenCalledTimes(2);
+});

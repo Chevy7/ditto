@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -1319,6 +1320,30 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("source", ["etf_share_size", "fund_nav", "fund_share"])
+def test_fetch_etf_daily_propagates_interrupted_response(
+    tmp_path: Path, source: str
+) -> None:
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_nav_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _InterruptedClient(_EtfZoneClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == source:
+                raise httpx.StreamClosed()
+            if api_name == "etf_share_size":
+                return pl.DataFrame()
+            return super().query(api_name, fields, **params)
+
+    with pytest.raises(httpx.StreamClosed):
+        fetch_etf_nav_daily_dates(
+            client=cast(TushareClient, _InterruptedClient()),
+            reference_store=_etf_zone_store(tmp_path),
+            trade_dates=(date(2026, 6, 15),),
+        )
+
+
+@pytest.mark.unit
 def test_fetch_etf_daily_propagates_etf_zone_permission_denied(tmp_path: Path) -> None:
     """A permission denial on etf_share_size is not hidden behind the slow path."""
     from ditto_data.ingestion.fetchers.etfs import fetch_etf_nav_daily_dates
@@ -1531,7 +1556,6 @@ def test_fred_singleton_survives_multi_day_waves_and_bootstrap_until_registry_cl
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correctness #1: FRED singleton from SourceRegistry is never closed mid-run."""
-    import httpx
     from ditto_data.di.sources import build_lake_source_registry
     from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
     from ditto_data.sources.protocols import FredMacroSyncPort, SourceId

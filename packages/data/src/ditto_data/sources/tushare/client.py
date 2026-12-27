@@ -24,6 +24,7 @@ from ditto_data.sources.base import (
 )
 from ditto_data.sources.circuit_breaker import CircuitBreaker
 from ditto_data.sources.http_evidence import observe_provider_request
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.transport.aimd_limiter import (
     AIMDCongestionController,
     CriticalityTier,
@@ -32,6 +33,7 @@ from ditto_data.sources.tushare.transport.aimd_limiter import (
     current_tushare_lane_cap,
     get_shared_aimd_controller,
     get_shared_circuit_breaker,
+    is_fatal_source_error,
     is_transient_rate_limit_error,
     max_retry_attempts,
 )
@@ -240,6 +242,13 @@ class TushareResilienceControls:
     aimd_controller: AIMDCongestionController | None = None
     circuit_breaker: CircuitBreaker | None = None
     criticality_tier: CriticalityTier | None = None
+
+
+def _failure_priority(error: Exception) -> int:
+    """A batch can skip a denied endpoint only when every failure allows it."""
+    if is_permission_denied_error(error):
+        return 2
+    return 0 if is_fatal_source_error(error) else 1
 
 
 class TushareClient:
@@ -1057,6 +1066,7 @@ class TushareClient:
             stopped = False
             dispatch = Lock()
             results: dict[int, pl.DataFrame] = {}
+            failures: dict[int, Exception] = {}
 
             def run(lane: int) -> None:
                 nonlocal next_index, stopped
@@ -1066,9 +1076,12 @@ class TushareClient:
                         frame = caller_context.copy().run(
                             query_one, workers[lane], items[index]
                         )
-                    except BaseException:
+                    except BaseException as error:
                         with dispatch:
                             stopped = True
+                            if isinstance(error, Exception):
+                                failures[index] = error
+                                return
                         raise
                     with dispatch:
                         results[index] = frame
@@ -1079,6 +1092,9 @@ class TushareClient:
 
             with ThreadPoolExecutor(max_workers=lanes) as pool:
                 list(pool.map(run, range(lanes)))
+            if failures:
+                index = min(failures, key=lambda i: (_failure_priority(failures[i]), i))
+                raise failures[index]
             return [results[i] for i in range(len(items))]
 
     @contextmanager

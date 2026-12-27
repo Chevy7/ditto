@@ -23,16 +23,12 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     resolve_equity_instrument_ids,
 )
 from ditto_data.ingestion.fetchers.financials import (
-    _BALANCESHEET_VALUE_MAP,
-    _BALANCESHEET_VIP_FIELDS,
-    _CASHFLOW_VALUE_MAP,
-    _CASHFLOW_VIP_FIELDS,
     _FINA_INDICATOR_VIP_FIELDS,
     _FINANCIAL_RAW_NUMERIC_COLS,
     _FINANCIAL_REPORT_TYPES,
-    _INCOME_VALUE_MAP,
-    _INCOME_VIP_FIELDS,
+    _VIP_STATEMENTS,
     _attach_statement_available_date,
+    _fetch_vip_statements_for_period,
     _normalize_fina_indicator_parts,
     _statement_frame,
 )
@@ -282,54 +278,24 @@ def fetch_equity_financial_raw_window(
 
     raw_parts: list[pl.DataFrame] = []
     for report_type in report_types:
-        inc = _query_range_with_bisection(
-            client,
-            "income_vip",
-            _INCOME_VIP_FIELDS,
-            start_date=start_date,
-            end_date=end_date,
-            extra_params={"report_type": report_type},
-        )
-        if not inc.is_empty():
-            if "report_type" not in inc.columns:
-                inc = inc.with_columns(
-                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-                )
-            raw_parts.append(
-                _statement_frame(inc, "income", value_map=_INCOME_VALUE_MAP)
+        for api_name, fields, statement_type, value_map in _VIP_STATEMENTS:
+            raw = _query_range_with_bisection(
+                client,
+                api_name,
+                fields,
+                start_date=start_date,
+                end_date=end_date,
+                extra_params={"report_type": report_type},
             )
-        bs = _query_range_with_bisection(
-            client,
-            "balancesheet_vip",
-            _BALANCESHEET_VIP_FIELDS,
-            start_date=start_date,
-            end_date=end_date,
-            extra_params={"report_type": report_type},
-        )
-        if not bs.is_empty():
-            if "report_type" not in bs.columns:
-                bs = bs.with_columns(
-                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+            if not raw.is_empty():
+                raw_parts.append(
+                    _statement_frame(
+                        raw,
+                        statement_type,
+                        value_map=value_map,
+                        report_type=report_type,
+                    )
                 )
-            raw_parts.append(
-                _statement_frame(bs, "balance", value_map=_BALANCESHEET_VALUE_MAP)
-            )
-        cf = _query_range_with_bisection(
-            client,
-            "cashflow_vip",
-            _CASHFLOW_VIP_FIELDS,
-            start_date=start_date,
-            end_date=end_date,
-            extra_params={"report_type": report_type},
-        )
-        if not cf.is_empty():
-            if "report_type" not in cf.columns:
-                cf = cf.with_columns(
-                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-                )
-            raw_parts.append(
-                _statement_frame(cf, "cashflow", value_map=_CASHFLOW_VALUE_MAP)
-            )
 
     return _align_and_dedup_financial_raw(
         raw_parts,
@@ -367,49 +333,11 @@ def fetch_equity_financial_raw_recent_periods(
     periods = recent_quarter_ends(target_date.isoformat(), count=max(1, period_count))
     raw_parts: list[pl.DataFrame] = []
     for period in periods:
-        for report_type in report_types:
-            inc = client.query(
-                api_name="income_vip",
-                fields=_INCOME_VIP_FIELDS,
-                period=period,
-                report_type=report_type,
+        raw_parts.extend(
+            _fetch_vip_statements_for_period(
+                client, period=period, report_types=report_types
             )
-            if not inc.is_empty():
-                if "report_type" not in inc.columns:
-                    inc = inc.with_columns(
-                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-                    )
-                raw_parts.append(
-                    _statement_frame(inc, "income", value_map=_INCOME_VALUE_MAP)
-                )
-            bs = client.query(
-                api_name="balancesheet_vip",
-                fields=_BALANCESHEET_VIP_FIELDS,
-                period=period,
-                report_type=report_type,
-            )
-            if not bs.is_empty():
-                if "report_type" not in bs.columns:
-                    bs = bs.with_columns(
-                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-                    )
-                raw_parts.append(
-                    _statement_frame(bs, "balance", value_map=_BALANCESHEET_VALUE_MAP)
-                )
-            cf = client.query(
-                api_name="cashflow_vip",
-                fields=_CASHFLOW_VIP_FIELDS,
-                period=period,
-                report_type=report_type,
-            )
-            if not cf.is_empty():
-                if "report_type" not in cf.columns:
-                    cf = cf.with_columns(
-                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-                    )
-                raw_parts.append(
-                    _statement_frame(cf, "cashflow", value_map=_CASHFLOW_VALUE_MAP)
-                )
+        )
 
     return _align_and_dedup_financial_raw(
         raw_parts,

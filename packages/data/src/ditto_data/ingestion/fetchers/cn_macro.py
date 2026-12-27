@@ -22,7 +22,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _opt_float,
     _query_range_with_bisection,
     _resolve_or_register_instruments,
-    _safe_query,
 )
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.reference.store import InstrumentRegistrationSpec
@@ -244,10 +243,9 @@ def _fetch_cn_schedule_publish_map(
     provided), preferring official publish dates over empirical lags (especially
     for Spring Festival months).
     """
-    raw = _safe_query(
-        client,
-        "cn_schedule",
-        "date,publish_date,period_end,indicator,event,title,country",
+    raw = client.query(
+        api_name="cn_schedule",
+        fields="date,publish_date,period_end,indicator,event,title,country",
         start_date=start_date.strftime("%Y%m%d"),
         end_date=(end_date + timedelta(days=45)).strftime("%Y%m%d"),
     )
@@ -560,10 +558,9 @@ def _fetch_cn_tsf_frames(
     """Fetch ``sf_month`` (INC/STK) and derive ``CN_TSF_YOY`` causally."""
     min_monthly_obs = date(monthly_start.year, monthly_start.month, 1)
     tsf_start_m = date(monthly_start.year - 1, monthly_start.month, 1).strftime("%Y%m")
-    sf_raw = _safe_query(
-        client,
-        "sf_month",
-        "month,inc_month,stk_endval",
+    sf_raw = client.query(
+        api_name="sf_month",
+        fields="month,inc_month,stk_endval",
         start_m=tsf_start_m,
         end_m=end_m,
     )
@@ -659,10 +656,9 @@ def _fetch_cn_daily_rates_and_margin(
         if not lpr_df.is_empty():
             frames.append(lpr_df)
 
-    margin_raw = _safe_query(
-        client,
-        "margin",
-        "trade_date,exchange_id,rzye,rzmre,rzche,rqye,rqmcl,rzrqye",
+    margin_raw = client.query(
+        api_name="margin",
+        fields="trade_date,exchange_id,rzye,rzmre,rzche,rqye,rqmcl,rzrqye",
         start_date=daily_start.strftime("%Y%m%d"),
         end_date=end_date.strftime("%Y%m%d"),
     )
@@ -751,10 +747,9 @@ def fetch_cn_macro_series_range(
     # Quarterly CN GDP YoY.
     gdp_start_q = f"{monthly_start.year}Q{(monthly_start.month - 1) // 3 + 1}"
     gdp_end_q = f"{end_date.year}Q{(end_date.month - 1) // 3 + 1}"
-    gdp_raw = _safe_query(
-        client,
-        "cn_gdp",
-        "quarter,gdp,gdp_yoy",
+    gdp_raw = client.query(
+        api_name="cn_gdp",
+        fields="quarter,gdp,gdp_yoy",
         start_q=gdp_start_q,
         end_q=gdp_end_q,
     )

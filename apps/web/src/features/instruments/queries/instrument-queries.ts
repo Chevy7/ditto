@@ -185,6 +185,7 @@ export const instrumentQueries = {
 			select: (data) => adaptFinancialIndicators(data.rows, params.filterClock),
 		}),
 	technicalAnalysis: (params: {
+		readonly mode: QueryClockKey["mode"];
 		readonly id: string;
 		readonly instrumentId: number | null;
 		readonly effectiveDate: string | null;
@@ -196,6 +197,7 @@ export const instrumentQueries = {
 				...instrumentKeys.all,
 				params.id,
 				"technical-analysis",
+				{ mode: params.mode },
 				params.effectiveDate ?? "none",
 				params.effectivePhase,
 				params.body,

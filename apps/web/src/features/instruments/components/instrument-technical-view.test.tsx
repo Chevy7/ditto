@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -133,6 +133,45 @@ describe("InstrumentTechnicalView", () => {
 				source_snapshot_ids: [],
 			});
 		});
+	});
+
+	it("keeps a pending historical analysis separate from live on the same observation date", async () => {
+		const current = useQueryClockStore.getState();
+		current.setLiveBoundary("2026-09-01", "PRE_OPEN");
+		current.enterHistorical(OBSERVE_DATE, "POST_CLOSE");
+		const replies: string[] = [];
+		let release = () => {};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.post<{ instrument_id: string }, TechnicalAnalysisRequest>(
+				"/api/v1/instruments/:instrument_id/technical-analysis",
+				async ({ request }) => {
+					const body: TechnicalAnalysisRequest = await request.json();
+					const historical = replies.length === 0;
+					replies.push(`${body.as_of_date}|${body.phase}`);
+					if (historical) await pending;
+					return HttpResponse.json({
+						data: {
+							...snapshot,
+							missing_inputs: historical ? ["before refresh"] : ["after refresh"],
+							status: "degraded",
+						},
+					});
+				},
+			),
+		);
+		render(<InstrumentTechnicalView id="600519" observeDate={OBSERVE_DATE} />, { wrapper: wrapper() });
+		try {
+			await waitFor(() => expect(replies).toHaveLength(1));
+			act(() => current.returnToLive());
+			await screen.findByText("after refresh");
+		} finally {
+			release();
+		}
+		expect(replies).toEqual([`${OBSERVE_DATE}|POST_CLOSE`, `${OBSERVE_DATE}|POST_CLOSE`]);
+		expect(screen.queryByText("before refresh")).toBeNull();
 	});
 
 	it("fails closed when neither observeDate nor QueryClock cutoff is supplied", () => {

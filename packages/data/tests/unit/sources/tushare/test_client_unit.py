@@ -287,6 +287,51 @@ def test_query_each_later_failure_stops_dispatch_while_first_item_is_busy() -> N
     assert sorted(ran) == [0, 1]
 
 
+@pytest.mark.parametrize(
+    ("first_code", "second_code", "expected"),
+    [
+        (
+            "SOURCE_PARAMETER_ERROR",
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_PARAMETER_ERROR",
+        ),
+        (
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_PARAMETER_ERROR",
+            "SOURCE_PARAMETER_ERROR",
+        ),
+        ("SOURCE_CONTRACT_ERROR", "SOURCE_PARAMETER_ERROR", "SOURCE_CONTRACT_ERROR"),
+        ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED", "SOURCE_PERMISSION_DENIED"),
+        ("SOURCE_PERMISSION_DENIED", "NETWORK_ERROR", "NETWORK_ERROR"),
+        ("SOURCE_PARAMETER_ERROR", "NETWORK_ERROR", "SOURCE_PARAMETER_ERROR"),
+    ],
+)
+def test_query_each_preserves_non_degradable_failures_across_lanes(
+    first_code: str, second_code: str, expected: str
+) -> None:
+    # Lane 0 takes item 2 before lane 1 finishes item 1. Both are in flight.
+    rendezvous = threading.Barrier(2, timeout=5)
+
+    def query_one(client: TushareClient, index: int) -> pl.DataFrame:
+        if index == 0:
+            return pl.DataFrame()
+        rendezvous.wait()
+        code = first_code if index == 1 else second_code
+        raise SourceFetchError(
+            str(index), source="tushare", details={"failure_code": code}
+        )
+
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError) as exc,
+    ):
+        client.query_each(range(3), query_one)
+    assert exc.value.details["failure_code"] == expected
+    assert is_permission_denied_error(exc.value) == (
+        expected == "SOURCE_PERMISSION_DENIED"
+    )
+
+
 def test_query_each_cancels_queued_items_after_a_failure(respx_mock) -> None:
     respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
     ran: list[str] = []

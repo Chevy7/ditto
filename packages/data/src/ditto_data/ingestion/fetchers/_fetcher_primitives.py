@@ -360,25 +360,6 @@ def assert_exchange_coverage(
                 )
 
 
-def _safe_query(
-    client: TushareClient,
-    api_name: str,
-    fields: str,
-    *,
-    extra_params: Mapping[str, str] | None = None,
-    **params: str,
-) -> pl.DataFrame:
-    merged_params = {**extra_params, **params} if extra_params is not None else params
-    try:
-        return client.query(api_name=api_name, fields=fields, **merged_params)
-    except RuntimeError as exc:
-        # Legacy optional adapters use RuntimeError for an unavailable result.
-        # Structured source failures and I/O errors belong to the dataset owner.
-        if is_permission_denied_error(exc):
-            raise
-        return pl.DataFrame()
-
-
 _OFFSET_ECHO_LOCK: Final[threading.Lock] = threading.Lock()
 
 _OFFSET_ECHO_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, bool]] = (
@@ -726,7 +707,7 @@ class _DailyCollectOptions:
     """Policy options for ``_collect_daily_parts``."""
 
     date_param: str = "trade_date"
-    fail_closed: bool = True
+    has_alternate_source: bool = False
     auxiliary_permission_degradable: bool = False
     catalog_store: LakeCatalogStore | None = None
     dataset_key: str | None = None
@@ -745,7 +726,7 @@ def _collect_daily_parts(
     Fetch one Tushare daily endpoint across ``trade_dates`` (fail-closed by default).
 
     Per ``local-214`` D2.1:
-    - Defaults to ``fail_closed=True`` so network timeouts, HTTP 5xx, JSON errors,
+    - Network timeouts, HTTP 5xx, JSON errors,
       and pagination corruption propagate instead of silently dropping dates.
     - When ``auxiliary_permission_degradable=True``, explicit permission denials
       degrade to an empty frame with an L3 DQ anomaly while all other failures
@@ -759,40 +740,45 @@ def _collect_daily_parts(
     def query_one(worker: TushareClient, day: date) -> pl.DataFrame:
         expected_compact = day.strftime("%Y%m%d")
         params = {opts.date_param: expected_compact}
-        if opts.fail_closed:
-            try:
-                part = worker.query(api_name=api_name, fields=fields, **params)
-            except Exception as exc:
-                if opts.auxiliary_permission_degradable and is_permission_denied_error(
-                    exc
-                ):
-                    logger.warning(
-                        "Auxiliary endpoint permission denied; L3 degradation recorded",
-                        event="ingestion_auxiliary_permission_denied",
-                        api_name=api_name,
-                        trade_date=day.isoformat(),
-                        error=failure_detail(exc),
-                    )
-                    if opts.catalog_store is not None:
-                        opts.catalog_store.record_dq_anomaly(
-                            DQAnomalyInput(
-                                dataset_key=ds_label,
-                                trade_date=day,
-                                severity="L3_DEGRADE_WITH_BADGE",
-                                rule_code="AUXILIARY_PERMISSION_DEGRADED",
-                                reason=f"{api_name} permission denied: {exc}",
-                                disposition="open",
-                            )
+        try:
+            part = worker.query(api_name=api_name, fields=fields, **params)
+        except Exception as exc:
+            # Only ETF share size has the approved by-date fund source.
+            # Plain RuntimeError is its legacy unavailable signal. A typed
+            # transport error (including StreamClosed) is never an empty day.
+            if (
+                opts.has_alternate_source
+                and type(exc) is RuntimeError
+                and not is_permission_denied_error(exc)
+            ):
+                logger.warning(
+                    "ETF share size unavailable, reading the alternative source",
+                    event="ingestion_etf_share_size_unavailable",
+                    api_name=api_name,
+                    trade_date=day.isoformat(),
+                )
+                return pl.DataFrame()
+            if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
+                logger.warning(
+                    "Auxiliary endpoint permission denied; L3 degradation recorded",
+                    event="ingestion_auxiliary_permission_denied",
+                    api_name=api_name,
+                    trade_date=day.isoformat(),
+                    error=failure_detail(exc),
+                )
+                if opts.catalog_store is not None:
+                    opts.catalog_store.record_dq_anomaly(
+                        DQAnomalyInput(
+                            dataset_key=ds_label,
+                            trade_date=day,
+                            severity="L3_DEGRADE_WITH_BADGE",
+                            rule_code="AUXILIARY_PERMISSION_DEGRADED",
+                            reason=f"{api_name} permission denied: {exc}",
+                            disposition="open",
                         )
-                    return pl.DataFrame()
-                raise
-        else:
-            part = _safe_query(
-                worker,
-                api_name,
-                fields,
-                extra_params=params,
-            )
+                    )
+                return pl.DataFrame()
+            raise
 
         if opts.check_single_date and not part.is_empty():
             normalized = (

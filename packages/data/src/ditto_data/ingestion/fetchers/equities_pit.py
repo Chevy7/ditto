@@ -23,7 +23,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _date_expr,
     _opt_float,
     _query_each,
-    _safe_query,
 )
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.price_limits import (
@@ -55,8 +54,8 @@ def _fetch_namechange_cached(client: TushareClient) -> pl.DataFrame:
             cached = _NAMECHANGE_CACHE.get(client)
         if cached is not None:
             return cached
-    nc_raw = _safe_query(
-        client, "namechange", "ts_code,name,start_date,end_date,change_reason"
+    nc_raw = client.query(
+        api_name="namechange", fields="ts_code,name,start_date,end_date,change_reason"
     )
     if isinstance(client, TushareClient) and not nc_raw.is_empty():
         with _NAMECHANGE_CACHE_LOCK:
@@ -531,10 +530,9 @@ def _fetch_suspended_keys(
         for part in _query_each(
             client,
             list(trade_dates),
-            lambda worker, day: _safe_query(
-                worker,
-                "suspend_d",
-                "ts_code,trade_date,suspend_type,suspend_timing",
+            lambda worker, day: worker.query(
+                api_name="suspend_d",
+                fields="ts_code,trade_date,suspend_type,suspend_timing",
                 trade_date=day.strftime("%Y%m%d"),
                 suspend_type="S",
             ),

@@ -28,16 +28,15 @@ from ditto_data.ingestion.waves import WaveName
 from ditto_data.reference.store import ReferenceStore
 
 
-def _worker_pid() -> int:
-    return os.getpid()
-
-
 def test_subprocess_executor_recycles_worker_after_max_tasks_per_child() -> None:
     executor = BoundedSubprocessExecutor(max_workers=1, max_tasks_per_child=1)
     try:
         assert executor.max_tasks_per_child == 1
-        pid1 = executor.submit(_worker_pid).result(timeout=15.0)
-        pid2 = executor.submit(_worker_pid).result(timeout=15.0)
+        # A top-level test helper makes each spawned worker import the whole
+        # scheduler and its data stack just to identify the process.
+        pid1 = executor.submit(os.getpid).result(timeout=15.0)
+        pid2 = executor.submit(os.getpid).result(timeout=15.0)
+        assert os.getpid() not in {pid1, pid2}
         assert pid1 != pid2
     finally:
         executor.shutdown(wait=True, timeout=5.0)

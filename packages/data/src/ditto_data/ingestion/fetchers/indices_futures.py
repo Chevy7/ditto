@@ -41,7 +41,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _query_each,
     _query_range_with_bisection,
     _resolve_or_register_instruments,
-    _safe_query,
     _TaxonomySectorWriterPort,
     resolve_equity_instrument_ids,
 )
@@ -243,10 +242,9 @@ def _load_sw_level_market_map(client: TushareClient) -> dict[str, str]:
             return cached
     level_map: dict[str, str] = {}
     for level, market_tag in _SW_MARKET_BY_LEVEL.items():
-        raw = _safe_query(
-            client,
-            "index_classify",
-            "index_code,industry_name,level,src",
+        raw = client.query(
+            api_name="index_classify",
+            fields="index_code,industry_name,level,src",
             level=level,
             src="SW2021",
         )
@@ -338,10 +336,9 @@ def fetch_sw_daily_and_valuation_range(
         for part in _query_each(
             client,
             trade_dates,
-            lambda worker, day: _safe_query(
-                worker,
-                "sw_daily",
-                _SW_DAILY_FIELDS,
+            lambda worker, day: worker.query(
+                api_name="sw_daily",
+                fields=_SW_DAILY_FIELDS,
                 trade_date=day.strftime("%Y%m%d"),
             ),
         )
@@ -608,11 +605,10 @@ def _fetch_tushare_global_indices(
 ) -> tuple[pl.DataFrame | None, set[str]]:
     parts: list[pl.DataFrame] = []
     for code in index_codes:
-        raw = _safe_query(
-            client,
-            "index_global",
-            "ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg",
-            extra_params=tushare_code_params(code),
+        raw = client.query(
+            api_name="index_global",
+            fields="ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg",
+            **tushare_code_params(code),
             start_date=start_date.strftime("%Y%m%d"),
             end_date=end_date.strftime("%Y%m%d"),
         )
@@ -1201,10 +1197,9 @@ def _fetch_sw2014_member_frame(
             "effective_to": pl.Date,
         }
     )
-    classify_df = _safe_query(
-        client,
-        "index_classify",
-        "index_code,industry_name,level,parent_code",
+    classify_df = client.query(
+        api_name="index_classify",
+        fields="index_code,industry_name,level,parent_code",
         src="SW2014",
     )
     l1_codes = _sync_sw2014_classify_sectors(classify_df, reference_store)
@@ -1214,10 +1209,9 @@ def _fetch_sw2014_member_frame(
     def _query_one_l1(worker: TushareClient, idx_code: str) -> pl.DataFrame:
         sub_parts: list[pl.DataFrame] = []
         for flag in ("Y", "N"):
-            part = _safe_query(
-                worker,
-                "index_member",
-                "index_code,con_code,in_date,out_date,is_new",
+            part = worker.query(
+                api_name="index_member",
+                fields="index_code,con_code,in_date,out_date,is_new",
                 index_code=idx_code,
                 is_new=flag,
             )

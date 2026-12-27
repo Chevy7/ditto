@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Barrier
 from typing import Any, Self, cast
 
+import httpx
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -14,6 +16,9 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError, SourceFetchError
 from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
+from ditto_data.ingestion.fetchers.financials_incremental import (
+    fetch_equity_financial_raw_recent_periods,
+)
 from ditto_data.ingestion.signal_gate import evaluate_cross_wave_signal_gate
 from ditto_data.ingestion.wave_scheduler import DataLakeWaveScheduler, WaveTaskPayload
 from ditto_data.lake.cache import LakeHotCache
@@ -146,8 +151,10 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("suspensions", ["published", "empty", "stream_closed"])
 def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq(
     tmp_path: Path,
+    suspensions: str,
 ) -> None:
     """suspend_d marks intraday halts, adds full-day halts, keeps resumptions active."""
     ref_store, cat_store = _seed_stores(tmp_path)
@@ -189,6 +196,10 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
                 }
             )
         if api_name == "suspend_d":
+            if suspensions == "stream_closed":
+                raise httpx.StreamClosed()
+            if suspensions == "empty":
+                return pl.DataFrame()
             assert params.get("trade_date") == "20260605"
             return pl.DataFrame(
                 {
@@ -201,16 +212,28 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
         return pl.DataFrame()
 
     client = cast(TushareClient, _DispatchTushareClient(_handler))
-    frame = fetch_equity_daily_dates(
-        client=client,
-        reference_store=ref_store,
-        catalog_store=cat_store,
-        trade_dates=(day,),
-        namechange=pl.DataFrame(),
-    )
+
+    def read_equities() -> pl.DataFrame:
+        return fetch_equity_daily_dates(
+            client=client,
+            reference_store=ref_store,
+            catalog_store=cat_store,
+            trade_dates=(day,),
+            namechange=pl.DataFrame(),
+        )
+
+    if suspensions == "stream_closed":
+        with pytest.raises(httpx.StreamClosed):
+            read_equities()
+        return
+    frame = read_equities()
 
     ts_by_id = ref_store.get_tickers_by_ids(frame["instrument_id"].to_list())
     by_code = {ts_by_id[int(row["instrument_id"])]: row for row in frame.to_dicts()}
+    if suspensions == "empty":
+        assert set(by_code) == {"000001.SZ", "600519.SH"}
+        assert by_code["000001.SZ"]["is_suspended"] is False
+        return
     assert set(by_code) == {"000001.SZ", "600519.SH", "000002.SZ"}
     assert by_code["000001.SZ"]["is_suspended"] is True
     assert by_code["000001.SZ"]["volume"] == pytest.approx(100_000.0)
@@ -972,6 +995,54 @@ def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
         date(2026, 4, 4),
     ]
     assert len(windows_queried) > 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("parameter_day", ["20260530", "20260531", None])
+def test_share_unlock_failure_is_optional_only_for_permission_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parameter_day: str | None
+) -> None:
+    ref, cat = _seed_stores(tmp_path)
+    rendezvous = Barrier(2, timeout=5)
+    days: list[str] = []
+
+    def read_day(
+        _client: TushareClient, api_name: str, fields: str, **params: str | int
+    ) -> pl.DataFrame:
+        assert api_name == "share_float"
+        day = str(params["ann_date"])
+        days.append(day)
+        if day == "20260529":
+            return pl.DataFrame()
+        rendezvous.wait()
+        validate_tushare_response(
+            {
+                "code": 50101,
+                "msg": "参数错误" if day == parameter_day else "没有接口访问权限",
+                "data": None,
+            }
+        )
+        raise AssertionError("invalid gateway response accepted")
+
+    monkeypatch.setattr(TushareClient, "query", read_day)
+    handlers = build_lake_wave_handlers(
+        reference_store=ref,
+        catalog_store=cat,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+        source_settings=DataSourceSettings(tushare_token="tok", fetch_lanes=2),
+    )
+    fetch = handlers["corp_share_unlock_events"]
+    target = date(2026, 6, 5)
+    if parameter_day is None:
+        batch = fetch(target)
+        assert batch.optional_skip
+        assert batch.degraded_reason is not None
+        assert "tushare_permission_denied" in batch.degraded_reason
+    else:
+        with pytest.raises(SourceFetchError) as error:
+            fetch(target)
+        assert error.value.details["failure_code"] == "SOURCE_PARAMETER_ERROR"
+    assert sorted(days) == ["20260529", "20260530", "20260531"]
 
 
 @pytest.mark.integration
@@ -1924,8 +1995,9 @@ def test_gateway_wave_blocks_only_dependent_signals_and_preserves_gap(
         (None, "disconnect"),
     ],
 )
-def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
-    tmp_path: Path, code: int | None, failure: str
+@pytest.mark.parametrize("window", ["annual", "recent"])
+def test_required_statement_cannot_publish_without_its_balance_sheet(
+    tmp_path: Path, code: int | None, failure: str, window: str
 ) -> None:
     ref, cat = _seed_stores(tmp_path)
 
@@ -1953,16 +2025,29 @@ def test_required_statement_cannot_publish_a_year_without_its_balance_sheet(
         return pl.DataFrame()
 
     client = _DispatchTushareClient(reply)
+
+    def fetch() -> None:
+        if window == "annual":
+            fetch_equity_financial_raw_year(
+                client=cast(TushareClient, client),
+                reference_store=ref,
+                catalog_store=cat,
+                year=2026,
+                report_types=("1",),
+            )
+        else:
+            fetch_equity_financial_raw_recent_periods(
+                client=cast(TushareClient, client),
+                reference_store=ref,
+                catalog_store=cat,
+                target_date=date(2026, 6, 5),
+                report_types=("1",),
+            )
+
     with pytest.raises(
         ConnectionError if failure == "disconnect" else DataSourceError
     ) as error:
-        fetch_equity_financial_raw_year(
-            client=cast(TushareClient, client),
-            reference_store=ref,
-            catalog_store=cat,
-            year=2026,
-            report_types=("1",),
-        )
+        fetch()
     if isinstance(error.value, DataSourceError):
         assert error.value.details["failure_code"] == failure
     assert [call[0] for call in client.calls] == ["income_vip", "balancesheet_vip"]

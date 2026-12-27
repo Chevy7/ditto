@@ -2328,10 +2328,17 @@ def test_market_prices_select_valid_quotes_within_window(stale: float | None) ->
 
 
 @pytest.mark.pit
-@pytest.mark.parametrize("with_earlier_quote", [True, False])
-def test_same_valuation_yields_in_today_and_markets(
-    tmp_path: Path, *, with_earlier_quote: bool
-) -> None:
+def _valuation_with_no_daily_yield(
+    tmp_path: Path,
+) -> tuple[
+    ReferenceStore,
+    LakeCatalogStore,
+    LakePartitionWriter,
+    LakeQueryService,
+    date,
+    date,
+    date,
+]:
     store, catalog, writer, lake = _build_lake(tmp_path)
     d1, d2, d3 = date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 28)
     _seed_weekdays_calendar(store, date(2026, 12, 1), d3)
@@ -2360,6 +2367,42 @@ def test_same_valuation_yields_in_today_and_markets(
         ),
         partition_key="2026",
     )
+    return store, catalog, writer, lake, d1, d2, d3
+
+
+def test_overview_after_china_macro_repair_without_daily_quotes(tmp_path: Path) -> None:
+    store, catalog, writer, lake, d1, d2, d3 = _valuation_with_no_daily_yield(tmp_path)
+    markets = MarketsQueryFacade(
+        lake_query=lake, reference_store=store, catalog_store=catalog
+    )
+    clock = QueryClock.post_close(d2)
+    before = markets.get_macro_overview(clock=clock).q1_erp_bands
+    assert before.latest_erp is None
+    writer.write_partition(
+        "macro_cn_indicator_vintages",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y"] * 2,
+                "obs_date": [d1, d3],
+                "available_date": [d2, d3],
+                "value": [0.025, 0.90],
+                "frequency": ["daily"] * 2,
+            }
+        ),
+    )
+    repaired = markets.get_macro_overview(clock=clock).q1_erp_bands
+    assert repaired.latest_erp == pytest.approx(0.075)
+    assert repaired.cn_yield_date == d1
+    assert repaired.cn_yield is not None
+    assert repaired.cn_yield.source == "macro_cn_indicator_vintages"
+    assert repaired.cn_yield.observation_count == 1
+
+
+@pytest.mark.parametrize("with_earlier_quote", [True, False])
+def test_same_valuation_yields_in_today_and_markets(
+    tmp_path: Path, *, with_earlier_quote: bool
+) -> None:
+    store, catalog, writer, lake, d1, d2, d3 = _valuation_with_no_daily_yield(tmp_path)
     writer.write_partition(
         "rate_cn_yield_daily",
         pl.DataFrame(
