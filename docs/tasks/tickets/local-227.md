@@ -3,16 +3,16 @@
 - 本地 ID　`local-227`
 - 状态　`ready-for-human` · 原 C1–C5 已交付，正式跟跑、跟跑期恢复与首见待验
 - 标签　`ready-for-human`
-- 负责人　维护者组织正式验收。新一轮工程由 [local-233](local-233.md) 认领
-- 父票与子票　本票保留签收职责。子票 [local-233](local-233.md) 承接 12 月 26 日复评后的工程和复验，C1–C5 的原始记录不重置
-- Blocked by　可立即准备验收材料。针对新候选的正式验收待 `local-233` M9 交接、授权切版与正式身份核对。子票无需等待本票真人结果
+- 负责人　维护者组织正式验收。设计与测试负责人分别记录原始判断，[local-233](local-233.md) 已交候选
+- 父票与子票　本票保留签收职责。子票 [local-233](local-233.md) 已交付 12 月 26 日复评后的工程与隔离复验。保留 C1–C5 原始记录
+- Blocked by　可复查[候选证据与接收顺序](../../runbooks/local-233/README.md)。正式计数仍待授权切版、正式身份核对和验活
 - 可交接范围　原工程及 `:8100` 的 `78caa5f52`、`040062d10` 两次切版记录均保留。按[新候选验收标准](local-233.md#testing-decisions)逐项记正式证据，现有观察单列
-- 创建与更新　2026-12-24 创建，2026-12-26 回填 C1–C5 全部 5 个串行 PR、C5 68 屏/Canvas 实字/五故障自检/恢复预演实测与 `:8100` `v8 → v9` 正式切版证据，同日关联 100 分计划子票并明确正式验收范围。
+- 创建与更新　2026-12-24 创建，2026-12-26 回填 C1–C5 全部 5 个串行 PR、C5 68 屏/Canvas 实字/五故障自检/恢复预演实测与 `:8100` `v8 → v9` 正式切版证据，同日关联 100 分计划子票并明确正式验收范围。12 月 27 日登记 M9 候选和剩余验收条件。
 - GitHub 同步　无。以[本地台账](../README.md)和本票为准。
 - 权威规范　[领域词汇表](../../../CONTEXT.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [V15 最终修改计划](../../design/2026-12-16-ditto-workstation-v15-design-plan.md) · [OpenAPI 契约与兼容性](../../../contracts/openapi/README.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - 关联　`local-226`（A1–A5 已合入，正式制品 `899592918`，PR #138 已归档） · `local-202`（已核销，Stage S2 V15 核心工作台重构） · `local-203`（已核销，Stage S3 17 路由覆盖与视觉门禁初版） · `local-204`（已核销，Stage S4 39 表多资产与 `StrategyDecisionCore`） · `local-216`（已核销，Stage S5 个人实盘决策信任闭环） · `local-225`（已核销，Pre-`v0.1.0` 工程封板硬化）
 - 执行索引　[交接与逐步计划](#implementation-decisions) · [验收对应表与路由](#testing-decisions) · [批次命令、放行和交接记录](#further-notes)
-- 进度　C1 #158、C2 #160、C3 #161、C4 #162、C5 #163 已合入。新一轮 [M1–M9](local-233.md#implementation-decisions) 待实施。连续 5 + 20 个交易日、跟跑期恢复、5 人首见及 `v0.1.0` 均待验。
+- 进度　C1 #158、C2 #160、C3 #161、C4 #162、C5 #163 已合入。新一轮 [M1–M8](local-233.md#implementation-decisions) 已合入，M9 已交[76 项记录](../../runbooks/local-233/verification.md)。连续 5 + 20 个交易日、跟跑期恢复、5 人首见及 `v0.1.0` 均待验。
 
 ## Problem Statement
 
@@ -498,5 +498,9 @@ T10 单独检查可读性。05-20 是工作站快照，05-06 是可比数据终�
 **2026-12-26　C1–C5 工程合入与 `:8100` 切版交接**　全部 5 个串行工程 PR（#158 / #160 / #161 / #162 / #163）已依次通过三轴独立审查、本地门禁、远端双门（`CI gate` + `Deep CI gate`）并 squash 合入 `main@78caa5f52f1248158a2f277512f607a692a9226e`；本机 Mac mini `:8100` 已切换至 `releases/78caa5f52`（`v9/v3/v2`）。待维护者组织连续 `5 + 20` 交易日自然跟跑、跟跑期新目录恢复演练与 5 位未见题真人首见测评；全部准入通过后方可核销本票并决定签发 `v0.1.0` Tag。
 
 **2026-12-26　`local-231` / `local-232` 跟跑前终审封板与 `:8100` 热切版交接**　`local-231`（`S1` PR #157 `539480de1`、7 个模糊辅助模块正名与分词门禁 PR #159 `9508c5967`、剩余 `S2` 4 文件随 PR #168 合入）与 `local-232`（`F1` PR #166 `8641f4811`、`F2` PR #167 `b120ea5ab`、`F3` PR #168 `040062d10`）已全部合入并核销退出工作树；本机 Mac mini `:8100` 已热切版至 `releases/040062d10`（契约摘要 `fd153830...`、`doctor_ok=true`、17/17 产品路由 HTTP 200）。当前正式进入连续 `5 + 20` 交易日自然跟跑、跟跑期新目录恢复演练与 5 位未见题真人首见测评准入阶段，`v0.1.0` Tag 保持暂缓。
+
+**2026-12-27　接收新候选。** M8 [#178](https://github.com/Chevy7/ditto/pull/178) 送审提交 `119045df0`。按[冻结清单](../../runbooks/local-233/README.md)复核完整 SHA、压合文件树、Web 与 API 同版、契约及恢复范围。M9 只交接文档。两位未参与实施的 AI 观察者[最后一次复测](../../runbooks/local-233/reassessment.md)分别为 85.25 和 83.00，Nielsen 32 和 29。两组均低于原线，不能记为真人或设计负责人签收。优先核对 1366 的复盘关联行、同额预览与已应用、收盘与完柱、研究长区和普通表格的辨识。510300.SH 分钟聚合与另一日线的成交量差仍须分源核实。
+
+主持人单发[无答案题面](../../runbooks/local-233/participant.md)和匿名单帧，保管[答案](../../runbooks/local-233/moderator.md)。真人首答未采集。维护者另核上一轮正式制品、授权、策略与账户，按[日用与恢复记录](../../runbooks/local-233/follow-up.md)填写连续 5 + 20 个交易日。新候选未执行正式切版或跟跑期恢复，未签发发布许可。
 
 **2026-12-26　复评后的验收分工。** `main@8da5c355c135b1e6a280c9810fc49a65b5f59ca1`，本次仅更新规格与台账，无 PR。`040062d10` 复评的 34 项及 4 个待证探针见 [local-233](local-233.md)。其中 C3.1 的 06-05 为信号日，原回执以 06-04 收盘为依据，重估只换估值钟。原工程与历史切版证据保留。下一次正式验收请记录接收的候选、授权及核验日期。新工程、正式复验、跟跑、恢复与真人结论均未代签。
