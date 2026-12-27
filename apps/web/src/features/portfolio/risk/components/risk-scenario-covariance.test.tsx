@@ -606,7 +606,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 
 		render(<RiskPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
 
-		expect(await screen.findByText(/当前持仓少于 2 只或有效收益重叠天数不足/)).toBeInTheDocument();
+		expect(await screen.findByText(/持仓不足 2 只，无法计算两两相关性/)).toBeInTheDocument();
 		expect(screen.getByTestId("risk-dtl-status-1000009")).toHaveTextContent("缺成交额");
 		expect(screen.getByTestId("risk-liquidity-by-industry")).toHaveTextContent("缺数据");
 	});

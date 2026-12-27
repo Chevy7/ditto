@@ -59,6 +59,7 @@ class TestMetadataQueryFacadeFindSecurities:
         facade = MetadataQueryFacade(metadata_service=service)
 
         result = facade.find_securities(
+            instrument_ids=[1],
             asset_class="stock",
             exchange="SSE",
             is_active=True,
@@ -67,6 +68,7 @@ class TestMetadataQueryFacadeFindSecurities:
 
         assert len(result) == 1
         service.find_securities.assert_called_once_with(
+            instrument_ids=[1],
             source_tickers=["000001.SZ"],
             asset_class="stock",
             exchange="SSE",
@@ -83,6 +85,7 @@ class TestMetadataQueryFacadeFindSecurities:
         facade.find_securities()
 
         service.find_securities.assert_called_once_with(
+            instrument_ids=None,
             source_tickers=None,
             asset_class=None,
             exchange=None,

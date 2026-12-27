@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -208,7 +208,7 @@ describe("ManualAccountWorkspace", () => {
 		expect(screen.getAllByText("80,885.00")).toHaveLength(3);
 		expect(screen.getByText("资金构成与来源")).toBeInTheDocument();
 		expect(screen.getByText("现金构成对平")).toBeInTheDocument();
-		expect(screen.getByText("42")).toBeInTheDocument();
+		expect(await screen.findByText("待解析 #42")).toBeInTheDocument();
 		expect(screen.getByText("account-ledger:sha256:ledger-001")).toBeInTheDocument();
 		expect(screen.getByText("不可直接编辑；冲正和更正会追加新事件")).toBeInTheDocument();
 	});
@@ -432,6 +432,63 @@ describe("ManualAccountWorkspace", () => {
 		);
 	});
 
+	it("changes both ledger and plan phase when inspecting the same historical day", async () => {
+		const phases: string[] = [];
+		const planPhases: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				planPhases.push(new URL(request.url).searchParams.get("phase") ?? "missing");
+				return HttpResponse.json({ data: { plans: [] } });
+			}),
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+				phases.push(new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE");
+				return HttpResponse.json({ data: ledger });
+			}),
+		);
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			useQueryClockStore.getState().enterHistorical("2026-08-31", "PRE_OPEN");
+			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+			expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
+			expect(phases).toEqual(["PRE_OPEN"]);
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			await waitFor(() => expect(phases).toEqual(["PRE_OPEN", "POST_CLOSE"]));
+			await waitFor(() => expect(planPhases).toEqual(phases));
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
+	it("keeps account selection but hides creation and onboarding during historical replay", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			useQueryClockStore.getState().enterHistorical("2026-08-31", "PRE_OPEN");
+			render(<ManualAccountWorkspace initialOnboarding asOf="2026-08-31" />, { wrapper: createWrapper() });
+			expect(screen.queryByLabelText("新建实盘账户")).toBeNull();
+			expect(screen.getByText(/返回实时后可建账/)).toBeVisible();
+			expect(screen.queryByTestId("toggle-day0-onboarding-wizard")).toBeNull();
+			act(() => useQueryClockStore.getState().returnToLive());
+			expect(screen.getByLabelText("新建实盘账户")).toBeVisible();
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
+
+	it("closes a pending reversal and hides manual writes in historical mode", async () => {
+		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+			fireEvent.click(await screen.findByRole("button", { name: "冲正 event-001" }));
+			expect(screen.getByRole("button", { name: "确认追加冲正" })).toBeInTheDocument();
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /冲正|更正|交割单导入/ })).toBeNull();
+			act(() => useQueryClockStore.getState().returnToLive());
+			expect(screen.queryByRole("button", { name: "确认追加冲正" })).toBeNull();
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
 	it("requires a reason and appends a reversal instead of editing the original event", async () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();
@@ -1059,6 +1116,11 @@ describe("ManualAccountWorkspace", () => {
 
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("更正事件已追加"));
 		const strip = screen.getByRole("region", { name: "本次更正影响" });
+		expect(strip.querySelector("details")).not.toHaveAttribute("open");
+		expect(strip.querySelector("details")).toHaveTextContent("event-001");
+		expect(strip.querySelector("details")).not.toHaveTextContent("账面现金");
+		await user.click(within(strip).getByText(/项差异与审计编号/));
+		expect(strip.querySelector("details")).toHaveAttribute("open");
 		expect(strip.textContent).toContain("event-001");
 		expect(strip.textContent).toContain("账本事件 3 → 4");
 		expect(strip.textContent).toContain("期初现金 100,000.00 → 120,000.00（+20,000.00）");
@@ -1131,6 +1193,11 @@ describe("ManualAccountWorkspace", () => {
 
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("冲正事件已追加"));
 		const strip = screen.getByRole("region", { name: "本次冲正影响" });
+		expect(strip.querySelector("details")).not.toHaveAttribute("open");
+		expect(strip.querySelector("details")).toHaveTextContent("event-001");
+		expect(strip.querySelector("details")).not.toHaveTextContent("账面现金");
+		await user.click(within(strip).getByText(/项差异与审计编号/));
+		expect(strip.querySelector("details")).toHaveAttribute("open");
 		expect(strip.textContent).toContain("event-001");
 		expect(strip.textContent).toContain("账本事件 3 → 4");
 		expect(strip.textContent).toContain("期初现金 100,000.00 → 0.00（-100,000.00）");

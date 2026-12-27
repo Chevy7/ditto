@@ -133,6 +133,16 @@ def test_screener_enriches_prev_rank_stay_days_thresholds_and_temporal_context()
     assert by_id[603501].prev_rank == 2
     assert by_id[603501].stay_days == 3
 
+    # Stale prev_rank from a different comparison must never be borrowed.
+    from dataclasses import replace
+
+    snap_d3 = replace(
+        snap_d3,
+        candidates=tuple(
+            replace(c, prev_rank=99) if c.instrument_id == 688981 else c
+            for c in snap_d3.candidates
+        ),
+    )
     # Verify daily changes propagate prev_rank, stay_days & temporal_context.
     changes = runner.compute_change_list(
         observation_date=date(2026, 12, 15),
@@ -140,6 +150,33 @@ def test_screener_enriches_prev_rank_stay_days_thresholds_and_temporal_context()
         temporal_context=snap_d3.temporal_context,
     )
     assert changes.temporal_context == snap_d3.temporal_context
+    # Same universe, same spec, actual ranks on both dates across K1/K2.
+    prior = replace(
+        snap_d3,
+        candidates=tuple(
+            replace(c, rank=14 if c.instrument_id == 688981 else 16)
+            for c in snap_d3.candidates
+        ),
+        trade_date=snap_d2.trade_date,
+    )
+    now = replace(
+        snap_d3,
+        candidates=tuple(
+            replace(c, rank=1 if c.instrument_id == 688981 else 31)
+            for c in snap_d3.candidates
+        ),
+    )
+    transitions = runner.compute_change_list(
+        observation_date=now.trade_date, watched_pairs=((now, prior),)
+    )
+    assert {
+        item.instrument_id: (
+            item.sources[0].prev_rank,
+            item.sources[0].rank,
+            item.sources[0].change_kind,
+        )
+        for item in transitions.items
+    } == {688981: (14, 1, "added"), 603501: (16, 31, "exited")}
     item_by_id = {it.instrument_id: it for it in changes.items}
     added_src = item_by_id[688981].sources[0]
     assert added_src.change_kind == "added"

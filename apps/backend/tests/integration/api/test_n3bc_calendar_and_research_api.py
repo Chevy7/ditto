@@ -401,7 +401,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
                 idempotency_key="buy-http",
                 actor="tester",
                 instrument_id=InstrumentId(603501),
-                quantity=Decimal("500"),
+                quantity=Decimal("700"),
                 price=Decimal("100.00"),
                 executed_at="10:00:00",
             ),
@@ -450,6 +450,23 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
             created_at=_NOW,
         )
     )
+    sale = manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.SELL,
+                trade_date="2026-12-15",
+                settlement_date="2026-12-15",
+                idempotency_key="sell-first",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("200"),
+                price=Decimal("106.00"),
+                executed_at="10:15:00",
+            ),
+        )
+    )
+    assert sale.event is not None
     plan_store.save_plan(
         SignalExecutionPlanRecord(
             plan_id="plan-http-603501",
@@ -472,7 +489,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
                     leg_id="leg-http-1",
                     plan_id="plan-http-603501",
                     leg_seq=1,
-                    manual_entry_id="evt-h1",
+                    manual_entry_id=sale.event.event_id,
                     shares=200,
                     price=Decimal("106.00"),
                     executed_at="10:15:00",
@@ -495,6 +512,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         clock_fn=lambda: _NOW,
     )
     market_ws = MarketWorkspaceService(
+        account_journal=journal,
         market_store=market_store,
         plan_store=plan_store,
         screener_store=screener_store,

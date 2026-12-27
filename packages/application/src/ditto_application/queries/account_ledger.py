@@ -6,8 +6,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Literal
 
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services import lake_market_lookup
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -34,6 +38,7 @@ from ditto_portfolio.account_projection import (
     resolve_control_state,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
@@ -104,8 +109,10 @@ class AccountLedgerQuery:
         *,
         journal: AccountEventJournalPort,
         rebuilder: AccountLedgerRebuilder | None = None,
+        lake_query: LakeQueryService | None = None,
     ) -> None:
         self._journal = journal
+        self._lake_query = lake_query
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
 
     def get(
@@ -285,6 +292,35 @@ class AccountLedgerQuery:
                 ledger_hash=consolidate_ledger_hash(full_hashes),
             ),
             cash_flow=merged_cf,
+        )
+
+    def get_for_display(
+        self,
+        *,
+        kind: Literal["manual", "paper"],
+        account_id: str,
+        as_of: str,
+        recorded_through: datetime | None,
+        valuation_clock: QueryClock | None,
+    ) -> AccountLedgerReadModel:
+        """Use the same PIT marks as order checks only when requested."""
+        prices = None
+        if valuation_clock is not None:
+            if self._lake_query is None:
+                raise AppQueryError(
+                    "ledger valuation source unavailable", code="VALUATION_UNAVAILABLE"
+                )
+            generation = self._lake_query.latest_generation_id()
+            prices = lake_market_lookup.load_close_prices_on(
+                self._lake_query, valuation_clock
+            )
+            require_lake_generation(self._lake_query.latest_generation_id(), generation)
+        read = self.get_manual if kind == "manual" else self.get_paper
+        return read(
+            account_id=account_id,
+            as_of=as_of,
+            recorded_through=recorded_through,
+            valuation_prices=prices,
         )
 
     def get_manual(

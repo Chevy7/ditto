@@ -877,7 +877,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
             StrategySpec(
                 strategy_id="strat-n3-alpha",
                 version=1,
-                name="V15 核心质量动量策略",
+                name="核心质量动量策略",
                 description="Stage N3 端到端闭环策略",
                 universe=UniverseMaskBlock(
                     asset_class="stock",
@@ -1032,7 +1032,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 package_id="pkg-n3-d-start",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
-                strategy_name="V15 核心质量动量策略",
+                strategy_name="核心质量动量策略",
                 signal_date=date(2026, 5, 29),
                 intended_trade_date=D_START,
                 spec_hash="n3-alpha-v1-hash",
@@ -1076,7 +1076,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 package_id="pkg-n3-cash",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
-                strategy_name="V15 核心质量动量策略",
+                strategy_name="核心质量动量策略",
                 signal_date=D_DAY2,
                 intended_trade_date=D_DAY2,
                 data_lineage_summary=EodDataLineageSummary(
@@ -1119,7 +1119,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 package_id="pkg-n3-orders",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
-                strategy_name="V15 核心质量动量策略",
+                strategy_name="核心质量动量策略",
                 signal_date=D_DAY3,
                 intended_trade_date=D_DAY3,
                 data_lineage_summary=EodDataLineageSummary(
@@ -1174,7 +1174,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 package_id="pkg-n3-d-end",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
-                strategy_name="V15 核心质量动量策略",
+                strategy_name="核心质量动量策略",
                 signal_date=D_END,
                 intended_trade_date=D_END,
                 data_lineage_summary=EodDataLineageSummary(
@@ -1256,7 +1256,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
         primary = AccountDefinition(
             account_id="manual-n3-primary",
             kind=AccountKind.MANUAL,
-            name="V15 主实盘账户",
+            name="主实盘账户",
             currency="CNY",
             opened_at=datetime(2026, 5, 29, tzinfo=UTC),
         )
@@ -1329,7 +1329,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
         orders = AccountDefinition(
             account_id="manual-n3-z-orders",
             kind=AccountKind.MANUAL,
-            name="V15 离线核对账户",
+            name="离线核对账户",
             currency="CNY",
             opened_at=datetime(2026, 5, 30, tzinfo=UTC),
         )
@@ -1346,11 +1346,11 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
             )
         )
 
-        for state in _CASH_ACCOUNTS:
+        for state, letter in zip(_CASH_ACCOUNTS, "甲乙丙丁戊", strict=True):
             cash_account = AccountDefinition(
                 account_id=f"manual-n3-zz-{state}",
                 kind=AccountKind.MANUAL,
-                name=f"四笔比较 {state}",
+                name=f"手工账户{letter}",
                 currency="CNY",
                 opened_at=datetime(2026, 5, 28, tzinfo=UTC),
             )
@@ -1384,7 +1384,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
         paper = AccountDefinition(
             account_id="paper-n3-review",
             kind=AccountKind.PAPER,
-            name="V15 模拟对照账户",
+            name="模拟对照账户",
             currency="CNY",
             opened_at=datetime(2026, 5, 29, tzinfo=UTC),
         )

@@ -608,7 +608,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     tmp_path: Path,
 ) -> None:
     """Cover unknown dataset, optional_skip, callback failure, and AppLakeProvider."""
-    from typing import Any, cast
+    from typing import cast
 
     from ditto_application.processes.execution.wave2_signal_automation import (
         Wave2EodSignalAutomation,
@@ -641,6 +641,12 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     lake_market = app_provider.lake_market_reader(lake_query, ref_store, cat_store)
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, ref_store, cat_store, backup)
+    from unittest.mock import create_autospec
+
+    from ditto_strategy.specs.store import SQLiteEodSignalStore, SQLiteStrategySpecStore
+
+    strategies = create_autospec(SQLiteStrategySpecStore, instance=True)
+    signals = create_autospec(SQLiteEodSignalStore, instance=True)
     from ditto_data.di.sources import build_lake_source_registry
 
     wave_sources = app_provider.wave_scheduler_sources(
@@ -655,8 +661,8 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         wave_sources,
         WaveSchedulerSignalContext(
             eod_signal_automation=cast(Wave2EodSignalAutomation, object()),
-            strategy_store=cast(Any, object()),
-            signal_store=cast(Any, object()),
+            strategy_store=strategies,
+            signal_store=signals,
         ),
     )
     _ = app_provider.system_operator_actions(
@@ -674,8 +680,9 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         fallback,
         DataSourceSettings(),
         reader,
-        cast(Any, object()),
-        backup,
+        strategy_store=strategies,
+        signal_store=signals,
+        backup=backup,
     )
     _ = app_provider.watchlist_quotes_query(
         lake_market,

@@ -34,6 +34,7 @@ from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJou
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.panel.pipeline import FactorEvaluationRequest
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
@@ -1175,7 +1176,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
             clock_fn=lambda: _NOW,
         )
         shares_by_iid, ever_held, plan_by_iid = mkt_cal._collect_holding_and_plan_state(
-            as_of_date=date(2026, 3, 6),
+            clock=QueryClock.post_close(date(2026, 3, 6)),
             account_id="ALL_MANUAL",
         )
         assert shares_by_iid.get(1) == 800

@@ -149,6 +149,16 @@ export function SystemOverviewLeft({
 }: SystemOverviewLeftProps) {
 	const hero = buildBusinessStatusHero(health);
 	const recommendedRecovery = parseRecoveryAction(health.recommended_action);
+	const affected = new Map<string, string[]>();
+	for (const use of health.use_readiness ?? []) {
+		const action = use.recovery_action?.trim();
+		if (!action) continue;
+		const labels = affected.get(action) ?? [];
+		labels.push(use.label);
+		affected.set(action, labels);
+	}
+	const shown = new Set<string>();
+	if (recommendedRecovery) shown.add(recommendedRecovery.rawAction);
 
 	return (
 		<div className="flex flex-col">
@@ -170,9 +180,9 @@ export function SystemOverviewLeft({
 					<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
 						<span className="font-medium text-(--text-secondary)">现在能做什么</span>
 						<span className="font-data tabular-nums text-(--text-tertiary)">
-							最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 表 ·{" "}
-							{health.blocking_unresolved_count ?? 0} 阻塞 / {health.total_unresolved_count ?? health.anomalies.length}{" "}
-							未结（展示 {health.returned_sample_count ?? health.anomalies.length}/{health.sample_limit ?? 100}）·{" "}
+							{health.datasets.length} 表 · {health.blocking_unresolved_count ?? 0} 阻塞 /{" "}
+							{health.total_unresolved_count ?? health.anomalies.length} 未结（展示{" "}
+							{health.returned_sample_count ?? health.anomalies.length}/{health.sample_limit ?? 100}）·{" "}
 							{health.drift_logs.length} 漂移
 						</span>
 					</div>
@@ -185,7 +195,9 @@ export function SystemOverviewLeft({
 						data-testid="system-recommended-action"
 						className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-1.5 text-sm"
 					>
-						<span className="text-(--text-primary)">建议动作：{recommendedRecovery.description}</span>
+						<span className="text-(--text-primary)">
+							{affected.get(recommendedRecovery.rawAction)?.join("、")} · 建议动作 {recommendedRecovery.description}
+						</span>
 						{recommendedRecovery.buttonLabel && (
 							<Button
 								type="button"
@@ -210,7 +222,10 @@ export function SystemOverviewLeft({
 					className="grid grid-cols-2 divide-x divide-(--border-subtle) border-b border-(--border-subtle) bg-(--surface-canvas) text-sm sm:grid-cols-3 lg:grid-cols-5"
 				>
 					{health.use_readiness.map((useItem) => {
-						const useRecovery = parseRecoveryAction(useItem.recovery_action);
+						const action = parseRecoveryAction(useItem.recovery_action);
+						const useRecovery = action && !shown.has(action.rawAction) ? action : null;
+						if (useRecovery) shown.add(useRecovery.rawAction);
+						const through = useItem.latest_available_date;
 						const variant = statusBadgeVariant(useItem.status);
 						const dotClass =
 							variant === "healthy"
@@ -232,12 +247,19 @@ export function SystemOverviewLeft({
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
 								<div className="font-data tabular-nums text-(--text-tertiary)">
-									{useItem.latest_available_date ?? "待同步"}
+									{through &&
+									(through < health.current_clock.as_of_date ||
+										(through === health.current_clock.as_of_date && health.current_clock.phase === "POST_CLOSE"))
+										? `可用至 ${through}`
+										: "截止待核"}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
 									<div className="w-full truncate font-data text-(--text-tertiary)">
 										修复：{useRecovery.description}
 									</div>
+								)}
+								{useRecovery && (affected.get(useRecovery.rawAction)?.length ?? 0) > 1 && (
+									<span>影响 {affected.get(useRecovery.rawAction)?.join("、")}</span>
 								)}
 								{useRecovery?.buttonLabel && (
 									<Button
@@ -263,8 +285,8 @@ export function SystemOverviewLeft({
 			{/* Band 4: Compact 4-row clickable wave status table */}
 			<section aria-label="四波次调度状态表" data-testid="system-waves-timeline" className="px-4 py-2">
 				<div className="mb-1 flex items-center justify-between text-sm">
-					<h2 className="font-semibold text-(--text-primary)">每日 4 波次调度状态</h2>
-					<span className="text-(--text-tertiary)">点击任意波次在右侧查看详情与失败表</span>
+					<h2 className="font-semibold text-(--text-primary)">每日四波次与周期任务</h2>
+					<span className="text-(--text-tertiary)">选中或回车查看详情</span>
 				</div>
 				{health.waves.length === 0 ? (
 					<p className="py-4 text-sm text-(--text-tertiary)">当前暂无已注册波次记录。</p>
@@ -289,6 +311,10 @@ export function SystemOverviewLeft({
 											key={wave.wave}
 											data-testid={`system-wave-${wave.wave}`}
 											data-row-selected={isSelected ? "true" : undefined}
+											aria-selected={isSelected}
+											onFocus={(event) => {
+												if (event.target === event.currentTarget) onSelectWave(wave.wave);
+											}}
 											tabIndex={0}
 											onClick={() => onSelectWave(wave.wave)}
 											onKeyDown={(e) => {
@@ -314,16 +340,16 @@ export function SystemOverviewLeft({
 												<div className="leading-tight">{wave.schedule_time_shanghai}</div>
 												{wave.expected_business_date && (
 													<div className="text-xs leading-tight text-(--text-tertiary)">
-														应到 {wave.expected_business_date}
+														目标 {wave.expected_business_date}
 														{wave.cutoff_status && wave.cutoff_status !== "unknown"
 															? ` · ${
 																	wave.cutoff_status === "pending_window"
-																		? "待窗口"
+																		? "未到"
 																		: wave.cutoff_status === "ready"
 																			? "已就绪"
 																			: wave.cutoff_status === "caught_up"
-																				? "已补齐"
-																				: "已逾期"
+																				? "计划时刻后就绪"
+																				: "应到缺失"
 																}`
 															: ""}
 													</div>

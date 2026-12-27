@@ -221,7 +221,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		<div className="flex flex-col">
 			<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="text-sm font-semibold text-(--text-primary)">数据与调度</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">数据与调度</h1>
 					<SegmentedControl
 						ariaLabel="数据与调度视图切换"
 						size="xs"

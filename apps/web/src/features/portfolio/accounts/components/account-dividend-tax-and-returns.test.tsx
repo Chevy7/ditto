@@ -172,7 +172,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					{
 						data: {
 							account: { account_id: "manual-1" },
-							event: { event_id: "ev-ca-1" },
+							event: { event_id: "ev-ca-1", net_cash: "1000.00", quantity: "0" },
 							status: "created",
 						},
 					},
@@ -225,13 +225,18 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 			},
 		];
 
-		render(<PendingCorporateActionsCard items={items} asOfDate="2026-05-15" onBooked={onBooked} />, {
-			wrapper,
-		});
+		const { rerender } = render(
+			<PendingCorporateActionsCard items={items} asOfDate="2026-05-15" onBooked={onBooked} />,
+			{
+				wrapper,
+			},
+		);
 
 		const details = screen.getByTestId("pending-corporate-actions-card");
 		expect(details).not.toHaveAttribute("open");
 		const summary = details.querySelector("summary");
+		expect(summary).toHaveTextContent("贵州茅台");
+		expect(summary).toHaveTextContent("¥1,000.00");
 		if (summary) fireEvent.click(summary);
 		expect(screen.getByTestId("pending-ca-row-cash_dividend")).toHaveTextContent("¥1,000.00");
 		expect(screen.getByTestId("pending-ca-row-stock_distribution")).toHaveTextContent("+500 股");
@@ -244,6 +249,15 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 			queryKey: ["trading", "manual-account", "ALL_MANUAL", "2026-05-15"],
 		});
 
+		rerender(<PendingCorporateActionsCard items={[]} asOfDate="2026-05-15" onBooked={onBooked} />);
+		const confirmation = await screen.findByTestId("pending-ca-receipt");
+		expect(confirmation).toHaveTextContent("已入账");
+		expect(confirmation).toHaveTextContent("主实盘账本");
+		expect(confirmation).toHaveTextContent("贵州茅台");
+		expect(confirmation).toHaveTextContent("净现金 ¥1,000.00");
+		expect(confirmation.querySelector("details")).not.toHaveAttribute("open");
+		expect(confirmation.querySelector("details")).toHaveTextContent("ev-ca-1");
+		rerender(<PendingCorporateActionsCard items={items} asOfDate="2026-05-15" onBooked={onBooked} />);
 		failNext = true;
 		fireEvent.click(screen.getByTestId("pending-ca-book-act-split"));
 		expect(await screen.findByTestId("pending-ca-error")).toBeInTheDocument();

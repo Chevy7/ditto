@@ -54,6 +54,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		useQueryClockStore.getState().reset();
 	});
 	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
 		await expect(screen.findByTestId("markets-overview-view")).resolves.toBeInTheDocument();
@@ -138,6 +139,50 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		await expect(screen.findByText("5 个标的")).resolves.toBeInTheDocument();
 	});
 
+	it.each([5, 15])(
+		"keeps %i advancing industries separate from the cross-asset regime and the unclassified group",
+		async (advancing) => {
+			const groups = Array.from({ length: 32 }, (_, idx) => ({
+				industry_name: `行业${idx}`,
+				industry_code: idx === 31 ? "UNCLASSIFIED" : `i${idx}`,
+				weighted_change_rate: idx < advancing || idx === 31 ? 0.01 : -0.01,
+				stock_count: 1,
+			}));
+			server.use(
+				http.get("/api/v1/markets/context", () =>
+					HttpResponse.json({
+						data: {
+							as_of: "2026-12-17",
+							status: "ready",
+							regime_label: "balanced",
+							feature_version: "v2",
+							source_snapshot_ids: [],
+							missing_inputs: [],
+						},
+					}),
+				),
+				http.get("/api/v1/markets/industry-heatmap", () =>
+					HttpResponse.json({
+						data: {
+							trade_date: "2026-12-25",
+							advancing_formal_count: advancing,
+							effective_formal_count: 31,
+							expected_formal_count: 31,
+							data_available: true,
+							industries: groups,
+							unclassified_summary: { stock_count: 1, sample_tickers: [] },
+						},
+					}),
+				),
+			);
+			render(<MarketsPage />, { wrapper: wrapper() });
+			const hero = await screen.findByTestId("markets-overview-hero");
+			await waitFor(() => expect(hero).toHaveTextContent(`申万一级 · 12-25 · ${advancing}/31 行业上涨`));
+			expect(hero).toHaveTextContent("跨资产环境 · 12-17 · 均衡");
+			expect(hero).not.toHaveTextContent(`${advancing}/32`);
+			expect(hero).toHaveTextContent("未分类单列");
+		},
+	);
 	it("renders degraded and blocked MarketContext statuses honestly", async () => {
 		server.use(
 			http.get("/api/v1/markets/context", () =>
@@ -172,7 +217,8 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		);
 		render(<MarketsPage />, { wrapper: wrapper() });
 		await expect(screen.findByText("已阻断")).resolves.toBeInTheDocument();
-		expect(screen.getByText("均衡")).toBeInTheDocument();
+		expect(screen.queryByText("均衡")).not.toBeInTheDocument();
+		expect(screen.getByText("暂不判断")).toBeInTheDocument();
 		expect(screen.getByText(/缺少 1 项核心输入/)).toBeInTheDocument();
 	});
 
@@ -202,6 +248,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 	});
 
 	it("refreshes open linked quick-chart split immediately when pressing J in ETF view", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		render(<MarketsPage view="etf" />, { wrapper: wrapper() });
 		const rows = await screen.findAllByTestId("ditto-table-row");
 		expect(rows.length).toBeGreaterThanOrEqual(2);

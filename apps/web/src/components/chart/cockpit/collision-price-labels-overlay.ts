@@ -14,6 +14,9 @@ import { priceStrokeCenter } from "./reference-lines-overlay";
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
 
+/** Reserve the merged plan/what-if label, its elbow and the gap before the price scale. */
+export const PRICE_LABEL_MARGIN_PX = 180;
+
 /** Strict V15 right price label priority hierarchy: stop > plan/cost > drift > prevClose/VPOC > note. */
 export const PRICE_LABEL_PRIORITY = {
 	stop: 0,
@@ -59,6 +62,9 @@ export interface ResolvedPriceLabel {
 
 export interface CollisionPriceLabelsOverlayOptions {
 	readonly labels: readonly CollisionPriceLabelSpec[];
+	/** Zoom and linked ranges can consume the initial right margin. */
+	readonly avoidCandles?: boolean;
+	readonly bracketLabel?: string | undefined;
 	/** Resolved chart background plate color (`--chart-bg`). */
 	readonly backgroundColor: string;
 	/** Resolved primary text color (`--text-primary`). */
@@ -142,6 +148,7 @@ export function resolveCollisionPriceLabels(
  */
 export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 	private options: CollisionPriceLabelsOverlayOptions;
+	private chart: SeriesAttachedParameter<Time>["chart"] | null = null;
 	private series: ISeriesApi<SeriesType, Time> | null = null;
 	private requestUpdate: (() => void) | null = null;
 	private resolvedInputs: CollisionPriceLabelInput[] = [];
@@ -156,11 +163,13 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 	}
 
 	attached(param: SeriesAttachedParameter<Time>): void {
+		this.chart = param.chart;
 		this.series = param.series;
 		this.requestUpdate = param.requestUpdate;
 	}
 
 	detached(): void {
+		this.chart = null;
 		this.series = null;
 		this.requestUpdate = null;
 		this.resolvedInputs = [];
@@ -196,6 +205,30 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 		return [this.view];
 	}
 
+	// Only inspect the right edge of the visible range, including the space a badge
+	// can move into. Process right to left so a dense band protects the newest wick first.
+	private candleBounds(width: number) {
+		const bounds: { left: number; right: number; top: number; bottom: number }[] = [];
+		const series = this.series;
+		if (!this.options.avoidCandles || !this.chart || !series) return bounds;
+		const scale = this.chart.timeScale();
+		const range = scale.getVisibleLogicalRange();
+		if (!range) return bounds;
+		const spacing = scale.options().barSpacing;
+		const pad = spacing / 2 + 4;
+		const start = Math.max(0, Math.floor(range.from), Math.floor(range.to - (3 * PRICE_LABEL_MARGIN_PX) / spacing));
+		for (let index = Math.ceil(range.to); index >= start; index--) {
+			const bar = series.dataByIndex(index);
+			if (!bar || !("high" in bar)) continue;
+			const x = scale.timeToCoordinate(bar.time);
+			const high = series.priceToCoordinate(bar.high);
+			const low = series.priceToCoordinate(bar.low);
+			if (x === null || high === null || low === null || x - pad > width) continue;
+			bounds.push({ left: x - pad, right: x + pad, top: Math.min(high, low) - 2, bottom: Math.max(high, low) + 2 });
+		}
+		return bounds;
+	}
+
 	private renderer(): IPrimitivePaneRenderer {
 		const entries = this.resolvedInputs;
 		const { backgroundColor, textColor, solidTextColor } = this.options;
@@ -225,12 +258,23 @@ export class CollisionPriceLabelsOverlay implements ISeriesPrimitive<Time> {
 					ctx.textBaseline = "middle";
 					ctx.textAlign = "left";
 
+					const candles = this.candleBounds(width);
+					const bracket = this.options.bracketLabel;
+					const bracketLeft = bracket ? width - PRICE_LABEL_MARGIN_PX - 32 - ctx.measureText(bracket).width : width;
 					for (const item of layout) {
 						const prefix = item.offscreen === "above" ? "↑ " : item.offscreen === "below" ? "↓ " : "";
 						const text = `${prefix}${item.label} ${item.valueText}`.trim();
 						const textWidth = ctx.measureText(text).width;
 						const pillWidth = Math.min(Math.max(48, textWidth + 14), Math.max(48, width - 24));
-						const x = Math.max(18, width - pillWidth - 6);
+						let x = Math.max(18, width - pillWidth - 6);
+						for (const candle of candles) {
+							if (candle.right < x - 15) break;
+							if (candle.left > x + pillWidth || candle.top > item.top + item.height || candle.bottom < item.top)
+								continue;
+							const next = Math.floor(Math.min(candle.left, bracketLeft) - pillWidth);
+							if (next < PRICE_LABEL_MARGIN_PX) break; // Keep the left drag handles usable.
+							x = next;
+						}
 
 						// 3-segment elbow leader polyline for in-frame labels
 						if (item.offscreen === null) {

@@ -112,7 +112,7 @@ export function SignalBatchSimulationPanel({
 							starting_cash: simulation.starting_cash,
 							baseline_confirmed_cash: simulation.baseline_confirmed_cash,
 							full_batch_cash: simulation.full_batch_cash,
-							conflict_count: simulation.conflict_count,
+							...(simulation.is_valuation_complete ? { conflict_count: simulation.conflict_count } : {}),
 						}
 					: {},
 			});
@@ -197,14 +197,14 @@ export function SignalBatchSimulationPanel({
 					<div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-(--border-subtle) pt-1.5">
 						<span className="text-base font-semibold">
 							{main?.can_remove
-								? `${main.name} · 暂不计入余 ${main.removable_shares} 股`
+								? `${main.name} · 预览暂不计入余 ${main.removable_shares} 股`
 								: `勾选 ${selectedCount} 笔 · ${executionScope}`}
 						</span>
 						<strong
 							data-testid="batch-headline"
 							className={`text-3xl font-semibold leading-tight ${after < 0 ? "text-(--status-danger-fg)" : "text-(--text-primary)"}`}
 						>
-							{after < 0 ? "缺口" : "可用"} ¥{fmtCny(Math.abs(after))}
+							{after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
 						</strong>
 					</div>
 					<p>

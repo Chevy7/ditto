@@ -89,7 +89,7 @@ export function useSignals1RSizer({
 	const override = capitalOverride?.accountId === effectiveManualId ? capitalOverride : null;
 	const hypothetical = !effectiveManualId || override !== null;
 	const ledgerEquity =
-		hasManualLedger && Number.isFinite(manualLedgerTotalValue) ? Number(manualLedgerTotalValue.toFixed(2)) : 0;
+		hasManualLedger && Number.isFinite(manualLedgerTotalValue) ? Number(manualLedgerTotalValue.toFixed(2)) : "";
 	const effectiveCapitalStr = override?.value ?? String(effectiveManualId ? ledgerEquity : DEFAULT_1R_CAPITAL);
 	const amount = Number(effectiveCapitalStr);
 	const effectiveCapitalNum = Number.isFinite(amount) && amount > 0 ? amount : 0;
@@ -379,11 +379,8 @@ export function useSignals1RSizer({
 			const defaultEntry = prefill ? prefill.entryPrice : refPrice;
 			const defaultStopPrice = prefill ? prefill.stopPrice : defaultStop;
 			const defaultTargetPrice = prefill ? (prefill.targetPrice ?? defaultTarget) : defaultTarget;
-			const defaultRisk1r = prefill
-				? prefill.risk1r
-				: auto1r?.valid
-					? auto1r.risk1r
-					: Number((defaultQty * Math.max(defaultEntry - defaultStopPrice, 0)).toFixed(2));
+			const estimatedRisk = prefill?.risk1r ?? (auto1r?.valid ? auto1r.risk1r : null);
+			const defaultRisk1r = estimatedRisk && estimatedRisk > 0 ? estimatedRisk : null;
 			const side = resolveSignalSide(row);
 			const estimatedFees = (defaultQty * defaultEntry * 0.0003).toFixed(2);
 			const defaultTradeDate = row.intended_trade_date || signalDate;
@@ -407,7 +404,7 @@ export function useSignals1RSizer({
 				plannedEntry: String(defaultEntry),
 				plannedStop: String(defaultStopPrice),
 				plannedTarget: String(defaultTargetPrice),
-				risk1r: defaultRisk1r > 0 ? defaultRisk1r.toFixed(2) : "0.00",
+				risk1r: defaultRisk1r?.toFixed(2) ?? "",
 				tags: [],
 				note: "",
 			});

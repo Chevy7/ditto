@@ -20,7 +20,7 @@ export function GlobalCommandButton({ onOpenCommand }: GlobalCommandButtonProps)
 				</svg>
 				<span className="truncate">搜索标的 / 命令</span>
 			</span>
-			<kbd className="inline-flex h-[18px] shrink-0 items-center rounded-(--radius-2) bg-(--surface-well) px-1.5 font-data text-xs text-(--text-secondary)">
+			<kbd className="inline-flex h-[18px] shrink-0 items-center rounded-(--radius-2) bg-(--surface-well) px-1.5 font-data text-meta text-(--text-secondary)">
 				⌘K
 			</kbd>
 		</button>

@@ -158,7 +158,7 @@ def _make_client(
         lake_query=lake_query,
         reference_store=ref_store,
     )
-    ledger_query = AccountLedgerQuery(journal=journal)
+    ledger_query = AccountLedgerQuery(journal=journal, lake_query=lake_query)
 
     app = create_openapi_app(include_debug=False)
     container = make_async_container(
@@ -755,6 +755,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         vp = r_vp.json()["data"]
         assert vp["mode"] == "not_in_batch"
         assert vp["batch_cash_delta"] == 0.0
+        assert vp["industry_weight_after"] is not None
+        assert vp["conflict_count_delta"] == 0
         assert vp["standalone_cash_delta"] == pytest.approx(95640.0, abs=0.01)
         assert vp["var_status"] == "uncomputed"
     finally:
@@ -1605,6 +1607,17 @@ def _assert_pre_booking_list(
     assert projected["legs"] == []
     assert projected["status"] == "pending"
     assert listed.json()["data"]["ledger_hash"] == revision
+    shared = client.get(
+        "/api/v1/portfolio/signal-plans",
+        params={"as_of_date": rewind_date, "phase": rewind_phase},
+    )
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["data"]["ledger_hash"] is None
+    assert projected in shared.json()["data"]["plans"]
+    incomplete = client.get(
+        "/api/v1/portfolio/signal-plans", params={"as_of_date": rewind_date}
+    )
+    assert incomplete.status_code == 422
 
 
 @pytest.mark.pit
@@ -1745,6 +1758,19 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
             },
         )
         assert r_vp_pre.status_code == 200, r_vp_pre.text
+        assert d_pre["is_valuation_complete"] is False
+        preview = r_vp_pre.json()["data"]
+        assert preview["standalone_cash_delta"] == pytest.approx(-42000.0)
+        for measure in (
+            "industry_weight_before",
+            "industry_weight_after",
+            "industry_weight_delta",
+            "standalone_industry_weight_delta",
+            "conflict_count_before",
+            "conflict_count_after",
+            "conflict_count_delta",
+        ):
+            assert preview[measure] is None, measure
 
         # Adjacent boundary: next-day plan simulated at POST_CLOSE(2026-12-14) succeeds
         r_eod_next = client.post(
@@ -2537,6 +2563,82 @@ def test_offline_sector_reads_deduplicated_holdings_and_withholds_unpriced_weigh
         assert by_id["etf"].manual_industry_weight is None
         del industries[603501]
         assert all(row.manual_industry_weight is None for row in read())
+    finally:
+        client.close()
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_chart_sizing_requests_visible_marks_without_changing_ledger_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ditto_data.services import lake_market_lookup
+    from ditto_kernel.query_clock import QueryClock
+
+    client, pool, _ = _make_client(
+        tmp_path,
+        opening="250000",
+        holding_price="60",
+        opening_date="2026-06-01",
+        holding_date="2026-06-04",
+    )
+    clocks: list[QueryClock] = []
+
+    def quote(
+        source: LakeQueryService, clock: QueryClock
+    ) -> dict[InstrumentId, Decimal]:
+        clocks.append(clock)
+        if clock.as_of_date != date(2026, 6, 5):
+            return {}
+        return {
+            InstrumentId(603501): Decimal("61" if clock.phase == "PRE_OPEN" else "65")
+        }
+
+    monkeypatch.setattr(lake_market_lookup, "load_close_prices_on", quote)
+
+    def snapshot(**options: str):
+        params = {"as_of_date": "2026-06-05", "phase": "PRE_OPEN", **options}
+        response = client.get(
+            "/api/v1/portfolio/accounts/manual-1/ledger", params=params
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]["snapshot"]
+
+    try:
+        plain = snapshot()
+        assert not plain["valuation_complete"]
+        assert not clocks
+        before = snapshot(mark_to_market="true")
+        assert before["valuation_complete"]
+        assert before["as_of"] == "2026-06-04"
+        assert Decimal(before["total_value"]) == Decimal("250700")
+        after = snapshot(mark_to_market="true", phase="POST_CLOSE")
+        assert after["valuation_complete"]
+        assert after["as_of"] == "2026-06-05"
+        assert Decimal(after["total_value"]) == Decimal("253500")
+        assert before["ledger_hash"] == plain["ledger_hash"]
+        assert not snapshot(mark_to_market="true", as_of_date="2026-06-06")[
+            "valuation_complete"
+        ]
+        assert clocks == [
+            QueryClock.pre_open(date(2026, 6, 5)),
+            QueryClock.post_close(date(2026, 6, 5)),
+            QueryClock.pre_open(date(2026, 6, 6)),
+        ]
+        generations = iter([7, 8])
+        monkeypatch.setattr(
+            LakeQueryService, "latest_generation_id", lambda _: next(generations)
+        )
+        conflict = client.get(
+            "/api/v1/portfolio/accounts/manual-1/ledger",
+            params={
+                "as_of_date": "2026-06-05",
+                "phase": "POST_CLOSE",
+                "mark_to_market": "true",
+            },
+        )
+        assert conflict.status_code == 409
+        assert "LAKE_GENERATION_CHANGED" in conflict.text
     finally:
         client.close()
         pool.close_all()

@@ -51,7 +51,7 @@ import {
 	toLwcPriceScaleMode,
 	VOLUME_PANE_STRETCH,
 } from "./cockpit-types";
-import { CollisionPriceLabelsOverlay } from "./collision-price-labels-overlay";
+import { CollisionPriceLabelsOverlay, PRICE_LABEL_MARGIN_PX } from "./collision-price-labels-overlay";
 import { DecisionBracketLiveBarOverlay, type LiveInFlightBarSpec } from "./decision-bracket-live-bar-overlay";
 import { type ChartDrawingItem, DrawingToolsOverlay } from "./drawing-tools-overlay";
 import { PaneBands } from "./pane-bands";
@@ -197,7 +197,9 @@ export function useCockpitLifecycle(params: {
 				borderColor: initialTheme.axisLine,
 				timeVisible,
 				secondsVisible: false,
-				rightOffset: decisionMargin ? 20 : showRightEndLabels ? 18 : 4,
+				...(decisionMargin && !timeVisible
+					? { rightOffsetPixels: PRICE_LABEL_MARGIN_PX }
+					: { rightOffset: decisionMargin ? 20 : showRightEndLabels ? 18 : 4 }),
 				...(timeVisible
 					? {
 							tickMarkFormatter: (time: Time) =>
@@ -464,13 +466,9 @@ export function useCockpitLifecycle(params: {
 		const primaryForPrimitives = primarySeriesRef.current;
 		detachSeriesPrimitives();
 		const chart = chartRef.current;
-		if (chart) {
-			const timeScale = chart.timeScale() as { applyOptions?: (opts: { rightOffset: number }) => void };
-			if (typeof timeScale.applyOptions === "function") {
-				timeScale.applyOptions({
-					rightOffset: decisionMargin ? 20 : showRightEndLabels || priceLabels.length > 0 ? 18 : 4,
-				});
-			}
+		// A decision chart reserves its margin at creation. Reapplying it on each edit pans the user's view.
+		if (chart && !decisionMargin) {
+			chart.timeScale().applyOptions?.({ rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4 });
 		}
 		if (!primaryForPrimitives || typeof primaryForPrimitives.attachPrimitive !== "function") return;
 		const nextPrimitives: ISeriesPrimitive<Time>[] = [];
@@ -504,6 +502,8 @@ export function useCockpitLifecycle(params: {
 		}
 		if (priceLabels.length > 0) {
 			const labelsOverlay = new CollisionPriceLabelsOverlay({
+				avoidCandles: decisionMargin && !timeVisible && series[0]?.kind === "candle",
+				bracketLabel: offsetBracket?.label,
 				labels: priceLabels.map((item) => ({ ...item, color: theme.resolve(item.color) })),
 				backgroundColor: theme.background,
 				textColor: theme.resolve("var(--text-primary)"),
@@ -561,6 +561,7 @@ export function useCockpitLifecycle(params: {
 	}, [
 		chartRef,
 		decisionMargin,
+		timeVisible,
 		detachSeriesPrimitives,
 		drawings,
 		effectiveReferenceLines,

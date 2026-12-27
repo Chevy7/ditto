@@ -89,11 +89,13 @@ export function manualLedgerQueryOptions(
 	accountId: string,
 	asOf: string,
 	consolidatedManual: boolean,
-	options?: { readonly staleTime?: number | undefined },
+	options?: { readonly staleTime?: number | undefined; readonly phase?: "PRE_OPEN" | "POST_CLOSE" },
 ) {
+	const phase = options?.phase ?? "POST_CLOSE";
+	const key = tradingKeys.manualLedger(accountId || "unselected", asOf);
 	return queryOptions({
-		queryKey: tradingKeys.manualLedger(accountId || "unselected", asOf),
-		queryFn: () => fetchManualAccountLedger(accountId, asOf, undefined, { consolidatedManual }),
+		queryKey: phase === "PRE_OPEN" ? ([...key, phase] as const) : key,
+		queryFn: () => fetchManualAccountLedger(accountId, asOf, undefined, { consolidatedManual, phase }),
 		enabled: Boolean(accountId),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});

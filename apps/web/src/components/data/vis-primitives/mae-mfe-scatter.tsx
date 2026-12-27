@@ -18,7 +18,7 @@ export interface MaeMfeScatterPoint {
 export interface MaeMfeScatterPlotProps {
 	readonly points: readonly MaeMfeScatterPoint[];
 	readonly selectedId?: string | null;
-	readonly onSelectPoint?: (point: MaeMfeScatterPoint) => void;
+	readonly onSelectPoint?: (point: MaeMfeScatterPoint, trigger: SVGCircleElement) => void;
 	readonly height?: number;
 	readonly emptyMessage?: string;
 	readonly className?: string;
@@ -84,10 +84,12 @@ export function MaeMfeScatterPlot({
 	}
 
 	const focused = points[activeIdx];
-	const selectIdx = (idx: number) => {
+	// Returning focus after closing a replay must not open it again.
+	const selectIdx = (idx: number, point: SVGCircleElement) => {
+		point.focus({ preventScroll: true });
 		setInternalIdx(idx);
 		const pt = points[idx];
-		if (pt) onSelectPoint?.(pt);
+		if (pt) onSelectPoint?.(pt, point);
 	};
 
 	return (
@@ -161,14 +163,18 @@ export function MaeMfeScatterPlot({
 								fillOpacity={isSelected ? 1 : 0.78}
 								stroke={isSelected ? "var(--border-focus)" : "var(--surface-panel-base)"}
 								strokeWidth={isSelected ? 2 : 1}
-								onClick={() => selectIdx(idx)}
-								onFocus={() => selectIdx(idx)}
+								onClick={(event) => selectIdx(idx, event.currentTarget)}
 								onKeyDown={(event) => {
-									const next = resolveRovingChartIndex(idx, event.key, points.length);
-									if (next !== null) {
+									if (event.key === "Enter" || event.key === " ") {
 										event.preventDefault();
-										selectIdx(next);
+										selectIdx(idx, event.currentTarget);
+										return;
 									}
+									const next = resolveRovingChartIndex(idx, event.key, points.length);
+									if (next === null) return;
+									event.preventDefault();
+									const target = event.currentTarget.parentElement?.querySelectorAll("circle")[next];
+									if (target) selectIdx(next, target);
 								}}
 							/>
 						);

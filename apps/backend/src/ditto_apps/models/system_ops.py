@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ditto_apps.models.intraday import IntradaySystemHealthResponse
 
@@ -73,6 +73,7 @@ class WaveHealthSummaryResponse(BaseModel):
     total_datasets: int
     failed_datasets: list[str] = Field(default_factory=list)
     next_run_at: str | None = None
+    last_dataset_success_at: str | None = None
     expected_business_date: str | None = None
     cutoff_status: Literal[
         "pending_window", "ready", "caught_up", "overdue", "unknown"
@@ -171,6 +172,19 @@ class IngestionTelemetryResponse(BaseModel):
     last_24h_transient_retries: int = 0
 
 
+class SignalDispatchResponse(BaseModel):
+    """Verified package outcome, distinct from input readiness."""
+
+    model_config = ConfigDict(strict=True, from_attributes=True)
+    scheduled_at: AwareDatetime
+    state: Literal[
+        "pending", "missing", "recovered_not_sent", "sent", "reissued", "unknown"
+    ]
+    issued_at: AwareDatetime | None = None
+    item_count: int | None = Field(default=None, ge=0)
+    recovered_at: AwareDatetime | None = None
+
+
 class StrategyGateDecisionResponse(BaseModel):
     """Per-strategy EOD signal readiness decision (zero collateral)."""
 
@@ -180,6 +194,7 @@ class StrategyGateDecisionResponse(BaseModel):
     strategy_name: str
     asset_class: str
     status: Literal["emitted", "held_pending_recovery", "blocked_c0"]
+    dispatch: SignalDispatchResponse | None = None
     required_datasets: list[str] = Field(default_factory=list)
     blocked_by_datasets: list[str] = Field(default_factory=list)
     degraded_datasets: list[str] = Field(default_factory=list)

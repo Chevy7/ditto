@@ -15,7 +15,7 @@ function formatLiquidityTrillion(bnUsd: number | null | undefined): string {
 }
 
 export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProps) {
-	const phaseText = phase === "PRE_OPEN" ? "PRE_OPEN · 较前收" : "POST_CLOSE · 收盘口径";
+	const phaseText = phase === "PRE_OPEN" ? "盘前 · 较前收" : "盘后 · 收盘口径";
 	const metrics = [
 		{ label: "中债10Y", value: formatPct(pulse.cn_10y_yield) },
 		{ label: "美债10Y", value: formatPct(pulse.us_10y_yield) },

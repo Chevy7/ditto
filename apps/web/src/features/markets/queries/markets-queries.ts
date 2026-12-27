@@ -62,12 +62,10 @@ export const marketsQueries = {
 		});
 	},
 	etf: (clock: QueryClockKey, enabled = true) => {
-		const clockParams = toQueryClockParams(clock);
 		return queryOptions({
 			queryKey: marketsKeys.etf(clock),
-			queryFn: () =>
-				fetchEtfRotation(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-			enabled,
+			queryFn: () => fetchEtfRotation(clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
+			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});
 	},
@@ -89,6 +87,8 @@ export const marketsQueries = {
 		queryOptions({
 			queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey] as const,
 			queryFn: () => fetchMarketsCalendar(calendarParams),
+			// 日历响应已按账户、业务钟和卖出计划投影。跨页登记或否决后重新获取同一快照。
+			refetchOnMount: "always",
 			placeholderData: (previousData, previousQuery) => {
 				if (!previousQuery) return undefined;
 				const prevKey = previousQuery.queryKey as readonly unknown[];

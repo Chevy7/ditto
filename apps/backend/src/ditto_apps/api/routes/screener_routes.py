@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -86,13 +86,15 @@ async def run_screener(
 )
 @inject
 async def get_screener_daily_changes(
-    observation_date: Annotated[date, Query(description="收盘观察日 (YYYY-MM-DD)")],
+    observation_date: Annotated[date, Query(description="观察日 (YYYY-MM-DD)")],
     service: Annotated[ScreenerService, FromComponent()],
     screener_id: Annotated[list[str] | None, Query()] = None,
+    phase: Annotated[Literal["PRE_OPEN", "POST_CLOSE"], Query()] = "POST_CLOSE",
 ) -> APIResponse[ScreenerChangeListResponse]:
     """Return multi-screener aggregated Added/Exited daily change list."""
     change_list = await asyncio.to_thread(
         service.get_daily_changes,
+        phase=phase,
         observation_date=observation_date,
         screener_ids=tuple(screener_id) if screener_id is not None else None,
     )

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
@@ -11,8 +12,8 @@ import { SettingsAlertsSection } from "./settings-alerts-section";
 import { SettingsLivePreview } from "./settings-live-preview";
 
 const THEME_OPTIONS: readonly SegmentedOption<Theme>[] = [
-	{ value: "mist", label: "冰川银雾 (Mist)", testId: "settings-theme-mist" },
-	{ value: "carbon", label: "纯炭 (Carbon)", testId: "settings-theme-carbon" },
+	{ value: "mist", label: "银雾", testId: "settings-theme-mist" },
+	{ value: "carbon", label: "纯炭", testId: "settings-theme-carbon" },
 ];
 
 const REGION_OPTIONS: readonly SegmentedOption<MarketRegion>[] = [
@@ -92,16 +93,26 @@ export function SystemSettingsPage({
 	const { runtime } = useSystemSettings();
 
 	const upstreamSources = healthQuery.data?.upstream_sources ?? [];
+	const connections = useRef<HTMLElement>(null);
+	const faults = upstreamSources.filter((s) => s.status !== "ready" && s.status !== "standby");
 	const trimmedAccount = defaultHomeAccount.trim();
 	const hasExactAccount = availableAccounts.some((acc) => acc.accountId === trimmedAccount);
 	const fallbackNotice = computeHomeAccountFallbackNotice(defaultHomeAccount, availableAccounts);
 
 	const header = (
 		<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
-			<h1 className="text-base font-semibold text-(--text-primary)">偏好设置</h1>
-			<span className="text-(--text-tertiary)">
-				左侧调整即时生效 · 右侧预览界面密度与可读性 · 上游凭据仅由后端环境变量管理
-			</span>
+			<h1 className="ditto-page-title font-semibold text-(--text-primary)">偏好设置</h1>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				onClick={() => {
+					const target = connections.current;
+					(target?.querySelector<HTMLElement>("[data-source-fault]") ?? target)?.focus();
+				}}
+			>
+				{healthQuery.isError ? "定位连接读取失败" : faults.length ? `定位 ${faults.length} 项连接异常` : "定位数据连接"}
+			</Button>
 		</div>
 	);
 
@@ -211,10 +222,16 @@ export function SystemSettingsPage({
 					<SettingsAlertsSection />
 
 					{/* 3. Upstream Data Sources (Readonly) */}
-					<section aria-label="上游数据源状态" data-testid="settings-upstream-sources" className="px-4 py-3">
+					<section
+						ref={connections}
+						tabIndex={-1}
+						aria-label="数据连接"
+						data-testid="settings-upstream-sources"
+						className="px-4 py-3 focus:outline-2 focus:-outline-offset-2 focus:outline-(--border-focus)"
+					>
 						<div className="mb-2 flex items-center justify-between gap-2">
-							<h2 className="font-semibold text-(--text-primary)">上游数据源状态（只读）</h2>
-							<span className="text-(--text-tertiary)">Tushare / FRED / 中债登 / fuyao</span>
+							<h2 className="font-semibold text-(--text-primary)">数据连接</h2>
+							<span className="text-(--text-tertiary)">只读 · 凭据在后端管理</span>
 						</div>
 						{healthQuery.isLoading ? (
 							<LoadingSkeleton variant="panel" rows={3} />
@@ -228,10 +245,17 @@ export function SystemSettingsPage({
 						) : (
 							<div className="divide-y divide-(--border-subtle) border-t border-(--border-subtle)">
 								{upstreamSources.map((source) => (
-									<div key={source.provider} className="flex items-center justify-between gap-2 py-1.5">
+									<div
+										key={source.provider}
+										tabIndex={-1}
+										data-source-fault={faults.includes(source) || undefined}
+										className="flex items-center justify-between gap-2 py-1.5 focus:outline-2 focus:-outline-offset-2 focus:outline-(--border-focus)"
+									>
 										<div className="min-w-0">
 											<span className="font-data font-semibold text-(--text-primary)">{source.provider}</span>
-											<span className="ml-2 font-data text-(--text-tertiary)">{source.role}</span>
+											<span className="ml-2 font-data text-(--text-tertiary)">
+												{{ primary: "主源", secondary: "辅助源", emergency_fallback: "应急备源" }[source.role]}
+											</span>
 											<span className="ml-2 text-(--text-secondary)">{source.detail}</span>
 										</div>
 										<div className="flex shrink-0 items-center gap-1">

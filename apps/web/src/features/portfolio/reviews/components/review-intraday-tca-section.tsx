@@ -3,7 +3,7 @@ import type { IntradayTcaResponse } from "../../api/review-cockpit";
 
 export interface ReviewIntradayTcaSectionProps {
 	readonly tca: IntradayTcaResponse;
-	readonly onSelectTrade: (tradeId: string) => void;
+	readonly onSelectTrade: (tradeId: string, trigger: HTMLButtonElement) => void;
 	readonly activeTagFilter?: string | null | undefined;
 	readonly highlightedTradeId?: string | null | undefined;
 	readonly tradeTagsById?: Readonly<Record<string, readonly string[]>> | undefined;

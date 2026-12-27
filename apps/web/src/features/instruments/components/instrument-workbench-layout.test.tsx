@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExecutionAlphaWaterfall, MonthlyPnlCalendarHeatmap } from "@/components/data";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -32,6 +33,7 @@ function createWrapper() {
 
 describe("Stage A2C V15 Page Redesign & Data Viz Craft Checks", () => {
 	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		lastCockpitHeight = undefined;
 		server.use(...instrumentsHandlers);
 	});

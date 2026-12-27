@@ -413,6 +413,7 @@ export function UnifiedAccountsPage({
 			currentTab === "manual" ? activeManualId : "",
 			effectiveAsOf,
 			isConsolidatedManualAccountId(activeManualId),
+			{ phase: clockMode === "historical" ? clockPhase : "POST_CLOSE" },
 		),
 	);
 	const paperSummaryLedger = useQuery(
@@ -497,7 +498,7 @@ export function UnifiedAccountsPage({
 				className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5"
 			>
 				<div className="flex flex-wrap items-baseline gap-3">
-					<h1 className="text-sm font-medium text-(--text-secondary)">三账户账本</h1>
+					<h1 className="ditto-page-title font-medium text-(--text-secondary)">三账户账本</h1>
 					<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
 						{headerEquity}
 					</p>
@@ -565,7 +566,13 @@ export function UnifiedAccountsPage({
 					)}
 					{currentTab === "manual" && (
 						<div className="flex h-full min-h-0 flex-col">
-							<PendingCorporateActionsCard items={pendingCorporateActionsQuery.data ?? []} asOfDate={effectiveAsOf} />
+							{clockMode !== "historical" && !isConsolidatedManualAccountId(activeManualId) && (
+								<PendingCorporateActionsCard
+									key={`${activeManualId}:${effectiveAsOf}`}
+									items={pendingCorporateActionsQuery.data ?? []}
+									asOfDate={effectiveAsOf}
+								/>
+							)}
 							<LazyManualAccountWorkspace
 								accountId={selectedManualAccountId}
 								asOf={effectiveAsOf}

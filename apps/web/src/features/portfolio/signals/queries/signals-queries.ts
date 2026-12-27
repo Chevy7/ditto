@@ -24,10 +24,15 @@ export const signalsQueries = {
 		}),
 	manualAccounts: () => manualAccountsQueryOptions(),
 	paperAccounts: () => paperAccountsQueryOptions(),
-	manualLedger: (accountId: string, signalDate: string, phase: QueryClockPhase, isReopening = false) =>
+	manualLedger: (
+		accountId: string,
+		signalDate: string,
+		phase: QueryClockPhase,
+		{ isReopening, markToMarket }: { isReopening: boolean; markToMarket: boolean },
+	) =>
 		queryOptions({
-			queryKey: [...tradingKeys.manualLedger(accountId, signalDate), phase],
-			queryFn: () => fetchManualAccountLedger(accountId, signalDate, undefined, { phase }),
+			queryKey: [...tradingKeys.manualLedger(accountId, signalDate), phase, markToMarket],
+			queryFn: () => fetchManualAccountLedger(accountId, signalDate, undefined, { phase, markToMarket }),
 			enabled: Boolean(accountId && signalDate),
 			refetchOnMount: isReopening ? "always" : true,
 			retry: false,

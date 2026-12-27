@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -97,6 +97,7 @@ __all__ = [
     "ManualBookTradeRequest",
     "ManualLedgerMutationPort",
     "ManualReverseTradeRequest",
+    "PlanLedger",
     "ReversedTradeReceipt",
     "SaveOrderDraftBatchCommand",
     "SignalBatchSimulationService",
@@ -108,6 +109,9 @@ __all__ = [
     "UpsertSignalPlanCommand",
     "VetoPreviewAppRequest",
     "WithdrawConfirmationResult",
+    "execution_plan_from_record",
+    "plan_visible_at",
+    "unambiguous_plans",
 ]
 
 _CONFLICT_CODES: frozenset[str] = frozenset(
@@ -339,7 +343,37 @@ class UndoLastBookedLegResult:
     restored_draft: RestoredLegDraft
 
 
-def _record_to_domain(record: SignalExecutionPlanRecord) -> SignalExecutionPlan:
+def plan_visible_at(record: SignalExecutionPlanRecord, clock: QueryClock) -> bool:
+    day = clock.as_of_date.isoformat()
+    return record.signal_date <= day and (
+        record.basis_close_date < day
+        or (clock.phase != PRE_OPEN and record.basis_close_date == day)
+    )
+
+
+def unambiguous_plans(
+    records: Iterable[SignalExecutionPlanRecord], clock: QueryClock
+) -> dict[int, SignalExecutionPlanRecord]:
+    """Prefer a unique plan due on the observation day, never row order."""
+    grouped: dict[int, list[SignalExecutionPlanRecord]] = {}
+    for record in records:
+        if plan_visible_at(record, clock):
+            grouped.setdefault(record.instrument_id, []).append(record)
+    selected = {}
+    for iid, group in grouped.items():
+        candidates = [
+            p
+            for p in group
+            if p.earliest_executable_date == clock.as_of_date.isoformat()
+        ] or group
+        if len(candidates) == 1:
+            selected[iid] = candidates[0]
+    return selected
+
+
+def execution_plan_from_record(
+    record: SignalExecutionPlanRecord,
+) -> SignalExecutionPlan:
     pending = (
         ConfirmedPendingLeg(
             shares=record.confirmed_pending.shares,
@@ -486,7 +520,7 @@ class SignalExecutionPlanService:
                 f"signal execution plan not found: {plan_id}",
                 code="SIGNAL_PLAN_NOT_FOUND",
             )
-        return _record_to_domain(rec)
+        return execution_plan_from_record(rec)
 
     @staticmethod
     def _verify_plan_guard(
@@ -559,7 +593,7 @@ class SignalExecutionPlanService:
         )
         views: list[SignalPlanView] = []
         for rec in records:
-            plan = _record_to_domain(rec)
+            plan = execution_plan_from_record(rec)
             views.append(
                 SignalPlanView(plan=plan, progress=compute_plan_progress(plan))
             )
@@ -599,7 +633,7 @@ class SignalExecutionPlanService:
                 )
                 return self._save_and_view(plan, expected_version=0)
 
-            existing = _record_to_domain(existing_rec)
+            existing = execution_plan_from_record(existing_rec)
             _reject_consolidated_account(existing.account_id)
             if (
                 existing.account_id != command.account_id
@@ -1274,12 +1308,12 @@ class _HydratedAccountSnapshot:
     cash: Decimal
     equity: Decimal
     holdings: tuple[BatchHoldingInput, ...]
-    ledger: _PlanLedger
+    ledger: PlanLedger
     valuation_complete: bool
 
 
 @dataclass(frozen=True, slots=True)
-class _PlanLedger:
+class PlanLedger:
     """One visible journal prefix shared by the cash ledger and plan legs."""
 
     events: tuple[AccountEvent, ...]
@@ -1290,7 +1324,7 @@ class _PlanLedger:
     @classmethod
     def at_clock(
         cls, stream: tuple[AccountEvent, ...], clock: QueryClock | None
-    ) -> _PlanLedger:
+    ) -> PlanLedger:
         events = stream
         if clock is not None:
             day = clock.as_of_date.isoformat()
@@ -1351,7 +1385,7 @@ class _AccountSnapshotContext:
     total_equity: float
     holdings: tuple[BatchHoldingInput, ...]
     ind_map: dict[int, str]
-    ledger: _PlanLedger | None
+    ledger: PlanLedger | None
     valuation_complete: bool = False
 
 
@@ -1393,7 +1427,7 @@ class SignalBatchSimulationService:
             )
         all_events = tuple(self._journal.list_events(account_id))
         clock = QueryClock(as_of_date=as_of_date, phase=phase) if as_of_date else None
-        ledger = _PlanLedger.at_clock(all_events, clock)
+        ledger = PlanLedger.at_clock(all_events, clock)
         events = ledger.events
         if not events:
             return _HydratedAccountSnapshot(
@@ -1628,32 +1662,41 @@ class SignalBatchSimulationService:
     def plans_at_clock(
         self,
         *,
-        account_id: str,
+        account_id: str | None,
         clock: QueryClock,
         signal_date: str | None,
         instrument_id: int | None,
         status: str | None,
-    ) -> tuple[tuple[SignalPlanView, ...], str]:
-        _reject_consolidated_account(account_id)
+    ) -> tuple[tuple[SignalPlanView, ...], str | None]:
+        if account_id is not None:
+            _reject_consolidated_account(account_id)
         records = self._plan_store.list_plans(
             account_id=account_id,
             signal_date=signal_date,
             instrument_id=instrument_id,
             status=None,
         )
-        ledger = _PlanLedger.at_clock(
-            tuple(self._journal.list_events(account_id)), clock
-        )
+        ledgers: dict[str, PlanLedger] = {}
+
+        def snapshot(owner: str) -> PlanLedger:
+            if owner not in ledgers:
+                ledgers[owner] = PlanLedger.at_clock(
+                    tuple(self._journal.list_events(owner)), clock
+                )
+            return ledgers[owner]
+
         views: list[SignalPlanView] = []
         for rec in records:
-            if rec.signal_date > clock.as_of_date.isoformat():
+            if not plan_visible_at(rec, clock):
                 continue
-            plan = ledger.project(_record_to_domain(rec))
+            plan = snapshot(rec.account_id).project(execution_plan_from_record(rec))
             if status is None or plan.status == status:
                 views.append(
                     SignalPlanView(plan=plan, progress=compute_plan_progress(plan))
                 )
-        return tuple(views), ledger.revision
+        return tuple(views), snapshot(
+            account_id
+        ).revision if account_id is not None else None
 
     def _hydrate_item(
         self,
@@ -1676,7 +1719,7 @@ class SignalBatchSimulationService:
                     code="SIGNAL_PLAN_NOT_FOUND",
                 )
             self._validate_plan_item_identity(item, rec, account_id)
-            plan = _record_to_domain(rec)
+            plan = execution_plan_from_record(rec)
             if base.ledger is not None:
                 plan = base.ledger.project(plan)
             cutoff = compute_plan_progress(plan)
@@ -1997,7 +2040,7 @@ class SignalBatchSimulationService:
             for rec in records
             if rec.confirmed_pending is not None
         )
-        current = _PlanLedger.at_clock(
+        current = PlanLedger.at_clock(
             tuple(self._journal.list_events(request.account_id)),
             QueryClock(as_of_date=request.as_of_date, phase=request.phase),
         )
@@ -2158,7 +2201,7 @@ class SignalBatchSimulationService:
             for item in request.batch_items
         )
         try:
-            return preview_signal_veto(
+            result = preview_signal_veto(
                 VetoPreviewInput(
                     mode=request.mode,
                     target=hydrated_target,
@@ -2172,3 +2215,17 @@ class SignalBatchSimulationService:
             )
         except ValueError as exc:
             raise AppQueryError(str(exc), code="VETO_PREVIEW_INVALID") from exc
+
+        # Missing ledger marks invalidate weights and combined risk counts, not cash.
+        if base.ledger is not None and not base.valuation_complete:
+            return replace(
+                result,
+                industry_weight_before=None,
+                industry_weight_after=None,
+                industry_weight_delta=None,
+                standalone_industry_weight_delta=None,
+                conflict_count_before=None,
+                conflict_count_after=None,
+                conflict_count_delta=None,
+            )
+        return result

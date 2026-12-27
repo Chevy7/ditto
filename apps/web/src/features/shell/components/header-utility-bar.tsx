@@ -38,7 +38,7 @@ export function HeaderUtilityBar({ onOpenCommand, statusSlot }: HeaderUtilityBar
 						title={value === "mist" ? "冰川银雾 (T)" : "纯炭 (T)"}
 						onClick={() => setTheme(value)}
 						className={[
-							"h-[22px] rounded-(--radius-2) px-2 text-xs whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
+							"h-[22px] rounded-(--radius-2) px-2 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							theme === value
 								? "bg-(--action-primary-bg) font-semibold text-(--action-primary-fg)"
 								: "font-medium text-(--text-tertiary) hover:text-(--text-primary)",

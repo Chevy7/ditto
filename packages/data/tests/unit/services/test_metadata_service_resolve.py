@@ -259,6 +259,15 @@ def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
 
     all_sec = svc.find_securities()
     assert all_sec.height == 110
+    page = svc.find_securities(instrument_ids=[1_000_105, 1_000_106, 1_000_106, 999])
+    assert sorted(page["instrument_id"].to_list()) == [1_000_105, 1_000_106]
+    assert svc.find_securities(instrument_ids=[], is_active=True).is_empty()
+    assert svc.find_securities(
+        instrument_ids=[1_000_105], source_tickers=["000106.SH"]
+    ).is_empty()
+    assert svc.find_securities(instrument_ids=[1_000_105, 1_000_106], is_active=True)[
+        "instrument_id"
+    ].to_list() == [1_000_106]
     delisted = all_sec.filter(pl.col("instrument_id") == 1_000_105).to_dicts()[0]
     assert delisted["delist_date"] == "2026-06-30"
     etf_df = svc.instrument.find_etf_reference()

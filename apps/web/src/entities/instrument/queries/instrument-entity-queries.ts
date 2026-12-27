@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { fetchInstrumentById, searchInstrumentCatalog } from "../api/instrument-search";
+import { fetchInstrumentById, readInstrumentLabels, searchInstrumentCatalog } from "../api/instrument-search";
 import {
 	type ClockModeLiteral,
 	fetchIntradayBars,
@@ -39,6 +39,14 @@ export const instrumentEntityQueries = {
 			queryFn: () => searchInstrumentCatalog(query, 30),
 			enabled: options?.enabled ?? true,
 			staleTime: 60_000,
+		}),
+	displayNames: (ids: readonly number[]) =>
+		queryOptions({
+			queryKey: ["instrument-labels", ids] as const,
+			queryFn: ({ signal }) => readInstrumentLabels(ids, signal),
+			enabled: ids.length > 0,
+			staleTime: 5 * 60 * 1000,
+			retry: 0,
 		}),
 	seedIdentity: (instrumentId: number, options?: { readonly enabled?: boolean | undefined }) =>
 		queryOptions({

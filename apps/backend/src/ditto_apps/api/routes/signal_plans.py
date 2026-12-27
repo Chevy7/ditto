@@ -162,9 +162,9 @@ async def list_signal_plans(
     revision = None
     day = signal_date.isoformat() if signal_date else None
     if as_of_date is not None or phase is not None:
-        if not account_id or as_of_date is None or phase is None:
+        if as_of_date is None or phase is None:
             raise AppValidationError(
-                "计划快照须指定账户、日期与时相",
+                "计划快照须指定日期与时相",
                 error_code="SIGNAL_PLAN_CLOCK_REQUIRED",
             )
         views, revision = await asyncio.to_thread(
@@ -184,7 +184,7 @@ async def list_signal_plans(
             status=status_filter,
         )
     return APIResponse(
-        read_semantics="pit_asof" if revision is not None else "latest_available",
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
         data=SignalPlanListResponse(
             ledger_hash=revision, plans=tuple(_serialize_plan_view(v) for v in views)
         ),

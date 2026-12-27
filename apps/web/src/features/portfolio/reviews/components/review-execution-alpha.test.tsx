@@ -365,11 +365,18 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 				{ wrapper: createWrapper() },
 			);
-			fireEvent.click(await screen.findByTestId("review-replay-btn-trd-1"));
-			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
-
-			fireEvent.keyDown(window, { key: "Escape" });
+			const play = await screen.findByTestId("review-replay-btn-trd-1");
+			expect(play.closest("tr")).toHaveTextContent("MAE −1.20%");
+			expect(play.closest("tr")).toHaveTextContent(/MFE \+[0-9.]+%/);
+			expect(play.closest("tr")).toHaveTextContent("股");
+			expect(play).toHaveAccessibleName(/K 线回放/);
+			expect(screen.getByRole("columnheader", { name: /净损益.*R/ })).toBeInTheDocument();
+			fireEvent.click(play);
+			const drawer = await screen.findByTestId("review-trade-replay-drawer");
+			await waitFor(() => expect(drawer).toHaveFocus());
+			fireEvent.keyDown(drawer, { key: "Escape" });
 			await waitFor(() => expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument());
+			expect(play).toHaveFocus();
 			expect(fallbackTrailPop).not.toHaveBeenCalled();
 		} finally {
 			detachFallback();

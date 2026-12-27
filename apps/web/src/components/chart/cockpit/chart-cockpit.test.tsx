@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import {
 	type Coordinate,
+	createChart,
 	createSeriesMarkers,
 	type Logical,
 	type LogicalRange,
@@ -37,6 +38,7 @@ let crosshairHandlers: Array<(param: MouseEventParams<Time>) => void> = [];
 let clickHandlers: Array<(param: MouseEventParams<Time>) => void> = [];
 let logicalRangeHandlers: Array<(range: LogicalRange | null) => void> = [];
 const timeScaleStub = {
+	applyOptions: vi.fn(),
 	getVisibleLogicalRange: vi.fn<() => LogicalRange | null>(() => ({ from: 0 as Logical, to: 100 as Logical })),
 	setVisibleLogicalRange,
 	scrollToRealTime,
@@ -343,6 +345,14 @@ describe("ChartCockpit DOM 合同", () => {
 });
 
 describe("ChartCockpit 数据映射", () => {
+	it("reserves space for daily plan labels in pixels without resetting the user's time window", () => {
+		renderCockpit({ decisionMargin: true, timeVisible: false });
+		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
+		expect(scale?.rightOffsetPixels).toBeGreaterThanOrEqual(170);
+		expect(scale?.rightOffset).toBeUndefined();
+		expect(timeScaleStub.applyOptions).not.toHaveBeenCalled();
+	});
+
 	it("feeds the engine whitespace points at missing closes so gaps are not interpolated", () => {
 		renderCockpit();
 		const flat = seriesDataCalls.flat();

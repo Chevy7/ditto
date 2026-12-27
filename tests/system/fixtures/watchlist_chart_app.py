@@ -219,6 +219,22 @@ def _seed_corrected_capital(state: Path) -> None:
     days = [
         date.fromisoformat("2026-" + day)
         for day in (
+            # Twelve observations available at the May 14 window end. Keep
+            # May 15 and the original November series as future controls.
+            "04-23",
+            "04-24",
+            "04-27",
+            "04-28",
+            "04-29",
+            "04-30",
+            "05-06",
+            "05-07",
+            "05-08",
+            "05-11",
+            "05-12",
+            "05-13",
+            "05-14",
+            "05-15",
             "10-19",
             "10-20",
             "10-21",

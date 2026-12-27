@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -190,12 +190,20 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 				paired_post_filter_month_count: 1,
 				paired_ratio_label: scope === "failed_only" ? "1 / 2" : "1 / 3",
 				mean_ic_delta: 0.08,
-				total_count: 3,
+				total_count: 4,
 				included_count: scope === "failed_only" ? 2 : 3,
 				scope_ratio_label: scope === "failed_only" ? "仅验证失效月 2 / 3" : "全部急跌月 3 / 3",
 				mean_included_ic: scope === "failed_only" ? -0.055 : -0.003,
 				mean_post_filter_ic: 0.018,
 				rows: [
+					{
+						month: "2026-01",
+						raw_ic: 0.04,
+						post_filter_ic: null,
+						regime: "震荡",
+						included: false,
+						exclusion_reason: "不属于目标环境",
+					},
 					{
 						month: "2026-03",
 						raw_ic: -0.062,
@@ -248,10 +256,16 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" initialStudyId="study-small-cap-3of3" />);
 
 		expect(await screen.findByTestId("strategy-study-draft-panel")).toBeInTheDocument();
+		const study = await screen.findByRole("option", { name: /小市值质量反转.*观察 2026-09/ });
+		expect(study).not.toHaveTextContent("study-small-cap-3of3");
 		expect(await screen.findByTestId("study-scope-row-2026-06")).toHaveTextContent("待对照");
 		expect(screen.getByTestId("study-scope-row-2026-06")).not.toHaveTextContent("0.000");
 
 		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveAttribute("aria-selected", "true");
+		const ordered = ["2026-03", "2026-06", "2026-09", "2026-01"].map((m) => `study-scope-row-${m}`);
+		const tableMonths = () => screen.getAllByTestId(/^study-scope-row-/).map((el) => el.dataset["testid"]);
+		expect(tableMonths()).toEqual(ordered);
+		expect(screen.getByText(/急跌月在前/)).toBeVisible();
 		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("急跌月过滤后，IC 是否改善");
 		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("缺同月对照 2026-06、2026-09");
 		// Switch from 3/3 to 2/3
@@ -267,6 +281,7 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(screen.getByTestId("study-scope-row-2026-09")).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByTestId("study-scope-paired-badge")).toHaveTextContent("1 / 2");
 		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("同月配对 IC 变化 +0.080");
+		expect(tableMonths()).toEqual(ordered);
 		expect(screen.getByTestId("strategy-study-draft-panel")).not.toHaveTextContent("缺同月对照 2026-06、2026-09");
 		// Save as distinct draft identity
 		await user.click(screen.getByTestId("study-draft-save-new"));
@@ -407,6 +422,15 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(screen.getByTestId("historical-independent-banner")).toHaveTextContent("独立时段 · 账本与计划只读");
 		const topicGroup = await screen.findByTestId("strategy-library-topic-small-cap-quality-rev");
 		expect(topicGroup).toHaveTextContent("全部目标环境月");
+		expect(screen.getByTestId("strategy-library-draft-study-sc-2of3")).toHaveTextContent("中证 800");
+		expect(screen.getByTestId("strategy-library-draft-study-sc-2of3")).toHaveTextContent("观察 2026-03");
+		expect(topicGroup).toHaveTextContent("小市值质量反转");
+		expect(topicGroup).toHaveTextContent("保存 2026-10-01 00:00");
+		expect(topicGroup).toHaveTextContent("急跌");
+		expect(screen.queryByRole("link", { name: "在 Studio 续研" })).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "续研策略" })).toHaveValue("");
+		fireEvent.change(screen.getByRole("combobox", { name: "续研策略" }), { target: { value: "strat-n3c" } });
+		expect(screen.getAllByRole("link", { name: /在 小市值质量反转研究策略 v1 续研/ })).toHaveLength(2);
 		expect(topicGroup).toHaveTextContent("仅验证失效月");
 		expect(topicGroup).toHaveTextContent("仅纳入方向校正后失效月");
 		expect(topicGroup).toHaveTextContent("2026-02、2026-08");

@@ -203,8 +203,9 @@ describe("IntradayTcaCard", () => {
 		expect(screen.getByText(/95% CI \[1\.2, 36\.4\]/)).toBeInTheDocument();
 		expect(screen.getByText(/开盘 09:30–10:00/)).toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: /600519\.SH/ }));
-		expect(onSelectTrade).toHaveBeenCalledWith("trade-1");
+		const opener = screen.getByRole("button", { name: /600519\.SH/ });
+		await user.click(opener);
+		expect(onSelectTrade).toHaveBeenCalledWith("trade-1", opener);
 	});
 
 	it("renders sufficient-sample negative TCA with missing timestamps, non-clickable trade row, and all VA positions", () => {

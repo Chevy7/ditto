@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as instruments from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { SignalsPage } from "./signals-page";
@@ -46,14 +47,104 @@ afterEach(() => {
 });
 
 describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, Empty Queue, Outage)", () => {
-	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
+	it("keeps missing marks out of sizing and distinguishes a missing live quote from a flat trade", async () => {
+		const quote = {
+			instrument_id: 1000013,
+			ticker: "600001.SH",
+			name: "平盘",
+			change_rate: 0,
+			last_price: 15,
+			pre_close: 15,
+			open_price: 15,
+			high_price: 15,
+			low_price: 15,
+			inside_dish_shares: 0,
+			outer_disc_shares: 0,
+			amount_cny: 0,
+			volume_shares: 0,
+			is_limit_down: false,
+			is_limit_up: false,
+			fetched_at: "2026-10-15T02:00:00Z",
+		};
+		vi.spyOn(instruments, "useLiveQuotes").mockReturnValue({
+			session: "LIVE",
+			isActive: true,
+			isLiveFetching: false,
+			fetchedAt: quote.fetched_at,
+			shortCircuited: false,
+			degradedReason: null,
+			quoteByInstrumentId: new Map([[quote.instrument_id, quote]]),
+			items: [quote],
+		});
 		server.use(
 			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) =>
 				HttpResponse.json({
 					data: {
 						account_id: params["accountId"],
 						account_type: "manual",
-						snapshot: { total_value: "50000", cash: { available: "50000" }, positions: [] },
+						snapshot: {
+							valuation_complete: false,
+							total_value: "250000",
+							cash: { available: "208000" },
+							positions: [],
+						},
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [
+							SAMPLE_SIGNAL,
+							{
+								...SAMPLE_SIGNAL,
+								signal_id: "flat",
+								instrument_id: quote.instrument_id,
+								ticker: quote.ticker,
+								name: quote.name,
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/盘中缺价.*参考 12/)).toBeInTheDocument();
+		expect(screen.getByText("0.00%")).toBeInTheDocument();
+		expect(await screen.findByText(/账户估值不全/)).toBeInTheDocument();
+		expect(screen.getByLabelText("总资金")).toHaveValue(null);
+		let sent: unknown;
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ params, request }) => {
+				sent = await request.json();
+				return HttpResponse.json({
+					data: { status: "created", account: { account_id: params["accountId"] }, event: { event_id: "evt-1" } },
+				});
+			}),
+		);
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		expect(screen.getByLabelText("初始风险 1R")).toHaveValue(null);
+		expect(screen.getByTestId("signal-fill-planned-summary")).toHaveTextContent("计划 1R：—");
+		fireEvent.change(screen.getByLabelText("实盘成交股数"), { target: { value: "100" } });
+		fireEvent.click(screen.getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(sent).toMatchObject({ quantity: 100, price: 12, risk_1r: null }));
+	});
+	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) =>
+				HttpResponse.json({
+					data: {
+						account_id: params["accountId"],
+						account_type: "manual",
+						snapshot: {
+							valuation_complete: true,
+							total_value: new URL(request.url).searchParams.get("mark_to_market") === "true" ? "50000" : "49000",
+							cash: { available: "50000" },
+							positions: [],
+						},
 					},
 				}),
 			),
@@ -74,6 +165,10 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
 		await waitFor(() => expect(screen.getByLabelText("总资金")).toHaveValue(50000));
+		expect(screen.getByRole("columnheader", { name: /参考价/ })).toHaveTextContent("元");
+		expect(screen.getByRole("columnheader", { name: /较实盘/ })).toHaveTextContent("百分点");
+		expect(screen.queryByText("正常可交易")).not.toBeInTheDocument();
+
 		fireEvent.change(screen.getByLabelText("总资金"), { target: { value: "1000000" } });
 		expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeDisabled();
 		expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeDisabled();

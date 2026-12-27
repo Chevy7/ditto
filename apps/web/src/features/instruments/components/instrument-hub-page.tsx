@@ -14,7 +14,12 @@ import {
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { hasValidId, InstrumentSourceClock, useInstrumentDetail } from "../hooks/use-instrument-workspace";
+import {
+	hasValidId,
+	InstrumentSourceClock,
+	useActiveQueryClockKey,
+	useInstrumentDetail,
+} from "../hooks/use-instrument-workspace";
 import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -40,6 +45,7 @@ export function InstrumentHubPage({
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
 	const detailQuery = useInstrumentDetail(instrumentId);
+	const clock = useActiveQueryClockKey();
 	// Identity is the gate for the whole page: an id missing from the master table
 	// must never fan out into six more 404s from the views below.
 	const unknownInstrument =
@@ -152,7 +158,9 @@ export function InstrumentHubPage({
 				data-info-unit="instrument-missing"
 				className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center"
 			>
-				<h1 className="text-base font-semibold leading-tight text-(--color-foreground)">标的主表里没有这只标的</h1>
+				<h1 className="ditto-page-title font-semibold leading-tight text-(--color-foreground)">
+					标的主表里没有这只标的
+				</h1>
 				<p className="max-w-xl text-sm text-(--color-foreground-secondary)">
 					标的 <span className="font-mono">#{instrumentId}</span>{" "}
 					不在当前的标的主表里，行情、财务与风险数据都无从读取。常见原因：数据还没有初始化，或者这条引用来自旧账户的历史持仓。
@@ -170,7 +178,7 @@ export function InstrumentHubPage({
 		);
 	}
 	// Loading and failure keep the page title: every state has exactly one h1.
-	const pageTitle = <h1 className="text-base font-semibold text-(--color-foreground)">标的详情</h1>;
+	const pageTitle = <h1 className="ditto-page-title font-semibold text-(--color-foreground)">标的详情</h1>;
 	// A failed background refetch must not replace a working page: only a missing identity is an error state.
 	if (detailQuery.error && !detailQuery.data) {
 		return (
@@ -191,6 +199,13 @@ export function InstrumentHubPage({
 		);
 	}
 
+	if (!clock.asOfDate)
+		return (
+			<section className="p-6">
+				{pageTitle}
+				<p role="status">等待业务时钟 · 暂停读取行情、净值和计划</p>
+			</section>
+		);
 	const isIdentityStale = detailQuery.isError && detailQuery.data !== undefined;
 
 	return (

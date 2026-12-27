@@ -193,7 +193,7 @@ describe("Typography compliance", () => {
 		"text-\\[var\\(--text-sm\\)\\]": "text-sm",
 		"text-\\[var\\(--font-size-10\\)\\]": "text-xs (12px floor)",
 		"text-\\[var\\(--font-size-11\\)\\]": "text-xs (12px floor)",
-		"text-\\[var\\(--font-size-12\\)\\]": "text-xs",
+		"text-\\[var\\(--font-size-12\\)\\]": "text-meta",
 	};
 
 	it("no arbitrary pixel font sizes that should use semantic utilities", () => {
@@ -262,7 +262,12 @@ describe("Typography compliance", () => {
 		expect(tokensBase).not.toContain("--font-size-10:");
 		expect(tokensBase).not.toContain("--font-size-11:");
 		expect(tokensBase).toContain("--font-size-12: 0.75rem;");
-		expect(globalsCss).toContain("--text-xs: var(--font-size-12);");
+		expect(globalsCss).toContain("--text-meta: var(--font-size-12);");
+		expect(globalsCss).toContain("--text-xs: var(--font-size-13);");
+		expect(globalsCss).toContain("--text-sm: var(--font-size-13-5);");
+		expect(globalsCss).toMatch(/\.ditto-sec-title\s*\{[^}]*font-size: var\(--font-size-14-5\);/);
+		const components = readFileSync(join(SRC_ROOT, "styles/design-tokens/tokens-component.css"), "utf-8");
+		expect(components).toContain("--badge-font-size: var(--font-size-13);");
 	});
 
 	it("enforces >=12px font floor across all SVG, Canvas, and utility typography in features & components (PF-3)", () => {

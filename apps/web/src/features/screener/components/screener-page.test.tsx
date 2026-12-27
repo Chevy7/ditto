@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import * as signalPlansApi from "@/entities/account";
+import { HttpResponse, http } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/test/setup-msw";
 import * as screenerApi from "../api/screener";
 import { ScreenerPage } from "./screener-page";
 
@@ -11,12 +13,24 @@ function renderWithQuery(ui: React.ReactNode) {
 }
 
 describe("ScreenerPage", () => {
+	beforeEach(() => {
+		sessionStorage.clear();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "POST_CLOSE");
+	});
 	afterEach(() => {
+		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
 	});
 
 	it("aggregates multi-screener changes per instrument, converts to strategy draft, and preserves §1.4 next-day plan contract", async () => {
-		vi.spyOn(signalPlansApi, "listSignalPlans").mockResolvedValue([]);
+		const planClocks: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				const q = new URL(request.url).searchParams;
+				planClocks.push(`${q.get("as_of_date")} ${q.get("phase")}`);
+				return HttpResponse.json({ data: { plans: [] } });
+			}),
+		);
 		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
 		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
 			observation_date: "2026-12-12",
@@ -38,6 +52,9 @@ describe("ScreenerPage", () => {
 							current_date: "2026-12-12",
 							comparison_date: "2026-12-10",
 							rank: 1,
+							prev_rank: 14,
+							entry_rank_threshold: 10,
+							exit_rank_threshold: 30,
 							score: 1.85,
 							hit_value: 1.85,
 							threshold: 1.0,
@@ -50,6 +67,9 @@ describe("ScreenerPage", () => {
 							current_date: "2026-12-12",
 							comparison_date: "2026-12-11",
 							rank: null,
+							prev_rank: 19,
+							entry_rank_threshold: 5,
+							exit_rank_threshold: 20,
 							score: null,
 							hit_value: 0.42,
 							threshold: 0.5,
@@ -83,7 +103,22 @@ describe("ScreenerPage", () => {
 		expect(screen.getByText("低波反转 · 退出")).toBeInTheDocument();
 		expect(screen.getByTestId("screener-change-status")).toHaveTextContent("发现候选变化");
 
+		expect(screen.getByRole("button", { name: /收盘价/ })).toBeVisible();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "PRE_OPEN");
+		expect(await screen.findByRole("button", { name: /观察价/ })).toBeVisible();
+		expect(screen.getByText(/观察价.*1520\.50/u)).toBeVisible();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-12", "POST_CLOSE");
+		expect(await screen.findByRole("button", { name: /收盘价/ })).toBeVisible();
+
+		const trajectory = () => screen.getByTestId("rank-crossing-plot").parentElement;
+		expect(trajectory()).toHaveTextContent("14 → 1 · 进入前 10");
+		fireEvent.click(screen.getByTestId("screener-filter-exited"));
+		expect(trajectory()).toHaveTextContent("19 → 榜外 · 跌出前 20");
+		expect(screen.getByTestId("rank-crossing-legend")).toHaveTextContent("20");
+		expect(screen.getByTestId("ditto-table-row")).toHaveTextContent("0.420 / 0.50");
+		fireEvent.click(screen.getByTestId("screener-filter-all"));
 		// Expand row via Enter to inspect individual screener provenance & open Next-Day Plan modal.
+		await waitFor(() => expect(planClocks).toEqual(["2026-12-12 POST_CLOSE", "2026-12-12 PRE_OPEN"]));
 		const row = screen.getByTestId("ditto-table-row");
 		fireEvent.keyDown(row, { key: "Enter", isComposing: true, keyCode: 229 });
 		expect(screen.queryByTestId("screener-expanded-600519")).toBeNull();
@@ -124,6 +159,9 @@ describe("ScreenerPage", () => {
 		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
 		await waitFor(() => expect(onNavigateToStrategyDraft).toHaveBeenCalledWith("strat-screener-momentum-clean"));
 		expect(mathRandomSpy).not.toHaveBeenCalled();
+		fireEvent.change(screen.getByLabelText("选股观察日"), { target: { value: "2026-12-10" } });
+		await waitFor(() => expect(vi.mocked(screenerApi.fetchScreenerDailyChanges).mock.lastCall?.[0]).toBe("2026-12-10"));
+		expect(planClocks).toEqual(["2026-12-12 POST_CLOSE", "2026-12-12 PRE_OPEN"]);
 		expect(uuidSpy).toHaveBeenCalled();
 		expect(convertSpy).toHaveBeenCalledWith(
 			expect.objectContaining({

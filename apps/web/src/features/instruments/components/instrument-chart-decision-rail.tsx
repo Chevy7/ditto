@@ -16,6 +16,7 @@ import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 
 export interface InstrumentChartDecisionRailProps {
 	readonly reviewHref?: string | undefined;
+	readonly onReviewPlan?: React.MouseEventHandler<HTMLAnchorElement> | undefined;
 	readonly planError?: string | null | undefined;
 	readonly isHalted?: boolean | undefined;
 	readonly actionableShares?: number | undefined;
@@ -215,7 +216,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						</div>
 
 						<label className="grid gap-1 text-(--text-secondary)">
-							盘面观察记录（不干扰今日计划）
+							盘面观察记录（不干扰已有计划）
 							<textarea
 								data-testid="chart-observation-note-input"
 								rows={3}
@@ -338,7 +339,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						{planError && <p role="status">{planError}</p>}
 						{reviewHref ? (
 							<Button asChild size="sm" className="w-full">
-								<a data-testid="chart-review-plan" href={reviewHref}>
+								<a data-testid="chart-review-plan" href={reviewHref} onClick={props.onReviewPlan}>
 									{planError ? "返回原信号核对" : "核对原计划"}
 								</a>
 							</Button>

@@ -155,7 +155,10 @@ export function StrategyPortfolioEditorForm({
 											{picked ? "✓ " : "+ "}
 											{strat.name}
 										</div>
-										<div className="truncate font-data text-(--text-secondary)">{strat.strategy_id}</div>
+										<div className="truncate font-data text-(--text-secondary)">
+											v{strat.version} · 前 {strat.alpha.top_k} 名 · 进 {strat.allocation.enter_rank} 退{" "}
+											{strat.allocation.exit_rank}
+										</div>
 									</button>
 									{picked && formWeightingMode === "fixed" && (
 										<input

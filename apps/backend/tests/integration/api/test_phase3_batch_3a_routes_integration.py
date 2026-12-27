@@ -234,6 +234,40 @@ def _exercise_screener_v2(client: TestClient, days: list[date]) -> dict[str, obj
     assert r_changes.json()["data"]["comparable_screener_count"] == 1
     assert r_changes.json()["data"]["status"] in {"no_changes", "changes_found"}
 
+    path = "/api/v1/markets/screener/changes"
+    params = {"observation_date": d_curr, "phase": "PRE_OPEN"}
+    # Existing D close and D-1 close. Only the latter may be read before D opens.
+    early = client.get(path, params=params)
+    assert early.status_code == 200, early.text
+    assert early.json()["data"]["status"] == "waiting_close"
+    invalid = client.get(path, params={**params, "phase": "unknown"})
+    assert invalid.status_code == 422
+    morning = client.post(
+        "/api/v1/markets/screener/run",
+        json={
+            "spec": screener_spec,
+            "as_of_date": d_curr,
+            "phase": "PRE_OPEN",
+            "save_run": True,
+        },
+    )
+    assert morning.status_code == 200, morning.text
+    ranks = {
+        item["instrument_id"]: item["rank"]
+        for item in r_run1.json()["data"]["candidates"]
+    }
+    morning_items = morning.json()["data"]["candidates"]
+    assert morning_items
+    assert all(c["prev_rank"] == ranks.get(c["instrument_id"]) for c in morning_items)
+    visible = client.get(path, params=params).json()["data"]
+    assert visible["comparable_screener_count"] == 1
+    assert visible["temporal_context"] == morning.json()["data"]["temporal_context"]
+    assert visible["temporal_context"]["basis_close_date"] == d_prev
+    assert (
+        client.get(path, params={"observation_date": d_curr}).json()["data"]
+        == r_changes.json()["data"]
+    )
+
     r_to_draft = client.post(
         "/api/v1/markets/screener/to-strategy-draft",
         json={"spec": screener_spec, "strategy_id": "strat-from-scr"},

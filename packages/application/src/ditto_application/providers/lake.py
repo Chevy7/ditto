@@ -173,7 +173,10 @@ from ditto_application.queries.lot_diagnostics import (
 from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.signals import SignalsQueryFacade
-from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_application.queries.system_data_health import (
+    SignalReadinessSources,
+    SystemDataHealthQueryService,
+)
 from ditto_application.queries.today_summary import (
     TodayStrategyDeps,
     TodaySummaryQueryService,
@@ -875,6 +878,7 @@ class AppLakeProvider(Provider):
         source_settings: DataSourceSettings,
         lake_reader: LakePartitionReader,
         strategy_store: SQLiteStrategySpecStore,
+        signal_store: SQLiteEodSignalStore,
         backup: WorkstationBackupService,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
@@ -885,7 +889,7 @@ class AppLakeProvider(Provider):
             tushare_configured=bool(source_settings.tushare_token),
             fred_configured=bool(source_settings.fred_api_key),
             lake_reader=lake_reader,
-            strategy_store=strategy_store,
+            signal_sources=SignalReadinessSources(strategy_store, signal_store),
             backup_service=backup,
         )
 
@@ -1355,6 +1359,7 @@ class AppLakeProvider(Provider):
     @provide
     def market_workspace_service(
         self,
+        account_journal: AccountEventJournalPort,
         market_store: MarketWorkspaceStorePort,
         plan_store: SignalExecutionPlanStorePort,
         screener_store: SQLiteScreenerStore,
@@ -1364,6 +1369,7 @@ class AppLakeProvider(Provider):
     ) -> MarketWorkspaceService:
         """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
         return MarketWorkspaceService(
+            account_journal=account_journal,
             market_store=market_store,
             plan_store=plan_store,
             screener_store=screener_store,

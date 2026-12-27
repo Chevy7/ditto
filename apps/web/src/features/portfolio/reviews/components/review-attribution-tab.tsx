@@ -27,9 +27,9 @@ const STEP_FALLBACK_LABELS: Readonly<Record<ExecutionAlphaStepId, string>> = {
 	model: "Model 理论基准",
 	friction: "成交滑点与费用",
 	paper: "Paper 规则模拟",
-	timing: "执行时机偏移",
+	timing: "择时价差",
 	veto: "主动否决",
-	override_exit: "主动干预平仓",
+	override_exit: "主观覆盖与止盈止损",
 	unexplained_residual: "未解释残差",
 	manual: "Manual 实盘结果",
 };
@@ -589,6 +589,7 @@ export function ReviewAttributionTab({
 				</div>
 				<DittoTable
 					tableId="review-trades-table"
+					className="[--density-cell-padding-x:4px]"
 					caption="周期逐笔交易复盘表"
 					tableAriaLabel="周期逐笔交易复盘表"
 					rows={filteredTrades}

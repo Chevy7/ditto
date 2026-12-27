@@ -30,6 +30,112 @@ beforeEach(() => {
 });
 
 describe("SystemPage v2", () => {
+	it("shows actual cutoffs and dispatch receipts while all six schedules can be inspected without running", async () => {
+		const writes: string[] = [];
+		const schedules = ["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"];
+		const states = ["pending", "missing", "sent", "recovered_not_sent", "reissued", "unknown"];
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: true,
+						current_clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
+						latest_available_date: "2026-12-28",
+						recommended_action: "refetch:eq_bar_daily",
+						use_readiness: ["看盘", "选股", "研究"].map((label, i) => ({
+							label,
+							use_key: ["market_watch", "selection", "factor_research"][i],
+							status: "degraded",
+							latest_available_date: ["2026-12-25", "2026-12-17", "2026-12-26"][i],
+							required_datasets: ["eq_bar_daily"],
+							degraded_datasets: ["eq_bar_daily"],
+							missing_datasets: [],
+							recovery_action: "refetch:eq_bar_daily",
+						})),
+						affected_uses: [],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 100,
+						sqlite_budget_bytes: 1000,
+						sqlite_within_budget: true,
+						upstream_sources: [],
+						waves: schedules.map((wave, i) => ({
+							wave,
+							label: `调度 ${wave}`,
+							schedule_time_shanghai: "20:15",
+							cron: "15 20 * * 1-5",
+							latest_status: "failed",
+							last_run_at: "2026-12-25T15:30:00Z",
+							last_dataset_success_at: "2026-12-25T12:33:00Z",
+							next_run_at: "2026-12-28T12:15:00Z",
+							ready_datasets: 0,
+							total_datasets: 2,
+							failed_datasets: [],
+							cutoff_status: ["pending_window", "overdue", "caught_up", "ready", "unknown", "unknown"][i],
+							expected_business_date: "2026-12-25",
+						})),
+						strategy_gate_decisions: states.map((state, i) => ({
+							strategy_id: state,
+							strategy_name: `策略${i}`,
+							status: "emitted",
+							asset_class: "stock",
+							blocked_by_datasets: [],
+							required_datasets: [],
+							degraded_datasets: [],
+							dispatch: {
+								state,
+								scheduled_at: "2026-12-25T12:15:00Z",
+								issued_at: i === 2 ? "2026-12-25T12:17:00Z" : i === 4 ? "2026-12-25T14:25:00Z" : null,
+								item_count: i === 2 ? 0 : i === 4 ? 2 : null,
+								recovered_at: [3, 4].includes(i) ? "2026-12-25T14:20:00Z" : null,
+							},
+						})),
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/trigger-wave", ({ request }) => {
+				writes.push(request.url);
+				return HttpResponse.json({ data: {} });
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const overview = await screen.findByTestId("system-affected-banner");
+		expect(overview).not.toHaveTextContent("2026-12-28");
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("可用至 2026-12-25");
+		expect(screen.getByTestId("system-use-selection")).toHaveTextContent("可用至 2026-12-17");
+		expect(screen.getByTestId("system-use-factor_research")).toHaveTextContent("截止待核");
+		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("看盘、选股、研究");
+		expect(screen.getAllByRole("button", { name: /eq_bar_daily/ })).toHaveLength(1);
+		const receipts = screen.getByTestId("system-strategy-gate-decisions");
+		for (const s of [
+			"未到",
+			"应到缺失",
+			"空包 · 0 笔",
+			"已补未发",
+			"补发 · 2 笔",
+			"发包待核",
+			"原定 2026-12-25 20:15",
+			"22:25",
+		]) {
+			expect(receipts).toHaveTextContent(s);
+		}
+		expect(screen.getByTestId(`system-wave-${schedules[2]}`)).toHaveTextContent("计划时刻后就绪");
+		for (const wave of schedules) {
+			const row = screen.getByTestId(`system-wave-${wave}`);
+			row.focus();
+			expect(row).toHaveFocus();
+			fireEvent.keyDown(row, { key: "Enter" });
+			const panel = screen.getByTestId("system-wave-inspector");
+			expect(panel).toHaveTextContent(`调度 ${wave}`);
+			expect(panel).toHaveTextContent("下次目标 2026-12-28 20:15");
+			expect(panel).toHaveTextContent("表最后成功 2026-12-25 20:33");
+		}
+		expect(writes).toEqual([]);
+	});
+
 	it("renders V15 single-screen overview and switches to watermarks, dq_anomalies, and drift log tabs", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
@@ -523,6 +629,13 @@ describe("SystemSettingsPage v15", () => {
 			expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("tushare");
 		});
 		expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("fuyao");
+		expect(screen.getByTestId("settings-upstream-sources")).not.toHaveTextContent(
+			/primary|secondary|emergency_fallback/,
+		);
+		expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("应急备源");
+		const locate = screen.getByRole("button", { name: "定位数据连接" });
+		fireEvent.click(locate);
+		expect(screen.getByTestId("settings-upstream-sources")).toHaveFocus();
 		expect(screen.getByTestId("settings-tradingview-link")).toHaveAttribute("href", "https://www.tradingview.com/");
 		expect(screen.queryByText("暂不可用")).not.toBeInTheDocument();
 
@@ -620,6 +733,17 @@ describe("SystemSettingsPage v15", () => {
 		expect(preview).toHaveTextContent("200 股");
 		fireEvent.click(screen.getByTestId("settings-density-relaxed"));
 		expect(preview).toHaveTextContent("宽松 (50px)");
+		for (const density of ["compact", "ultra-compact", "standard", "relaxed"]) {
+			fireEvent.click(screen.getByTestId(`settings-density-${density}`));
+			expect(preview).not.toHaveTextContent(/可见 [0-9]+ 行|Carbon|Mist/);
+			expect(preview).toHaveTextContent("报价缺测");
+			expect(preview).toHaveTextContent("+0.003536%");
+			expect(preview).toHaveTextContent("超限");
+			expect(preview).toHaveTextContent("停牌");
+			const first = screen.getByTestId("preview-name-512880.SH");
+			fireEvent.focus(first);
+			expect(screen.getByTestId("settings-row-detail")).toHaveTextContent("交易型开放式指数证券投资基金");
+		}
 
 		// Per-rule alerts table is collapsed by default, click disclosure to expand & persist toggles
 		const alertsPanel = await screen.findByTestId("settings-alerts-panel");

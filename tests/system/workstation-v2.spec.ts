@@ -197,6 +197,69 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		expect(browserErrors).toEqual([]);
 	});
 
+	test("all four density previews retain keyboard access, exact prices and one full row", async ({
+		page,
+	}, testInfo) => {
+		await page.goto(`${webOrigin}/system/settings`, { waitUntil: "networkidle" });
+		const preview = page.getByTestId("settings-live-corner-preview");
+		const detail = page.getByTestId("settings-row-detail");
+		for (const [width, height] of [
+			[1366, 768],
+			[1536, 920],
+		] as const) {
+			await page.setViewportSize({ width, height });
+			for (const theme of ["mist", "carbon"]) {
+				await page.getByTestId(`settings-theme-${theme}`).click();
+				for (const [density, px] of [
+					["ultra-compact", 28],
+					["compact", 35],
+					["standard", 42],
+					["relaxed", 50],
+				] as const) {
+					await page.getByTestId(`settings-density-${density}`).click();
+					const row = page.getByTestId("preview-name-512880.SH");
+					await row.focus();
+					await page.keyboard.press("Tab");
+					await page.keyboard.press("Shift+Tab");
+					await expect(row).toBeFocused();
+					await expect(detail).toContainText("交易型开放式指数证券投资基金");
+					await expect(preview).toContainText("+0.003536%");
+					for (const condition of ["报价缺测", "停牌冻结", "超限 9.1 个百分点"])
+						await expect(preview).toContainText(condition);
+					const measured = await preview.locator("tbody tr").evaluateAll((rows) =>
+						rows.map((row) => {
+							const cc = Array.from(row.querySelectorAll("td"));
+							return {
+								height: row.getBoundingClientRect().height,
+								clipped: cc.some((c) => c.scrollWidth > c.clientWidth + 1),
+								text: row.textContent,
+							};
+						}),
+					);
+					const tag = `settings-${width}-${theme}-${density}`;
+					await testInfo.attach(tag + "-rows", { body: JSON.stringify(measured), contentType: "application/json" });
+					await testInfo.attach(tag, {
+						body: await preview.screenshot({ animations: "disabled" }),
+						contentType: "image/png",
+					});
+					for (const m of measured) {
+						expect(m.clipped, tag + " " + m.text).toBe(false);
+						expect(Math.abs(m.height - px), tag + " " + m.text).toBeLessThanOrEqual(1);
+					}
+				}
+			}
+		}
+		const connection = page.getByRole("button", { name: /定位.*连接/ });
+		await connection.focus();
+		await page.keyboard.press("Enter");
+		await expect(page.getByTestId("settings-upstream-sources")).toBeInViewport();
+		expect(
+			await page
+				.getByTestId("settings-upstream-sources")
+				.evaluate((section) => section.contains(document.activeElement)),
+		).toBe(true);
+	});
+
 	test("System v2 renders business hero, 08:00-23:00 clock axis, intraday health, cache prune, doctor, and backup", async ({
 		page,
 	}) => {

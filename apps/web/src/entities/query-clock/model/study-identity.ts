@@ -1,0 +1,47 @@
+import { sessionDateTime } from "@/lib/iso-calendar-date";
+import type { ResearchStudyDraftResponse, StudyValidationScopeLiteral } from "../api/research-workspace";
+import { toDisplayRegime } from "./study-regime";
+
+export const STUDY_SCOPE_LABELS: Readonly<Record<StudyValidationScopeLiteral, string>> = {
+	all_target_regime: "全部目标环境月",
+	failed_only: "仅验证失效月",
+	inversion_pair: "Q4 / Q5 倒挂对照",
+	full: "全样本对照",
+};
+
+const topics = new Map([
+	["small-cap-quality-rev", "小市值质量反转"],
+	["custom-factor", "自定义因子"],
+	["strategy-study", "策略研究"],
+	["etf-slope-r2", "ETF 斜率与趋势动量"],
+	["etf-flow-accel", "ETF 份额流加速度"],
+]);
+const universes = new Map([
+	["csi800", "中证 800"],
+	["all_stock", "全部 A 股"],
+	["all_etf", "全部 ETF"],
+]);
+
+export function studyTopic(key: string) {
+	return topics.get(key) ?? (/[\u3400-\u9fff]/u.test(key) ? key : `课题待解析 · ${key}`);
+}
+
+export function studyQuestion(draft: ResearchStudyDraftResponse) {
+	switch (draft.question_type) {
+		case "crash_breadth":
+			return `${toDisplayRegime(draft.scope_evaluation?.target_regime ?? draft.regime_highlight)}月过滤后，IC 是否改善？`;
+		case "concentration":
+			return "收益是否依赖少数月份？";
+		case "holding_inversion":
+			return "持有期分组是否倒挂？";
+		case "custom":
+			return "自定义研究";
+	}
+}
+
+export function studyContext(draft: ResearchStudyDraftResponse, month = draft.active_month) {
+	const pool = universes.get(draft.universe_scope) ?? `范围待解析 · ${draft.universe_scope}`;
+	return [pool, month ? `观察 ${month}` : "观察月未选", `保存 ${sessionDateTime(draft.updated_at) ?? "时间待核"}`].join(
+		" · ",
+	);
+}

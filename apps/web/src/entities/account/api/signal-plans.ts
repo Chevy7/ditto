@@ -492,7 +492,7 @@ export async function resolveSizingCapitalBasis(params: {
 		const ledger = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
 			params: {
 				path: { account_id: matched.account_id },
-				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
+				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE", mark_to_market: true },
 			},
 		});
 		return {
@@ -527,7 +527,7 @@ export async function resolveSizingCapitalBasis(params: {
 		const paperLedger = await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/ledger", {
 			params: {
 				path: { account_id: matchedPaper.account_id },
-				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE" },
+				query: { as_of_date: asOf, phase: params.phase ?? "POST_CLOSE", mark_to_market: true },
 			},
 		});
 		return {

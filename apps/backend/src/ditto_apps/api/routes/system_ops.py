@@ -43,6 +43,7 @@ from ditto_apps.models.system_ops import (
     RefetchActionReceiptResponse,
     RefetchActionRequest,
     SchedulerHealthResponse,
+    SignalDispatchResponse,
     StrategyGateDecisionResponse,
     SystemDataHealthResponse,
     TradingCalendarResponse,
@@ -279,6 +280,7 @@ async def get_system_data_health(
                     cron=w.cron,
                     latest_status=w.latest_status,
                     last_run_at=w.last_run_at,
+                    last_dataset_success_at=w.last_dataset_success_at,
                     last_duration_ms=w.last_duration_ms,
                     ready_datasets=w.ready_datasets,
                     total_datasets=w.total_datasets,
@@ -413,6 +415,9 @@ async def get_system_data_health(
                     strategy_name=dec.strategy_name,
                     asset_class=dec.asset_class,
                     status=dec.status,
+                    dispatch=SignalDispatchResponse.model_validate(receipt)
+                    if (receipt := view.signal_dispatches.get(dec.strategy_id))
+                    else None,
                     required_datasets=list(dec.required_datasets),
                     blocked_by_datasets=list(dec.blocked_by_datasets),
                     degraded_datasets=list(dec.degraded_datasets),

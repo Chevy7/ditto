@@ -13,10 +13,12 @@ from ditto_application.processes.research.factor_lab import FactorLabApplication
 from ditto_application.queries.system_data_health import (
     BUSINESS_USE_REQUIREMENTS,
     SystemDataHealthQueryService,
+    _evaluate_one_use,
 )
 from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     DQAnomalyInput,
+    IngestionRunInput,
     LakeCatalogStore,
 )
 from ditto_data.ingestion.waves import WAVE1_CORE_DATASETS, wave1_failure_blocks_wave2
@@ -305,3 +307,199 @@ def test_resolve_wave_cutoff_statuses_and_compute_monthly_regimes() -> None:
         end_date=date(2026, 5, 29),
     )
     assert may_regimes["2026-05"].regime == "uptrend"
+
+
+def test_saturday_signal_gate_does_not_step_back_twice(tmp_path: Path) -> None:
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+    from ditto_data.reference.store import ReferenceStore
+
+    ref = ReferenceStore(tmp_path)
+    thursday, friday, saturday = (date(2026, 12, day) for day in (24, 25, 26))
+    ref.upsert_trading_calendar(
+        "SSE", [(thursday, True), (friday, True), (saturday, False)]
+    )
+    svc = SystemDataHealthQueryService(
+        reference_store=ref,
+        catalog_store=LakeCatalogStore(tmp_path),
+        fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+    )
+    for day, expected in ((saturday, friday), (friday, thursday)):
+        assert (
+            svc._resolve_gate_target_date(
+                anchor_date=friday, phase="PRE_OPEN", calendar_seeded=True, today_cn=day
+            )
+            == expected
+        )
+
+
+def test_future_watermark_is_neither_usable_nor_a_completed_wave() -> None:
+    service = object.__new__(SystemDataHealthQueryService)
+    anchor = date(2026, 12, 25)
+    future = date(2026, 12, 28)
+    spec = BUSINESS_USE_REQUIREMENTS[0]
+    rows = {
+        ds: DatasetWatermarkRow(
+            ds,
+            "wave1",
+            future,
+            3,
+            1,
+            "ready",
+            "tushare",
+            None,
+            False,
+            "2026-12-26T00:00:00Z",
+        )
+        for ds in spec.required_datasets
+    }
+    assert not service._collect_dataset_health(rows, anchor_date=anchor)[3]
+    use = _evaluate_one_use(
+        spec,
+        rows,
+        calendar_seeded=True,
+        fallback_enabled=False,
+        any_populated_required=True,
+        anchor_date=anchor,
+    )
+    assert use.latest_available_date is None
+    assert use.status == "blocked"
+    assert service._resolve_anchor_date(
+        today_cn=date(2026, 12, 26), calendar_seeded=False, cal_max=future
+    ) <= date(2026, 12, 26)
+
+
+def test_wave_counts_exclude_empty_and_future_even_when_the_source_says_ready(
+    tmp_path: Path,
+) -> None:
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+    from ditto_data.reference.store import ReferenceStore
+
+    ref = ReferenceStore(tmp_path)
+    anchor = date(2026, 12, 25)
+    ref.upsert_trading_calendar("SSE", [(date(2026, 12, 24), True), (anchor, True)])
+    svc = SystemDataHealthQueryService(
+        reference_store=ref,
+        catalog_store=LakeCatalogStore(tmp_path),
+        fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+    )
+    now = datetime(2026, 12, 26, 8, tzinfo=ZoneInfo("Asia/Shanghai"))
+    for day, count, expected in (
+        (anchor, 2, 1),
+        (anchor, 0, 0),
+        (date(2026, 12, 28), 3, 0),
+    ):
+        row = DatasetWatermarkRow(
+            "eq_bar_daily",
+            "wave1",
+            day,
+            count,
+            1,
+            "ready",
+            "tushare",
+            None,
+            False,
+            "2026-12-26T00:00:00Z",
+        )
+        waves = svc._build_wave_summaries(
+            {"eq_bar_daily": row}, now_shanghai=now, anchor_date=anchor
+        )
+        wave = next(wave for wave in waves if wave.wave == "wave1")
+        assert wave.ready_datasets == expected
+        assert wave.cutoff_status == "overdue"
+
+
+def test_empty_wave_and_future_watermark_never_satisfy_current_cutoff() -> None:
+    service = object.__new__(SystemDataHealthQueryService)
+    anchor = date(2026, 12, 25)
+    for day, count in ((anchor, 0), (date(2026, 12, 28), 4)):
+        rows = {
+            "eq_bar_daily": DatasetWatermarkRow(
+                "eq_bar_daily",
+                "wave1",
+                day,
+                count,
+                1,
+                "ready",
+                "tushare",
+                None,
+                False,
+                "2026-12-26T00:00:00Z",
+            )
+        }
+        assert service._resolve_wave_cutoff(
+            wave_name="wave1",
+            schedule_time_shanghai="17:30",
+            now_shanghai=datetime(2026, 12, 26, 8, tzinfo=ZoneInfo("Asia/Shanghai")),
+            anchor_date=anchor,
+            dataset_keys=("eq_bar_daily",),
+            watermarks_by_key=rows,
+            last_run_at=None,
+        ) == (anchor, "overdue")
+
+
+def test_last_success_by_wave_survives_more_than_a_page_of_failed_runs(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path)
+    assert store.last_success_by_wave() == {}
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave1", dataset_key="eq_bar_daily", status="success", rows_written=2
+        )
+    )
+    last = store.list_ingestion_runs()[0].finished_at
+    assert last
+    for _ in range(26):
+        store.record_ingestion_run(
+            IngestionRunInput(wave="wave1", dataset_key="eq_bar_daily", status="failed")
+        )
+    store.record_ingestion_run(
+        IngestionRunInput(wave="wave2", dataset_key="eq_bar_daily", status="skipped")
+    )
+    assert store.last_success_by_wave() == {"wave1": last}
+
+
+def test_pre_open_use_and_waves_do_not_consume_same_day_close(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+    from ditto_data.reference.store import ReferenceStore
+
+    day = date(2026, 12, 25)
+    ref = ReferenceStore(tmp_path)
+    ref.upsert_trading_calendar("SSE", [(date(2026, 12, 24), True), (day, True)])
+    cat = LakeCatalogStore(tmp_path)
+    spec = BUSINESS_USE_REQUIREMENTS[0]
+    rows = [
+        DatasetWatermarkRow(
+            ds,
+            "wave1",
+            day,
+            3,
+            1,
+            "ready",
+            "tushare",
+            None,
+            False,
+            "2026-12-25T01:00:00Z",
+        )
+        for ds in spec.required_datasets
+    ]
+
+    def at(hour: int):
+        return SystemDataHealthQueryService(
+            reference_store=ref,
+            catalog_store=cat,
+            fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+            cst_clock=lambda: datetime(
+                2026, 12, 25, hour, tzinfo=ZoneInfo("Asia/Shanghai")
+            ),
+        ).get_data_health()
+
+    with patch.object(cat, "list_watermarks", return_value=rows):
+        am, pm = at(9), at(17)
+    assert am.latest_available_date is None
+    assert am.use_readiness[0].latest_available_date is None
+    assert sum(w.ready_datasets for w in am.waves) == 0
+    assert pm.latest_available_date == pm.use_readiness[0].latest_available_date == day
+    assert sum(w.ready_datasets for w in pm.waves) > 0

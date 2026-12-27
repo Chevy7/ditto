@@ -43833,6 +43833,70 @@
         "title": "ShareFloatEventResponse",
         "type": "object"
       },
+      "SignalDispatchResponse": {
+        "description": "Verified package outcome, distinct from input readiness.",
+        "properties": {
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "title": "Scheduled At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "missing",
+              "recovered_not_sent",
+              "sent",
+              "reissued",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheduled_at",
+          "state"
+        ],
+        "title": "SignalDispatchResponse",
+        "type": "object"
+      },
       "SignalPlanDetailResponse": {
         "description": "Signal execution plan with fill legs, confirmed pending leg, and progress.",
         "properties": {
@@ -45354,6 +45418,16 @@
             },
             "title": "Degraded Datasets",
             "type": "array"
+          },
+          "dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignalDispatchResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "required_datasets": {
             "items": {
@@ -51157,32 +51231,74 @@
             "type": "boolean"
           },
           "conflict_count_after": {
-            "title": "Conflict Count After",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count After"
           },
           "conflict_count_before": {
-            "title": "Conflict Count Before",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count Before"
           },
           "conflict_count_delta": {
-            "title": "Conflict Count Delta",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count Delta"
           },
           "industry": {
             "title": "Industry",
             "type": "string"
           },
           "industry_weight_after": {
-            "title": "Industry Weight After",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight After"
           },
           "industry_weight_before": {
-            "title": "Industry Weight Before",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight Before"
           },
           "industry_weight_delta": {
-            "title": "Industry Weight Delta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight Delta"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -51215,8 +51331,15 @@
             "type": "number"
           },
           "standalone_industry_weight_delta": {
-            "title": "Standalone Industry Weight Delta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standalone Industry Weight Delta"
           },
           "stress_status": {
             "const": "uncomputed",
@@ -52314,6 +52437,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "last_dataset_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dataset Success At"
           },
           "last_duration_ms": {
             "anyOf": [
@@ -57381,6 +57515,31 @@
                 }
               ],
               "title": "Search"
+            }
+          },
+          {
+            "description": "按主档编号过滤后再分页",
+            "in": "query",
+            "name": "instrument_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按主档编号过滤后再分页",
+              "title": "Instrument Ids"
             }
           },
           {
@@ -64660,12 +64819,12 @@
         "operationId": "markets_screener_get_changes",
         "parameters": [
           {
-            "description": "收盘观察日 (YYYY-MM-DD)",
+            "description": "观察日 (YYYY-MM-DD)",
             "in": "query",
             "name": "observation_date",
             "required": true,
             "schema": {
-              "description": "收盘观察日 (YYYY-MM-DD)",
+              "description": "观察日 (YYYY-MM-DD)",
               "format": "date",
               "title": "Observation Date",
               "type": "string"
@@ -64688,6 +64847,20 @@
                 }
               ],
               "title": "Screener Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "default": "POST_CLOSE",
+              "enum": [
+                "PRE_OPEN",
+                "POST_CLOSE"
+              ],
+              "title": "Phase",
+              "type": "string"
             }
           },
           {
@@ -69682,6 +69855,18 @@
             }
           },
           {
+            "description": "Value positions at the latest visible closes for this clock.",
+            "in": "query",
+            "name": "mark_to_market",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Value positions at the latest visible closes for this clock.",
+              "title": "Mark To Market",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "recorded_through",
             "required": false,
@@ -73673,6 +73858,18 @@
             "schema": {
               "$ref": "#/components/schemas/QueryPhase",
               "default": "POST_CLOSE"
+            }
+          },
+          {
+            "description": "Value positions at the latest visible closes for this clock.",
+            "in": "query",
+            "name": "mark_to_market",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Value positions at the latest visible closes for this clock.",
+              "title": "Mark To Market",
+              "type": "boolean"
             }
           },
           {

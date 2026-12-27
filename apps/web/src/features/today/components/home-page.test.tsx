@@ -183,6 +183,7 @@ describe("Today v2 (HomePage)", () => {
 			} else {
 				expect(link.closest("a")).toBeNull();
 				expect(link).toHaveTextContent("未能唯一匹配原信号");
+				expect(link).toHaveTextContent(kind === "unrelated" ? "宁德时代 300750.SZ" : "贵州茅台 600519.SH");
 				expect(badge.getAttribute("href")).not.toContain("plan_id=");
 			}
 		},
@@ -214,6 +215,9 @@ describe("Today v2 (HomePage)", () => {
 		);
 
 		expect(await screen.findByTestId("today-alerts-count")).toHaveTextContent("1");
+		expect(screen.getByTestId("today-hero-band")).toHaveTextContent("自选提醒");
+		expect(screen.getByTestId("today-hero-band")).toHaveTextContent("组合待办");
+		expect(screen.getByTestId("today-hero-band")).not.toHaveTextContent("风险告警与待办");
 		const badge = await screen.findByTestId("today-signal-badge");
 		expect(badge).toHaveTextContent("历史 2026-10-15");
 		const href = badge.getAttribute("href");
@@ -409,7 +413,7 @@ describe("Today v2 (HomePage)", () => {
 		render(<HomePage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByTestId("today-data-unavailable")).toBeInTheDocument();
-		expect(screen.getByTestId("today-dateline")).toHaveTextContent("PRE_OPEN");
+		expect(screen.getByTestId("today-dateline")).toHaveTextContent("盘前 · 较前收");
 		expect(screen.getByText("当日该账户无持仓或成交贡献记录。")).toBeInTheDocument();
 		expect(screen.getByText("当前自选标的在此时点无越线或排雷告警。")).toBeInTheDocument();
 		expect(screen.getAllByText(/模拟账户 · 切换到手工账户核对信号/).length).toBeGreaterThan(0);
@@ -463,11 +467,26 @@ describe("Today v2 (HomePage)", () => {
 			}),
 		);
 
-		render(<HomePage />, { wrapper: createWrapper() });
+		const view = render(<HomePage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByText("今日驾驶舱数据加载失败")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
-		expect(await screen.findByText("尚未绑定有估值记录的手工或模拟账户。")).toBeInTheDocument();
+		const band = await screen.findByTestId("today-hero-band");
+		expect(band).toHaveTextContent("待建账");
+		const first = screen.getByRole("link", { name: "建立手工账户" });
+		expect(first.getAttribute("href")).toContain("/portfolio/accounts?");
+		expect(first.getAttribute("href")).toContain("onboarding=1");
+		expect(band).not.toHaveTextContent(/0 (项|笔)|资金核对|默认账户/);
+		expect(screen.queryByTestId("today-account-section")).toBeNull();
+		view.rerender(<HomePage accountsLoading />);
+		expect(band).toHaveTextContent("核对账户中");
+		expect(screen.queryByText("建立手工账户")).toBeNull();
+		view.rerender(<HomePage accountsDegraded />);
+		expect(band).toHaveTextContent("账户清单待核");
+		expect(screen.queryByText("建立手工账户")).toBeNull();
+		view.rerender(<HomePage availableAccounts={[{ accountId: "live", kind: "manual", name: "主账户" }]} />);
+		expect(await screen.findByTestId("today-hero-band")).toHaveTextContent("账户估值待核");
+		expect(screen.queryByText(/待建账|建立手工账户/)).toBeNull();
 	});
 
 	it("shows continue-last-research rail with saved dual-curve preview or corrupt localStorage cold-start fallback", async () => {

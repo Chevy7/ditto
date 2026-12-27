@@ -338,9 +338,11 @@ describe("signal-plans API adapter", () => {
 			);
 		}
 		const phases: string[] = [];
+		const marked: (string | null)[] = [];
 		server.use(
 			http.get("/api/v1/portfolio/accounts/manual-live/ledger", ({ request }) => {
 				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
+				marked.push(new URL(request.url).searchParams.get("mark_to_market"));
 				return HttpResponse.json({
 					data: {
 						snapshot: {
@@ -355,6 +357,7 @@ describe("signal-plans API adapter", () => {
 			}),
 			http.get("/api/v1/portfolio/paper/accounts/paper-1/ledger", ({ request }) => {
 				phases.push(new URL(request.url).searchParams.get("phase") ?? "");
+				marked.push(new URL(request.url).searchParams.get("mark_to_market"));
 				return HttpResponse.json({
 					data: {
 						snapshot: {
@@ -392,6 +395,7 @@ describe("signal-plans API adapter", () => {
 		expect(paperPick.status).toBe("paper");
 		expect(paperPick.equityCny).toBe(500_000);
 		expect(phases).toEqual(["PRE_OPEN", "PRE_OPEN"]);
+		expect(marked).toEqual(["true", "true"]);
 
 		const stalePaper = await resolveSizingCapitalBasis({
 			selectedMode: "paper",

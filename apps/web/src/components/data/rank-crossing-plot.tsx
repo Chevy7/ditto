@@ -1,6 +1,7 @@
 export interface RankCrossingPlotProps {
 	readonly rank: number | null;
 	readonly prevRank: number | null;
+	readonly previousOutside?: boolean | undefined;
 	readonly k1?: number | undefined;
 	readonly k2?: number | undefined;
 	readonly maxRank?: number | undefined;
@@ -33,9 +34,9 @@ export function RankCrossingLegend({ k1 = 10, k2 = 30 }: RankCrossingLegendProps
 	return (
 		<div
 			data-testid="rank-crossing-legend"
-			className="flex flex-wrap items-center gap-2 text-xs font-normal text-(--text-secondary)"
+			className="flex flex-wrap items-center gap-2 text-sm font-normal text-(--text-secondary)"
 		>
-			<span>○ 昨日 → ● 今日 · 右移升名</span>
+			<span>○ 前次 → ● 本次 · 右移升名</span>
 			<span className="font-data text-(--text-tertiary)">
 				K₁ #{k1} / K₂ #{k2}
 			</span>
@@ -53,6 +54,7 @@ export function RankCrossingLegend({ k1 = 10, k2 = 30 }: RankCrossingLegendProps
 export function RankCrossingPlot({
 	rank,
 	prevRank,
+	previousOutside = false,
 	k1 = 10,
 	k2 = 30,
 	maxRank = 50,
@@ -70,7 +72,7 @@ export function RankCrossingPlot({
 	const todayX = rankToX(todayRank, effectiveMax);
 	const prevX = yestRank !== null ? rankToX(yestRank, effectiveMax) : null;
 
-	const crossedEntry = rank !== null && rank <= k1 && (yestRank === null || yestRank > k1);
+	const crossedEntry = rank !== null && rank <= k1 && (yestRank === null ? previousOutside : yestRank > k1);
 	const crossedExit = (rank === null || rank > k2) && yestRank !== null && yestRank <= k2;
 	const crossingKind: "entry" | "exit" | "none" = crossedEntry ? "entry" : crossedExit ? "exit" : "none";
 	const direction: "right" | "left" | "none" =
@@ -88,8 +90,10 @@ export function RankCrossingPlot({
 			? `右移升名穿越买入线 K₁ #${k1}`
 			: crossingKind === "exit"
 				? `左移跌出退出线 K₂ #${k2}`
-				: "常态在榜未穿线";
-	const ariaLabel = `${instrumentName}：昨日 ${yestRank !== null ? `#${yestRank}` : "榜外"} → 今日 ${rank !== null ? `#${rank}` : "榜外"}，${crossingText}${stayDays ? `，在榜 ${stayDays} 日` : ""}`;
+				: yestRank === null && !previousOutside
+					? "无法判断穿线"
+					: "未穿线";
+	const ariaLabel = `${instrumentName}：${yestRank !== null ? `前次 #${yestRank}` : previousOutside ? "前次榜外" : "前次名次未知"} → 本次 ${rank !== null ? `#${rank}` : "榜外"}，${crossingText}${stayDays ? `，在榜 ${stayDays} 日` : ""}`;
 
 	// Compute directional micro-arrow near target point for crossing segments
 	const arrowTipX = direction === "right" ? todayX - 4 : todayX + 4;
@@ -101,7 +105,11 @@ export function RankCrossingPlot({
 				: "";
 
 	return (
-		<div className="flex h-6 items-center">
+		<div className="flex flex-col items-start gap-0.5">
+			<span className="font-tabular text-sm font-medium text-(--text-primary)">
+				{prevRank ?? (previousOutside ? "榜外" : "前次未知")} → {rank ?? "榜外"}
+				{crossedEntry ? ` · 进入前 ${k1}` : crossedExit ? ` · 跌出前 ${k2}` : ""}
+			</span>
 			<svg
 				role="img"
 				aria-label={ariaLabel}

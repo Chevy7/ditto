@@ -229,6 +229,31 @@ describe("DittoTable", () => {
 		expect(screen.getByRole("columnheader", { name: /复权状态/ })).toBeInTheDocument();
 	});
 
+	it("selects a directly focused row when expanding it with Enter, without affecting an input method", () => {
+		const onActiveRowChange = vi.fn();
+		render(
+			<DittoTable
+				tableId="direct-expansion"
+				caption="展开行"
+				rows={SAMPLE_ROWS}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				onActiveRowChange={onActiveRowChange}
+				renderExpandedRow={(row) => <div>{row.ticker} 详情</div>}
+			/>,
+		);
+		const rows = screen.getAllByTestId("ditto-table-row");
+		const second = rows[1]!;
+		second.focus();
+		fireEvent.keyDown(second, { key: "Enter", isComposing: true, keyCode: 229 });
+		expect(onActiveRowChange).not.toHaveBeenCalled();
+		fireEvent.keyDown(second, { key: "Enter" });
+		expect(screen.getByText("600519.SH 详情")).toBeVisible();
+		expect(second).toHaveAttribute("data-selected", "true");
+		expect(onActiveRowChange).toHaveBeenCalledWith(SAMPLE_ROWS[1], 1);
+	});
+
 	it("supports J/K/Arrow keyboard row cursor, Space quick-chart toggle, and Enter inline expansion", () => {
 		const onToggleQuickChart = vi.fn();
 		const onActiveRowChange = vi.fn();

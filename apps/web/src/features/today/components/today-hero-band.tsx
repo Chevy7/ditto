@@ -6,6 +6,7 @@ import type { TodayAccountPnlViewModel } from "../api/today-summary";
 import type { TodaySignalQueue } from "../model/today-signal-queue";
 
 export interface TodayHeroBandProps {
+	readonly accountAction: "create" | "check" | null;
 	readonly accountPnl: TodayAccountPnlViewModel | null;
 	readonly csi300ChangeRate: number | null;
 	readonly queue: TodaySignalQueue;
@@ -26,6 +27,7 @@ export interface TodayHeroBandProps {
  */
 export function TodayHeroBand({
 	accountPnl,
+	accountAction,
 	csi300ChangeRate,
 	queue,
 	onRetry,
@@ -36,9 +38,41 @@ export function TodayHeroBand({
 	onToggleReconcile,
 }: TodayHeroBandProps) {
 	const vm = accountPnl;
-	const pnlReturnRate = vm && vm.prevEquity > 0 ? vm.dailyHoldingPnlAfterFees / vm.prevEquity : null;
-	const ledgerTab = vm?.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
-	const heroPnlParts = vm ? splitCurrencyParts(vm.dailyHoldingPnlAfterFees, { signed: true, digits: 2 }) : null;
+	if (!vm) {
+		const create = accountAction === "create";
+		const check = accountAction === "check";
+		return (
+			<HairlineBand testId="today-hero-band" className="min-h-[102px] grid-cols-[1fr_auto] items-center">
+				<HairlineBandCell>
+					<h2 data-testid="today-uninitialized-account-copy" className="text-3xl font-semibold text-(--text-primary)">
+						{queue.label}
+					</h2>
+					<p className="text-sm text-(--text-secondary)">
+						{create
+							? "录入起始资金和持仓后，才能计算购买力、盈亏与组合待办。"
+							: check
+								? "先核对实盘或模拟账户，再读取持仓、购买力与待办。"
+								: "暂不计算盈亏与组合待办。"}
+					</p>
+				</HairlineBandCell>
+				{(create || check) && (
+					<HairlineBandCell className="justify-center">
+						<Link
+							to="/portfolio/accounts"
+							search={{ tab: "manual", ...(create ? { onboarding: "1" as const } : {}) }}
+							className="inline-flex min-h-8 items-center gap-2 rounded-(--radius-3) bg-(--action-primary-bg) px-3 text-sm font-medium text-(--action-primary-fg) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border-focus)"
+						>
+							{create ? "建立手工账户" : "核对账户"}
+							<DittoIcon name="arrow-right" size={13} />
+						</Link>
+					</HairlineBandCell>
+				)}
+			</HairlineBand>
+		);
+	}
+	const pnlReturnRate = vm.prevEquity > 0 ? vm.dailyHoldingPnlAfterFees / vm.prevEquity : null;
+	const ledgerTab = vm.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
+	const heroPnlParts = splitCurrencyParts(vm.dailyHoldingPnlAfterFees, { signed: true, digits: 2 });
 
 	return (
 		<HairlineBand
@@ -50,80 +84,64 @@ export function TodayHeroBand({
 				label={
 					<span className="inline-flex items-center gap-1.5">
 						<span>今日估算浮动盈亏</span>
-						{vm && <span className="text-(--text-secondary)">· {vm.accountName}</span>}
+						<span className="text-(--text-secondary)">· {vm.accountName}</span>
 					</span>
 				}
 				meta={
 					liveQuotesActive ? (
 						<span
 							data-testid="today-live-quotes-badge"
-							className="shrink-0 whitespace-nowrap rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+							className="shrink-0 whitespace-nowrap rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-sm font-medium text-(--brand-accent-stamp-fg)"
 						>
 							盘中实时参考 · 非PIT{liveQuotesFetching ? " · 刷新中" : ""}
 						</span>
 					) : undefined
 				}
 			>
-				{vm ? (
-					<div className="space-y-1">
-						<div className="flex flex-wrap items-baseline gap-2.5">
-							<div
-								data-testid="today-account-pnl-primary"
-								className={`ditto-figure ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
-							>
-								<span className="sr-only">当日扣费后持仓损益</span>
-								<span className="num-currency">¥</span>
-								{heroPnlParts?.sign}
-								{heroPnlParts?.integer}
-								<span className="num-decimal">{heroPnlParts?.decimal}</span>
-								<span className="ml-1 font-sans text-xs font-normal tracking-normal text-(--text-tertiary)">元</span>
-							</div>
-							{pnlReturnRate !== null && (
-								<span className={`font-tabular text-sm font-semibold ${pctDirectionClass(pnlReturnRate)}`}>
-									{formatSignedPct(pnlReturnRate)}
-								</span>
-							)}
-						</div>
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-(--text-tertiary)">
-							<span>
-								基准{" "}
-								<span className={`font-tabular ${pctDirectionClass(csi300ChangeRate)}`}>
-									{formatSignedPct(csi300ChangeRate)}
-								</span>
-							</span>
-							<button
-								type="button"
-								data-testid="today-reconciliation-toggle"
-								aria-expanded={reconcileOpen}
-								onClick={onToggleReconcile}
-								className="text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
-							>
-								{reconcileOpen ? "收起权益对账" : "展开损益与权益对账"}
-							</button>
-						</div>
-					</div>
-				) : (
-					<div className="space-y-1">
-						<div className="ditto-figure text-(--text-tertiary)">—</div>
-						<p data-testid="today-uninitialized-account-copy" className="text-xs text-(--text-secondary)">
-							尚未建账 · 购买力与盈亏待建账后计算
-						</p>
-						<Link
-							to="/portfolio/accounts"
-							search={{ tab: "manual", account_id: undefined, session_id: undefined, onboarding: "1" }}
-							className="text-xs text-(--text-link) underline underline-offset-2"
+				<div className="space-y-1">
+					<div className="flex flex-wrap items-baseline gap-2.5">
+						<div
+							data-testid="today-account-pnl-primary"
+							className={`ditto-figure ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
 						>
-							前往组合建账
-						</Link>
+							<span className="sr-only">当日扣费后持仓损益</span>
+							<span className="num-currency">¥</span>
+							{heroPnlParts.sign}
+							{heroPnlParts.integer}
+							<span className="num-decimal">{heroPnlParts.decimal}</span>
+							<span className="ml-1 font-sans text-sm font-normal tracking-normal text-(--text-tertiary)">元</span>
+						</div>
+						{pnlReturnRate !== null && (
+							<span className={`font-tabular text-sm font-semibold ${pctDirectionClass(pnlReturnRate)}`}>
+								{formatSignedPct(pnlReturnRate)}
+							</span>
+						)}
 					</div>
-				)}
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-(--text-tertiary)">
+						<span>
+							基准{" "}
+							<span className={`font-tabular ${pctDirectionClass(csi300ChangeRate)}`}>
+								{formatSignedPct(csi300ChangeRate)}
+							</span>
+						</span>
+						<button
+							type="button"
+							data-testid="today-reconciliation-toggle"
+							aria-expanded={reconcileOpen}
+							onClick={onToggleReconcile}
+							className="text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+						>
+							{reconcileOpen ? "收起权益对账" : "展开损益与权益对账"}
+						</button>
+					</div>
+				</div>
 			</HairlineBandCell>
 
 			{/* Cell 2: Account Total Equity */}
 			<HairlineBandCell label="账户总权益">
 				<div className="space-y-1">
 					<FormattedFigure
-						value={vm ? vm.currEquity : null}
+						value={vm.currEquity}
 						currency="¥"
 						decimals={2}
 						size="md"
@@ -131,14 +149,10 @@ export function TodayHeroBand({
 						testId="today-account-equity"
 					/>
 					<div className="flex flex-wrap items-center justify-between gap-2 text-sm text-(--text-tertiary)">
-						{vm ? (
-							<span className="font-tabular">
-								较上日 {vm.equityChange >= 0 ? "+" : "−"}¥
-								{Math.abs(vm.equityChange).toLocaleString("en-US", { maximumFractionDigits: 0 })}
-							</span>
-						) : (
-							<span>未绑定账户</span>
-						)}
+						<span className="font-tabular">
+							较上日 {vm.equityChange >= 0 ? "+" : "−"}¥
+							{Math.abs(vm.equityChange).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+						</span>
 						<Link to="/system/settings" className="underline underline-offset-2 hover:text-(--text-primary)">
 							偏好设置切换首页默认账户
 						</Link>
@@ -147,22 +161,22 @@ export function TodayHeroBand({
 			</HairlineBandCell>
 
 			{/* Cell 3: Portfolio Risk & Alert Count */}
-			<HairlineBandCell label="风险告警与待办">
+			<HairlineBandCell label="自选提醒">
 				<div className="space-y-1">
 					<div className="flex items-baseline gap-2">
 						<span data-testid="today-alerts-count" className="ditto-figure-md text-(--text-primary)">
 							{triggerCount}
 						</span>
-						<span className="text-sm text-(--text-tertiary)">项待关注</span>
+						<span className="text-sm text-(--text-tertiary)">只触发</span>
 					</div>
 					<p className="font-tabular text-sm text-(--text-tertiary)">
-						{vm ? `估值${vm.valuationComplete === false ? "待补齐" : "完整"}` : "尚未建账"}
+						{vm.valuationComplete ? "账户估值完整" : "账户估值待补齐"}
 					</p>
 				</div>
 			</HairlineBandCell>
 
 			{/* Cell 4: Direct Navigation Links */}
-			<HairlineBandCell className="justify-center gap-2 text-right">
+			<HairlineBandCell label="组合待办" className="justify-center gap-1 text-right">
 				{queue.search ? (
 					<Link
 						to="/portfolio/signals"
@@ -187,9 +201,8 @@ export function TodayHeroBand({
 					to="/portfolio/accounts"
 					search={{
 						tab: ledgerTab,
-						account_id: undefined,
+						account_id: vm.accountId,
 						session_id: undefined,
-						...(vm ? {} : { onboarding: "1" }),
 					}}
 					className="inline-flex items-center justify-end gap-1 text-sm font-medium text-(--text-secondary) hover:text-(--text-primary) hover:underline"
 				>

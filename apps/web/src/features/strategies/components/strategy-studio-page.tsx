@@ -26,6 +26,7 @@ import {
 	type UpdateStrategyRequest,
 	updateStrategy,
 } from "../api/strategy";
+import { priceRule, STRATEGY_STATE_NAMES } from "../model/strategy-identity";
 import {
 	strategyDetailQueryOptions,
 	strategyDiffQueryOptions,
@@ -277,7 +278,7 @@ export function StrategyStudioPage({
 			setDirty(false);
 			setFeedback({
 				kind: "ok",
-				text: `已保存草稿 v${updated.version}（spec_hash ${shortIdentity(updated.spec_hash)}）。`,
+				text: `已保存草稿 v${updated.version}（版本标识 ${shortIdentity(updated.spec_hash)}）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.diff(strategyId) });
 			void queryClient.invalidateQueries({ queryKey: [...strategyKeys.detail(strategyId), "promotion-precheck"] });
@@ -318,9 +319,9 @@ export function StrategyStudioPage({
 			const bindingNote = activated.paper_binding
 				? `已绑定模拟账户「${activated.paper_binding.account_name}」`
 				: activated.auto_follow_paper
-					? `Paper 自动跟跑（${activated.paper_price_mode}）`
+					? `Paper 自动跟跑（${priceRule(activated.paper_price_mode)}）`
 					: "未绑定 Paper 模拟账户";
-			setFeedback({ kind: "ok", text: `策略已激活（Active）· ${bindingNote}；每晚 Wave 2 后自动生成次日信号。` });
+			setFeedback({ kind: "ok", text: `策略已激活 · ${bindingNote}。盘后第二波完成后自动生成下一交易日信号。` });
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.list() });
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.diff(strategyId) });
 			onActivated?.();
@@ -356,7 +357,7 @@ export function StrategyStudioPage({
 	const cloneMutation = useMutation({
 		mutationFn: () => cloneStrategy(strategyId, {}),
 		onSuccess: (cloned) => {
-			setFeedback({ kind: "ok", text: `已克隆为新草稿 ${cloned.strategy_id}（v${cloned.version}）。` });
+			setFeedback({ kind: "ok", text: `已克隆为新草稿 ${cloned.name}（v${cloned.version}）。` });
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
 			void navigate({ to: "/research/strategies/$id", params: { id: cloned.strategy_id } });
 		},
@@ -368,7 +369,7 @@ export function StrategyStudioPage({
 		onSuccess: () => {
 			clearStoredDraft(strategyId);
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
-			setFeedback({ kind: "ok", text: `已永久删除草稿策略 ${strategyId}` });
+			setFeedback({ kind: "ok", text: `已永久删除草稿策略 ${draft?.name ?? strategyId}` });
 			void navigate({ to: "/research/strategies" });
 		},
 		onError: (err) => setFeedback({ kind: "error", text: `删除草稿失败：${describeApiError(err)}` }),
@@ -500,7 +501,7 @@ export function StrategyStudioPage({
 							<DittoIcon name="arrow-left" size={12} />
 							策略库
 						</Link>
-						<h1 className="text-base font-semibold text-(--text-primary)">{draft.name}</h1>
+						<h1 className="ditto-page-title font-semibold text-(--text-primary)">{draft.name}</h1>
 						<span
 							data-testid="strategy-v3-state-pill"
 							className={`rounded-(--radius-xs) border px-1.5 py-0.5 text-xs font-medium ${
@@ -509,15 +510,17 @@ export function StrategyStudioPage({
 									: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-primary)"
 							}`}
 						>
-							{draft.state.toUpperCase()} · v{draft.version}
+							{STRATEGY_STATE_NAMES[draft.state]} · v{draft.version}
 						</span>
 						<span className="font-data text-xs text-(--text-tertiary)">
-							<IdentityText value={draft.spec_hash} />
+							<IdentityText value={draft.spec_hash} label="版本标识" />
 						</span>
 					</div>
 					<p className="mt-0.5 text-sm text-(--text-secondary)">
 						{draft.source_screener_id ? `源自选股器 ${draft.source_screener_id} · ` : ""}
-						{draft.auto_follow_paper ? `Paper 自动跟跑已开启（${draft.paper_price_mode}）` : "Paper 自动跟跑未开启"}
+						{draft.auto_follow_paper
+							? `Paper 自动跟跑已开启（${priceRule(draft.paper_price_mode)}）`
+							: "Paper 自动跟跑未开启"}
 					</p>
 				</div>
 
@@ -726,7 +729,7 @@ export function StrategyStudioPage({
 						<div>
 							<div className="font-semibold text-(--model-stable-fg)">1. 策略已激活</div>
 							<div className="mt-0.5 text-(--text-primary)">
-								{draft.name} · v{draft.version}（Active）
+								{draft.name} · v{draft.version}（已激活）
 							</div>
 						</div>
 						<div>
@@ -745,7 +748,8 @@ export function StrategyStudioPage({
 						<div>
 							<div className="font-semibold text-(--text-primary)">3. 下次信号预期</div>
 							<div className="mt-0.5 font-data text-(--text-secondary)">
-								{draft.paper_binding.next_signal_date ?? "下个交易日 Wave 2 盘后"} · {draft.paper_binding.price_mode}
+								{draft.paper_binding.next_signal_date ?? "下个交易日第二波盘后"} ·{" "}
+								{priceRule(draft.paper_binding.price_mode)}
 							</div>
 						</div>
 					</section>
@@ -782,7 +786,7 @@ export function StrategyStudioPage({
 
 				{!isDraft && (
 					<div className="border-l-2 border-(--border-strong) pl-3 py-1 text-sm text-(--text-secondary)">
-						当前版本处于 <strong>{draft.state.toUpperCase()}</strong> 冻结态，5
+						当前版本处于 <strong>{STRATEGY_STATE_NAMES[draft.state]}</strong> 冻结态，5
 						积木配置为只读；如需迭代参数请点击右上角「克隆为新草稿」。
 					</div>
 				)}

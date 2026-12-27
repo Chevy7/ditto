@@ -1,4 +1,4 @@
-import { RankTrajectoryCell } from "@/components/data";
+import { RankCrossingLegend, RankTrajectoryCell } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
@@ -7,8 +7,10 @@ import type {
 	ScreenerChangeItemResponse,
 	ScreenerChangeSourceResponse,
 } from "../api/screener";
+import { comparisonPriceDate } from "../model/screener-view-types";
 
 export interface ScreenerInspectorPaneProps {
+	readonly priceLabel: string;
 	readonly mode: "changes" | "run";
 	readonly focusedChange: ScreenerChangeItemResponse | null;
 	readonly focusedCandidate: ScreenerCandidateResponse | null;
@@ -28,6 +30,7 @@ export interface ScreenerInspectorPaneProps {
  *   `保存观察` primary CTA & `打开图表 (Enter)` link.
  */
 export function ScreenerInspectorPane({
+	priceLabel,
 	mode,
 	focusedChange,
 	focusedCandidate,
@@ -44,7 +47,8 @@ export function ScreenerInspectorPane({
 		const primarySrc = focusedChange.sources[0] ?? null;
 		const rankDelta =
 			primarySrc?.prev_rank != null && primarySrc?.rank != null ? primarySrc.prev_rank - primarySrc.rank : null;
-		const isAdded = focusedChange.sources.some((s) => s.change_kind === "added");
+		const isAdded = primarySrc?.change_kind === "added";
+		const comparisonDate = comparisonPriceDate(focusedChange);
 		const chartHref = `/instruments/${focusedChange.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
 
 		return (
@@ -58,15 +62,18 @@ export function ScreenerInspectorPane({
 						<div>
 							<h2 className="text-base font-semibold text-(--text-primary)">{focusedChange.name}</h2>
 							<p className="font-data text-xs text-(--text-tertiary)">
-								{focusedChange.ticker} · 观察日 {observationDate}
+								{focusedChange.ticker}
+								<br />
+								观察日 {observationDate}
 							</p>
 						</div>
 						<div className="text-right">
 							<div className="font-tabular text-base font-semibold text-(--text-primary)">
+								{comparisonDate ? `对照日 ${comparisonDate}` : priceLabel}{" "}
 								{focusedChange.close != null ? `¥${focusedChange.close.toFixed(2)}` : "—"}
 							</div>
 							<span
-								className={`inline-block rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium ${
+								className={`inline-block whitespace-nowrap rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium ${
 									isAdded
 										? "bg-(--status-ok-bg) text-(--status-ok-fg)"
 										: "bg-(--status-warn-bg) text-(--status-warn-fg)"
@@ -80,18 +87,16 @@ export function ScreenerInspectorPane({
 
 					{primarySrc && (
 						<div className="space-y-1.5 pt-1">
-							<div className="flex items-center justify-between text-(--text-tertiary)">
-								<span>
-									排名轨迹（买入线 K1={k1} · 退出线 K2={k2}）
-								</span>
-							</div>
-							<RankTrajectoryCell
-								previousRank={primarySrc.prev_rank ?? null}
-								currentRank={primarySrc.rank ?? maxRank}
-								buyLineK1={k1}
-								exitLineK2={k2}
-								maxRank={maxRank}
-							/>
+							<RankCrossingLegend k1={k1} k2={k2} />
+							{primarySrc.rank != null && (
+								<RankTrajectoryCell
+									previousRank={primarySrc.prev_rank ?? null}
+									currentRank={primarySrc.rank ?? maxRank}
+									buyLineK1={k1}
+									exitLineK2={k2}
+									maxRank={maxRank}
+								/>
+							)}
 							<div className="grid grid-cols-3 gap-2 border-t border-(--border-subtle)/60 pt-2 font-tabular">
 								<div>
 									<div className="font-sans text-(--text-tertiary)">上次排名</div>
@@ -193,7 +198,7 @@ export function ScreenerInspectorPane({
 						</div>
 						<div className="text-right font-tabular">
 							<div className="text-base font-semibold text-(--text-primary)">
-								{focusedCandidate.close != null ? `¥${focusedCandidate.close.toFixed(2)}` : "—"}
+								{priceLabel} {focusedCandidate.close != null ? `¥${focusedCandidate.close.toFixed(2)}` : "—"}
 							</div>
 							<div className="text-(--text-secondary)">排名 #{focusedCandidate.rank}</div>
 						</div>

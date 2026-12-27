@@ -57,6 +57,36 @@ describe("CommandPaletteWorkflow month search for study drafts (US 22)", () => {
 		);
 	});
 
+	it.each([
+		["custom", "自定义研究"],
+		["concentration", "收益是否依赖少数月份？"],
+		["holding_inversion", "持有期分组是否倒挂？"],
+	])("shows the saved question for %s without assuming a crash month", async (question, label) => {
+		server.use(
+			http.get("/api/v1/research/study-drafts", () =>
+				HttpResponse.json({
+					data: {
+						drafts: [
+							{
+								study_id: "other",
+								preset_key: "custom-factor",
+								universe_scope: "csi800",
+								question_type: question,
+								active_month: "2026-09",
+								observation_months: ["2026-09"],
+								updated_at: "2026-09-30T15:30:00Z",
+							},
+						],
+					},
+				}),
+			),
+		);
+		renderWithQuery(
+			<CommandPaletteWorkflow open onOpenChange={vi.fn()} onOpenClockPopover={vi.fn()} onActionFeedback={vi.fn()} />,
+		);
+		await userEvent.type(await screen.findByTestId("command-palette-input"), "2026-09");
+		expect(await screen.findByTestId("command-item-study-other-2026-09")).toHaveTextContent(label);
+	});
 	it("matches full YYYY-MM (2026-09) and navigates directly to Factor Lab at that observation month", async () => {
 		const user = userEvent.setup();
 		renderWithQuery(
@@ -67,7 +97,10 @@ describe("CommandPaletteWorkflow month search for study drafts (US 22)", () => {
 		await user.type(input, "2026-09");
 
 		const item = await screen.findByTestId("command-item-study-study-small-cap-3of3-2026-09");
-		expect(item).toHaveTextContent("small-cap-quality-rev");
+		expect(item).toHaveTextContent("小市值质量反转");
+		expect(item).toHaveTextContent("中证 800");
+		expect(item).toHaveTextContent("急跌");
+		expect(item).not.toHaveTextContent("study-small-cap-3of3");
 		expect(item).toHaveTextContent("2026-09");
 
 		await user.click(item);

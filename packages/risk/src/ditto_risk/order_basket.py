@@ -70,14 +70,6 @@ def _amount(shares: int, price: Decimal, fee_rate: Decimal) -> tuple[Decimal, De
     return gross, (gross * fee_rate).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
-def _buy_restrictions(label: str, risk: SinglePositionRiskCheck) -> list[str]:
-    if risk.risk_1r_cny is None:
-        return [f"{label} 缺少可验证的理论止损"]
-    if risk.exceeds_1r_budget:
-        return [f"{label} 单票风险超预算 {risk.risk_1r_excess_cny:.2f} 元"]
-    return []
-
-
 def _stock_industry(
     iid: int, masters: dict[int, InstrumentMasterRow], industries: dict[int, str]
 ) -> str | None:
@@ -159,15 +151,21 @@ def _charge_buy(
     equity = account.equity
     industries = account.industries
     iid = risk.instrument_id
-    reasons.extend(_buy_restrictions(label, risk))
+    if risk.risk_1r_cny is None:
+        reasons.append(f"{label} 缺少可验证的理论止损")
     if not account.valuation_complete or equity <= 0:
-        reasons.append(f"{label} 账户估值不完整。无法核算风险预算")
+        # Neither the budget nor industry weight can use a partial mark as equity.
+        # The caller still reserves the cash for this buy.
+        reasons.append(f"{label} 账户估值不完整。无法核算风险预算和行业上限")
+        return reasons
+    if risk.exceeds_1r_budget:
+        reasons.append(f"{label} 单票风险超预算 {risk.risk_1r_excess_cny:.2f} 元")
     key = _stock_industry(iid, masters, industries)
     if key:
         exposure[key] = exposure.get(key, Decimal(0)) + gross
         if key == "Unclassified" or exposure.get("Unclassified", 0) > 0:
             reasons.append(f"{label} 缺少股票行业资料。无法核对行业上限")
-        elif equity > 0:
+        else:
             excess = exposure[key] / equity - Decimal(str(risk.industry_limit_weight))
             if excess > 0:
                 reasons.append(f"{label} {key} 超行业上限 {excess * 100:.1f} 个百分点")

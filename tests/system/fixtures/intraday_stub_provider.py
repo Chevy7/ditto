@@ -28,7 +28,10 @@ from ditto_application.queries.intraday import (
 from ditto_application.queries.live_market_overview import (
     LiveMarketOverviewQueryService,
 )
-from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_application.queries.system_data_health import (
+    SignalReadinessSources,
+    SystemDataHealthQueryService,
+)
 from ditto_apps.registry.container import _get_base_providers
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
@@ -75,7 +78,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
-from ditto_strategy.specs.store import SQLiteStrategySpecStore
+from ditto_strategy.specs.store import SQLiteEodSignalStore, SQLiteStrategySpecStore
 from fastapi import FastAPI
 from pydantic import BaseModel
 
@@ -992,6 +995,7 @@ def install_fixture_intraday_provider(
             source_settings: DataSourceSettings,
             lake_reader: LakePartitionReader,
             strategy_store: SQLiteStrategySpecStore,
+            signal_store: SQLiteEodSignalStore,
             backup: WorkstationBackupService,
         ) -> SystemDataHealthQueryService:
             return SystemDataHealthQueryService(
@@ -1001,7 +1005,7 @@ def install_fixture_intraday_provider(
                 tushare_configured=bool(source_settings.tushare_token),
                 fred_configured=bool(source_settings.fred_api_key),
                 lake_reader=lake_reader,
-                strategy_store=strategy_store,
+                signal_sources=SignalReadinessSources(strategy_store, signal_store),
                 backup_service=backup,
                 cst_clock=business_clock,
             )

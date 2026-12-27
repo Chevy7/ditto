@@ -27,11 +27,13 @@ export async function runScreener(body: RunScreenerRequest): Promise<ScreenerRun
 export async function fetchScreenerDailyChanges(
 	observationDate: string,
 	screenerIds?: readonly string[],
+	phase?: RunScreenerRequest["phase"],
 ): Promise<ScreenerChangeListResponse> {
 	return apiClient.get("/api/v1/markets/screener/changes", {
 		params: {
 			query: {
 				observation_date: observationDate,
+				...(phase ? { phase } : {}),
 				...(screenerIds && screenerIds.length > 0 ? { screener_id: [...screenerIds] } : {}),
 			},
 		},

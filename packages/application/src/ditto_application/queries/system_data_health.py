@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Final, Literal, Protocol
+from datetime import date, datetime, timedelta
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -14,6 +14,7 @@ from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     DQAnomalyRow,
     HistoricalDriftRow,
+    IngestionRunRow,
     LakeCatalogStore,
 )
 from ditto_data.ingestion.bootstrap_lock import is_bootstrap_lock_active
@@ -34,7 +35,6 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_runtime import get_upstream_transport_telemetry
 from ditto_features.panel.strategy_dependencies import (
-    StrategySpecLike,
     extract_strategy_ast_datasets,
 )
 from ditto_kernel.query_clock import QueryClock
@@ -42,6 +42,14 @@ from ditto_platform.foundation import logger
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
     WorkstationBackupService,
+)
+from ditto_strategy.specs.models import StrategySpec, matches_spec_hash
+from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
+
+from ditto_application.queries.signal_dispatch import (
+    SignalDispatch,
+    describe_dispatch,
+    recovered_datasets,
 )
 
 __all__ = [
@@ -52,6 +60,7 @@ __all__ = [
     "BusinessUseSpec",
     "DatasetHealthEntry",
     "IngestionTelemetryView",
+    "SignalReadinessSources",
     "StaleFredSeriesEntry",
     "SystemDataHealthQueryService",
     "SystemDataHealthView",
@@ -60,18 +69,6 @@ __all__ = [
     "UseReadinessStatus",
     "WaveHealthSummary",
 ]
-
-
-class _NamedStrategySpecLike(StrategySpecLike, Protocol):
-    @property
-    def strategy_id(self) -> str: ...
-
-    @property
-    def name(self) -> str: ...
-
-
-class _ActiveStrategyStorePort(Protocol):
-    def list_active(self) -> Sequence[_NamedStrategySpecLike]: ...
 
 
 type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
@@ -245,6 +242,7 @@ class WaveHealthSummary:
     ready_datasets: int
     total_datasets: int
     failed_datasets: tuple[str, ...]
+    last_dataset_success_at: str | None = None
     expected_business_date: date | None = None
     cutoff_status: Literal[
         "pending_window", "ready", "caught_up", "overdue", "unknown"
@@ -351,6 +349,7 @@ class SystemDataHealthView:
     anomaly_tickers: Mapping[int, str] = field(default_factory=dict)
     ingestion_telemetry: IngestionTelemetryView | None = None
     strategy_gate_decisions: tuple[PerStrategyGateDecision, ...] = ()
+    signal_dispatches: Mapping[str, SignalDispatch] = field(default_factory=dict)
     blocking_unresolved_count: int = 0
     total_unresolved_count: int = 0
     returned_sample_count: int = 0
@@ -361,6 +360,20 @@ def _is_populated_watermark(wm: DatasetWatermarkRow | None) -> bool:
     return wm is not None and wm.latest_business_date is not None and wm.row_count > 0
 
 
+def _wave_dataset_ready(
+    row: DatasetWatermarkRow | None, expected: date | None, anchor: date | None
+) -> bool:
+    return (
+        row is not None
+        and row.status in {"ready", "optional_skip"}
+        and row.row_count > 0
+        and row.latest_business_date is not None
+        and anchor is not None
+        and (expected is None or expected <= row.latest_business_date)
+        and row.latest_business_date <= anchor
+    )
+
+
 def _evaluate_one_use(
     spec: BusinessUseSpec,
     watermarks_by_key: dict[str, DatasetWatermarkRow],
@@ -368,6 +381,7 @@ def _evaluate_one_use(
     calendar_seeded: bool,
     fallback_enabled: bool,
     any_populated_required: bool,
+    anchor_date: date,
 ) -> UseReadinessEntry:
     failed_req: list[str] = []
     missing_req: list[str] = []
@@ -379,7 +393,10 @@ def _evaluate_one_use(
         if wm is None or not _is_populated_watermark(wm):
             missing_req.append(ds)
             continue
-        if wm.status in {"failed", "empty_suspect"}:
+        if wm.status in {"failed", "empty_suspect"} or (
+            wm.latest_business_date is not None
+            and wm.latest_business_date > anchor_date
+        ):
             failed_req.append(ds)
             continue
         if wm.latest_business_date is not None and wm.status in {
@@ -442,6 +459,7 @@ def _pick_recommended_action(
     *,
     calendar_seeded: bool,
     any_populated_required: bool,
+    anchor_date: date,
     fallback_enabled: bool,
     failed_datasets: list[str],
 ) -> str | None:
@@ -477,6 +495,14 @@ _MISSING_SAMPLE_LIMIT: Final[int] = 10
 _UPSTREAM_BLOCK_PREFIX: Final[str] = "BLOCKED_BY_UPSTREAM:"
 
 
+@dataclass(frozen=True, slots=True)
+class SignalReadinessSources:
+    """Read dispatch receipts together with the active specs that identify them."""
+
+    strategies: StrategySpecStorePort
+    signals: EodSignalStorePort
+
+
 class SystemDataHealthQueryService:
     """Read-only System v2 data health facade backed by Tier 2 SQLite control store."""
 
@@ -489,7 +515,7 @@ class SystemDataHealthQueryService:
         tushare_configured: bool = True,
         fred_configured: bool = True,
         lake_reader: LakePartitionReader | None = None,
-        strategy_store: _ActiveStrategyStorePort | None = None,
+        signal_sources: SignalReadinessSources | None = None,
         backup_service: WorkstationBackupService | None = None,
         cst_clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -499,7 +525,7 @@ class SystemDataHealthQueryService:
         self._tushare_configured = tushare_configured
         self._fred_configured = fred_configured
         self._lake_reader = lake_reader
-        self._strategy_store = strategy_store
+        self._signal_sources = signal_sources
         self._backup_service = backup_service
         self._cst_clock = cst_clock or (lambda: datetime.now(_SHANGHAI_TZ))
         self._hole_audit_cache: (
@@ -647,10 +673,7 @@ class SystemDataHealthQueryService:
             except LookupError:
                 return None, "unknown"
         all_caught_up = all(
-            (wm := watermarks_by_key.get(ds)) is not None
-            and wm.status in {"ready", "optional_skip"}
-            and wm.latest_business_date is not None
-            and wm.latest_business_date >= expected_date
+            _wave_dataset_ready(watermarks_by_key.get(ds), expected_date, anchor_date)
             for ds in dataset_keys
         )
         time_match = _DAILY_CUTOFF_TIME_RE.fullmatch(schedule_time_shanghai.strip())
@@ -698,15 +721,10 @@ class SystemDataHealthQueryService:
     ) -> tuple[WaveHealthSummary, ...]:
         promoted = promoted_by_map or {}
         wave_summaries: list[WaveHealthSummary] = []
+        last_success = self._catalog_store.last_success_by_wave()
         for wave_name, wave_spec in WAVE_DEFINITIONS.items():
             runs = self._catalog_store.list_ingestion_runs(wave=wave_name, limit=25)
             last_run = runs[0] if runs else None
-            ready_cnt = sum(
-                1
-                for ds in wave_spec.datasets
-                if (wm := watermarks_by_key.get(ds)) is not None
-                and wm.status in {"ready", "optional_skip"}
-            )
             failed_ds = tuple(
                 ds
                 for ds in wave_spec.datasets
@@ -734,7 +752,13 @@ class SystemDataHealthQueryService:
                 anchor_date=anchor_date,
                 dataset_keys=wave_spec.datasets,
                 watermarks_by_key=watermarks_by_key,
-                last_run_at=last_run.started_at if last_run else None,
+                last_run_at=last_success.get(wave_name),
+            )
+            ready_cnt = sum(
+                _wave_dataset_ready(
+                    watermarks_by_key.get(ds), expected_bdate, anchor_date
+                )
+                for ds in wave_spec.datasets
             )
             wave_summaries.append(
                 WaveHealthSummary(
@@ -745,6 +769,7 @@ class SystemDataHealthQueryService:
                     latest_status=wave_status,
                     last_run_at=last_run.started_at if last_run else None,
                     last_duration_ms=last_run.duration_ms if last_run else None,
+                    last_dataset_success_at=last_success.get(wave_name),
                     ready_datasets=ready_cnt,
                     total_datasets=len(wave_spec.datasets),
                     failed_datasets=failed_ds,
@@ -845,18 +870,20 @@ class SystemDataHealthQueryService:
 
     def _collect_strategy_requirements(
         self,
-    ) -> tuple[list[StrategyDatasetRequirement], dict[str, list[str]]]:
-        if self._strategy_store is None:
-            return [], {}
+    ) -> tuple[
+        list[StrategyDatasetRequirement], dict[str, list[str]], tuple[StrategySpec, ...]
+    ]:
+        if self._signal_sources is None:
+            return [], {}, ()
         try:
-            active_specs = self._strategy_store.list_active()
+            active_specs = self._signal_sources.strategies.list_active()
         except Exception as exc:
             logger.warning(
                 "Failed to list active strategies for data-health",
                 event="data_health_active_strategies_failed",
                 error=str(exc),
             )
-            return [], {}
+            return [], {}, ()
         reqs: list[StrategyDatasetRequirement] = []
         promoted_by: dict[str, list[str]] = {}
         for raw_spec in active_specs:
@@ -876,14 +903,59 @@ class SystemDataHealthQueryService:
             )
             for ds in deps:
                 promoted_by.setdefault(ds, []).append(strategy_id)
-        return reqs, promoted_by
+        return reqs, promoted_by, active_specs
 
-    def _resolve_blocked_by_upstream_map(
+    def _signal_dispatches(
         self,
+        specs: tuple[StrategySpec, ...],
+        gates: tuple[PerStrategyGateDecision, ...],
+        day: date,
+        now: datetime,
+    ) -> dict[str, SignalDispatch]:
+        if not gates or self._signal_sources is None:
+            return {}
+        try:
+            packages = self._signal_sources.signals.list_by_date(day)
+            runs = self._catalog_store.signal_day_runs(day)
+        except Exception as exc:
+            logger.warning(
+                "Signal receipts unavailable",
+                event="data_health_signal_receipts_failed",
+                error_type=type(exc).__name__,
+            )
+            return {}
+        active = {s.strategy_id: s for s in specs}
+        matches = {
+            pkg.strategy_id: pkg
+            for pkg in packages
+            if pkg.signal_date == day
+            and (spec := active.get(pkg.strategy_id)) is not None
+            and spec.version == pkg.strategy_version
+            and matches_spec_hash(spec, pkg.spec_hash)
+        }
+        # Reuse a single dated read across all strategies and a single
+        # projection per publication time. A later failure cannot rewrite a receipt.
+        by_cutoff: dict[datetime, dict[str, datetime]] = {}
+        dispatches = {}
+        for gate in gates:
+            package = matches.get(gate.strategy_id)
+            cutoff = (
+                package.created_at if package and package.created_at.tzinfo else now
+            )
+            if cutoff not in by_cutoff:
+                by_cutoff[cutoff] = recovered_datasets(day, runs, through=cutoff)
+            dispatches[gate.strategy_id] = describe_dispatch(
+                gate, day, now, by_cutoff[cutoff], package
+            )
+        return dispatches
+
+    @staticmethod
+    def _resolve_blocked_by_upstream_map(
+        runs: Sequence[IngestionRunRow],
         watermarks_by_key: dict[str, DatasetWatermarkRow],
     ) -> dict[str, tuple[str, ...]]:
         latest_blocked_run: dict[str, tuple[str, date | None]] = {}
-        for run in self._catalog_store.list_ingestion_runs(limit=120):
+        for run in runs:
             if run.dataset_key in latest_blocked_run:
                 continue
             if (
@@ -953,6 +1025,8 @@ class SystemDataHealthQueryService:
                 wm is not None
                 and wm.latest_business_date is not None
                 and status in {"ready", "degraded"}
+                and wm.row_count > 0
+                and (anchor_date is None or wm.latest_business_date <= anchor_date)
             ):
                 available_dates.append(wm.latest_business_date)
             if status in {"failed", "empty_suspect"}:
@@ -1053,7 +1127,7 @@ class SystemDataHealthQueryService:
                     else self._reference_store.prev_trading_day(today_cn)
                 )
             except LookupError:
-                if cal_max is not None:
+                if cal_max is not None and cal_max <= today_cn:
                     return cal_max
         return today_cn
 
@@ -1062,9 +1136,10 @@ class SystemDataHealthQueryService:
         *,
         anchor_date: date,
         phase: Literal["PRE_OPEN", "POST_CLOSE"],
+        today_cn: date,
         calendar_seeded: bool,
     ) -> date:
-        if phase == "PRE_OPEN" and calendar_seeded:
+        if phase == "PRE_OPEN" and calendar_seeded and anchor_date == today_cn:
             try:
                 return self._reference_store.prev_trading_day(anchor_date)
             except LookupError:
@@ -1113,18 +1188,31 @@ class SystemDataHealthQueryService:
             row.dataset_key: row for row in self._catalog_store.list_watermarks()
         }
         cal_min, cal_max = self._reference_store.calendar_bounds()
-        calendar_seeded = cal_min is not None and cal_max is not None
+        calendar_seeded = (
+            cal_min is not None
+            and cal_min <= now_shanghai.date()
+            and cal_max is not None
+        )
         anchor_date = self._resolve_anchor_date(
             today_cn=now_shanghai.date(),
             calendar_seeded=calendar_seeded,
             cal_max=cal_max,
         )
 
+        visible_through = min(
+            anchor_date,
+            current_clock.as_of_date - timedelta(days=int(phase == "PRE_OPEN")),
+        )
         hole_map = self._load_calendar_hole_map(
             watermarks_by_key, cal_min=cal_min, cal_max=cal_max
         )
-        strategy_reqs, promoted_by_map = self._collect_strategy_requirements()
-        blocked_by_map = self._resolve_blocked_by_upstream_map(watermarks_by_key)
+        strategy_reqs, promoted_by_map, active_specs = (
+            self._collect_strategy_requirements()
+        )
+        recent_runs = self._catalog_store.list_ingestion_runs(limit=120)
+        blocked_by_map = self._resolve_blocked_by_upstream_map(
+            recent_runs, watermarks_by_key
+        )
         (
             dataset_entries,
             affected_uses,
@@ -1134,14 +1222,19 @@ class SystemDataHealthQueryService:
             has_degraded,
         ) = self._collect_dataset_health(
             watermarks_by_key,
-            anchor_date=anchor_date,
+            anchor_date=visible_through,
             hole_map=hole_map,
             promoted_by_map=promoted_by_map,
             blocked_by_map=blocked_by_map,
         )
 
         wave_summaries = self._build_wave_summaries(
-            watermarks_by_key,
+            {
+                key: row
+                for key, row in watermarks_by_key.items()
+                if row.latest_business_date is None
+                or row.latest_business_date <= visible_through
+            },
             promoted_by_map=promoted_by_map,
             now_shanghai=now_shanghai,
             anchor_date=anchor_date,
@@ -1200,6 +1293,7 @@ class SystemDataHealthQueryService:
                 calendar_seeded=calendar_seeded,
                 fallback_enabled=fb_state.enabled,
                 any_populated_required=any_populated_required,
+                anchor_date=visible_through,
             )
             for spec in BUSINESS_USE_REQUIREMENTS
         )
@@ -1221,14 +1315,15 @@ class SystemDataHealthQueryService:
         overall: Literal["healthy", "degraded", "critical"] = (
             "critical" if has_critical else ("degraded" if has_degraded else "healthy")
         )
+        gate_day = self._resolve_gate_target_date(
+            anchor_date=anchor_date,
+            phase=phase,
+            today_cn=now_shanghai.date(),
+            calendar_seeded=calendar_seeded,
+        )
         ingestion_telemetry, strategy_gate_decisions = (
             self._build_telemetry_and_strategy_gates(
-                strategy_reqs=strategy_reqs,
-                gate_target_date=self._resolve_gate_target_date(
-                    anchor_date=anchor_date,
-                    phase=phase,
-                    calendar_seeded=calendar_seeded,
-                ),
+                strategy_reqs=strategy_reqs, gate_target_date=gate_day
             )
         )
         return SystemDataHealthView(
@@ -1245,11 +1340,14 @@ class SystemDataHealthQueryService:
             upstream_sources=upstream_sources,
             service_alive=True,
             lake_initialized=lake_initialized,
-            latest_available_date=max(available_dates) if available_dates else None,
+            latest_available_date=max(available_dates)
+            if calendar_seeded and available_dates
+            else None,
             recommended_action=_pick_recommended_action(
                 use_readiness,
                 calendar_seeded=calendar_seeded,
                 any_populated_required=any_populated_required,
+                anchor_date=anchor_date,
                 fallback_enabled=fb_state.enabled,
                 failed_datasets=failed_datasets,
             ),
@@ -1259,6 +1357,14 @@ class SystemDataHealthQueryService:
             anomaly_tickers=anomaly_tickers,
             ingestion_telemetry=ingestion_telemetry,
             strategy_gate_decisions=strategy_gate_decisions,
+            signal_dispatches=self._signal_dispatches(
+                active_specs,
+                strategy_gate_decisions,
+                gate_day,
+                now_shanghai,
+            )
+            if calendar_seeded
+            else {},
             blocking_unresolved_count=blocking_unresolved_count,
             total_unresolved_count=total_unresolved_count,
             returned_sample_count=len(anomalies),

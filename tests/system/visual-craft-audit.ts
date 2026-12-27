@@ -112,6 +112,7 @@ export interface TypographyStats {
 
 export interface PageCraftEvaluation {
 	readonly h1Count: number;
+	readonly titlePx: number;
 	readonly skippedHeading: boolean;
 	readonly headings: readonly number[];
 	readonly overflowPx: number;
@@ -811,6 +812,8 @@ export function runDomVisualCraftAudit(viewportMaxBottom: number): PageCraftEval
 		.filter(isVisible)
 		.map((el) => Number(el.tagName[1]));
 	const h1Count = headings.filter((lvl) => lvl === 1).length;
+	const title = [...document.querySelectorAll("h1")].find(isVisible);
+	const titlePx = title ? Number.parseFloat(getComputedStyle(title).fontSize) : 0;
 	const skippedHeading = headings.some((lvl, idx) => lvl > (headings[idx - 1] ?? 0) + 1);
 	const overflowPx = document.documentElement.scrollWidth - window.innerWidth;
 
@@ -911,36 +914,46 @@ export function runDomVisualCraftAudit(viewportMaxBottom: number): PageCraftEval
 		if (el.closest("script,style,svg,canvas,[aria-hidden='true'],.sr-only")) continue;
 		const closedDetails = el.closest("details:not([open])");
 		if (closedDetails && el.closest("summary")?.parentElement !== closedDetails) continue;
-		let hasDirectText = false;
-		for (const child of el.childNodes) {
-			if (child.nodeType === Node.TEXT_NODE && (child.nodeValue?.trim().length ?? 0) > 0) {
-				hasDirectText = true;
-				break;
-			}
-		}
-		if (!hasDirectText) continue;
-		if (!isVisible(el)) continue;
-		const box = el.getBoundingClientRect();
-		// Only count text visible in the initial unclipped first screen [44, viewportMaxBottom]
-		if (box.bottom < 44 || box.top > viewportMaxBottom || box.right < 0 || box.left > window.innerWidth) continue;
+		const chunks = Array.from(el.childNodes).filter(
+			(child) => child.nodeType === Node.TEXT_NODE && child.nodeValue?.trim(),
+		);
+		if (chunks.length === 0 || !isVisible(el)) continue;
 
-		// Exclude elements clipped out vertically or horizontally by an ancestor scroll/hidden container
-		let clippedOut = false;
-		let anc = el.parentElement;
-		while (anc && anc !== document.body) {
-			const ancStyle = window.getComputedStyle(anc);
-			const ab = anc.getBoundingClientRect();
-			if (isClip(ancStyle.overflowY) && (box.top >= ab.bottom || box.bottom <= ab.top)) {
-				clippedOut = true;
-				break;
+		// Intersect the text itself with the viewport and every scroll port.
+		// Sampling both ends keeps partially covered rows in the denominator.
+		let left = 0;
+		let right = innerWidth;
+		let top = 44;
+		let bottom = viewportMaxBottom;
+		for (let owner: Element | null = el; owner && owner !== document.body; owner = owner.parentElement) {
+			const style = getComputedStyle(owner);
+			const box = owner.getBoundingClientRect();
+			if (isClip(style.overflowY)) {
+				top = Math.max(top, box.top + owner.clientTop);
+				bottom = Math.min(bottom, box.top + owner.clientTop + owner.clientHeight);
 			}
-			if (isClip(ancStyle.overflowX) && (box.left >= ab.right || box.right <= ab.left)) {
-				clippedOut = true;
-				break;
+			if (isClip(style.overflowX)) {
+				left = Math.max(left, box.left + owner.clientLeft);
+				right = Math.min(right, box.left + owner.clientLeft + owner.clientWidth);
 			}
-			anc = anc.parentElement;
 		}
-		if (clippedOut) continue;
+		if (right <= left || bottom <= top) continue;
+		const range = document.createRange();
+		const exposed = chunks.some((chunk) => {
+			range.selectNodeContents(chunk);
+			return Array.from(range.getClientRects()).some((rect) => {
+				const x = Math.max(left, rect.left);
+				const y = Math.max(top, rect.top);
+				const width = Math.min(right, rect.right) - x;
+				const height = Math.min(bottom, rect.bottom) - y;
+				if (width < 1 || height < 1) return false;
+				return [0.5, 0.08, 0.92].some((fraction) => {
+					const hit = document.elementFromPoint(x + fraction * width, y + height / 2);
+					return hit === el || (hit?.contains(el) && getComputedStyle(el).pointerEvents === "none");
+				});
+			});
+		});
+		if (!exposed) continue;
 
 		const fontSize = Number.parseFloat(window.getComputedStyle(el).fontSize || "0");
 		if (fontSize <= 0) continue;
@@ -955,6 +968,7 @@ export function runDomVisualCraftAudit(viewportMaxBottom: number): PageCraftEval
 
 	return {
 		h1Count,
+		titlePx,
 		skippedHeading,
 		headings,
 		overflowPx,

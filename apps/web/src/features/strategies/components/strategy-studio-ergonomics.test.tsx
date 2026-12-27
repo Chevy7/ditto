@@ -416,6 +416,12 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		expect(receipt).toHaveTextContent("策略已激活");
 		expect(receipt).toHaveTextContent("已绑定模拟账户");
 		expect(receipt).toHaveTextContent("Alpha 专属模拟盘");
-		expect(receipt).toHaveTextContent("2026-12-18");
+		expect(receipt).toHaveTextContent("2026-12-18 · 次日开盘");
+		expect(receipt).not.toHaveTextContent("next_open");
+		expect(screen.queryByText(/策略已激活（已激活）/)).not.toBeInTheDocument();
+		const identity = screen.getByRole("button", { name: "版本标识" });
+		expect(identity).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(identity);
+		expect(identity).toHaveAttribute("aria-expanded", "true");
 	});
 });

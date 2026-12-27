@@ -21,6 +21,7 @@ export function formatIsoShort(value: string | null | undefined): string {
 		hour: "2-digit",
 		minute: "2-digit",
 		hour12: false,
+		timeZone: "Asia/Shanghai",
 	}).format(date);
 }
 
@@ -70,6 +71,8 @@ const STATUS_ZH_MAP: Readonly<Record<string, string>> = {
 	pending: "待执行",
 	running: "运行中",
 	idle: "空闲",
+	standby: "待命",
+	never_run: "尚未备份",
 	warn: "警告",
 	pass: "通过",
 	fail: "失败",
@@ -123,12 +126,12 @@ export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatu
 	const readyLabels = (health.use_readiness ?? []).filter((u) => u.status === "ready").map((u) => u.label);
 	const blockedLabels = (health.use_readiness ?? []).filter((u) => u.status !== "ready").map((u) => u.label);
 	const intradayOpen = health.intraday?.primary_source.circuit_open === true;
-	const planDate = health.latest_available_date ?? health.current_clock.as_of_date;
+	const businessDate = health.current_clock.as_of_date;
 
-	if (readDataHealthOutlook(health).tone === "healthy") {
+	if (readDataHealthOutlook(health).tone === "healthy" && blockedLabels.length === 0) {
 		return {
 			headline: "可看盘，也可核对信号与深度复盘",
-			detail: `基准交易日 ${planDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 收盘后 4 波次自动同步`,
+			detail: `业务钟 ${businessDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 每日 4 波次自动同步`,
 			tone: "healthy",
 		};
 	}
@@ -137,7 +140,7 @@ export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatu
 	const intradayPart = intradayOpen ? " · 日内主源熔断，自动降级至备源或日线" : "";
 	return {
 		headline: `${readyPart}${blockedPart}`,
-		detail: `基准交易日 ${planDate}${intradayPart}`,
+		detail: `业务钟 ${businessDate}${intradayPart}`,
 		tone: health.overall_status === "critical" ? "critical" : "warning",
 	};
 }

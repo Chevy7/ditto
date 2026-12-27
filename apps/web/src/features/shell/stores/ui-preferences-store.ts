@@ -61,7 +61,14 @@ function applyAttributesToDom(
 ): void {
 	const root = document.documentElement;
 
-	root.setAttribute("data-theme", theme);
+	if (root.getAttribute("data-theme") !== theme) {
+		// Apply the new palette in one style update. A transitioning background
+		// paired with a new text color can make the selected row unreadable.
+		root.setAttribute("data-applying-theme", "");
+		root.setAttribute("data-theme", theme);
+		void root.offsetWidth;
+		root.removeAttribute("data-applying-theme");
+	}
 
 	if (density === "standard") {
 		root.removeAttribute("data-density");

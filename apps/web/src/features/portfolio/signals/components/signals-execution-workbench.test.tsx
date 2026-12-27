@@ -341,6 +341,14 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument();
 		expect(within(execPanel).getByTestId("plan-1r-resize-btn")).toBeInTheDocument();
 
+		const resize = within(execPanel).getByTestId("plan-1r-resize-btn");
+		expect(screen.getByLabelText("总资金")).not.toBeVisible();
+		await user.click(resize);
+		expect(screen.getByLabelText("总资金")).toBeVisible();
+		expect(screen.getByText("展开 1R 头寸试算器")).toHaveFocus();
+		await user.tab();
+		expect(screen.getByLabelText("总资金")).toHaveFocus();
+
 		// Set executed_at and check "已成交" -> confirms pending leg, hides veto & 1R resize
 		const timeInput = within(execPanel).getByTestId("plan-executed-at-input");
 		fireEvent.change(timeInput, { target: { value: "10:15:00" } });
@@ -379,6 +387,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		// Test "撤回本笔确认" (draft-only, zero ledger writes)
 		await user.click(within(execPanel).getByTestId("plan-withdraw-confirm-btn"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-whole-veto-btn")).toBeInTheDocument());
+
+		await user.click(screen.getByRole("button", { name: "批量" }));
+		expect(screen.getByLabelText("总资金")).not.toBeVisible();
+		await user.click(screen.getByTestId("plan-1r-resize-btn"));
+		expect(screen.getByLabelText("总资金")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "核对" }));
+		expect(within(execPanel).getByLabelText("本笔成交股数")).toHaveDisplayValue("400");
 
 		// Re-confirm 400 @ 10:15:00 and BOOK leg #1
 		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
@@ -476,6 +491,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 							account_id: String(params["accountId"]),
 							account_type: "manual",
 							as_of_date: "2026-10-15",
+							valuation_complete: true,
 							total_value: "250000.00",
 							cash: {
 								available: "120000.00",
@@ -519,7 +535,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(axis).toHaveTextContent("仅计待登记");
 		expect(screen.getByTestId("shared-zero-row-focus-leg")).toHaveTextContent(/贵州茅台.*卖出.*300 股/);
 		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
-		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("暂不计入余 400 股");
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("预览暂不计入余 400 股");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
@@ -763,6 +779,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {
 		const user = userEvent.setup();
+		const draftRequests: unknown[] = [];
 		const capturedSimRequests: Array<{ as_of_date?: string; phase?: string }> = [];
 		const capturedVetoRequests: Array<{ as_of_date?: string; phase?: string }> = [];
 		const nextDaySignal = {
@@ -790,6 +807,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 							account_id: String(params["accountId"]),
 							account_type: "manual",
 							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							valuation_complete: true,
 							total_value: "250000.00",
 							cash: { available: "208000.00", frozen: "0.00", settled: "208000.00", unsettled: "0.00" },
 							positions: [],
@@ -797,6 +815,10 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						events: [],
 					},
 				});
+			}),
+			http.post("/api/v1/portfolio/order-draft-batches", async ({ request }) => {
+				draftRequests.push(await request.json());
+				return HttpResponse.json({ data: { batch_id: "pre-draft", items: [] } });
 			}),
 			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
 				const input = await request.json();
@@ -817,7 +839,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						as_of_date: input["as_of_date"],
 						phase: input["phase"],
 						account_id: input["account_id"],
-						lake_generation_id: 10,
+						lake_generation_id: "lake_generation_id" in input ? (input["lake_generation_id"] ?? 10) : 10,
 						ledger_hash: input["expected_ledger_hash"],
 						starting_cash: 208000,
 						cash_basis: "pre_booking",
@@ -825,10 +847,24 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						full_batch_cash: 250000,
 						full_batch_is_shortfall: false,
 						full_batch_shortfall_amount: 0,
-						leave_one_out_cash_options: [],
+						buys_first_cash: 208000,
+						leave_one_out_cash_options: [
+							{
+								instrument_id: nextDaySignal.instrument_id,
+								side: nextDaySignal.direction,
+								name: nextDaySignal.name,
+								ticker: nextDaySignal.ticker,
+								fixed_cash_delta: 0,
+								fixed_confirmed_shares: 0,
+								cash_after_removing: 208000,
+								removable_shares: 700,
+								can_remove: true,
+							},
+						],
 						single_position_risks: [],
 						industry_exposures: [],
-						conflict_count: 0,
+						is_valuation_complete: false,
+						conflict_count: 1,
 						same_origin_comparison: null,
 						var_status: "uncomputed",
 						stress_status: "uncomputed",
@@ -853,13 +889,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						standalone_cash_after: 250000,
 						standalone_cash_delta: 42000,
 						industry: "食品饮料",
-						industry_weight_before: 0.15,
-						industry_weight_after: 0,
-						industry_weight_delta: -0.15,
-						standalone_industry_weight_delta: -0.15,
-						conflict_count_before: 0,
-						conflict_count_after: 0,
-						conflict_count_delta: 0,
+						industry_weight_before: null,
+						industry_weight_after: null,
+						industry_weight_delta: null,
+						standalone_industry_weight_delta: null,
+						conflict_count_before: null,
+						conflict_count_after: null,
+						conflict_count_delta: null,
 						var_status: "uncomputed",
 						stress_status: "uncomputed",
 					},
@@ -877,7 +913,15 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await waitFor(() =>
 			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
 		);
+		await screen.findByText(/持仓估值不全，行业与风险比例待核/);
+		await user.click(screen.getByTestId("signals-save-batch-draft-btn"));
+		await waitFor(() => expect(draftRequests[0]).toMatchObject({ cash_summary: { full_batch_cash: 250000 } }));
+		expect(draftRequests[0]).not.toHaveProperty("cash_summary.conflict_count");
 		await user.click(screen.getByTestId("signal-veto-btn-sig-e1-next"));
+		const preview = await screen.findByTestId("signal-veto-preview-box");
+		expect(preview).toHaveTextContent("持仓估值不全，行业与冲突变化待核");
+		expect(preview).toHaveTextContent("42,000.00");
+		expect(preview).not.toHaveTextContent("0.0%");
 		await waitFor(() =>
 			expect(capturedVetoRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
 		);
@@ -911,6 +955,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 							account_id: String(params["accountId"]),
 							account_type: "manual",
 							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							valuation_complete: true,
 							total_value: "260000.00",
 							cash: { available: "218000.00", frozen: "0.00", settled: "218000.00", unsettled: "0.00" },
 							positions: [],
@@ -941,6 +986,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 							account_id: String(params["accountId"]),
 							account_type: "manual",
 							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							valuation_complete: true,
 							total_value: "250000.00",
 							cash: { available: "238000.00", frozen: "0.00", settled: "238000.00", unsettled: "0.00" },
 							positions: [],

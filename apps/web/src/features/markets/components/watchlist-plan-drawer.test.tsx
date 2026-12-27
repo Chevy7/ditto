@@ -1,12 +1,14 @@
-import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { batchUpsertWatchlistItems, listWatchlistItems } from "@/entities/instrument";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { server } from "@/test/setup-msw";
 import { WatchlistPage } from "./watchlist-page";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -74,6 +76,95 @@ const MOCK_ENTRIES: Readonly<
 };
 
 describe("WatchlistPage — SQLite Persistence, PriceRuler, Thesis Editing & QDII T+1 Lag", () => {
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
+	});
+	afterEach(() => {
+		useQueryClockStore.getState().reset();
+	});
+	it("keeps an outstanding list distinct from an unstarted watchlist and never infers a zero plan count on error", async () => {
+		let release = () => {};
+		const waiting = new Promise<void>((r) => {
+			release = r;
+		});
+		server.use(
+			http.get("/api/v1/markets/watchlist/items", async () => {
+				await waiting;
+				return HttpResponse.json({ data: { items: [] } });
+			}),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ detail: "计划服务故障" }, { status: 503 })),
+		);
+		render(
+			<WatchlistPage
+				resolveEntry={async (id) => MOCK_ENTRIES[id]!}
+				searchCatalog={async () => ({ items: Object.values(MOCK_ENTRIES), total: 2 })}
+				observationQuery={{
+					data: { stock: "2026-10-15", etf: "2026-10-14", commonDate: "2026-10-14" },
+					isLoading: false,
+					isError: false,
+					refetch: vi.fn(),
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByText("正在读取自选清单")).toBeInTheDocument();
+		expect(screen.queryByText("尚未添加标的")).toBeNull();
+		release();
+		expect(await screen.findByText("尚未添加标的")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "重试读取计划" })).toBeEnabled();
+		expect(screen.queryByText(/已同步 0/)).toBeNull();
+	});
+	it("shows a saved plan outside the list and adds its symbol only after an explicit action", async () => {
+		const user = userEvent.setup();
+		const plan = await upsertSignalPlan({
+			plan_id: "external",
+			account_id: "manual-a",
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-16",
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+		});
+		let added = false;
+		server.use(
+			http.get("/api/v1/markets/watchlist/items", () => {
+				if (!added) return HttpResponse.json({ data: { items: [] } });
+			}),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [plan], ledger_hash: "one" } }),
+			),
+			http.put("/api/v1/markets/watchlist/items/1000001", () => {
+				added = true;
+			}),
+		);
+		render(
+			<WatchlistPage
+				resolveEntry={async (id) => MOCK_ENTRIES[id]!}
+				searchCatalog={async () => ({ items: Object.values(MOCK_ENTRIES), total: 2 })}
+				observationQuery={{
+					data: { stock: "2026-10-15", etf: "2026-10-14", commonDate: "2026-10-14" },
+					isLoading: false,
+					isError: false,
+					refetch: vi.fn(),
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await user.click(await screen.findByRole("button", { name: /快看已有计划.*1/ }));
+		const saved = await screen.findByTestId("watchlist-saved-external");
+		await waitFor(() => expect(saved).toHaveTextContent("贵州茅台 600519"));
+		expect(saved).toHaveTextContent("最早 2026-10-16");
+		expect(saved).toHaveTextContent("卖出 700 股");
+		expect(saved).toHaveTextContent("未添加");
+		expect(added).toBe(false);
+		await user.click(screen.getByRole("button", { name: "添加贵州茅台到自选" }));
+		await waitFor(() => expect(saved).toHaveTextContent("已在自选"));
+		expect(added).toBe(true);
+		expect(await screen.findByTestId("watchlist-plan-progress-1000001")).toBeInTheDocument();
+	});
+
 	it("loads SQLite watchlist items, renders PriceRuler + thesis editing, preserves QDII T+1 lag label, and syncs linked today plan progress", async () => {
 		const user = userEvent.setup();
 		await batchUpsertWatchlistItems([

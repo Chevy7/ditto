@@ -228,7 +228,7 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
 
     # 3. Manual ledger forwards D-1 under PRE_OPEN
     ledger_q = MagicMock()
-    ledger_q.get_manual.side_effect = ValueError("probe")
+    ledger_q.get_for_display.side_effect = ValueError("probe")
     with (
         patch(
             "ditto_apps.api.routes.account_ledger.asyncio.to_thread",
@@ -244,7 +244,10 @@ def test_pre_open_phase_clamps_as_of_date_and_strategy_portfolio_read_semantics(
                 phase="PRE_OPEN",
             )
         )
-    assert ledger_q.get_manual.call_args.kwargs["as_of"] == "2026-05-09"
+    assert ledger_q.get_for_display.call_args.kwargs["as_of"] == "2026-05-09"
+
+    assert ledger_q.get_for_display.call_args.kwargs["kind"] == "manual"
+    assert ledger_q.get_for_display.call_args.kwargs["valuation_clock"] is None
 
     # 4. Strategy portfolio analytics: None -> latest_available; PRE_OPEN -> D-1
     sp_svc = MagicMock()

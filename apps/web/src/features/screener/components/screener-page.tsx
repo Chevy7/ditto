@@ -8,7 +8,6 @@ import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 
 import { describeApiError } from "@/lib/api-error-text";
-import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { shortIdentity } from "@/lib/short-identity";
@@ -118,10 +117,9 @@ export function ScreenerPage({
 	renderQuickChartSplit,
 }: ScreenerPageProps = {}) {
 	const queryClient = useQueryClient();
-	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
-	const clockPhase = useQueryClockStore((s) => s.phase);
+	const clockPhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -140,9 +138,9 @@ export function ScreenerPage({
 	const initialObsDate = useMemo(() => {
 		const saved = readScopedSessionDraft<{ observationDate: string }>(screenerObsScope);
 		if (saved.draft?.payload.observationDate) return saved.draft.payload.observationDate;
-		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? "");
 	}, [clockAsOfDate, clockLiveDate, clockMode, screenerObsScope]);
-	const [observationDate, setObservationDate] = useState(initialObsDate);
+	const [requestedDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTabState] = useState<ScreenerViewTab>(initialTab);
 	const [changeFilter, setChangeFilterState] = useState<ScreenerChangeFilter>(initialFilter);
 	const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
@@ -196,24 +194,37 @@ export function ScreenerPage({
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [planModal, setPlanModal] = useState<PlanDraftModalState | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
-	const [latestRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
+	const [savedRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
 
 	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
-	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}`);
+	const observationDate = effectiveClockDate && requestedDate > effectiveClockDate ? effectiveClockDate : requestedDate;
+	const observationPhase = !effectiveClockDate
+		? null
+		: observationDate < effectiveClockDate
+			? "POST_CLOSE"
+			: clockPhase;
+	const signalPlans = useSignalPlansProgress({
+		enabled: Boolean(effectiveClockDate),
+		valuation: effectiveClockDate ? { asOfDate: effectiveClockDate, phase: clockPhase } : undefined,
+	});
+	const latestRun =
+		savedRun?.trade_date === observationDate && savedRun.as_of_phase === observationPhase ? savedRun : null;
+	const prevClock = useRef({ clockMode, effectiveClockDate, clockPhase });
 	useEffect(() => {
-		const prevSig = prevClockSigRef.current;
-		const nextSig = `${clockMode}|${effectiveClockDate}`;
-		if (nextSig === prevSig) return;
-		prevClockSigRef.current = nextSig;
-		if (prevSig === "live|" && clockMode === "live") return;
+		const previous = prevClock.current;
+		const changedDay = previous.clockMode !== clockMode || previous.effectiveClockDate !== effectiveClockDate;
+		if (!changedDay && previous.clockPhase === clockPhase) return;
+		prevClock.current = { clockMode, effectiveClockDate, clockPhase };
+		if (previous.clockMode === "live" && !previous.effectiveClockDate && clockMode === "live") {
+			if (effectiveClockDate && !requestedDate) setObservationDate(effectiveClockDate);
+			return;
+		}
 		setLatestRun(null);
 		setPlanModal(null);
 		setSelectedInstrumentId(null);
 		setQuickChartOpen(false);
-		if (effectiveClockDate) {
-			setObservationDate(effectiveClockDate);
-		}
-	}, [clockMode, effectiveClockDate]);
+		if (changedDay && effectiveClockDate) setObservationDate(effectiveClockDate);
+	}, [clockMode, clockPhase, effectiveClockDate, requestedDate]);
 
 	const currentSpec = useMemo<ScreenerSpecRequest>(
 		() => ({
@@ -286,6 +297,7 @@ export function ScreenerPage({
 	const changesQuery = useQuery(
 		screenerQueries.dailyChanges({
 			observationDate,
+			phase: observationPhase,
 			clockMode,
 			clockAsOfDate,
 		}),
@@ -331,14 +343,17 @@ export function ScreenerPage({
 	}, [queryClient, screenerId, screenerName]);
 
 	const runMutation = useMutation({
-		mutationFn: () =>
-			runScreener({
+		mutationFn: () => {
+			if (!observationDate || !observationPhase) throw new Error("选股时点待确认");
+			return runScreener({
 				spec: currentSpec,
 				as_of_date: observationDate,
-				phase: clockPhase,
+				phase: observationPhase,
 				save_run: !isHistoricalReadOnly,
-			}),
+			});
+		},
 		onSuccess: (snapshot) => {
+			if (snapshot.trade_date !== observationDate || snapshot.as_of_phase !== observationPhase) return;
 			setLatestRun(snapshot);
 			setActiveTab("run");
 			setFeedback({
@@ -468,38 +483,25 @@ export function ScreenerPage({
 	}, [changesQuery.data?.items, clockAsOfDate, isHistoricalReadOnly]);
 	const filteredChangeItems = useMemo(() => {
 		if (changeFilter === "all") return changeItems;
-		return changeItems.filter((item) => item.sources.some((src) => src.change_kind === changeFilter));
+		return changeItems.flatMap((item) => {
+			const matches = item.sources.filter((src) => src.change_kind === changeFilter);
+			if (!matches.length) return [];
+			// Retain the complete provenance for the plan modal, with the selected direction first.
+			return [{ ...item, sources: [...matches, ...item.sources.filter((src) => src.change_kind !== changeFilter)] }];
+		});
 	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
 
 	const fixedCrossingThresholds = useMemo(() => {
-		let k1 = 10;
-		let k2 = 30;
-		let observedMaxRank = 50;
-		for (const item of changeItems) {
-			for (const src of item.sources) {
-				if (typeof src.entry_rank_threshold === "number" && src.entry_rank_threshold > 0) {
-					k1 = src.entry_rank_threshold;
-				}
-				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
-					k2 = src.exit_rank_threshold;
-				}
-				if (typeof src.rank === "number" && src.rank > observedMaxRank) observedMaxRank = src.rank;
-				if (typeof src.prev_rank === "number" && src.prev_rank > observedMaxRank) observedMaxRank = src.prev_rank;
-			}
-		}
-		for (const cand of runCandidates) {
-			if (typeof cand.rank === "number" && cand.rank > observedMaxRank) observedMaxRank = cand.rank;
-			if (typeof cand.prev_rank === "number" && cand.prev_rank > observedMaxRank) observedMaxRank = cand.prev_rank;
-		}
-		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
-			k1 = latestRun.entry_rank_threshold;
-		}
-		if (typeof latestRun?.exit_rank_threshold === "number" && latestRun.exit_rank_threshold > 0) {
-			k2 = latestRun.exit_rank_threshold;
-		}
-		return { k1, k2, maxRank: Math.max(observedMaxRank, k2 + 15) };
-	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold, runCandidates]);
+		const onRun = activeTab === "run";
+		const k1 = onRun ? (latestRun?.entry_rank_threshold ?? 10) : 10;
+		const k2 = onRun ? (latestRun?.exit_rank_threshold ?? 30) : 30;
+		const ranks = onRun ? runCandidates : changeItems.flatMap((row) => row.sources);
+		let maxRank = Math.max(50, k2 + 15);
+		for (const row of ranks)
+			maxRank = Math.max(maxRank, row.rank ?? 0, row.prev_rank ?? 0, (row.exit_rank_threshold ?? 0) + 15);
+		return { k1, k2, maxRank };
+	}, [activeTab, changeItems, runCandidates, latestRun]);
 
 	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
 	const activeTodayPlansCount = useMemo(
@@ -587,8 +589,16 @@ export function ScreenerPage({
 		[selectedInstrumentId],
 	);
 
+	const priceLabel = observationPhase === "POST_CLOSE" ? "收盘价" : "观察价";
 	const leftPane = (
 		<ScreenerResultsPane
+			priceLabel={priceLabel}
+			observationPhase={observationPhase}
+			hasObservation={
+				activeTab === "changes"
+					? Boolean(changesQuery.data && changesQuery.data.status !== "waiting_close")
+					: Boolean(latestRun)
+			}
 			restoredInstrument={initialDetail ? (initialInstrument ?? null) : null}
 			activeTab={activeTab}
 			observationDate={observationDate}
@@ -618,12 +628,13 @@ export function ScreenerPage({
 
 	const rightPane = !quickChartOpen ? (
 		<ScreenerInspectorPane
+			priceLabel={priceLabel}
 			mode={activeTab}
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
 			syncedPlan={focusedInstrumentId !== null ? (signalPlans.byInstrumentId.get(focusedInstrumentId) ?? null) : null}
-			k1={fixedCrossingThresholds.k1}
-			k2={fixedCrossingThresholds.k2}
+			k1={focusedChange?.sources[0]?.entry_rank_threshold ?? fixedCrossingThresholds.k1}
+			k2={focusedChange?.sources[0]?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 			maxRank={fixedCrossingThresholds.maxRank}
 			observationDate={observationDate}
 			isHistoricalReadOnly={isHistoricalReadOnly}
@@ -659,7 +670,7 @@ export function ScreenerPage({
 				clockAsOfDate={clockAsOfDate}
 				observationDate={observationDate}
 				onObservationDateChange={(raw) => {
-					const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+					const clamped = effectiveClockDate && raw > effectiveClockDate ? effectiveClockDate : raw;
 					setObservationDate(clamped);
 					writeScopedSessionDraft(screenerObsScope, { observationDate: clamped }, `选股观察日 ${clamped}`);
 					setLatestRun(null);

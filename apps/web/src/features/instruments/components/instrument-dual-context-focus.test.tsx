@@ -5,11 +5,18 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan, vetoSignalPlan } from "@/entities/account";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
+
+const router = vi.hoisted(() => ({ navigate: vi.fn(), active: false }));
+vi.mock("@tanstack/react-router", async () => ({
+	...(await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router")),
+	useRouter: () => (router.active ? router : null),
+}));
 
 vi.mock("@/components/chart", async () => {
 	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
@@ -53,12 +60,14 @@ function createWrapper() {
 }
 
 afterEach(() => {
+	router.active = false;
+	router.navigate.mockClear();
 	server.resetHandlers();
 	useQueryClockStore.getState().reset();
 });
 
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
-	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '今日已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
+	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
 		// Seed a today plan for instrument 1000001 so dual-context has BOTH tomorrow candidate + today plan
@@ -118,9 +127,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
 		});
 
-		// Switcher "查看今日已有计划" is visible because has_both_objects === true
+		// Switcher "查看已有计划" is visible because has_both_objects === true
 		const switchBtn = screen.getByTestId("chart-dual-object-switch-btn");
-		expect(switchBtn).toHaveTextContent("查看今日已有计划");
+		expect(switchBtn).toHaveTextContent("查看已有计划");
 		await user.click(switchBtn);
 
 		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"
@@ -205,9 +214,13 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		"vetoed",
 		"historical",
 		"wrong-date",
+		"future-close",
 		"wrong-version",
+		"screener-return",
+		"screener-stale",
 		"live",
 	] as const)("keeps the source decision and prohibits a second draft for %s", async (kind) => {
+		router.active = kind === "screener-return" || kind === "live";
 		const date = "2026-12-15";
 		const returnTo = "/portfolio/signals?account_id=manual-a&signal_id=src&signal_date=2026-12-15";
 		const chartReads: URLSearchParams[] = [];
@@ -220,7 +233,10 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				reads.push(new URL(request.url).searchParams);
 			}),
 		);
-		if (kind === "live") useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
+		if (kind === "future-close") useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
+		if (kind.startsWith("screener") || kind === "live")
+			useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
 		if (kind === "historical") useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
 		if (kind !== "no-plan") {
 			await upsertSignalPlan({
@@ -228,7 +244,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				signal_id: "src",
 				account_id: "manual-a",
 				signal_date: kind === "wrong-date" ? "2026-12-14" : date,
-				basis_close_date: "2026-12-14",
+				basis_close_date: kind === "future-close" ? date : "2026-12-14",
 				earliest_executable_date: date,
 				instrument_id: 1000001,
 				side: "sell",
@@ -241,12 +257,12 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 		const identity = {
 			id: "1000001",
-			source: "signals" as const,
+			source: kind.startsWith("screener") ? ("screener" as const) : ("signals" as const),
 			accountId: kind === "no-account" ? undefined : "manual-a",
 			observeDate: date,
 			returnTo,
 			planId: kind === "no-plan" || kind === "no-id" ? undefined : "chart-plan",
-			planVersion: kind === "no-version" ? undefined : kind === "wrong-version" ? 5 : 1,
+			planVersion: kind === "no-version" ? undefined : kind === "wrong-version" || kind === "screener-stale" ? 5 : 1,
 		};
 		render(
 			<>
@@ -265,7 +281,10 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			vetoed: "该计划已否决",
 			historical: "历史只读",
 			"wrong-date": "原计划已过期",
+			"future-close": "原计划已过期",
 			"wrong-version": "原计划已过期",
+			"screener-return": "12-15 计划 · 依据 12-14 收盘",
+			"screener-stale": "原计划已过期",
 			live: "12-15 计划 · 依据 12-14 收盘",
 		};
 		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
@@ -277,10 +296,49 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			]);
 			expect(await screen.findByTestId("instrument-meta-plan-progress")).toHaveTextContent("12-15 计划");
 		}
-		expect(screen.getByTestId("chart-review-plan")).toHaveAttribute("href", returnTo);
+		if (kind === "screener-return") {
+			expect(screen.getByTestId("chart-review-plan")).toHaveAttribute(
+				"href",
+				expect.stringContaining("plan_id=chart-plan"),
+			);
+			const oldHref = window.location.href;
+			try {
+				window.history.replaceState(null, "", "/instruments/1000001?source=screener&observeDate=2026-12-15");
+				const link = screen.getByTestId("chart-review-plan");
+				fireEvent.click(link);
+				const query = new URL(window.location.href).searchParams;
+				expect([query.get("plan_id"), query.get("plan_version"), query.get("account_id")]).toEqual([
+					"chart-plan",
+					"1",
+					"manual-a",
+				]);
+				expect(query.get("observeDate")).toBe(date);
+				expect(useNavigationTrailStore.getState().popFrame()).toMatchObject({
+					planId: "chart-plan",
+					planVersion: 1,
+					accountId: "manual-a",
+					focusSelector: '[data-testid="chart-review-plan"]',
+				});
+				expect(router.navigate).toHaveBeenCalledWith({ href: link.getAttribute("href") });
+			} finally {
+				window.history.replaceState(null, "", oldHref);
+				useNavigationTrailStore.getState().clearTrail();
+			}
+		} else if (kind === "live") {
+			const link = screen.getByTestId("chart-review-plan");
+			expect(link).toHaveAttribute("href", returnTo);
+			link.addEventListener("click", (e) => e.preventDefault());
+			fireEvent.click(link);
+			expect(router.navigate).not.toHaveBeenCalled();
+		} else if (kind === "screener-stale") {
+			expect(screen.queryByTestId("chart-review-plan")).toBeNull();
+			expect(rail).not.toHaveTextContent("60.00");
+		} else expect(screen.getByTestId("chart-review-plan")).toHaveAttribute("href", returnTo);
 		expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
 		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
-		if (["no-plan", "no-id", "no-version", "no-account", "wrong-date", "wrong-version"].includes(kind)) {
+		if (
+			["no-plan", "no-id", "no-version", "no-account", "wrong-date", "future-close", "wrong-version"].includes(kind)
+		) {
 			expect(screen.queryByTestId("instrument-meta-plan-progress")).toBeNull();
 			expect(rail).not.toHaveTextContent("60.00");
 			expect(screen.queryByTestId("chart-dual-object-switch-btn")).toBeNull();
@@ -381,6 +439,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
 		const user = userEvent.setup();
 		const fallbackTrailPop = vi.fn(() => true);
 		const detachFallback = attachGlobalShortcuts({

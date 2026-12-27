@@ -231,11 +231,13 @@ class MetadataQueryFacade:
         exchange: str | None = None,
         is_active: bool | None = True,
         source_tickers: list[str] | None = None,
+        instrument_ids: list[int] | None = None,
         search: str | None = None,
         asof: str | None = None,
     ) -> pl.DataFrame:
         """多维查询证券数据."""
         return self._service.find_securities(
+            instrument_ids=instrument_ids,
             source_tickers=source_tickers,
             asset_class=asset_class,
             exchange=exchange,

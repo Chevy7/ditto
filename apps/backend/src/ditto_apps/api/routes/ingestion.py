@@ -17,6 +17,7 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter, Query
 
 from ditto_apps.models.close_session import (
@@ -65,15 +66,21 @@ def _build_lake_close_readiness(
         "open" if raw_cal == "open" else "closed" if raw_cal == "closed" else "missing"
     )
     by_key = {entry.dataset_key: entry for entry in health.datasets}
+    # Baseline and target are separate. A later target does not advance the
+    # health clock, nor can a zero-row receipt prove a published close.
+    through = {
+        key: entry.latest_business_date
+        for key, entry in by_key.items()
+        if entry.latest_business_date is not None
+        and entry.row_count > 0
+        and entry.status in _READY_WATERMARK_STATUSES
+        and QueryClock.post_close(entry.latest_business_date) <= health.current_clock
+    }
     evidences: list[CloseDatasetEvidence] = []
     for ds_key in _CLOSE_CORE_LAKE_DATASETS:
         entry = by_key.get(ds_key)
-        ready = (
-            entry is not None
-            and entry.latest_business_date is not None
-            and entry.latest_business_date >= target
-            and entry.status in {"ready", "degraded"}
-        )
+        published = through.get(ds_key)
+        ready = published is not None and published >= target
         updated = (
             datetime.fromisoformat(entry.updated_at).astimezone(UTC)
             if entry is not None and entry.updated_at
@@ -103,11 +110,8 @@ def _build_lake_close_readiness(
             )
         )
     margin_entry = by_key.get("eq_margin_daily")
-    margin_ready = (
-        margin_entry is not None
-        and margin_entry.latest_business_date is not None
-        and margin_entry.latest_business_date >= target
-    )
+    margin_day = through.get("eq_margin_daily")
+    margin_ready = margin_day is not None and margin_day >= target
     overall_status: Literal["ready", "incomplete", "skipped"] = (
         "skipped"
         if cal_status == "closed"
@@ -119,27 +123,15 @@ def _build_lake_close_readiness(
     baseline_parts: list[str] = []
     for scope_name, ds_key in _WORKSTATION_BASELINE_SCOPES:
         entry = by_key.get(ds_key)
-        if (
-            entry is not None
-            and entry.latest_business_date is not None
-            and entry.status in _READY_WATERMARK_STATUSES
-        ):
-            scope_through[scope_name] = entry.latest_business_date
+        observed = through.get(ds_key)
+        if entry is not None and observed is not None:
+            scope_through[scope_name] = observed
             baseline_parts.append(
-                f"{scope_name}:{ds_key}:gen-{entry.lake_generation_id}:{entry.latest_business_date.isoformat()}"
+                f"{scope_name}:{ds_key}:gen-{entry.lake_generation_id}:{observed.isoformat()}"
             )
     workstation_baseline: WorkstationBaselineStatus | None = None
     if scope_through:
-        basic_entry = by_key.get("eq_valuation_daily")
-        listed_share_through = (
-            basic_entry.latest_business_date
-            if (
-                basic_entry is not None
-                and basic_entry.latest_business_date is not None
-                and basic_entry.status in _READY_WATERMARK_STATUSES
-            )
-            else scope_through.get("csi_a_share")
-        )
+        listed_share_through = through.get("eq_valuation_daily")
         baseline_id = hashlib.sha256(
             "|".join(baseline_parts).encode("utf-8")
         ).hexdigest()
@@ -157,9 +149,7 @@ def _build_lake_close_readiness(
         source="lake_v2",
         datasets=evidences,
         margin=CloseMarginEvidence(
-            trade_date=margin_entry.latest_business_date
-            if margin_entry is not None
-            else None,
+            trade_date=margin_day,
             status="ready" if margin_ready else "pending",
             latest_status=margin_entry.status if margin_entry is not None else None,
         ),

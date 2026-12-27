@@ -295,7 +295,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 					<span className="font-data text-(--color-foreground-tertiary)">交易日 {data?.trade_date ?? "—"}</span>
 					{data && (
 						<span data-testid="industry-formal-breadth" className="font-data text-(--color-foreground-secondary)">
-							正式行业 {data.advancing_formal_count}/{data.effective_formal_count}
+							正式行业上涨 {data.advancing_formal_count}/{data.effective_formal_count}
 							{data.effective_formal_count < data.expected_formal_count ? `（应有 ${data.expected_formal_count}）` : ""}
 						</span>
 					)}

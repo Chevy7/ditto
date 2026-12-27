@@ -12,7 +12,7 @@ import type {
 	MarketObservationDatesQuery,
 	MarketsViewMode,
 } from "./market-view-contracts";
-import { observationDatesLabel } from "./market-view-contracts";
+import { observationDatesLabel, regimeLabel } from "./market-view-contracts";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView, type MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
@@ -48,17 +48,10 @@ function statusLabel(status?: MarketContext["status"]): string {
 	return "加载中";
 }
 
-function regimeLabel(label?: MarketContext["regime_label"]): string {
-	if (label === "risk_on") return "风险偏好";
-	if (label === "risk_off") return "风险规避";
-	if (label === "balanced") return "均衡";
-	return "暂无结论";
-}
-
 function contextSummary(context?: MarketContext): string {
 	if (!context) return "正在解析 exact source snapshots。";
 	if (context.status === "blocked") {
-		return `缺少 ${context.missing_inputs.length} 项核心输入，系统不会输出伪完整市场结论。`;
+		return `缺少 ${context.missing_inputs.length} 项核心输入，暂不能判断跨资产环境。`;
 	}
 	if (context.status === "degraded") {
 		return "结论可用但存在缺失、冲突或不确定项；下游决策应降低置信度。";
@@ -132,7 +125,7 @@ export function MarketsPage({
 			{/* Compact V15 top header + lightweight view SegmentedControl */}
 			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-panel-base) px-4 py-2">
 				<div className="flex flex-wrap items-center gap-3">
-					<h1 className="text-sm font-semibold text-(--text-primary)">市场全景</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">市场全景</h1>
 					<div data-testid="markets-view-tabs">
 						<SegmentedControl
 							ariaLabel="市场总览视角"
@@ -171,7 +164,10 @@ export function MarketsPage({
 						}
 					/>
 					<ContextBarSep />
-					<ContextBarItem label="市场状态" value={regimeLabel(context?.regime_label)} />
+					<ContextBarItem
+						label="跨资产环境"
+						value={context?.status === "blocked" ? "暂不判断" : regimeLabel(context?.regime_label)}
+					/>
 					<ContextBarSep />
 					<ContextBarItem
 						label="标的覆盖"

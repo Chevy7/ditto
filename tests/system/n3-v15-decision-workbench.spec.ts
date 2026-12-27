@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { runDomVisualCraftAudit } from "./visual-craft-audit";
 import routeManifest from "../../apps/web/src/config/route-manifest.json" with { type: "json" };
 import { expectNoSeriousA11yBothThemes, expectReadablePlaceholdersBothThemes } from "./axe-helper";
 import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
@@ -7,6 +8,198 @@ import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const API_HEADERS = { "X-Ditto-API-Contract-Version": "v1" } as const;
+
+// Computed CSS alone cannot tell which fonts supplied the Chinese and numeric glyphs.
+async function recordRenderedType(page: Page, name: string, selector: string) {
+	const session = await page.context().newCDPSession(page);
+	try {
+		await session.send("DOM.enable");
+		await session.send("CSS.enable");
+		const { root } = await session.send("DOM.getDocument");
+		const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+		expect(nodeId, selector).toBeGreaterThan(0);
+		const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
+		const sample = await page.locator(selector).first().innerText();
+		await test
+			.info()
+			.attach(`fonts-${name}`, { body: JSON.stringify({ selector, sample, fonts }), contentType: "application/json" });
+		expect(fonts.some((font) => font.glyphCount > 0)).toBe(true);
+	} finally {
+		await session.detach();
+	}
+}
+
+async function recordDecisionState(page: Page, name: string) {
+	const previous = page.viewportSize();
+	const original =
+		(await page.getByTestId("theme-pair-carbon").getAttribute("aria-pressed")) === "true" ? "carbon" : "mist";
+	const active = await page.evaluateHandle(() => document.activeElement);
+	await test.info().attach(`type-${name}-arrival`, { body: await page.screenshot(), contentType: "image/png" });
+	try {
+		for (const size of [
+			{ width: 1366, height: 768 },
+			{ width: 1536, height: 920 },
+		]) {
+			await page.setViewportSize(size);
+			for (const theme of ["mist", "carbon"]) {
+				await page.getByTestId(`theme-pair-${theme}`).click();
+				await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+				await test
+					.info()
+					.attach(`arrival-${name}-${size.width}-${theme}`, {
+						body: await page.screenshot(),
+						contentType: "image/png",
+					});
+				await page.evaluate(async () => {
+					await document.fonts.ready;
+					await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+				});
+				await active.evaluate((el) => {
+					if (el instanceof HTMLElement && el.isConnected) el.focus({ preventScroll: true });
+				});
+				if (["candidate", "plan", "b2", "b3"].includes(name)) {
+					for (const index of [1, 2]) {
+						const row = page.getByTestId(`instrument-chart-toolbar-row${index}`);
+						const excess = await row.evaluate((el) => el.scrollWidth - el.clientWidth);
+						expect(excess, `${name} ${size.width} ${theme} chart toolbar ${index} overflow`).toBeLessThanOrEqual(2);
+					}
+				}
+				const audit = await page.evaluate(runDomVisualCraftAudit, size.height - 32);
+				const texts = await page.locator("main").evaluate((root) =>
+					[...root.querySelectorAll("h1,h2,h3,strong,span,button,th,td,p,label,input,summary,div")].flatMap((el) => {
+						const text =
+							el instanceof HTMLInputElement
+								? el.value
+								: [...el.childNodes]
+										.filter((n) => n.nodeType === Node.TEXT_NODE)
+										.map((n) => n.textContent)
+										.join("")
+										.trim();
+						if (!text || !el.checkVisibility() || el.closest(".sr-only,[aria-hidden='true']")) return [];
+						const css = getComputedStyle(el);
+						const rect = el.getBoundingClientRect();
+						if (
+							!rect.width ||
+							!rect.height ||
+							rect.top >= innerHeight - 28 ||
+							rect.bottom < 44 ||
+							rect.right < 0 ||
+							rect.left >= innerWidth
+						)
+							return [];
+						return [
+							{
+								text,
+								font: parseFloat(css.fontSize),
+								x: rect.x,
+								y: rect.y,
+								width: rect.width,
+								height: rect.height,
+								clipped: el.scrollWidth > el.clientWidth + 1 && css.overflowX !== "visible",
+							},
+						];
+					}),
+				);
+				const tables = await page.locator("main [data-scroll-pane^=table-]").evaluateAll((nodes) =>
+					nodes.map((el) => ({
+						id: el.getAttribute("data-scroll-pane"),
+						width: el.clientWidth,
+						content: el.scrollWidth,
+					})),
+				);
+				const panels = await page.locator('[data-slot^="split-pane-"]').evaluateAll((nodes) =>
+					nodes.map((el) => ({
+						id: el.getAttribute("data-slot"),
+						h: el.clientHeight,
+						total: el.scrollHeight,
+						y: el.getBoundingClientRect().top,
+						top: el.scrollTop,
+						ratio: el.scrollHeight / Math.max(1, el.clientHeight),
+					})),
+				);
+				const key = `type-${name}-${size.width}-${theme}`;
+				await test.info().attach(key, { body: await page.screenshot(), contentType: "image/png" });
+				await test.info().attach(`${key}-readings`, {
+					body: JSON.stringify({ typography: audit.typography, texts, tables, panels, primary: audit.scrollPanels }),
+					contentType: "application/json",
+				});
+				expect(audit.typography.totalCount).toBeGreaterThan(0);
+				expect(audit.typography.smallCount / audit.typography.totalCount).toBeLessThanOrEqual(0.45);
+				if (["draft", "confirmed", "batch", "excluded", "withdrawn", "withdrawn-batch"].includes(name)) {
+					const verify = ["draft", "confirmed", "withdrawn"].includes(name);
+					// The batch list can scroll. The receipt and the two verification panes must fit.
+					const work = panels.filter((panel) => verify || panel.id === "split-pane-right");
+					expect(work).toHaveLength(verify ? 2 : 1);
+					for (const panel of work) {
+						expect(panel.h).toBeGreaterThan(0);
+						expect(
+							panel.ratio,
+							`${name} ${size.width} ${theme} ${panel.id}: ${panel.total}/${panel.h}`,
+						).toBeLessThanOrEqual(1.2);
+					}
+				}
+				expect(audit.overflowPx).toBeLessThanOrEqual(1);
+				if (size.width === 1366 && ["excluded", "plan", "b3", "screener", "c4", "veto"].includes(name)) {
+					const mark = page.getByLabel("Ditto 首页", { exact: true });
+					await expect(mark).toBeVisible();
+					await test.info().attach(`unbranded-${name}-${theme}`, {
+						body: await page.screenshot({
+							animations: "disabled",
+							style: '[aria-label="Ditto 首页"], [data-testid="status-bar-theme-badge"] { visibility:hidden!important }',
+						}),
+						contentType: "image/png",
+					});
+				}
+				if (theme === "mist" && size.width === 1366) {
+					const selectors: Record<string, string> = {
+						confirmed: '[data-testid="signal-quantity-headline"]',
+						c4: '[data-testid="study-scope-row-2026-09"] td:nth-child(3)',
+						c3: '[data-testid="study-scope-row-2026-09"] td:first-child',
+					};
+					const selector = selectors[name];
+					if (selector && test.info().project.name === "chromium") await recordRenderedType(page, name, selector);
+					if (["confirmed", "excluded", "plan", "b3", "screener", "c4", "veto"].includes(name)) {
+						const previousFilter = await page.evaluate(() => {
+							const root = document.documentElement;
+							const saved = root.style.filter;
+							root.style.filter = "grayscale(1)";
+							return saved;
+						});
+						try {
+							await test.info().attach(`mono-${name}`, {
+								body: await page.screenshot({ animations: "disabled" }),
+								contentType: "image/png",
+							});
+						} finally {
+							await page.evaluate((filter) => {
+								document.documentElement.style.filter = filter;
+							}, previousFilter);
+						}
+					}
+				}
+				if (name === "risk" || name === "factor") {
+					expect(audit.maxPrimaryPanelRatio, key).toBeLessThanOrEqual(1.25);
+				}
+				if (["veto", "trades", "timing", "linked"].includes(name)) {
+					const left = panels.find((panel) => panel.id === "split-pane-left");
+					expect(left?.ratio, key).toBeLessThanOrEqual(1.3);
+				}
+				for (const table of tables.filter(
+					(t) => t.id === "table-portfolio-signals" || t.id === "table-review-trades-table",
+				)) {
+					expect(table.content, table.id ?? "").toBeLessThanOrEqual(table.width + 1);
+				}
+			}
+		}
+	} finally {
+		if (previous) await page.setViewportSize(previous);
+		await page.getByTestId(`theme-pair-${original}`).click();
+		await active.evaluate((el) => {
+			if (el instanceof HTMLElement && el.isConnected) el.focus({ preventScroll: true });
+		});
+		await active.dispose();
+	}
+}
 
 function barrier() {
 	let resolve = () => {};
@@ -19,8 +212,8 @@ function barrier() {
 const MAOTAI_ID = 100001;
 const HALT_ID = 100004;
 const QDII_ETF_ID = 200001;
-const PENDING_CLOSE = "观察中 · 待今日收盘确认 · 最早明日开盘";
-const CONFIRMED_CLOSE = "观察候选 · 已收盘确认 · 最早下一交易日开盘";
+const PENDING_CLOSE = "观察中 · 待今日收盘确认";
+const CONFIRMED_CLOSE = "观察候选 · 已收盘确认";
 
 /** Single-source 17 authoritative V15 production routes (shared with audit-route-coverage & Vitest). */
 const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] =
@@ -53,12 +246,17 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
 			await page.getByLabel("信号日期").fill("2026-06-02");
 			await page.getByLabel("对照 Manual 账户").selectOption(account);
+			// Keep the experimental condition out of the participant's account label.
+			await expect(page.getByLabel("对照 Manual 账户").locator("option:checked")).not.toHaveText(
+				/none|pending|booked/i,
+			);
 			const panel = page.getByTestId("signal-plan-execution-panel");
 			await page.locator('[data-row-key="cash-sell"]').first().click();
 			await expect(panel.getByTestId("signal-risk-link")).toHaveAttribute("href", new RegExp(`cash-${state}-sell`));
 			if (qty > 0) {
 				await panel.getByLabel("本笔成交股数").fill(String(qty));
 				await panel.getByTestId("plan-executed-at-input").fill("10:13:38");
+				if (state === "pending300") await recordDecisionState(page, "draft");
 				await panel.getByTestId("plan-confirm-checkbox").click();
 				await expect(panel.getByTestId("plan-withdraw-confirm-btn")).toBeVisible();
                 await page.keyboard.press("Tab");
@@ -75,6 +273,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				}
 			}
 			await snap("verify");
+			if (state === "pending300") await recordDecisionState(page, "confirmed");
 			await page.getByRole("button", { name: "批量", exact: true }).click();
 			await page.getByLabel("指令预估费率百分比").fill("0");
 			for (const sid of ["sell", "smic", "catl", "fund"])
@@ -92,7 +291,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(sale.can_remove).toBe(without !== null);
 			if (without !== null) expect(sale.cash_after_removing).toBe(without);
 			await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();
+			if (state === "pending300") {
+				const orderCheck=page.getByTestId("signals-order-check");
+				await expect(orderCheck).toContainText("账户估值不完整");
+				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
+				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+				await expect(page.getByTestId("batch-headline")).toContainText("试算可用 ¥29,760");
+			}
 			await snap("batch");
+			if (state === "pending300") await recordDecisionState(page, "batch");
 			const axis = page.getByTestId("shared-zero-cash-axis");
 			const batch = page.getByTestId("signals-batch-panel");
 			const fmt = (n: number) =>
@@ -102,7 +309,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(batch).toContainText(`${first < 0 ? "缺口" : "可用"} ¥${fmt(first)}`);
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
-			else await expect(batch).toContainText(`暂不计入余 ${700 - qty} 股`);
+			else await expect(batch).toContainText(`预览暂不计入余 ${700 - qty} 股`);
 			const whole = axis.getByTestId("shared-zero-row-focus-whole");
             await expect(whole).toContainText("韦尔");
             await expect(whole).toContainText("327,868.00");
@@ -123,6 +330,17 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(page.getByTestId("risk-focus")).toContainText("韦尔");
 			await expect(page.getByTestId("risk-starting-cash-basis")).toContainText(fmt(start));
 			await snap("risk");
+			if (state === "pending300") {
+				await recordDecisionState(page, "risk");
+				const more = page.locator("summary", { hasText: "组合明细" });
+				await more.focus();
+				await page.keyboard.press("Enter");
+				await expect(page.getByTestId("risk-liquidity-holdings")).toBeVisible();
+				await expect(page.getByText("激活因子健康（滚动 Rank IC）")).toBeVisible();
+				await page.keyboard.press("Enter");
+				await expect(page.getByTestId("risk-liquidity-holdings")).toBeHidden();
+				await expect(page.getByTestId("risk-starting-cash-basis")).toContainText(fmt(start));
+			}
 			await page.keyboard.press("Escape");
 			const replay = async (kind: string) => {
 				await expect(page.getByTestId("signals-layout-split")).toHaveAttribute("data-signals-layout", "batch");
@@ -148,6 +366,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				await expect(batch).toContainText("可用 ¥29,760.00");
 				await expect(batch).toContainText("缺口 ¥2,310.00");
 				await snap("excluded");
+				await recordDecisionState(page, "excluded");
 				await batch.getByRole("button", { name: /恢复韦尔股份未确认余量/ }).click();
 				await expect(batch).toContainText("可用 ¥72,520.00");
 				await expect(panel.getByTestId("signal-quantity-headline")).toContainText("已成交 300 股，待登记");
@@ -323,6 +542,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			const request = result.request().postDataJSON();
 			const response = await result.json();
 			const clock = { as_of_date: "2026-06-05", phase: "PRE_OPEN", lake_generation_id: Number(generation) };
+			const matchingOrigin = (sample: typeof clock) =>
+				sample.phase === receipt.searchParams.get("phase") &&
+				sample.as_of_date === clock.as_of_date &&
+				sample.lake_generation_id === clock.lake_generation_id;
+			expect(matchingOrigin(request)).toBe(true);
 			expect(new URL(risk.url()).searchParams.get("phase")).toBe("PRE_OPEN");
 			expect((await risk.json()).data).toMatchObject({ ...clock, available_cash_cny: 208000 });
 			expect(request).toMatchObject({ ...clock, focus_plan_id: "plan-n3-buy-smic", account_id: "manual-n3-primary" });
@@ -345,10 +569,18 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			});
 			if (step === "reload") {
 				const postRequest = { ...request, phase: "POST_CLOSE" };
+				expect(matchingOrigin(postRequest), "a POST_CLOSE simulation must fail the PRE_OPEN receipt").toBe(false);
 				const postResult = await page.request.post(result.url(), { data: postRequest });
 				expect(postResult.ok()).toBeTruthy();
 				const postResponse = await postResult.json();
-				expect(postResponse.data).toMatchObject({ ...clock, phase: "POST_CLOSE", starting_cash: 208000, full_batch_cash: 188872 });
+				expect(postResponse.data).toMatchObject({
+					...clock,
+					phase: "POST_CLOSE",
+					starting_cash: 208000,
+					full_batch_cash: 188872,
+				});
+				expect(matchingOrigin(postResponse.data)).toBe(false);
+				expect(matchingOrigin(response.data)).toBe(true);
 				await testInfo.attach("post-close-control", {
 					body: JSON.stringify({ request: postRequest, response: postResponse }),
 					contentType: "application/json",
@@ -606,11 +838,29 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await testInfo.attach("withdrawn", { body: await batchPanel.screenshot(), contentType: "image/png" });
 		release.resolve();
 		await drained.promise;
+		await recordDecisionState(page, "withdrawn-batch");
+		const capital = page.getByLabel("总资金", { exact: true });
+		await expect(capital).toBeHidden();
+		await execPanel.getByTestId("plan-1r-resize-btn").click();
+		const resize = page.locator("summary", { hasText: "展开 1R 头寸试算器" });
+		await expect(resize).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(capital).toBeFocused();
+		await expect(capital).toBeInViewport();
+		await resize.click();
+		await expect(capital).toBeHidden();
 		await testInfo.attach("late-confirmation", { body: await batchPanel.screenshot(), contentType: "image/png" });
 		await expect(batchPanel).toContainText("208,000.00");
 		await expect(batchPanel).not.toContainText("226,000.00");
 		await expect(batchPanel).toContainText("250,000.00");
 		await expect(batchPanel).toContainText("700 股");
+		await page.getByRole("button", { name: "核对", exact: true }).click();
+		await expect(execPanel.getByTestId("plan-whole-veto-btn")).toBeVisible();
+		await recordDecisionState(page, "withdrawn");
+		await page.getByRole("button", { name: "批量", exact: true }).click();
+		await expect(page.getByTestId("signal-batch-check-sig-n3-exit-700")).toBeChecked();
+		await page.getByTestId("signals-batch-compare-btn").click();
+		await expect(batchPanel).toContainText("208,000.00");
 		await page.getByTestId("signal-veto-btn-sig-n3-exit-700").click();
 		await expect(page.getByTestId("signal-veto-preview-box")).toHaveAttribute("data-veto-mode", "in_batch");
 		await page.getByTestId("signal-veto-submit").click();
@@ -665,7 +915,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// 4dp 1R ratio (1.0012% -> 0.9980%) + EXACT 0px Chromium bounding-box stability on price input!
 		await page.getByTestId("ditto-table-row").nth(1).click();
-		const riskReadout = page.getByTestId("plan-1r-ratio-4dp");
+        const riskReadout = page.getByTestId("plan-1r-ratio-4dp");
+        // December is beyond the fixture's last quote. An unmarked cost
+        // ledger can still record fills, but supplies no 1R denominator.
+        await expect(riskReadout).toContainText("单票 1R：—");
+        await expect(page.getByText(/账户估值不全/)).toBeAttached();
+        const executionClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=true`);
+        expect(await executionClock.json()).toEqual({session:"2026-06-05"});
+        const valued=page.waitForResponse(r=>r.url().includes("/manual-n3-primary/ledger") && r.url().includes("mark_to_market=true") && r.url().includes("as_of_date=2026-06-05"),{timeout:15000});
+        await page.goto(`${webOrigin}/portfolio/signals`, {waitUntil:"networkidle"});
+        await page.getByLabel("信号日期").fill("2026-06-05");
+        await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+        const equity=(await (await valued).json()).data.snapshot;
+        expect(equity.valuation_complete).toBe(true);
+        expect(Number(equity.total_value)).toBe(250000);
+        await page.getByTestId("ditto-table-row").nth(1).click();
 		await expect(riskReadout).toContainText("1.0012%");
 		await expect(riskReadout).toContainText("超预算");
 
@@ -693,9 +957,6 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("risk-uncomputed-honesty-badges")).toContainText("VaR：未重算");
 
 		// Accounts 4 independent directional drafts + cross-page overwrite guard + 7-view position progress sync
-        // Switch the fixture clock only for the executable-day case. Keep the missing-valuation case above.
-        const executionClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=true`);
-        expect(await executionClock.json()).toEqual({session:"2026-06-05"});
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
 			waitUntil: "networkidle",
 		});
@@ -746,7 +1007,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(draftLink).toBeVisible();
 		await draftLink.click();
 		await expect(page).toHaveURL(/\/portfolio\/accounts/);
-		const openPrimaryAccountBtn = page.getByRole("button", { name: "打开 V15 主实盘账户" });
+		const openPrimaryAccountBtn = page.getByRole("button", { name: "打开 主实盘账户" });
 		if (await openPrimaryAccountBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
 			await openPrimaryAccountBtn.click();
 		}
@@ -885,29 +1146,23 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId(`watchlist-plan-progress-${MAOTAI_ID}`)).toBeVisible();
 
 		// 3. Screener RankCrossingPlot: dual-temporal banner, PF-4 legend, and locked K1/K2 Chromium pixel coords across filter switches
-		// The observation date does not set the live phase. Read the same response as the shell.
-		const liveHealth = page.waitForResponse(
-			(response) =>
-				response.request().method() === "GET" && new URL(response.url()).pathname === "/api/v1/system/data-health",
-		);
+		// A completed observation strictly before the live boundary stays confirmed.
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
-		const health = await liveHealth;
-		expect(health.ok()).toBe(true);
-		const livePhase: unknown = (await health.json()).data.current_clock.phase;
-		expect(["PRE_OPEN", "POST_CLOSE"]).toContain(livePhase);
 		await page.getByLabel("选股观察日").fill("2026-06-05");
 		await page.getByLabel("选股观察日").blur();
 
 		const dualBanner = page.getByTestId("screener-dual-temporal-banner");
-		await expect(dualBanner).toContainText(livePhase === "PRE_OPEN" ? PENDING_CLOSE : CONFIRMED_CLOSE);
-		await expect(dualBanner).toContainText("今日计划 · 依据昨日收盘");
-		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 昨日 → ● 今日 · 右移升名");
+		await expect(dualBanner).toContainText(CONFIRMED_CLOSE);
+		await expect(dualBanner).toContainText("今日计划 · 依据前一交易日收盘");
+		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 前次 → ● 本次 · 右移升名");
+		await expect(dualBanner).toContainText(/最早(?:可执行 \d{4}-\d{2}-\d{2} |下一交易日)开盘/);
 		await expect(page.getByTestId(`screener-today-plan-progress-${MAOTAI_ID}`)).toContainText(
 			"已登记 400 / 700 股 · 余 300 股",
 		);
 
 		const firstPlot = page.getByTestId("rank-crossing-plot").first();
 		await expect(firstPlot).toBeVisible();
+		await recordDecisionState(page, "screener");
 		const k1AttrBefore = await firstPlot.getAttribute("data-k1-x");
 		const k2AttrBefore = await firstPlot.getAttribute("data-k2-x");
 		const k2LineBefore = await firstPlot.locator("line").nth(1).boundingBox();
@@ -943,6 +1198,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByTestId("chart-observation-note-input").fill("突破 K1 关注明日开盘量能");
 		await page.getByTestId("chart-save-observation-btn").click();
 		await expect(rail).toContainText("突破 K1 关注明日开盘量能");
+		await recordDecisionState(page, "candidate");
 
 		// Switch to weekly period BEFORE dual-object switch -> weekly MUST stay locked in-place
 		await page.getByRole("button", { name: "周" }).click();
@@ -950,12 +1206,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 
 		const switchBtn = page.getByTestId("chart-dual-object-switch-btn");
-		await expect(switchBtn).toContainText("查看今日已有计划");
+		await expect(switchBtn).toContainText("查看已有计划");
 		await switchBtn.click();
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(switchBtn).toContainText("切回明日候选");
+		await recordDecisionState(page, "plan");
 
         const chartId=`instrument-candles-${MAOTAI_ID}`;
         const chart=page.locator(`[data-chart-interaction-contract="${chartId}"]`);
@@ -995,6 +1252,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await clear.click();
         }
 
+		const reviewLink = page.getByTestId("chart-review-plan");
+		await expect(reviewLink).toHaveAttribute("href", /sig-n3-exit-700/);
+		const verification = new URL((await reviewLink.getAttribute("href")) ?? "", page.url());
+		await reviewLink.click();
+		await expect(page.locator('[data-row-key="sig-n3-exit-700"]')).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(page.getByRole("button", { name: "15m", exact: true })).toHaveAttribute("aria-pressed", "true");
+		for (const key of ["plan_id", "plan_version", "account_id"]) {
+			expect(verification.searchParams.get(key)).toBeTruthy();
+			expect(new URL(page.url()).searchParams.get(key)).toBe(verification.searchParams.get(key));
+		}
+		await expect(reviewLink).toBeFocused();
+
         // A single Escape unwinds only the active layer, and preserves the original screen and filter.
         await page.getByRole("button",{name:"打开全局命令"}).click();
         await expect(page.getByRole("dialog")).toBeVisible();
@@ -1006,6 +1278,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await page.keyboard.press("Escape");
         const originalRow=page.locator('[data-row-key="100001"]').first();
         await expect(originalRow).toBeFocused();
+		await recordDecisionState(page, "returned");
+		await expect(originalRow).toBeFocused();
         expect(new URL(page.url()).searchParams.get("detail")).toBe("true");
         await expect(page.getByTestId("screener-expanded-100001")).toBeVisible();
         expect(new URL(page.url()).searchParams.get("filter")).toBe("added");
@@ -1088,7 +1362,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
 		await expect(clock).toContainText("历史 2026-06-05 · 盘后");
 		await expect(banner).toContainText(CONFIRMED_CLOSE);
-		await expect(banner).toContainText("最早可执行 2026-06-08");
+		await expect(banner).toContainText("最早可执行 2026-06-08 开盘");
 	});
 
 	test("separates cash NAV, per-unit exports, missing benchmark closes and independent historical notes", async ({
@@ -1278,6 +1552,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		// Top-2 concentration ablation toggle
 		const ablationBtn = page.getByTestId("factor-top2-ablation-toggle");
 		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
+		await recordDecisionState(page, "factor");
 		const verifyPressure = async (source: typeof original) => {
 			const evaluation = (await source.json()).data;
 			const monthly = evaluation.monthly_ic;
@@ -1320,9 +1595,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await test.info().attach(`pressure-${evaluation.holding_period}`, {
 				body: await page.screenshot(), contentType: "image/png",
 			});
-			return { monthly, result };
+			return { monthly, result, payload, period: evaluation.holding_period };
 		};
-		await verifyPressure(original);
+		const shorter = await verifyPressure(original);
 		await ablationBtn.click();
 		await expect(ablationBtn).toContainText("剔除表现最好的两个月");
 		const nextEvaluation = page.waitForResponse(
@@ -1333,13 +1608,34 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(changed.request().postDataJSON()).toEqual({ ...original.request().postDataJSON(), holding_period: 20 });
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText("H=20d");
 		await expect(page.getByTestId("factor-stale-inputs-badge")).toHaveCount(0);
-        const longer = await verifyPressure(changed);
-        await page.getByTestId("factor-axis-regime-上行").click();
-        await page.getByTestId("factor-axis-scope-full").click();
-        await icSlider.press("End");
-        await page.getByRole("button",{name:"固定 2026-05"}).click();
-        await icSlider.press("Home");
-        await page.getByRole("button",{name:"排除 2025-11 验证"}).click();
+		const longer = await verifyPressure(changed);
+		// Keep the H=20 input fixed. Replay the exact H=5 pressure request against
+		// the observed monthly points, then put back the correct request.
+		const differsFromSelected = (series: readonly { month: string; q5_return: number }[]) =>
+			series
+				.filter(
+					(row, index) =>
+						row.month !== longer.result.curve_points[index]?.month ||
+						row.q5_return !== longer.monthly[index]?.q5_return,
+				)
+				.map((row) => row.month);
+		const mismatch = differsFromSelected(shorter.payload.monthly_points);
+		expect(shorter.period).toBe(5);
+		expect(longer.period).toBe(20);
+		expect(mismatch.length, "H=5 data cannot certify H=20").toBeGreaterThan(0);
+		expect(differsFromSelected(longer.payload.monthly_points)).toEqual([]);
+		await test
+			.info()
+			.attach("holding-period-control", {
+				body: JSON.stringify({ wrong: shorter.period, selected: longer.period, mismatch }),
+				contentType: "application/json",
+			});
+		await page.getByTestId("factor-axis-regime-上行").click();
+		await page.getByTestId("factor-axis-scope-full").click();
+		await icSlider.press("End");
+		await page.getByRole("button", { name: "固定 2026-05" }).click();
+		await icSlider.press("Home");
+		await page.getByRole("button", { name: "排除 2025-11 验证" }).click();
 
 		// Save study draft & archive falsified hypothesis
 		const study = page.waitForResponse(
@@ -1408,6 +1704,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const savedMarch = page.getByTestId("saved-observation-2026-03");
 		await expect(savedMarch).toContainText("-0.062");
 		await expect(savedMarch.getByRole("button")).toBeFocused();
+		await recordDecisionState(page, "located");
 		await test.info().attach("example-study-from-search", { body: await page.screenshot(), contentType: "image/png" });
 		await page.keyboard.press("ArrowRight");
 		await expect(page.getByTestId("saved-observation-2026-05")).toContainText("待对照");
@@ -1420,10 +1717,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("study-scope-row-2026-05")).toContainText("待对照");
 		await expect(page.getByTestId("study-scope-row-2026-05")).not.toContainText("0.000");
 
+		await expect(page.getByTestId("study-scope-ratio-badge")).toContainText("3 / 3");
+		await recordDecisionState(page, "all");
 		await page.getByTestId("study-scope-toggle-failed_only").click();
 		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("本次未纳入 · 方向校正后读数为正");
 		await expect(page.getByTestId("study-scope-row-2026-06")).toContainText("+0.100");
 		await expect(page.getByTestId("study-scope-ratio-badge")).toContainText("2 / 3");
+		await recordDecisionState(page, "failed");
 		await expectNoSeriousA11yBothThemes(page);
 
 		await page.goto(`${webOrigin}/research/strategies`, { waitUntil: "networkidle" });
@@ -1441,6 +1741,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(savedJune).toContainText("+0.100");
 		await expect(savedJune).toContainText("本次未纳入");
 		await expect(savedJune.getByRole("button")).toBeFocused();
+		await recordDecisionState(page, "positive");
 		await test.info().attach("example-study-from-library", { body: await page.screenshot(), contentType: "image/png" });
 
 		// Isolated substitute for the index. Only the fixture's 11 named stocks have tradable data.
@@ -1482,6 +1783,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByRole("button", { name: "回测对比" }).click();
 		const cmpDialog = page.getByRole("dialog", { name: "回测对比" });
 		await expect(cmpDialog.getByTestId("backtest-divergence-panel")).toBeVisible();
+		await expect(cmpDialog.getByTestId("full-period-decision")).toContainText("05-11 首次达到");
 		await expect(cmpDialog.getByTestId("divergence-same-day-diff")).toContainText("分歧当日收益差");
 		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日复合收益差");
 		const costTable = cmpDialog.getByTestId("divergence-cost-breakdown-table");
@@ -1534,12 +1836,18 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-n3-alpha");
 		const wfSlider = page.getByTestId("execution-alpha-waterfall-kbd-track");
 		await expect(wfSlider).toBeVisible();
+		// The veto filter has no filled trades. Measure populated rows first.
+		await expect(page.locator('[data-testid^="review-replay-btn-"]').first()).toBeVisible();
+		await recordDecisionState(page, "trades");
 		await wfSlider.focus();
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
 		const rail = page.getByTestId("review-waterfall-evidence-rail");
 		await expect(rail).toBeVisible();
+		await expect(wfSlider).toHaveAttribute("aria-valuetext", /第 4 .*择时价差/);
+		await expect(page.getByRole("button", { name: /当前按「择时价差」筛选/ })).toBeVisible();
+		await recordDecisionState(page, "timing");
 		await page.keyboard.press("ArrowRight");
 		await expect(wfSlider).toHaveAttribute("aria-valuenow", "4");
 		await expect(wfSlider).toHaveAttribute("aria-valuetext", /主动否决.*\+1\.12 个百分点/);
@@ -1565,6 +1873,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				ratio: el.scrollHeight / el.clientHeight,
 				top: el.scrollTop,
 			}));
+		await recordDecisionState(page, "veto");
 		await test
 			.info()
 			.attach("review-veto-4", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
@@ -1579,6 +1888,23 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				contentType: "application/json",
 			});
 		expect(reviewBounds.ratio, JSON.stringify(reviewBounds)).toBeLessThanOrEqual(1.3);
+		// Fifth step is a veto. Sixth step has actual executions to open and return to.
+		await page.keyboard.press("ArrowRight");
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
+		const executions = rail.locator('[data-testid^="waterfall-evidence-case-"]');
+		await expect(executions).toHaveCount(2);
+		await recordDecisionState(page, "linked");
+		await page.keyboard.press("Tab");
+		await expect(executions.first()).toBeFocused();
+		await page.keyboard.press("Enter");
+		const replayFromRow = page.getByTestId("review-trade-replay-drawer");
+		await expect(replayFromRow).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(replayFromRow).toHaveCount(0);
+		await expect(executions.first()).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(wfSlider).toBeFocused();
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
 		if (reviewSize) await page.setViewportSize(reviewSize);
 
         // Return to the exact tagged trade rather than inferring the first item.
@@ -1695,5 +2021,105 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		await page.getByTestId("query-clock-banner-return-live").click();
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+	// Design archive data.js factorMonths. Only the matched September 2025
+	// counterfactual is supplied by the task. Missing months stay missing.
+	test("eighteen original months keep the observed September positive in the three-row comparison", async ({
+		page,
+	}) => {
+		test.setTimeout(75_000);
+		const monthly = [
+			["2025-07", "recovery", 0.06],
+			["2025-08", "uptrend", 0.09],
+			["2025-09", "crash", -0.02],
+			["2025-10", "oscillation", 0.07],
+			["2025-11", "recovery", 0.08],
+			["2025-12", "uptrend", 0.05],
+			["2026-01", "oscillation", 0.09],
+			["2026-02", "oscillation", 0.11],
+			["2026-03", "crash", -0.03],
+			["2026-04", "uptrend", 0.07],
+			["2026-05", "oscillation", 0.05],
+			["2026-06", "recovery", 0.08],
+			["2026-07", "uptrend", 0.06],
+			["2026-08", "uptrend", 0.04],
+			["2026-09", "crash", 0.1],
+			["2026-10", "oscillation", 0.07],
+			["2026-11", "recovery", 0.08],
+			["2026-12", "uptrend", 0.09],
+		] as const;
+		const response = await page.request.post(`${apiOrigin}/api/v1/research/study-drafts`, {
+			headers: API_HEADERS,
+			data: {
+				preset_key: "small-cap-quality-rev",
+				formula: "ts_pct_change(eq.close, 5)",
+				universe_scope: "csi800",
+				start_date: "2025-07-01",
+				end_date: "2026-12-15",
+				cost_bps: 15,
+				question_type: "crash_breadth",
+				regime_highlight: "急跌",
+				validation_scope: "all_target_regime",
+				observation_months: ["2025-09", "2026-03", "2026-09"],
+				active_month: "2026-09",
+				origin_snapshot: {
+					rule_version: "regime_rule_v1",
+					target_regime: "crash",
+					monthly_observations: monthly.map(([month, regime, raw_ic]) => ({
+						month,
+						regime,
+						raw_ic,
+						post_filter_ic: month === "2025-09" ? 0.01 : null,
+					})),
+				},
+			},
+		});
+		expect(response.status(), await response.text()).toBe(201);
+		const save = await response.json();
+		const study = save.data.study_id;
+		expect(study).toBeTruthy();
+		await test.info().attach("original-months", { body: JSON.stringify(save), contentType: "application/json" });
+		await page.goto(`${webOrigin}/research/factors?month=2026-03&studyId=${study}`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("saved-observation-2026-03")).toContainText("0.030");
+		await expect(page.getByTestId("saved-observation-2026-03").getByRole("button")).toBeFocused();
+		await expect(page.getByTestId(/^saved-observation-\d{4}-\d\d$/)).toHaveCount(18);
+		await recordDecisionState(page, "c1");
+		await page.goto(`${webOrigin}/research/factors?month=2026-09&studyId=${study}`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("saved-observation-2026-09")).toContainText("+0.100");
+		await expect(page.getByTestId("saved-observation-2026-09").getByRole("button")).toBeFocused();
+		await recordDecisionState(page, "c2");
+		await page.goto(`${webOrigin}/research/strategies/strat-n3-alpha?studyId=${study}`, { waitUntil: "networkidle" });
+		const panel = page.getByTestId("strategy-study-draft-panel");
+		const badge = panel.getByTestId("study-scope-ratio-badge");
+		const row = panel.getByTestId("study-scope-row-2026-09");
+		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		await expect(panel.getByTestId("study-scope-coverage-badge")).toContainText("3 / 18");
+		await expect(badge).toContainText("3 / 3");
+		await expect(row).toHaveAttribute("data-included", "true");
+		await expect(row).toHaveAttribute("aria-selected", "true");
+		await expect(row).toContainText("+0.100");
+		await expect(row).toBeInViewport({ ratio: 1 });
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		const first = await row.boundingBox();
+		await recordDecisionState(page, "c3");
+		await panel.getByTestId("study-scope-toggle-failed_only").click();
+		await expect(badge).toContainText("2 / 3");
+		await expect(panel.getByTestId("study-scope-paired-badge")).toContainText("1 / 2");
+		await expect(panel).toContainText("同月配对 IC 变化 +0.030");
+		await expect(panel).toContainText("缺同月对照 2026-03");
+		await expect(row).toHaveAttribute("data-included", "false");
+		await expect(row).toContainText("+0.100");
+		await expect(row).toContainText("本次未纳入");
+		await expect(row).toBeInViewport({ ratio: 1 });
+		const second = await row.boundingBox();
+		expect(first && second && Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
+		await recordDecisionState(page, "c4");
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(badge).toContainText("2 / 3");
+		await expect(row).toHaveAttribute("aria-selected", "true");
+		await panel.getByTestId("study-scope-toggle-all_target_regime").click();
+		await expect(badge).toContainText("3 / 3");
+		await expect(row).toHaveAttribute("data-included", "true");
+		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
 	});
 });

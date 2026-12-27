@@ -26,7 +26,12 @@ const SESSION_UTC_OFFSET_MS = 8 * 3_600_000;
  * 的观察日锚点。不可解析的时点返回 null——调用方宁缺毋滥，不猜观察日。
  */
 export function sessionCalendarDate(instantIso: string): string | null {
+	return sessionDateTime(instantIso)?.slice(0, 10) ?? null;
+}
+
+/** 上海会话时间 YYYY-MM-DD HH:mm。日期和分钟来自同一时点。 */
+export function sessionDateTime(instantIso: string): string | null {
 	const instant = Date.parse(instantIso);
 	if (Number.isNaN(instant)) return null;
-	return new Date(instant + SESSION_UTC_OFFSET_MS).toISOString().slice(0, 10);
+	return new Date(instant + SESSION_UTC_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ");
 }

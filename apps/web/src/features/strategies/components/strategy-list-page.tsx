@@ -6,7 +6,13 @@ import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
+import {
+	type ResearchStudyDraftResponse,
+	STUDY_SCOPE_LABELS,
+	studyContext,
+	studyQuestion,
+	studyTopic,
+} from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import {
@@ -18,8 +24,8 @@ import {
 	strategyKeys,
 	updateStrategy,
 } from "../api/strategy";
+import { priceRule, STRATEGY_STATE_NAMES } from "../model/strategy-identity";
 import { strategiesListQueryOptions, studyDraftsQueryOptions } from "../queries/strategy-queries";
-import { STUDY_SCOPE_LABELS } from "./strategy-study-draft-panel";
 
 const LazyStrategyPortfolioWorkspace = lazy(() =>
 	import("./strategy-portfolio-workspace").then((module) => ({ default: module.StrategyPortfolioWorkspace })),
@@ -27,22 +33,22 @@ const LazyStrategyPortfolioWorkspace = lazy(() =>
 
 const STATE_TABS = [
 	{ value: "all", label: "全部" },
-	{ value: "draft", label: "草稿" },
-	{ value: "active", label: "已激活" },
-	{ value: "archived", label: "已归档" },
+	{ value: "draft", label: STRATEGY_STATE_NAMES.draft },
+	{ value: "active", label: STRATEGY_STATE_NAMES.active },
+	{ value: "archived", label: STRATEGY_STATE_NAMES.archived },
 ] as const;
 
 const STATE_BADGE: Readonly<Record<StrategyLifecycleState, { readonly label: string; readonly cls: string }>> = {
 	draft: {
-		label: "Draft",
+		label: STRATEGY_STATE_NAMES.draft,
 		cls: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)",
 	},
 	active: {
-		label: "Active",
+		label: STRATEGY_STATE_NAMES.active,
 		cls: "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)",
 	},
 	archived: {
-		label: "Archived",
+		label: STRATEGY_STATE_NAMES.archived,
 		cls: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)",
 	},
 };
@@ -105,12 +111,14 @@ export function StrategyListPage() {
 	});
 
 	const rows = strategiesQuery.data ?? [];
+	const [workspaceStrategyId, setWorkspaceStrategyId] = useState("");
+	const selectedStrategy = rows.find((row) => row.strategy_id === workspaceStrategyId);
 
 	const columns = useMemo<readonly DittoTableColumn<StrategySpecResponse>[]>(
 		() => [
 			{
 				id: "name",
-				header: "策略名称 / ID",
+				header: "策略与版本",
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
@@ -125,14 +133,14 @@ export function StrategyListPage() {
 							{row.name}
 						</Link>
 						<span className="font-data text-xs text-(--text-tertiary)">
-							{row.strategy_id} · v{row.version}
+							v{row.version} · 前 {row.alpha.top_k} 名
 						</span>
 					</div>
 				),
 			},
 			{
 				id: "state",
-				header: "3 态状态",
+				header: "状态",
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.state,
@@ -152,7 +160,7 @@ export function StrategyListPage() {
 				header: "资产池 & 排雷",
 				render: (row) => (
 					<span className="text-xs text-(--text-secondary)">
-						{row.universe.asset_class === "etf" ? "ETF" : "A股"} · Top {row.alpha.top_k}
+						{row.universe.asset_class === "etf" ? "ETF" : "A股"}
 						{row.universe.exclude_recent_unlock_30d ? " · 解禁排雷" : ""}
 					</span>
 				),
@@ -194,9 +202,7 @@ export function StrategyListPage() {
 									: "border-(--border-subtle) text-(--text-secondary) hover:text-(--text-primary)"
 							}`}
 						>
-							{row.auto_follow_paper
-								? `已开启（${row.paper_price_mode === "next_open" ? "次日开盘" : "次日 VWAP"}）`
-								: "未开启 · 点击开启"}
+							{row.auto_follow_paper ? `已开启（${priceRule(row.paper_price_mode)}）` : "未开启 · 点击开启"}
 						</button>
 					) : (
 						<Link
@@ -218,9 +224,7 @@ export function StrategyListPage() {
 									: "border-(--border-subtle) text-(--text-secondary)"
 							}`}
 						>
-							{row.auto_follow_paper
-								? `已开启（${row.paper_price_mode === "next_open" ? "次日开盘" : "次日 VWAP"}）`
-								: "未开启"}
+							{row.auto_follow_paper ? `已开启（${priceRule(row.paper_price_mode)}）` : "未开启"}
 						</Link>
 					),
 			},
@@ -256,7 +260,7 @@ export function StrategyListPage() {
 		<div data-testid="strategy-list-v3-page" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2.5">
 				<div>
-					<h1 className="text-base font-semibold text-(--text-primary)">策略库 · 5 积木 Strategy Studio</h1>
+					<h1 className="ditto-page-title font-semibold text-(--text-primary)">策略库 · 5 积木 Strategy Studio</h1>
 					<p className="mt-0.5 text-xs text-(--text-secondary)">
 						Draft / Active / Archived 3 态治理；点击任意策略直入 5 积木编辑、双速回测与 Paper 自动跟跑。
 					</p>
@@ -345,17 +349,30 @@ export function StrategyListPage() {
 
 						{groupedStudyTopics.length > 0 && (
 							<section
-								aria-label="因子课题研究草稿（按原因子课题聚合）"
+								aria-label="按课题继续研究"
 								data-testid="strategy-library-study-topics"
 								className="space-y-2.5 border-b border-(--border-subtle) pb-3 text-xs"
 							>
 								<header className="flex flex-wrap items-baseline justify-between gap-2">
 									<div>
-										<h2 className="text-sm font-semibold text-(--text-primary)">
-											因子课题研究草稿（按原因子课题聚合）
-										</h2>
+										<h2 className="text-sm font-semibold text-(--text-primary)">按课题继续研究</h2>
 										<p className="mt-0.5 text-(--text-secondary)">
-											显式标注验证纳入范围、剔除条件与观察月书签；亦可在 ⌘K 直接输入月份直达。
+											<label>
+												续研策略{" "}
+												<select
+													className="h-7 max-w-full rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2"
+													value={selectedStrategy?.strategy_id ?? ""}
+													onChange={(event) => setWorkspaceStrategyId(event.currentTarget.value)}
+												>
+													<option value="">选择工作室 · 可直接从月份回看</option>
+													{rows.map((row) => (
+														<option key={row.strategy_id} value={row.strategy_id}>
+															{row.name} v{row.version} · 前 {row.alpha.top_k} 名 · 进 {row.allocation.enter_rank} 退{" "}
+															{row.allocation.exit_rank}
+														</option>
+													))}
+												</select>
+											</label>
 										</p>
 									</div>
 									<span className="font-data text-(--text-tertiary)">
@@ -371,7 +388,9 @@ export function StrategyListPage() {
 											className="space-y-2 py-2.5"
 										>
 											<div className="flex flex-wrap items-center justify-between gap-2">
-												<h3 className="font-data text-sm font-semibold text-(--text-primary)">{topicKey}</h3>
+												<h3 className="font-data text-sm font-semibold text-(--text-primary)">
+													{studyTopic(topicKey)}
+												</h3>
 												<span className="text-(--text-tertiary)">{topicDrafts.length} 份研究草稿</span>
 											</div>
 											<ul className="space-y-1.5 border-l border-(--border-subtle) pl-3">
@@ -387,7 +406,7 @@ export function StrategyListPage() {
 															]
 																.filter(Boolean)
 																.join(" · ");
-													const primaryStrategyId = rows[0]?.strategy_id;
+
 													return (
 														<li
 															key={draft.study_id}
@@ -397,27 +416,32 @@ export function StrategyListPage() {
 															<div className="flex flex-wrap items-center justify-between gap-2">
 																<div className="flex flex-wrap items-center gap-2">
 																	<span className="font-data font-semibold text-(--text-primary)">
-																		{draft.study_id}
+																		{studyQuestion(draft)} {studyContext(draft)}
 																	</span>
 																	<span className="rounded-(--radius-xs) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)">
 																		{draft.scope_evaluation?.scope_ratio_label ??
 																			STUDY_SCOPE_LABELS[draft.validation_scope]}
 																	</span>
-																	<span className="text-(--text-secondary)">剔除条件：{exclusionNote}</span>
+																	<span className="text-(--text-secondary)">{exclusionNote}</span>
+																	<details className="max-w-full break-all text-(--text-secondary)">
+																		<summary className="cursor-pointer">来源与编号</summary>
+																		{draft.formula} · {draft.start_date} 至 {draft.end_date} · {draft.preset_key} ·{" "}
+																		<code>{draft.study_id}</code>
+																	</details>
 																	{draft.ablated_months.length > 0 && (
 																		<span className="font-data text-(--status-warn-fg)">
 																			Top-2 消融：{draft.ablated_months.join("、")}
 																		</span>
 																	)}
 																</div>
-																{primaryStrategyId && (
+																{selectedStrategy && (
 																	<Link
 																		to="/research/strategies/$id"
-																		params={{ id: primaryStrategyId }}
+																		params={{ id: selectedStrategy.strategy_id }}
 																		search={{ studyId: draft.study_id, month: draft.active_month ?? undefined }}
 																		className="inline-flex items-center gap-1 font-medium text-(--brand-accent) hover:underline"
 																	>
-																		在 Studio 续研
+																		在 {selectedStrategy.name} v{selectedStrategy.version} 续研
 																		<DittoIcon name="arrow-right" size={12} />
 																	</Link>
 																)}
