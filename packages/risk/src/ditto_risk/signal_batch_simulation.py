@@ -248,13 +248,13 @@ class VetoPreviewResult:
     standalone_cash_after: float
     standalone_cash_delta: float
     industry: str
-    industry_weight_before: float
-    industry_weight_after: float
-    industry_weight_delta: float
-    standalone_industry_weight_delta: float
-    conflict_count_before: int
-    conflict_count_after: int
-    conflict_count_delta: int
+    industry_weight_before: float | None
+    industry_weight_after: float | None
+    industry_weight_delta: float | None
+    standalone_industry_weight_delta: float | None
+    conflict_count_before: int | None
+    conflict_count_after: int | None
+    conflict_count_delta: int | None
     var_status: Literal["uncomputed"] = "uncomputed"
     stress_status: Literal["uncomputed"] = "uncomputed"
 

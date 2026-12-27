@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: c4d8cc92f5e70514ec7bb88e8e39f116b6e149d17d77e6a9f2ab2f333ae5889c
+ * Schema SHA-256: 3f2d04de12ead497535fd60171e2992b0398dd83cd08700c3b3cc9d3effb60ad
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -23249,19 +23249,19 @@ export interface components {
             /** Can Veto */
             can_veto: boolean;
             /** Conflict Count After */
-            conflict_count_after: number;
+            conflict_count_after: number | null;
             /** Conflict Count Before */
-            conflict_count_before: number;
+            conflict_count_before: number | null;
             /** Conflict Count Delta */
-            conflict_count_delta: number;
+            conflict_count_delta: number | null;
             /** Industry */
             industry: string;
             /** Industry Weight After */
-            industry_weight_after: number;
+            industry_weight_after: number | null;
             /** Industry Weight Before */
-            industry_weight_before: number;
+            industry_weight_before: number | null;
             /** Industry Weight Delta */
-            industry_weight_delta: number;
+            industry_weight_delta: number | null;
             /** Instrument Id */
             instrument_id: number;
             mode: components["schemas"]["VetoPreviewModeLiteral"];
@@ -23274,7 +23274,7 @@ export interface components {
             /** Standalone Cash Delta */
             standalone_cash_delta: number;
             /** Standalone Industry Weight Delta */
-            standalone_industry_weight_delta: number;
+            standalone_industry_weight_delta: number | null;
             /**
              * Stress Status
              * @constant

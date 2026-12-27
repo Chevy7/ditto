@@ -502,6 +502,8 @@ export function useCockpitLifecycle(params: {
 		}
 		if (priceLabels.length > 0) {
 			const labelsOverlay = new CollisionPriceLabelsOverlay({
+				avoidCandles: decisionMargin && !timeVisible && series[0]?.kind === "candle",
+				bracketLabel: offsetBracket?.label,
 				labels: priceLabels.map((item) => ({ ...item, color: theme.resolve(item.color) })),
 				backgroundColor: theme.background,
 				textColor: theme.resolve("var(--text-primary)"),
@@ -559,6 +561,7 @@ export function useCockpitLifecycle(params: {
 	}, [
 		chartRef,
 		decisionMargin,
+		timeVisible,
 		detachSeriesPrimitives,
 		drawings,
 		effectiveReferenceLines,

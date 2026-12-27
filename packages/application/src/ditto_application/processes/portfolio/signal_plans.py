@@ -2201,7 +2201,7 @@ class SignalBatchSimulationService:
             for item in request.batch_items
         )
         try:
-            return preview_signal_veto(
+            result = preview_signal_veto(
                 VetoPreviewInput(
                     mode=request.mode,
                     target=hydrated_target,
@@ -2215,3 +2215,17 @@ class SignalBatchSimulationService:
             )
         except ValueError as exc:
             raise AppQueryError(str(exc), code="VETO_PREVIEW_INVALID") from exc
+
+        # Missing ledger marks invalidate weights and combined risk counts, not cash.
+        if base.ledger is not None and not base.valuation_complete:
+            return replace(
+                result,
+                industry_weight_before=None,
+                industry_weight_after=None,
+                industry_weight_delta=None,
+                standalone_industry_weight_delta=None,
+                conflict_count_before=None,
+                conflict_count_after=None,
+                conflict_count_delta=None,
+            )
+        return result

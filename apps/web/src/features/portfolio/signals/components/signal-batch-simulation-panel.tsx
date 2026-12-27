@@ -112,7 +112,7 @@ export function SignalBatchSimulationPanel({
 							starting_cash: simulation.starting_cash,
 							baseline_confirmed_cash: simulation.baseline_confirmed_cash,
 							full_batch_cash: simulation.full_batch_cash,
-							conflict_count: simulation.conflict_count,
+							...(simulation.is_valuation_complete ? { conflict_count: simulation.conflict_count } : {}),
 						}
 					: {},
 			});

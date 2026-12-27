@@ -51231,32 +51231,74 @@
             "type": "boolean"
           },
           "conflict_count_after": {
-            "title": "Conflict Count After",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count After"
           },
           "conflict_count_before": {
-            "title": "Conflict Count Before",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count Before"
           },
           "conflict_count_delta": {
-            "title": "Conflict Count Delta",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Count Delta"
           },
           "industry": {
             "title": "Industry",
             "type": "string"
           },
           "industry_weight_after": {
-            "title": "Industry Weight After",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight After"
           },
           "industry_weight_before": {
-            "title": "Industry Weight Before",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight Before"
           },
           "industry_weight_delta": {
-            "title": "Industry Weight Delta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight Delta"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -51289,8 +51331,15 @@
             "type": "number"
           },
           "standalone_industry_weight_delta": {
-            "title": "Standalone Industry Weight Delta",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standalone Industry Weight Delta"
           },
           "stress_status": {
             "const": "uncomputed",

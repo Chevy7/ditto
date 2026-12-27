@@ -67,9 +67,17 @@ export function SignalsVetoPanel({
 							)}
 						</span>
 						<span>
-							{vetoPreviewResult.industry} 占比 {(vetoPreviewResult.industry_weight_before * 100).toFixed(1)}% 至{" "}
-							{(vetoPreviewResult.industry_weight_after * 100).toFixed(1)}% · 冲突变化{" "}
-							{vetoPreviewResult.conflict_count_delta}
+							{vetoPreviewResult.industry_weight_before != null &&
+							vetoPreviewResult.industry_weight_after != null &&
+							vetoPreviewResult.conflict_count_delta != null ? (
+								<>
+									{vetoPreviewResult.industry} 占比 {(vetoPreviewResult.industry_weight_before * 100).toFixed(1)}% 至{" "}
+									{(vetoPreviewResult.industry_weight_after * 100).toFixed(1)}% · 冲突变化{" "}
+									{vetoPreviewResult.conflict_count_delta}
+								</>
+							) : (
+								"持仓估值不全，行业与冲突变化待核"
+							)}
 						</span>
 					</div>
 					{!vetoPreviewResult.can_veto && vetoPreviewResult.block_reason && (

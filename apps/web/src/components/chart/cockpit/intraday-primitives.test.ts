@@ -190,6 +190,49 @@ describe("VolumeProfileOverlay (ISeriesPrimitive)", () => {
 });
 
 describe("CollisionPriceLabelsOverlay (ISeriesPrimitive)", () => {
+	it("moves a price badge clear of visible candle wicks on zoom without moving its price", () => {
+		const overlay = new CollisionPriceLabelsOverlay({
+			labels: [{ id: "plan", label: "计划+试算入场", price: 60, valueText: "60.00", color: "#123", priority: 1 }],
+			avoidCandles: true,
+			backgroundColor: "#fff",
+			textColor: "#111",
+			solidTextColor: "#eee",
+		});
+		let tail = 600;
+		const param = createAttachParam(
+			(p) => (70 - p) * 10,
+			(t) => tail - (40 - t) * 8,
+		);
+		const scale = param.chart.timeScale();
+		const dataByIndex = vi.fn((i: number) =>
+			i <= 40 && i >= 0 ? { time: i, high: i < 34 ? 59.5 : 62, low: i < 34 ? 54 : 61 } : null,
+		);
+		Object.assign(param.series, { dataByIndex });
+		Object.assign(scale, {
+			getVisibleLogicalRange: () => ({ from: 0, to: 40 + (800 - tail) / 8 }),
+			options: () => ({ barSpacing: 8 }),
+		});
+		Object.assign(param.chart, { timeScale: () => scale });
+		overlay.attached(param);
+		const paint = () => {
+			overlay.updateAllViews();
+			const { ctx, target } = createMockCanvasTarget(800, 320);
+			overlay
+				.paneViews()[0]
+				?.renderer()
+				?.draw(target as never);
+			const [x, y, width] = ctx.fillRect.mock.calls[0]!;
+			return { x, y, right: x + width };
+		};
+		const original = paint();
+		expect(original.right).toBe(794);
+		tail = 792;
+		const zoomed = paint();
+		expect(zoomed.right).toBeLessThan(736);
+		expect(zoomed.y).toBe(original.y);
+		tail = 600;
+		expect(paint()).toEqual(original);
+	});
 	it("resolves collisions with >=4px vertical gap and drops lowest priority first (stop > plan > drift > prevClose > note)", () => {
 		const tightPaneHeight = 64; // fits at most 2 labels of height 22 + 4px gap
 		const resolved = resolveCollisionPriceLabels(

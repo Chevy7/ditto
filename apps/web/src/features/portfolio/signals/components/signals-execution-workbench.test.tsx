@@ -779,6 +779,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {
 		const user = userEvent.setup();
+		const draftRequests: unknown[] = [];
 		const capturedSimRequests: Array<{ as_of_date?: string; phase?: string }> = [];
 		const capturedVetoRequests: Array<{ as_of_date?: string; phase?: string }> = [];
 		const nextDaySignal = {
@@ -815,6 +816,10 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					},
 				});
 			}),
+			http.post("/api/v1/portfolio/order-draft-batches", async ({ request }) => {
+				draftRequests.push(await request.json());
+				return HttpResponse.json({ data: { batch_id: "pre-draft", items: [] } });
+			}),
 			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
 				const input = await request.json();
 				if (
@@ -834,7 +839,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						as_of_date: input["as_of_date"],
 						phase: input["phase"],
 						account_id: input["account_id"],
-						lake_generation_id: 10,
+						lake_generation_id: "lake_generation_id" in input ? (input["lake_generation_id"] ?? 10) : 10,
 						ledger_hash: input["expected_ledger_hash"],
 						starting_cash: 208000,
 						cash_basis: "pre_booking",
@@ -842,10 +847,24 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						full_batch_cash: 250000,
 						full_batch_is_shortfall: false,
 						full_batch_shortfall_amount: 0,
-						leave_one_out_cash_options: [],
+						buys_first_cash: 208000,
+						leave_one_out_cash_options: [
+							{
+								instrument_id: nextDaySignal.instrument_id,
+								side: nextDaySignal.direction,
+								name: nextDaySignal.name,
+								ticker: nextDaySignal.ticker,
+								fixed_cash_delta: 0,
+								fixed_confirmed_shares: 0,
+								cash_after_removing: 208000,
+								removable_shares: 700,
+								can_remove: true,
+							},
+						],
 						single_position_risks: [],
 						industry_exposures: [],
-						conflict_count: 0,
+						is_valuation_complete: false,
+						conflict_count: 1,
 						same_origin_comparison: null,
 						var_status: "uncomputed",
 						stress_status: "uncomputed",
@@ -870,13 +889,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 						standalone_cash_after: 250000,
 						standalone_cash_delta: 42000,
 						industry: "食品饮料",
-						industry_weight_before: 0.15,
-						industry_weight_after: 0,
-						industry_weight_delta: -0.15,
-						standalone_industry_weight_delta: -0.15,
-						conflict_count_before: 0,
-						conflict_count_after: 0,
-						conflict_count_delta: 0,
+						industry_weight_before: null,
+						industry_weight_after: null,
+						industry_weight_delta: null,
+						standalone_industry_weight_delta: null,
+						conflict_count_before: null,
+						conflict_count_after: null,
+						conflict_count_delta: null,
 						var_status: "uncomputed",
 						stress_status: "uncomputed",
 					},
@@ -894,7 +913,15 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await waitFor(() =>
 			expect(capturedSimRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
 		);
+		await screen.findByText(/持仓估值不全，行业与风险比例待核/);
+		await user.click(screen.getByTestId("signals-save-batch-draft-btn"));
+		await waitFor(() => expect(draftRequests[0]).toMatchObject({ cash_summary: { full_batch_cash: 250000 } }));
+		expect(draftRequests[0]).not.toHaveProperty("cash_summary.conflict_count");
 		await user.click(screen.getByTestId("signal-veto-btn-sig-e1-next"));
+		const preview = await screen.findByTestId("signal-veto-preview-box");
+		expect(preview).toHaveTextContent("持仓估值不全，行业与冲突变化待核");
+		expect(preview).toHaveTextContent("42,000.00");
+		expect(preview).not.toHaveTextContent("0.0%");
 		await waitFor(() =>
 			expect(capturedVetoRequests.at(-1)).toMatchObject({ as_of_date: "2026-12-15", phase: "PRE_OPEN" }),
 		);

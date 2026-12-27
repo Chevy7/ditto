@@ -755,6 +755,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         vp = r_vp.json()["data"]
         assert vp["mode"] == "not_in_batch"
         assert vp["batch_cash_delta"] == 0.0
+        assert vp["industry_weight_after"] is not None
+        assert vp["conflict_count_delta"] == 0
         assert vp["standalone_cash_delta"] == pytest.approx(95640.0, abs=0.01)
         assert vp["var_status"] == "uncomputed"
     finally:
@@ -1756,6 +1758,19 @@ def test_pre_open_t_plus_1_sellable_and_cross_day_partial_fill_conservation(
             },
         )
         assert r_vp_pre.status_code == 200, r_vp_pre.text
+        assert d_pre["is_valuation_complete"] is False
+        preview = r_vp_pre.json()["data"]
+        assert preview["standalone_cash_delta"] == pytest.approx(-42000.0)
+        for measure in (
+            "industry_weight_before",
+            "industry_weight_after",
+            "industry_weight_delta",
+            "standalone_industry_weight_delta",
+            "conflict_count_before",
+            "conflict_count_after",
+            "conflict_count_delta",
+        ):
+            assert preview[measure] is None, measure
 
         # Adjacent boundary: next-day plan simulated at POST_CLOSE(2026-12-14) succeeds
         r_eod_next = client.post(
