@@ -211,7 +211,7 @@ def _seed_workspace(tmp_path: Path):
         source="tushare",
     )
 
-    # Seed Manual account: buy 700 shares of 603501 and 1000 shares of 688981.
+    # Seed 1000 shares each. Sell 300 of 603501 on December 15.
     CreateAccountHandler(journal=journal).handle(
         CreateAccountCommand.manual(
             account_id="manual-1",
@@ -243,7 +243,7 @@ def _seed_workspace(tmp_path: Path):
                 idempotency_key="buy-will",
                 actor="tester",
                 instrument_id=InstrumentId(603501),
-                quantity=Decimal("700"),
+                quantity=Decimal("1000"),
                 price=Decimal("100.00"),
                 executed_at="10:00:00",
             ),
@@ -266,11 +266,29 @@ def _seed_workspace(tmp_path: Path):
         )
     )
 
+    sale = manual_handler.record(
+        RecordManualEventCommand(
+            account_id="manual-1",
+            event=ManualEventInput(
+                event_type=AccountEventType.SELL,
+                trade_date="2026-12-15",
+                settlement_date="2026-12-15",
+                idempotency_key="sell-first",
+                actor="tester",
+                instrument_id=InstrumentId(603501),
+                quantity=Decimal("300"),
+                price=Decimal("106.90"),
+                executed_at="10:15:00",
+            ),
+        )
+    )
+    assert sale.event is not None
     return {
         "trading_pool": trading_pool,
         "meta_pool": meta_pool,
         "journal": journal,
         "manual_handler": manual_handler,
+        "sale_id": sale.event.event_id,
         "plan_store": plan_store,
         "market_store": market_store,
         "research_store": research_store,
@@ -333,7 +351,7 @@ def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
                         leg_id="leg-1",
                         plan_id="plan-exit-will",
                         leg_seq=1,
-                        manual_entry_id="evt-1",
+                        manual_entry_id=ctx["sale_id"],
                         shares=300,
                         price=Decimal("106.90"),
                         executed_at="10:15:00",
@@ -353,6 +371,21 @@ def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
             end_date=date(2026, 12, 31),
             clock=QueryClock.post_close(date(2026, 12, 15)),
         )
+        pre = cal_svc.get_calendar(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            clock=QueryClock.pre_open(date(2026, 12, 15)),
+        )
+        before = next(
+            e
+            for e in pre.events
+            if e.instrument_id == 603501
+            and e.plan_progress
+            and e.estimated_dividend_payout
+        )
+        assert before.plan_progress is not None
+        assert before.plan_progress.booked_shares == 0
+        assert before.estimated_dividend_payout == pytest.approx(500.0)
         sources = {ev.source for ev in view1.events}
         assert sources == {"lake_corporate", "macro_calendar", "custom"}
 
@@ -435,6 +468,7 @@ def test_watchlist_batch_upsert_observations_and_instrument_dual_context(
     ctx = _seed_workspace(tmp_path)
     try:
         ws = MarketWorkspaceService(
+            account_journal=ctx["journal"],
             market_store=ctx["market_store"],
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
@@ -539,7 +573,7 @@ def test_watchlist_batch_upsert_observations_and_instrument_dual_context(
                         leg_id="leg-d1",
                         plan_id="plan-dual-603501",
                         leg_seq=1,
-                        manual_entry_id="evt-d1",
+                        manual_entry_id=ctx["sale_id"],
                         shares=300,
                         price=Decimal("106.90"),
                         executed_at="10:15:00",
@@ -553,6 +587,16 @@ def test_watchlist_batch_upsert_observations_and_instrument_dual_context(
             )
         )
 
+        morning = ws.get_instrument_dual_context(
+            603501, clock=QueryClock.pre_open(date(2026, 12, 15))
+        ).today_plan_object
+        assert morning is not None
+        assert morning.progress is not None
+        assert (
+            morning.status,
+            morning.progress.booked_shares,
+            morning.progress.confirmed_pending_shares,
+        ) == ("pending", 0, 0)
         dual = ws.get_instrument_dual_context(
             603501,
             clock=QueryClock.post_close(date(2026, 12, 15)),
@@ -1072,6 +1116,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
     ctx = _seed_workspace(tmp_path)
     try:
         ws = MarketWorkspaceService(
+            account_journal=ctx["journal"],
             market_store=ctx["market_store"],
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
@@ -1386,6 +1431,7 @@ def test_watchlist_batch_upsert_is_atomic_on_invalid_item(
     ctx = _seed_workspace(tmp_path)
     try:
         ws = MarketWorkspaceService(
+            account_journal=ctx["journal"],
             market_store=ctx["market_store"],
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],

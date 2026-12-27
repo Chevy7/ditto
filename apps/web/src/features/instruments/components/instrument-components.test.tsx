@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -44,6 +45,7 @@ function createWrapper() {
 }
 
 beforeEach(() => {
+	useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
 	localStorage.clear();
 	cockpitProps.length = 0;
 	server.use(...instrumentsHandlers);

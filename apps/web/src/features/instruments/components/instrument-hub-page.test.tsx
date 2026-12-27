@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
 import { InstrumentHubPage } from "./instrument-hub-page";
@@ -31,7 +32,10 @@ function wrapper() {
 }
 
 describe("InstrumentHubPage", () => {
-	beforeEach(() => server.use(...instrumentsHandlers));
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
+		server.use(...instrumentsHandlers);
+	});
 
 	it("renders default technical evidence view and controlled onTabChange directly", async () => {
 		const onTabChange = vi.fn();

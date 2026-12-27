@@ -117,7 +117,6 @@ export function ScreenerPage({
 	renderQuickChartSplit,
 }: ScreenerPageProps = {}) {
 	const queryClient = useQueryClient();
-	const signalPlans = useSignalPlansProgress();
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockPhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
@@ -204,6 +203,10 @@ export function ScreenerPage({
 		: observationDate < effectiveClockDate
 			? "POST_CLOSE"
 			: clockPhase;
+	const signalPlans = useSignalPlansProgress({
+		enabled: Boolean(observationDate && observationPhase),
+		valuation: observationDate && observationPhase ? { asOfDate: observationDate, phase: observationPhase } : undefined,
+	});
 	const latestRun =
 		savedRun?.trade_date === observationDate && savedRun.as_of_phase === observationPhase ? savedRun : null;
 	const prevClock = useRef({ clockMode, effectiveClockDate, clockPhase });
@@ -480,38 +483,25 @@ export function ScreenerPage({
 	}, [changesQuery.data?.items, clockAsOfDate, isHistoricalReadOnly]);
 	const filteredChangeItems = useMemo(() => {
 		if (changeFilter === "all") return changeItems;
-		return changeItems.filter((item) => item.sources.some((src) => src.change_kind === changeFilter));
+		return changeItems.flatMap((item) => {
+			const matches = item.sources.filter((src) => src.change_kind === changeFilter);
+			if (!matches.length) return [];
+			// Retain the complete provenance for the plan modal, with the selected direction first.
+			return [{ ...item, sources: [...matches, ...item.sources.filter((src) => src.change_kind !== changeFilter)] }];
+		});
 	}, [changeFilter, changeItems]);
 	const runCandidates = latestRun?.candidates ?? [];
 
 	const fixedCrossingThresholds = useMemo(() => {
-		let k1 = 10;
-		let k2 = 30;
-		let observedMaxRank = 50;
-		for (const item of changeItems) {
-			for (const src of item.sources) {
-				if (typeof src.entry_rank_threshold === "number" && src.entry_rank_threshold > 0) {
-					k1 = src.entry_rank_threshold;
-				}
-				if (typeof src.exit_rank_threshold === "number" && src.exit_rank_threshold > 0) {
-					k2 = src.exit_rank_threshold;
-				}
-				if (typeof src.rank === "number" && src.rank > observedMaxRank) observedMaxRank = src.rank;
-				if (typeof src.prev_rank === "number" && src.prev_rank > observedMaxRank) observedMaxRank = src.prev_rank;
-			}
-		}
-		for (const cand of runCandidates) {
-			if (typeof cand.rank === "number" && cand.rank > observedMaxRank) observedMaxRank = cand.rank;
-			if (typeof cand.prev_rank === "number" && cand.prev_rank > observedMaxRank) observedMaxRank = cand.prev_rank;
-		}
-		if (typeof latestRun?.entry_rank_threshold === "number" && latestRun.entry_rank_threshold > 0) {
-			k1 = latestRun.entry_rank_threshold;
-		}
-		if (typeof latestRun?.exit_rank_threshold === "number" && latestRun.exit_rank_threshold > 0) {
-			k2 = latestRun.exit_rank_threshold;
-		}
-		return { k1, k2, maxRank: Math.max(observedMaxRank, k2 + 15) };
-	}, [changeItems, latestRun?.entry_rank_threshold, latestRun?.exit_rank_threshold, runCandidates]);
+		const onRun = activeTab === "run";
+		const k1 = onRun ? (latestRun?.entry_rank_threshold ?? 10) : 10;
+		const k2 = onRun ? (latestRun?.exit_rank_threshold ?? 30) : 30;
+		const ranks = onRun ? runCandidates : changeItems.flatMap((row) => row.sources);
+		let maxRank = Math.max(50, k2 + 15);
+		for (const row of ranks)
+			maxRank = Math.max(maxRank, row.rank ?? 0, row.prev_rank ?? 0, (row.exit_rank_threshold ?? 0) + 15);
+		return { k1, k2, maxRank };
+	}, [activeTab, changeItems, runCandidates, latestRun]);
 
 	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
 	const activeTodayPlansCount = useMemo(
@@ -643,8 +633,8 @@ export function ScreenerPage({
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
 			syncedPlan={focusedInstrumentId !== null ? (signalPlans.byInstrumentId.get(focusedInstrumentId) ?? null) : null}
-			k1={fixedCrossingThresholds.k1}
-			k2={fixedCrossingThresholds.k2}
+			k1={focusedChange?.sources[0]?.entry_rank_threshold ?? fixedCrossingThresholds.k1}
+			k2={focusedChange?.sources[0]?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 			maxRank={fixedCrossingThresholds.maxRank}
 			observationDate={observationDate}
 			isHistoricalReadOnly={isHistoricalReadOnly}

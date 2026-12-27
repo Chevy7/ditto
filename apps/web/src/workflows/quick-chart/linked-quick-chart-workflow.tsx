@@ -121,9 +121,13 @@ export function LinkedQuickChartWorkflow({
 		{ keepPrevious: false },
 	);
 
+	const liveDate = useQueryClockStore((state) => state.liveDate);
+	const livePhase = useQueryClockStore((state) => state.livePhase);
+	const planDate = liveDate && target?.observeDate && target.observeDate < liveDate ? target.observeDate : liveDate;
 	const syncedPlans = useSignalPlansProgress({
+		valuation: planDate ? { asOfDate: planDate, phase: planDate === liveDate ? livePhase : "POST_CLOSE" } : undefined,
 		instrumentId: target?.instrumentId,
-		enabled: Boolean(open && target && !target.onExpand && clockMode === "live"),
+		enabled: Boolean(open && planDate && target && !target.onExpand && clockMode === "live"),
 	});
 	const syncedPlan =
 		target && !target.onExpand && clockMode === "live"

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -432,6 +432,22 @@ describe("ManualAccountWorkspace", () => {
 		);
 	});
 
+	it("closes a pending reversal and hides manual writes in historical mode", async () => {
+		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
+			fireEvent.click(await screen.findByRole("button", { name: "冲正 event-001" }));
+			expect(screen.getByRole("button", { name: "确认追加冲正" })).toBeInTheDocument();
+			act(() => useQueryClockStore.getState().enterHistorical("2026-08-31", "POST_CLOSE"));
+			expect(await screen.findByTestId("manual-composer-historical-lock")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /冲正|更正|交割单导入/ })).toBeNull();
+			act(() => useQueryClockStore.getState().returnToLive());
+			expect(screen.queryByRole("button", { name: "确认追加冲正" })).toBeNull();
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
 	it("requires a reason and appends a reversal instead of editing the original event", async () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();

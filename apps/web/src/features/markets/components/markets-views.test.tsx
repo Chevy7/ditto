@@ -53,6 +53,7 @@ describe("Markets v2 three views", () => {
 		window.localStorage.clear();
 		window.sessionStorage.clear();
 		useQueryClockStore.getState().reset();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "POST_CLOSE");
 		server.use(...marketsHandlers);
 	});
 
@@ -343,6 +344,7 @@ describe("Markets v2 three views", () => {
 		// Space triggers quick chart & Enter navigates to Instrument Hub
 		const rows = screen.getAllByTestId("ditto-table-row");
 		fireEvent.keyDown(rows[0]!, { key: " " });
+		expect(onToggleQuickChart.mock.calls[0]?.[0]?.observeDate).toBeUndefined();
 		expect(onToggleQuickChart).toHaveBeenCalledWith(
 			expect.objectContaining({ instrumentId: 1000040, ticker: "513100.SH" }),
 			expect.anything(),
@@ -354,7 +356,7 @@ describe("Markets v2 three views", () => {
 	});
 
 	it("carries the business clock to ETF rotation even when the last bar closed yesterday", async () => {
-		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "PRE_OPEN");
+		useQueryClockStore.getState().reset();
 		const pairs: string[] = [];
 		server.use(
 			http.get("*/api/v1/markets/etf-rotation", ({ request }) => {
@@ -363,6 +365,9 @@ describe("Markets v2 three views", () => {
 			}),
 		);
 		render(<MarketsETFView />, { wrapper: createWrapper() });
+		await screen.findByText(/等待业务时钟/);
+		expect(pairs).toEqual([]);
+		act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-23", "PRE_OPEN"));
 		await screen.findByText("沪深300ETF");
 		expect(pairs).toEqual(["2026-12-23 PRE_OPEN"]);
 	});

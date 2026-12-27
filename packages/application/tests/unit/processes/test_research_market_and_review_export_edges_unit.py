@@ -493,6 +493,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
 
     try:
         mw = MarketWorkspaceService(
+            account_journal=journal,
             market_store=market_store,
             plan_store=plan_store,
             screener_store=screener_store,

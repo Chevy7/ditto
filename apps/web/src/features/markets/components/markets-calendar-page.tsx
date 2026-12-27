@@ -161,7 +161,13 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
 	const calendarQuery = useQuery(marketsQueries.calendar(calendarParams, liveBoundaryKey));
 	const todayIso = isHistorical ? null : (calendarQuery.data?.clock.as_of_date ?? null);
-	const plansProgress = useSignalPlansProgress({ accountId, enabled: true });
+	const planClock =
+		snapshotClock ?? (clockLiveDate ? { as_of_date: clockLiveDate, phase: clockLivePhase } : calendarQuery.data?.clock);
+	const plansProgress = useSignalPlansProgress({
+		accountId,
+		enabled: !!planClock,
+		valuation: planClock ? { asOfDate: planClock.as_of_date, phase: planClock.phase } : undefined,
+	});
 
 	const resetForm = () => {
 		setEditingEventId(null);
@@ -256,7 +262,11 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const overlaps = overlappingHoldings(selectedDayEvents);
 
 	const resolveLiveProgress = (ev: CalendarEventItemResponse) => {
-		const livePlan = ev.instrument_id ? plansProgress.byInstrumentId.get(ev.instrument_id) : undefined;
+		const livePlan = ev.plan_progress
+			? plansProgress.byPlanId.get(ev.plan_progress.plan_id)
+			: ev.instrument_id
+				? plansProgress.byInstrumentId.get(ev.instrument_id)
+				: undefined;
 		if (livePlan) {
 			return {
 				label: formatPlanProgressShort(livePlan.progress),

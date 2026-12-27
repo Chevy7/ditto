@@ -38,6 +38,7 @@ from ditto_portfolio.account_projection import (
     resolve_control_state,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
@@ -309,9 +310,11 @@ class AccountLedgerQuery:
                 raise AppQueryError(
                     "ledger valuation source unavailable", code="VALUATION_UNAVAILABLE"
                 )
+            generation = self._lake_query.latest_generation_id()
             prices = lake_market_lookup.load_close_prices_on(
                 self._lake_query, valuation_clock
             )
+            require_lake_generation(self._lake_query.latest_generation_id(), generation)
         read = self.get_manual if kind == "manual" else self.get_paper
         return read(
             account_id=account_id,

@@ -54,6 +54,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		useQueryClockStore.getState().reset();
 	});
 	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
 		await expect(screen.findByTestId("markets-overview-view")).resolves.toBeInTheDocument();
@@ -247,6 +248,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 	});
 
 	it("refreshes open linked quick-chart split immediately when pressing J in ETF view", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		render(<MarketsPage view="etf" />, { wrapper: wrapper() });
 		const rows = await screen.findAllByTestId("ditto-table-row");
 		expect(rows.length).toBeGreaterThanOrEqual(2);

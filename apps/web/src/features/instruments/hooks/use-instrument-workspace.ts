@@ -22,7 +22,7 @@ function instrumentReadClock(
 	clock: QueryClockKey,
 	observeDate?: string,
 ): { readonly asOfDate: string; readonly phase: QueryClockPhase } | undefined {
-	if (observeDate && isValidIsoCalendarDate(observeDate) && (!clock.asOfDate || observeDate < clock.asOfDate)) {
+	if (observeDate && isValidIsoCalendarDate(observeDate) && clock.asOfDate && observeDate < clock.asOfDate) {
 		return { asOfDate: observeDate, phase: "POST_CLOSE" };
 	}
 	return clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : undefined;
@@ -93,7 +93,8 @@ export function useInstrumentChart(
 		range.asOfDate === undefined ? { ...range, ...instrumentReadClock(clock) } : range;
 	return useQuery(
 		instrumentQueries.bars(id, effectiveRange, clock, {
-			enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+			enabled:
+				!!clock.asOfDate && hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 			keepPrevious: options?.keepPrevious,
 		}),
 	);
@@ -110,7 +111,7 @@ export function useIndicatorSeries(id: string, range: IndicatorSeriesRange) {
 		effectiveRange.endDate >= effectiveRange.startDate;
 	return useQuery(
 		instrumentQueries.indicators(id, effectiveRange, clock, {
-			enabled: hasValidId(id) && effectiveRange.indicators.length > 0 && withinBounds,
+			enabled: !!clock.asOfDate && hasValidId(id) && effectiveRange.indicators.length > 0 && withinBounds,
 		}),
 	);
 }
@@ -121,7 +122,8 @@ export function useEtfNav(id: string, range: EtfNavRange) {
 		range.asOfDate === undefined ? { ...range, ...instrumentReadClock(clock) } : range;
 	return useQuery(
 		instrumentQueries.etfNav(id, effectiveRange, clock, {
-			enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+			enabled:
+				!!clock.asOfDate && hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 		}),
 	);
 }
@@ -132,7 +134,8 @@ export function useCapitalProfile(id: string, range: CapitalProfileRange) {
 		range.asOfDate === undefined ? { ...range, ...instrumentReadClock(clock) } : range;
 	return useQuery(
 		instrumentQueries.capitalProfile(id, effectiveRange, clock, {
-			enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+			enabled:
+				!!clock.asOfDate && hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 		}),
 	);
 }
@@ -146,7 +149,7 @@ export function useInstrumentRiskProfile(id: string, windowDays = 30, observeDat
 			windowDays,
 			clock,
 			effectiveClock,
-			enabled: hasValidId(id),
+			enabled: !!effectiveClock && hasValidId(id),
 		}),
 	);
 }
@@ -172,7 +175,7 @@ export function useInstrumentFundamentals(id: string, options: FundamentalIndica
 			clock,
 			effectivePhase: effectiveClock?.phase,
 			filterClock,
-			enabled: hasValidId(id) && request.startDate.length > 0 && request.endDate.length > 0,
+			enabled: !!clock.asOfDate && hasValidId(id) && request.startDate.length > 0 && request.endDate.length > 0,
 		}),
 	);
 }

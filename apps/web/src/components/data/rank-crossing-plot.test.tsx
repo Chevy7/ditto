@@ -4,6 +4,14 @@ import { AuctionPrecheckBadge } from "./auction-precheck-badge";
 import { RankCrossingPlot } from "./rank-crossing-plot";
 
 describe("RankCrossingPlot & AuctionPrecheckBadge regressions (PF-4 / N2-1)", () => {
+	it("does not infer entry from a first run without a comparison", () => {
+		render(<RankCrossingPlot rank={4} prevRank={null} k1={10} />);
+		const plot = screen.getByTestId("rank-crossing-plot");
+		expect(plot).toHaveAttribute("data-crossing", "none");
+		expect(plot).toHaveAccessibleName(/前次名次未知/);
+		expect(plot.parentElement).toHaveTextContent("前次未知 → 4");
+		expect(plot.parentElement).not.toHaveTextContent("进入前");
+	});
 	it("locks K1/K2 vertical guide x-coordinates across rows even when rank or prevRank exceeds 50", () => {
 		render(
 			<div>

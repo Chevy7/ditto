@@ -95,6 +95,39 @@ describe("MarketsLiveGlobalBoard (local-224 G8C Tier 2 6-group live dashboard)",
 		expect(boardText).not.toMatch(/delayed_10m|market_closed|binance_vision|cnbc_batch/);
 	});
 
+	it.each([
+		["yahoo_chart", "Yahoo"],
+		["eltdx", "eltdx"],
+	])("marks %s degradation on fresh rows by provider", async (source, badge) => {
+		server.use(
+			http.get("*/api/v1/markets/live-overview", () =>
+				HttpResponse.json({
+					data: {
+						fetched_at: "2026-12-23T03:35:00Z",
+						degraded_sources: [source],
+						groups: [
+							{
+								group_key: "fx_and_dxy",
+								title: "外汇",
+								items: [
+									{
+										ticker: "DXY",
+										name: "美元指数",
+										source_badge: badge,
+										currency: "USD",
+										freshness_state: "fresh",
+										last_price: 104.25,
+									},
+								],
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<MarketsLiveGlobalBoard />, { wrapper: wrapper() });
+		expect(await screen.findByTestId("live-quote-row-DXY")).toHaveTextContent("来源降级，交叉核对后使用");
+	});
 	it("surfaces stale quotes and friendly degraded-source notice without leaking raw enum strings", async () => {
 		server.use(
 			http.get("/api/v1/markets/live-overview", () =>

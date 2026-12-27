@@ -1605,6 +1605,17 @@ def _assert_pre_booking_list(
     assert projected["legs"] == []
     assert projected["status"] == "pending"
     assert listed.json()["data"]["ledger_hash"] == revision
+    shared = client.get(
+        "/api/v1/portfolio/signal-plans",
+        params={"as_of_date": rewind_date, "phase": rewind_phase},
+    )
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["data"]["ledger_hash"] is None
+    assert projected in shared.json()["data"]["plans"]
+    incomplete = client.get(
+        "/api/v1/portfolio/signal-plans", params={"as_of_date": rewind_date}
+    )
+    assert incomplete.status_code == 422
 
 
 @pytest.mark.pit
@@ -2599,6 +2610,20 @@ def test_chart_sizing_requests_visible_marks_without_changing_ledger_events(
             QueryClock.post_close(date(2026, 6, 5)),
             QueryClock.pre_open(date(2026, 6, 6)),
         ]
+        generations = iter([7, 8])
+        monkeypatch.setattr(
+            LakeQueryService, "latest_generation_id", lambda _: next(generations)
+        )
+        conflict = client.get(
+            "/api/v1/portfolio/accounts/manual-1/ledger",
+            params={
+                "as_of_date": "2026-06-05",
+                "phase": "POST_CLOSE",
+                "mark_to_market": "true",
+            },
+        )
+        assert conflict.status_code == 409
+        assert "LAKE_GENERATION_CHANGED" in conflict.text
     finally:
         client.close()
         pool.close_all()

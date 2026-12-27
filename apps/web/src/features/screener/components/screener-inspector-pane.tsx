@@ -7,6 +7,7 @@ import type {
 	ScreenerChangeItemResponse,
 	ScreenerChangeSourceResponse,
 } from "../api/screener";
+import { comparisonPriceDate } from "../model/screener-view-types";
 
 export interface ScreenerInspectorPaneProps {
 	readonly priceLabel: string;
@@ -46,7 +47,8 @@ export function ScreenerInspectorPane({
 		const primarySrc = focusedChange.sources[0] ?? null;
 		const rankDelta =
 			primarySrc?.prev_rank != null && primarySrc?.rank != null ? primarySrc.prev_rank - primarySrc.rank : null;
-		const isAdded = focusedChange.sources.some((s) => s.change_kind === "added");
+		const isAdded = primarySrc?.change_kind === "added";
+		const comparisonDate = comparisonPriceDate(focusedChange);
 		const chartHref = `/instruments/${focusedChange.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
 
 		return (
@@ -67,7 +69,8 @@ export function ScreenerInspectorPane({
 						</div>
 						<div className="text-right">
 							<div className="font-tabular text-base font-semibold text-(--text-primary)">
-								{priceLabel} {focusedChange.close != null ? `¥${focusedChange.close.toFixed(2)}` : "—"}
+								{comparisonDate ? `对照日 ${comparisonDate}` : priceLabel}{" "}
+								{focusedChange.close != null ? `¥${focusedChange.close.toFixed(2)}` : "—"}
 							</div>
 							<span
 								className={`inline-block whitespace-nowrap rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium ${
@@ -85,13 +88,15 @@ export function ScreenerInspectorPane({
 					{primarySrc && (
 						<div className="space-y-1.5 pt-1">
 							<RankCrossingLegend k1={k1} k2={k2} />
-							<RankTrajectoryCell
-								previousRank={primarySrc.prev_rank ?? null}
-								currentRank={primarySrc.rank ?? maxRank}
-								buyLineK1={k1}
-								exitLineK2={k2}
-								maxRank={maxRank}
-							/>
+							{primarySrc.rank != null && (
+								<RankTrajectoryCell
+									previousRank={primarySrc.prev_rank ?? null}
+									currentRank={primarySrc.rank ?? maxRank}
+									buyLineK1={k1}
+									exitLineK2={k2}
+									maxRank={maxRank}
+								/>
+							)}
 							<div className="grid grid-cols-3 gap-2 border-t border-(--border-subtle)/60 pt-2 font-tabular">
 								<div>
 									<div className="font-sans text-(--text-tertiary)">上次排名</div>

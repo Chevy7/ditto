@@ -5,7 +5,6 @@ import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
-
 import type { QueryClockPhase } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import type {
@@ -14,6 +13,7 @@ import type {
 	ScreenerChangeSourceResponse,
 } from "../api/screener";
 import type { ScreenerViewTab } from "../model/screener-view-types";
+import { comparisonPriceDate } from "../model/screener-view-types";
 
 function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
 	if (values.length < 2) return "neutral";
@@ -135,8 +135,9 @@ export function ScreenerResultsPane({
 						<RankCrossingPlot
 							prevRank={src?.prev_rank ?? null}
 							rank={src?.rank ?? null}
-							k1={fixedCrossingThresholds.k1}
-							k2={fixedCrossingThresholds.k2}
+							k1={src?.entry_rank_threshold ?? fixedCrossingThresholds.k1}
+							previousOutside={src?.change_kind === "added" && src.prev_rank == null}
+							k2={src?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 							maxRank={fixedCrossingThresholds.maxRank}
 							instrumentName={`${row.ticker} ${row.name}`}
 						/>
@@ -187,7 +188,16 @@ export function ScreenerResultsPane({
 				numeric: true,
 				sortable: true,
 				accessor: (row) => row.close ?? -Infinity,
-				render: (row) => (row.close !== null ? row.close.toFixed(2) : "—"),
+				render: (row) => {
+					const price = row.close?.toFixed(2) ?? "—";
+					const previous = comparisonPriceDate(row);
+					return (
+						<span className="inline-flex w-20 flex-col items-end tabular-nums">
+							{price}
+							{previous && <span className="text-sm text-(--text-secondary) whitespace-normal">对照日 {previous}</span>}
+						</span>
+					);
+				},
 			},
 			{
 				id: "hit_value",
@@ -303,8 +313,8 @@ export function ScreenerResultsPane({
 					<RankCrossingPlot
 						prevRank={row.prev_rank ?? null}
 						rank={row.rank}
-						k1={fixedCrossingThresholds.k1}
-						k2={fixedCrossingThresholds.k2}
+						k1={row.entry_rank_threshold ?? fixedCrossingThresholds.k1}
+						k2={row.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 						maxRank={fixedCrossingThresholds.maxRank}
 						instrumentName={`${row.ticker} ${row.name}`}
 						stayDays={row.stay_days}

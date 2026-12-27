@@ -48,7 +48,7 @@ describe("SystemPage v2", () => {
 							label,
 							use_key: ["market_watch", "selection", "factor_research"][i],
 							status: "degraded",
-							latest_available_date: ["2026-12-25", "2026-12-17", "2026-12-28"][i],
+							latest_available_date: ["2026-12-25", "2026-12-17", "2026-12-26"][i],
 							required_datasets: ["eq_bar_daily"],
 							degraded_datasets: ["eq_bar_daily"],
 							missing_datasets: [],
@@ -122,6 +122,7 @@ describe("SystemPage v2", () => {
 		]) {
 			expect(receipts).toHaveTextContent(s);
 		}
+		expect(screen.getByTestId(`system-wave-${schedules[2]}`)).toHaveTextContent("计划时刻后就绪");
 		for (const wave of schedules) {
 			const row = screen.getByTestId(`system-wave-${wave}`);
 			row.focus();

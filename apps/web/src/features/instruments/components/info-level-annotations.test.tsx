@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
 import { InstrumentHubPage } from "./instrument-hub-page";
@@ -43,7 +44,10 @@ function createWrapper() {
 // ── InstrumentHubPage information hierarchy ──
 
 describe("InstrumentHubPage info-level annotations", () => {
-	beforeEach(() => server.use(...instrumentsHandlers));
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
+		server.use(...instrumentsHandlers);
+	});
 
 	it("annotates 3 L1 information units on default naked K-line chart tab", async () => {
 		render(<InstrumentHubPage />, { wrapper: createWrapper() });

@@ -908,7 +908,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// 4dp 1R ratio (1.0012% -> 0.9980%) + EXACT 0px Chromium bounding-box stability on price input!
 		await page.getByTestId("ditto-table-row").nth(1).click();
-		const riskReadout = page.getByTestId("plan-1r-ratio-4dp");
+        const riskReadout = page.getByTestId("plan-1r-ratio-4dp");
+        // December is beyond the fixture's last quote. An unmarked cost
+        // ledger can still record fills, but supplies no 1R denominator.
+        await expect(riskReadout).toContainText("单票 1R：—");
+        await expect(page.getByText(/账户估值不全/)).toBeAttached();
+        const executionClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=true`);
+        expect(await executionClock.json()).toEqual({session:"2026-06-05"});
+        const valued=page.waitForResponse(r=>r.url().includes("/manual-n3-primary/ledger") && r.url().includes("mark_to_market=true") && r.url().includes("as_of_date=2026-06-05"),{timeout:15000});
+        await page.goto(`${webOrigin}/portfolio/signals`, {waitUntil:"networkidle"});
+        await page.getByLabel("信号日期").fill("2026-06-05");
+        await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-primary");
+        const equity=(await (await valued).json()).data.snapshot;
+        expect(equity.valuation_complete).toBe(true);
+        expect(Number(equity.total_value)).toBe(250000);
+        await page.getByTestId("ditto-table-row").nth(1).click();
 		await expect(riskReadout).toContainText("1.0012%");
 		await expect(riskReadout).toContainText("超预算");
 
@@ -936,9 +950,6 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("risk-uncomputed-honesty-badges")).toContainText("VaR：未重算");
 
 		// Accounts 4 independent directional drafts + cross-page overwrite guard + 7-view position progress sync
-        // Switch the fixture clock only for the executable-day case. Keep the missing-valuation case above.
-        const executionClock=await page.request.post(`${apiOrigin}/__fixture__/execution-session?current=true`);
-        expect(await executionClock.json()).toEqual({session:"2026-06-05"});
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
 			waitUntil: "networkidle",
 		});
@@ -1136,7 +1147,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const dualBanner = page.getByTestId("screener-dual-temporal-banner");
 		await expect(dualBanner).toContainText(CONFIRMED_CLOSE);
 		await expect(dualBanner).toContainText("今日计划 · 依据前一交易日收盘");
-		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 昨日 → ● 今日 · 右移升名");
+		await expect(page.getByTestId("rank-crossing-legend")).toContainText("○ 前次 → ● 本次 · 右移升名");
 		await expect(dualBanner).toContainText(/最早(?:可执行 \d{4}-\d{2}-\d{2} |下一交易日)开盘/);
 		await expect(page.getByTestId(`screener-today-plan-progress-${MAOTAI_ID}`)).toContainText(
 			"已登记 400 / 700 股 · 余 300 股",

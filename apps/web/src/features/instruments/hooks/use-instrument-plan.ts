@@ -29,19 +29,19 @@ export function useInstrumentPlan(
 			valid ? instrumentId : 0,
 			instrumentId,
 			{ ...(asOfDate ? { asOfDate, phase: observationPhase } : {}), accountId },
-			valid,
+			valid && !!date,
 		),
 	);
 	const context = contextQuery.data;
 	const exact = source === "signals" || Boolean(planId);
 	const linked = !exact || Boolean(planId && accountId && planVersion && (source !== "signals" || anchor));
 	const owner = accountId ?? context?.today_plan_object?.account_id ?? undefined;
-	const enabled = valid && linked && (!historical || Boolean(owner && date));
+	const enabled = valid && linked && Boolean(date);
 	const progress = useSignalPlansProgress({
 		isReopening: exact,
 		accountId: owner,
 		instrumentId: valid ? instrumentId : undefined,
-		...(owner && date ? { valuation: { asOfDate: date, phase } } : {}),
+		...(date ? { valuation: { asOfDate: date, phase } } : {}),
 		enabled,
 	});
 	const wanted = planId ?? context?.today_plan_object?.plan_id;
@@ -64,7 +64,9 @@ export function useInstrumentPlan(
 		if (contextQuery.isError) void contextQuery.refetch();
 		if (enabled && progress.query.isError) void progress.query.refetch();
 	};
-	const syncedPlan = !failed && rows.length === 1 ? rows[0] : undefined;
+	const due = rows.filter((row) => row.earliest_executable_date === date);
+	const choices = due.length ? due : rows;
+	const syncedPlan = !failed && choices.length === 1 ? choices[0] : undefined;
 	const dualContext =
 		context && (failed || exact) && (!syncedPlan || context.today_plan_object?.plan_id !== syncedPlan.plan_id)
 			? { ...context, today_plan_object: null, has_both_objects: false }

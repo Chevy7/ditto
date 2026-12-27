@@ -21,7 +21,6 @@ from ditto_data.services.lake_market import clock_from_cutoff
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
     MarketWorkspaceStorePort,
-    SignalExecutionPlanRecord,
     SignalExecutionPlanStorePort,
 )
 from ditto_kernel.query_clock import QueryClock
@@ -33,10 +32,6 @@ from ditto_portfolio.account_projection import (
     is_consolidated_manual_account_id,
 )
 from ditto_portfolio.signal_execution_plan import (
-    ConfirmedPendingLeg,
-    SignalExecutionPlan,
-    SignalPlanFillLeg,
-    SignalPlanProgress,
     compute_plan_progress,
 )
 
@@ -44,6 +39,11 @@ from ditto_application.exceptions import (
     AppCommandError,
     AppNotFoundError,
     AppQueryError,
+)
+from ditto_application.processes.portfolio.signal_plans import (
+    PlanLedger,
+    execution_plan_from_record,
+    unambiguous_plans,
 )
 
 __all__ = [
@@ -182,53 +182,6 @@ def _validate_iso_date(raw: str, field_name: str) -> str:
         ) from exc
 
 
-def _record_to_progress(record: SignalExecutionPlanRecord) -> SignalPlanProgress:
-    domain_plan = SignalExecutionPlan(
-        plan_id=record.plan_id,
-        account_id=record.account_id,
-        signal_date=record.signal_date,
-        basis_close_date=record.basis_close_date,
-        earliest_executable_date=record.earliest_executable_date,
-        instrument_id=record.instrument_id,
-        side=record.side,
-        planned_shares=record.planned_shares,
-        plan_price=record.plan_price,
-        stop_price=record.stop_price,
-        target_price=record.target_price,
-        risk_1r=record.risk_1r,
-        plan_version=record.plan_version,
-        status=record.status,
-        confirmed_pending=(
-            ConfirmedPendingLeg(
-                shares=record.confirmed_pending.shares,
-                price=record.confirmed_pending.price,
-                executed_at=record.confirmed_pending.executed_at,
-                confirmed_at=record.confirmed_pending.confirmed_at,
-            )
-            if record.confirmed_pending is not None
-            else None
-        ),
-        legs=tuple(
-            SignalPlanFillLeg(
-                leg_id=leg.leg_id,
-                plan_id=leg.plan_id,
-                leg_seq=leg.leg_seq,
-                manual_entry_id=leg.manual_entry_id,
-                shares=leg.shares,
-                price=leg.price,
-                executed_at=leg.executed_at,
-                status=leg.status,
-                reversal_entry_id=leg.reversal_entry_id,
-                created_at=leg.created_at,
-            )
-            for leg in record.legs
-        ),
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-    )
-    return compute_plan_progress(domain_plan)
-
-
 class MarketsCalendarService:
     """Aggregates PIT Lake v2 corporate events, deterministic macro, & custom events."""
 
@@ -265,22 +218,28 @@ class MarketsCalendarService:
             return clock
         return clock_from_cutoff(self._clock_fn())
 
-    def _collect_holding_positions(
+    def _collect_holding_and_plan_state(
         self,
         *,
-        as_of_iso: str,
+        clock: QueryClock,
         account_id: str | None,
-    ) -> tuple[dict[int, int], set[int]]:
+    ) -> tuple[dict[int, int], set[int], dict[int, CalendarPlanProgressSummary]]:
         shares_by_iid: dict[int, int] = {}
         ever_held: set[int] = set()
+        ledgers: dict[str, PlanLedger] = {}
         consolidated_manual = is_consolidated_manual_account_id(account_id)
+        as_of_iso = clock.as_of_date.isoformat()
         for acct in self._journal.list_accounts():
             if account_id is not None and not consolidated_manual:
                 if acct.account_id != account_id:
                     continue
             elif acct.kind is not AccountKind.MANUAL:
                 continue
-            events = self._journal.list_events(acct.account_id)
+            ledger = PlanLedger.at_clock(
+                tuple(self._journal.list_events(acct.account_id)), clock
+            )
+            ledgers[acct.account_id] = ledger
+            events = ledger.events
             if not events:
                 continue
             for ev in events:
@@ -296,38 +255,28 @@ class MarketsCalendarService:
                 qty = int(pos.quantity)
                 if qty > 0:
                     shares_by_iid[iid] = shares_by_iid.get(iid, 0) + qty
-        return shares_by_iid, ever_held
-
-    def _collect_sell_plan_summaries(
-        self,
-        *,
-        as_of_iso: str,
-        account_id: str | None,
-    ) -> dict[int, CalendarPlanProgressSummary]:
+        records = self._plans.list_plans(
+            account_id=None if consolidated_manual else account_id
+        )
+        selected = unambiguous_plans(
+            (
+                p
+                for p in records
+                if p.side == "sell"
+                and p.status != "vetoed"
+                and (
+                    p.account_id in ledgers or (not consolidated_manual and not p.legs)
+                )
+            ),
+            clock,
+        )
         plan_by_iid: dict[int, CalendarPlanProgressSummary] = {}
-        consolidated_manual = is_consolidated_manual_account_id(account_id)
-        manual_ids: set[str] | None = None
-        if consolidated_manual:
-            manual_ids = {
-                acct.account_id
-                for acct in self._journal.list_accounts()
-                if acct.kind is AccountKind.MANUAL
-            }
-            records = self._plans.list_plans(account_id=None)
-        else:
-            records = self._plans.list_plans(account_id=account_id)
-        for rec in records:
-            if manual_ids is not None and rec.account_id not in manual_ids:
-                continue
-            if (
-                rec.side != "sell"
-                or rec.status == "vetoed"
-                or rec.signal_date > as_of_iso
-            ):
-                continue
-            if rec.instrument_id in plan_by_iid:
-                continue
-            prog = _record_to_progress(rec)
+        for rec in selected.values():
+            # An unfilled plan may precede the first account journal entry.
+            plan = execution_plan_from_record(rec)
+            if plan.legs:
+                plan = ledgers[rec.account_id].project(plan)
+            prog = compute_plan_progress(plan)
             plan_by_iid[rec.instrument_id] = CalendarPlanProgressSummary(
                 plan_id=rec.plan_id,
                 side=rec.side,
@@ -338,27 +287,6 @@ class MarketsCalendarService:
                 status=prog.status,
                 progress_label=prog.progress_label,
             )
-        return plan_by_iid
-
-    def _collect_holding_and_plan_state(
-        self,
-        *,
-        as_of_date: date,
-        account_id: str | None,
-    ) -> tuple[
-        dict[int, int],
-        set[int],
-        dict[int, CalendarPlanProgressSummary],
-    ]:
-        as_of_iso = as_of_date.isoformat()
-        shares_by_iid, ever_held = self._collect_holding_positions(
-            as_of_iso=as_of_iso,
-            account_id=account_id,
-        )
-        plan_by_iid = self._collect_sell_plan_summaries(
-            as_of_iso=as_of_iso,
-            account_id=account_id,
-        )
         return shares_by_iid, ever_held, plan_by_iid
 
     @staticmethod
@@ -784,7 +712,7 @@ class MarketsCalendarService:
             row.instrument_id: row for row in self._control.list_instruments()
         }
         shares_by_iid, ever_held, plan_by_iid = self._collect_holding_and_plan_state(
-            as_of_date=ref_date,
+            clock=resolved_clock,
             account_id=account_id,
         )
 

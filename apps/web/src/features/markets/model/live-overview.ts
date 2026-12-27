@@ -39,14 +39,15 @@ export interface LiveMarketGroupViewModel {
 export interface LiveMarketOverviewViewModel {
 	readonly fetchedAt: string;
 	readonly degradedSources: readonly string[];
+	readonly degradedBadges: readonly string[];
 	readonly groups: readonly LiveMarketGroupViewModel[];
 }
 
-const DEGRADED_SOURCE_LABELS: Readonly<Record<string, string>> = {
-	binance_vision: "Binance",
-	cnbc_batch: "CNBC",
-	eltdx: "TDX 扩展行情",
-	yahoo_chart: "Yahoo Finance",
+const SOURCE: Readonly<Record<string, { badge: string; label: string }>> = {
+	binance_vision: { badge: "Binance", label: "Binance" },
+	cnbc_batch: { badge: "CNBC", label: "CNBC" },
+	eltdx: { badge: "eltdx", label: "TDX 扩展行情" },
+	yahoo_chart: { badge: "Yahoo", label: "Yahoo Finance" },
 };
 
 function toQuoteViewModel(item: LiveMarketQuoteItemResponse): LiveMarketQuoteViewModel {
@@ -84,7 +85,8 @@ function toGroupViewModel(group: LiveMarketGroupResponse): LiveMarketGroupViewMo
 export function toLiveMarketOverviewViewModel(payload: LiveMarketOverviewResponse): LiveMarketOverviewViewModel {
 	return {
 		fetchedAt: payload.fetched_at,
-		degradedSources: (payload.degraded_sources ?? []).map((src) => DEGRADED_SOURCE_LABELS[src] ?? src),
+		degradedSources: (payload.degraded_sources ?? []).map((src) => SOURCE[src]?.label ?? src),
+		degradedBadges: (payload.degraded_sources ?? []).map((src) => SOURCE[src]?.badge ?? src),
 		groups: (payload.groups ?? []).map(toGroupViewModel),
 	};
 }

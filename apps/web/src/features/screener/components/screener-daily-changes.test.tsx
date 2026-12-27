@@ -92,7 +92,7 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 							change_kind: "exited",
 							current_date: "2026-10-15",
 							comparison_date: "2026-10-14",
-							rank: 34,
+							rank: null,
 							prev_rank: 26,
 							entry_rank_threshold: 10,
 							exit_rank_threshold: 30,
@@ -116,7 +116,7 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 
 		// PF-4 legend loads with the current selection.
 		const legend = await screen.findByTestId("rank-crossing-legend");
-		expect(legend).toHaveTextContent("○ 昨日 → ● 今日 · 右移升名");
+		expect(legend).toHaveTextContent("○ 前次 → ● 本次 · 右移升名");
 
 		// Synced 7-view live plan progress on 600519.SH (View 2 of 7-view sync)
 		await waitFor(() => {
@@ -135,6 +135,7 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 		const k2Before = plotsAll[0]!.getAttribute("data-k2-x");
 		expect(plotsAll[0]!.getAttribute("data-crossing")).toBe("entry");
 		expect(plotsAll[1]!.getAttribute("data-crossing")).toBe("exit");
+		expect(screen.getByText(/对照日 2026-10-14/).parentElement).toHaveTextContent("210.00");
 
 		// Filter to "新增进入" -> K1/K2 pixel coordinates MUST remain 100% locked!
 		await user.click(screen.getByTestId("screener-filter-added"));

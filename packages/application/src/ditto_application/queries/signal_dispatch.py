@@ -28,7 +28,7 @@ class SignalDispatch:
 
 
 def recovered_datasets(
-    day: date, runs: Sequence[IngestionRunRow]
+    day: date, runs: Sequence[IngestionRunRow], *, through: datetime
 ) -> dict[str, datetime]:
     """Require both failure and later recovery evidence for this exact day."""
     history: list[tuple[datetime, str, str, str, int]] = []
@@ -43,7 +43,7 @@ def recovered_datasets(
             at = datetime.fromisoformat(run.finished_at)
         except ValueError:
             continue
-        if at.tzinfo:
+        if at.tzinfo and at <= through:
             history.append(
                 (at, run.dataset_key, run.wave, run.status, run.rows_written)
             )

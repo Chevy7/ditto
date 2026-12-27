@@ -123,7 +123,10 @@ export function WatchlistPage({
 	});
 
 	const sqliteItemsQuery = useQuery(instrumentEntityQueries.watchlistItems({ retry: false }));
-	const signalPlansProgress = useSignalPlansProgress();
+	const signalPlansProgress = useSignalPlansProgress({
+		enabled: !!clockKey.asOfDate,
+		valuation: clockKey.asOfDate ? { asOfDate: clockKey.asOfDate, phase: clockKey.phase } : undefined,
+	});
 	const [showPlans, setShowPlans] = useState(false);
 	const planTrigger = useRef<HTMLButtonElement>(null);
 	const { plans, query: planQuery } = signalPlansProgress;

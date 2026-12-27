@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
@@ -116,6 +116,16 @@ export function ManualAccountWorkspace({
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 
+	const readOnly = isConsolidated || clockMode === "historical";
+	const clockPhase = useQueryClockStore((state) => (state.mode === "historical" ? state.phase : state.livePhase));
+	useEffect(() => {
+		if (!readOnly) return;
+		setReversalDraft(undefined);
+		setCorrectionTarget(undefined);
+		setImportDrawerOpen(false);
+		setReconcileDrawerOpen(false);
+		setRenamingAccount(false);
+	}, [readOnly]);
 	const ledgerQuery = useQuery(manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated));
 	const consolidatedRiskQuery = useQuery(
 		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated),
@@ -134,11 +144,12 @@ export function ManualAccountWorkspace({
 	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
 		accountId: isConsolidated ? undefined : accountId,
 		enabled: Boolean(accountId) && !isConsolidated,
+		valuation: { asOfDate: effectiveAsOf, phase: clockPhase },
 	});
 	const reversalPreviewQuery = useQuery(
 		manualReversalPreviewQueryOptions({
 			accountId,
-			reversesEventId: activeReversalDraft?.target.event_id,
+			reversesEventId: readOnly ? undefined : activeReversalDraft?.target.event_id,
 			asOf: effectiveAsOf,
 			isConsolidated,
 		}),
@@ -252,6 +263,7 @@ export function ManualAccountWorkspace({
 	}
 
 	async function submitEvent(body: ManualEventRequest): Promise<void> {
+		if (readOnly) return;
 		let before = ledgerQuery.data;
 		const correction = activeCorrectionTarget;
 		if (correction && accountId) {
@@ -260,6 +272,7 @@ export function ManualAccountWorkspace({
 			);
 		}
 		try {
+			if (useQueryClockStore.getState().mode === "historical") return;
 			if (correction) {
 				const receipt = await correctionMutation.mutateAsync({ targetId: correction.event_id, body });
 				setCorrectionTarget(undefined);
@@ -285,6 +298,7 @@ export function ManualAccountWorkspace({
 	}
 
 	async function reverse(): Promise<void> {
+		if (readOnly) return;
 		const draft = activeReversalDraft;
 		if (!draft) return;
 		let before = ledgerQuery.data;
@@ -294,6 +308,7 @@ export function ManualAccountWorkspace({
 			);
 		}
 		try {
+			if (useQueryClockStore.getState().mode === "historical") return;
 			const receipt = await reversalMutation.mutateAsync({
 				targetId: draft.target.event_id,
 				reason: draft.reason.trim(),
@@ -314,6 +329,7 @@ export function ManualAccountWorkspace({
 	}
 
 	async function handleRenameAccount(): Promise<void> {
+		if (readOnly) return;
 		if (!accountId || !renameDraft.trim()) return;
 		setRenameBusy(true);
 		try {
@@ -333,7 +349,7 @@ export function ManualAccountWorkspace({
 			<div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
 				<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
 				<div className="flex shrink-0 flex-nowrap items-center gap-1">
-					{!isConsolidated && (
+					{!readOnly && (
 						<>
 							{renamingAccount ? (
 								<>
@@ -494,11 +510,12 @@ export function ManualAccountWorkspace({
 				ledgerHash={snapshot.ledger_hash}
 				valuationComplete={snapshot.valuation_complete}
 				busy={busy}
-				readOnly={isConsolidated}
-				reversalTarget={isConsolidated ? undefined : activeReversalDraft?.target}
+				readOnly={readOnly}
+				historical={clockMode === "historical"}
+				reversalTarget={readOnly ? undefined : activeReversalDraft?.target}
 				reversalReason={activeReversalDraft?.reason ?? ""}
-				reversalPreview={isConsolidated ? null : (reversalPreviewQuery.data ?? null)}
-				reversalPreviewLoading={isConsolidated ? false : reversalPreviewQuery.isLoading}
+				reversalPreview={readOnly ? null : (reversalPreviewQuery.data ?? null)}
+				reversalPreviewLoading={readOnly ? false : reversalPreviewQuery.isLoading}
 				onConfirmReversal={reverse}
 				onReversalReasonChange={(value) =>
 					setReversalDraft((current) =>
@@ -540,32 +557,34 @@ export function ManualAccountWorkspace({
 								onSubmit={submitEvent}
 								onCancelCorrection={() => setCorrectionTarget(undefined)}
 							/>
-							<div className="flex items-center gap-2 border-t border-(--border-subtle) pt-3">
-								<Button
-									type="button"
-									size="xs"
-									variant="outline"
-									className="flex-1"
-									onClick={() => setReconcileDrawerOpen(true)}
-								>
-									券商快照对账
-								</Button>
-								<Button
-									type="button"
-									size="xs"
-									variant="outline"
-									className="flex-1"
-									onClick={() => setImportDrawerOpen(true)}
-								>
-									导入券商交割单
-								</Button>
-							</div>
+							{!readOnly && (
+								<div className="flex items-center gap-2 border-t border-(--border-subtle) pt-3">
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										className="flex-1"
+										onClick={() => setReconcileDrawerOpen(true)}
+									>
+										券商快照对账
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										className="flex-1"
+										onClick={() => setImportDrawerOpen(true)}
+									>
+										导入券商交割单
+									</Button>
+								</div>
+							)}
 						</div>
 					) : undefined
 				}
 			/>
 
-			{!isConsolidated && (
+			{!readOnly && (
 				<>
 					<Sheet open={importDrawerOpen} onOpenChange={setImportDrawerOpen}>
 						<SheetContent className="w-full max-w-2xl overflow-y-auto p-5">

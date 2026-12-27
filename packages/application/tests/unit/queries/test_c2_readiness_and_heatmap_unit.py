@@ -457,3 +457,49 @@ def test_last_success_by_wave_survives_more_than_a_page_of_failed_runs(
         IngestionRunInput(wave="wave2", dataset_key="eq_bar_daily", status="skipped")
     )
     assert store.last_success_by_wave() == {"wave1": last}
+
+
+def test_pre_open_use_and_waves_do_not_consume_same_day_close(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+    from ditto_data.reference.store import ReferenceStore
+
+    day = date(2026, 12, 25)
+    ref = ReferenceStore(tmp_path)
+    ref.upsert_trading_calendar("SSE", [(date(2026, 12, 24), True), (day, True)])
+    cat = LakeCatalogStore(tmp_path)
+    spec = BUSINESS_USE_REQUIREMENTS[0]
+    rows = [
+        DatasetWatermarkRow(
+            ds,
+            "wave1",
+            day,
+            3,
+            1,
+            "ready",
+            "tushare",
+            None,
+            False,
+            "2026-12-25T01:00:00Z",
+        )
+        for ds in spec.required_datasets
+    ]
+
+    def at(hour: int):
+        return SystemDataHealthQueryService(
+            reference_store=ref,
+            catalog_store=cat,
+            fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+            cst_clock=lambda: datetime(
+                2026, 12, 25, hour, tzinfo=ZoneInfo("Asia/Shanghai")
+            ),
+        ).get_data_health()
+
+    with patch.object(cat, "list_watermarks", return_value=rows):
+        am, pm = at(9), at(17)
+    assert am.latest_available_date is None
+    assert am.use_readiness[0].latest_available_date is None
+    assert sum(w.ready_datasets for w in am.waves) == 0
+    assert pm.latest_available_date == pm.use_readiness[0].latest_available_date == day
+    assert sum(w.ready_datasets for w in pm.waves) > 0

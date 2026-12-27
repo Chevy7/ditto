@@ -252,6 +252,13 @@ def _exercise_screener_v2(client: TestClient, days: list[date]) -> dict[str, obj
         },
     )
     assert morning.status_code == 200, morning.text
+    ranks = {
+        item["instrument_id"]: item["rank"]
+        for item in r_run1.json()["data"]["candidates"]
+    }
+    morning_items = morning.json()["data"]["candidates"]
+    assert morning_items
+    assert all(c["prev_rank"] == ranks.get(c["instrument_id"]) for c in morning_items)
     visible = client.get(path, params=params).json()["data"]
     assert visible["comparable_screener_count"] == 1
     assert visible["temporal_context"] == morning.json()["data"]["temporal_context"]

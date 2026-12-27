@@ -202,6 +202,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 		[],
 	);
 
+	if (query.isPending && !query.isFetching) return <p role="status">等待业务时钟 · 暂停读取 ETF 轮动</p>;
 	if (query.isLoading) {
 		return <LoadingSkeleton variant="table" rows={6} />;
 	}
@@ -272,7 +273,6 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 							instrumentId: row.instrument_id,
 							ticker: row.ticker,
 							name: row.name,
-							observeDate: row.trade_date ?? data?.trade_date ?? null,
 						})
 					}
 					onEnterRow={(row) => {
@@ -290,7 +290,6 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 								instrumentId: row.instrument_id,
 								ticker: row.ticker,
 								name: row.name,
-								observeDate: row.trade_date ?? data?.trade_date ?? null,
 							},
 							el,
 						)

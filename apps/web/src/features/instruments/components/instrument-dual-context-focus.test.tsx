@@ -5,11 +5,18 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan, vetoSignalPlan } from "@/entities/account";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
+
+const router = vi.hoisted(() => ({ navigate: vi.fn(), active: false }));
+vi.mock("@tanstack/react-router", async () => ({
+	...(await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router")),
+	useRouter: () => (router.active ? router : null),
+}));
 
 vi.mock("@/components/chart", async () => {
 	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
@@ -53,6 +60,8 @@ function createWrapper() {
 }
 
 afterEach(() => {
+	router.active = false;
+	router.navigate.mockClear();
 	server.resetHandlers();
 	useQueryClockStore.getState().reset();
 });
@@ -211,6 +220,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		"screener-stale",
 		"live",
 	] as const)("keeps the source decision and prohibits a second draft for %s", async (kind) => {
+		router.active = kind === "screener-return" || kind === "live";
 		const date = "2026-12-15";
 		const returnTo = "/portfolio/signals?account_id=manual-a&signal_id=src&signal_date=2026-12-15";
 		const chartReads: URLSearchParams[] = [];
@@ -223,6 +233,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				reads.push(new URL(request.url).searchParams);
 			}),
 		);
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
 		if (kind === "future-close") useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
 		if (kind.startsWith("screener") || kind === "live")
 			useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
@@ -290,6 +301,35 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				"href",
 				expect.stringContaining("plan_id=chart-plan"),
 			);
+			const oldHref = window.location.href;
+			try {
+				window.history.replaceState(null, "", "/instruments/1000001?source=screener&observeDate=2026-12-15");
+				const link = screen.getByTestId("chart-review-plan");
+				fireEvent.click(link);
+				const query = new URL(window.location.href).searchParams;
+				expect([query.get("plan_id"), query.get("plan_version"), query.get("account_id")]).toEqual([
+					"chart-plan",
+					"1",
+					"manual-a",
+				]);
+				expect(query.get("observeDate")).toBe(date);
+				expect(useNavigationTrailStore.getState().popFrame()).toMatchObject({
+					planId: "chart-plan",
+					planVersion: 1,
+					accountId: "manual-a",
+					focusSelector: '[data-testid="chart-review-plan"]',
+				});
+				expect(router.navigate).toHaveBeenCalledWith({ href: link.getAttribute("href") });
+			} finally {
+				window.history.replaceState(null, "", oldHref);
+				useNavigationTrailStore.getState().clearTrail();
+			}
+		} else if (kind === "live") {
+			const link = screen.getByTestId("chart-review-plan");
+			expect(link).toHaveAttribute("href", returnTo);
+			link.addEventListener("click", (e) => e.preventDefault());
+			fireEvent.click(link);
+			expect(router.navigate).not.toHaveBeenCalled();
 		} else if (kind === "screener-stale") {
 			expect(screen.queryByTestId("chart-review-plan")).toBeNull();
 			expect(rail).not.toHaveTextContent("60.00");
@@ -399,6 +439,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 	it("toggles Focus Mode with 'F', keeps persistent halt indicator visible across timeframes, and exits Focus Mode on Esc BEFORE trail.pop()", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
 		const user = userEvent.setup();
 		const fallbackTrailPop = vi.fn(() => true);
 		const detachFallback = attachGlobalShortcuts({

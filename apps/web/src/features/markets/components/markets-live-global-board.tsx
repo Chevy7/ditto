@@ -282,7 +282,7 @@ export function MarketsLiveGlobalBoard() {
 			) : (
 				<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
 					{groups.map((group) => (
-						<LiveGroupPanel key={group.groupKey} group={group} degraded={degradedLabels} />
+						<LiveGroupPanel key={group.groupKey} group={group} degraded={data?.degradedBadges ?? []} />
 					))}
 				</div>
 			)}

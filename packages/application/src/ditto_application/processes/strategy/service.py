@@ -1264,7 +1264,7 @@ class ScreenerService:
             spec.screener_id,
             spec_hash=spec.spec_hash,
             before_date=as_of_date,
-            as_of_phase=phase,
+            as_of_phase="POST_CLOSE",
             limit=30,
         )
         entry_thr, exit_thr = self._resolve_rank_thresholds(spec)

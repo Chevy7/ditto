@@ -46,6 +46,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		mockRouteId = "1000001";
 		window.localStorage.clear();
 		useQueryClockStore.getState().reset();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
 		server.use(...instrumentsHandlers);
 	});
 
@@ -177,7 +178,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 	it("keeps the live ETF clock on both the daily chart and NAV risk, including a manual rollback", async () => {
 		mockRouteId = "1000004";
 		const clock = useQueryClockStore.getState();
-		clock.setLiveBoundary("2026-12-23", "PRE_OPEN");
+		clock.reset();
 		const reads: string[] = [];
 		for (const endpoint of ["risk-profile", "chart"]) {
 			server.use(
@@ -187,7 +188,10 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 				}),
 			);
 		}
-		render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+		render(<InstrumentHubPage search={{ tab: "chart", observeDate: "2026-12-23" }} />, { wrapper: createWrapper() });
+		await screen.findByText(/等待业务时钟/);
+		expect(reads).toEqual([]);
+		act(() => clock.setLiveBoundary("2026-12-23", "PRE_OPEN"));
 		await screen.findByTestId("instrument-qdii-lag-badge");
 		const pair = (when: string) => [`risk-profile ${when}`, `chart ${when}`];
 		await vi.waitFor(() => expect(reads).toEqual(expect.arrayContaining(pair("2026-12-23 PRE_OPEN"))));

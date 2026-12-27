@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -55,6 +55,10 @@ function renderWithQuery(ui: React.ReactElement) {
 afterEach(() => {
 	server.resetHandlers();
 	useQueryClockStore.getState().reset();
+});
+
+beforeEach(() => {
+	useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 });
 
 describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallback", () => {

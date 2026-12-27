@@ -115,7 +115,10 @@ export function useSignalsWorkbench(
 		!isHistoricalReadOnly && effectiveManualId && clockPhase === "PRE_OPEN" && signalDate < effectiveSimAsOfDate,
 	);
 	const liveLedger = useQuery(
-		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE", !!receipt),
+		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE", {
+			isReopening: !!receipt,
+			markToMarket: false,
+		}),
 	);
 	const sameDayTrade =
 		reconcile &&
@@ -124,7 +127,10 @@ export function useSignalsWorkbench(
 		);
 	const effectiveSimPhase = sameDayTrade ? "POST_CLOSE" : clockPhase;
 	const manualLedgerQuery = useQuery(
-		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase, !!receipt),
+		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase, {
+			isReopening: !!receipt,
+			markToMarket: true,
+		}),
 	);
 	const plansProgress = useSignalPlansProgress({
 		accountId: effectiveManualId || undefined,
@@ -296,7 +302,7 @@ export function useSignalsWorkbench(
 		activeManualAccountName,
 		manualLedgerTotalValue: Number(manualLedgerQuery.data?.snapshot.total_value ?? 0),
 		manualLedgerAvailableCash: Number(manualLedgerQuery.data?.snapshot.cash.available ?? 0),
-		hasManualLedger: Boolean(manualLedgerQuery.data?.snapshot),
+		hasManualLedger: manualLedgerQuery.data?.snapshot.valuation_complete === true,
 		baseSignals,
 		selectedSignal,
 		onSelectSignalId: setSelectedSignalId,
@@ -581,6 +587,7 @@ export function useSignalsWorkbench(
 		basketFormat: basket.basketFormat,
 		setBasketFormat: basket.setBasketFormat,
 		hypothetical: sizer.hypothetical,
+		valuationComplete: manualLedgerQuery.data?.snapshot.valuation_complete === true,
 		activeManualAccountName,
 		availableCash: sizer.effectiveStartingCash,
 		orderSummary: basket.orderSummary,

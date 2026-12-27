@@ -65,7 +65,7 @@ export const marketsQueries = {
 		return queryOptions({
 			queryKey: marketsKeys.etf(clock),
 			queryFn: () => fetchEtfRotation(clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
-			enabled,
+			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});
 	},

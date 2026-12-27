@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
@@ -911,12 +911,12 @@ class SystemDataHealthQueryService:
         gates: tuple[PerStrategyGateDecision, ...],
         day: date,
         now: datetime,
-        runs: Sequence[IngestionRunRow],
     ) -> dict[str, SignalDispatch]:
         if not gates or self._signal_sources is None:
             return {}
         try:
             packages = self._signal_sources.signals.list_by_date(day)
+            runs = self._catalog_store.signal_day_runs(day)
         except Exception as exc:
             logger.warning(
                 "Signal receipts unavailable",
@@ -933,13 +933,21 @@ class SystemDataHealthQueryService:
             and spec.version == pkg.strategy_version
             and matches_spec_hash(spec, pkg.spec_hash)
         }
-        recovered = recovered_datasets(day, runs)
-        return {
-            gate.strategy_id: describe_dispatch(
-                gate, day, now, recovered, matches.get(gate.strategy_id)
+        # Reuse a single dated read across all strategies and a single
+        # projection per publication time. A later failure cannot rewrite a receipt.
+        by_cutoff: dict[datetime, dict[str, datetime]] = {}
+        dispatches = {}
+        for gate in gates:
+            package = matches.get(gate.strategy_id)
+            cutoff = (
+                package.created_at if package and package.created_at.tzinfo else now
             )
-            for gate in gates
-        }
+            if cutoff not in by_cutoff:
+                by_cutoff[cutoff] = recovered_datasets(day, runs, through=cutoff)
+            dispatches[gate.strategy_id] = describe_dispatch(
+                gate, day, now, by_cutoff[cutoff], package
+            )
+        return dispatches
 
     @staticmethod
     def _resolve_blocked_by_upstream_map(
@@ -1191,6 +1199,10 @@ class SystemDataHealthQueryService:
             cal_max=cal_max,
         )
 
+        visible_through = min(
+            anchor_date,
+            current_clock.as_of_date - timedelta(days=int(phase == "PRE_OPEN")),
+        )
         hole_map = self._load_calendar_hole_map(
             watermarks_by_key, cal_min=cal_min, cal_max=cal_max
         )
@@ -1210,14 +1222,19 @@ class SystemDataHealthQueryService:
             has_degraded,
         ) = self._collect_dataset_health(
             watermarks_by_key,
-            anchor_date=anchor_date,
+            anchor_date=visible_through,
             hole_map=hole_map,
             promoted_by_map=promoted_by_map,
             blocked_by_map=blocked_by_map,
         )
 
         wave_summaries = self._build_wave_summaries(
-            watermarks_by_key,
+            {
+                key: row
+                for key, row in watermarks_by_key.items()
+                if row.latest_business_date is None
+                or row.latest_business_date <= visible_through
+            },
             promoted_by_map=promoted_by_map,
             now_shanghai=now_shanghai,
             anchor_date=anchor_date,
@@ -1276,7 +1293,7 @@ class SystemDataHealthQueryService:
                 calendar_seeded=calendar_seeded,
                 fallback_enabled=fb_state.enabled,
                 any_populated_required=any_populated_required,
-                anchor_date=anchor_date,
+                anchor_date=visible_through,
             )
             for spec in BUSINESS_USE_REQUIREMENTS
         )
@@ -1345,7 +1362,6 @@ class SystemDataHealthQueryService:
                 strategy_gate_decisions,
                 gate_day,
                 now_shanghai,
-                recent_runs,
             )
             if calendar_seeded
             else {},

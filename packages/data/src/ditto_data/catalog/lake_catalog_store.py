@@ -902,6 +902,20 @@ class LakeCatalogStore:
                 """,
                 (wave, wave, dataset_key, dataset_key, limit),
             ).fetchall()
+        return self._ingestion_runs(rows)
+
+    def signal_day_runs(self, day: date) -> list[IngestionRunRow]:
+        """Read all dispatch evidence for a single day, outside the recent-run page."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """SELECT * FROM ingestion_run WHERE target_date=?
+                AND wave IN ('wave1', 'wave2', 'wave3') AND finished_at IS NOT NULL""",
+                (day.isoformat(),),
+            ).fetchall()
+        return self._ingestion_runs(rows)
+
+    @staticmethod
+    def _ingestion_runs(rows: list[sqlite3.Row]) -> list[IngestionRunRow]:
         return [
             IngestionRunRow(
                 run_id=str(row["run_id"]),

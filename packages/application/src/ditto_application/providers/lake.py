@@ -1359,6 +1359,7 @@ class AppLakeProvider(Provider):
     @provide
     def market_workspace_service(
         self,
+        account_journal: AccountEventJournalPort,
         market_store: MarketWorkspaceStorePort,
         plan_store: SignalExecutionPlanStorePort,
         screener_store: SQLiteScreenerStore,
@@ -1368,6 +1369,7 @@ class AppLakeProvider(Provider):
     ) -> MarketWorkspaceService:
         """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
         return MarketWorkspaceService(
+            account_journal=account_journal,
             market_store=market_store,
             plan_store=plan_store,
             screener_store=screener_store,

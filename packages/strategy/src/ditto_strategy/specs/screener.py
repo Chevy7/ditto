@@ -300,48 +300,58 @@ def _accumulate_pair_changes(
     prior: ScreenerRunSnapshot,
     *,
     sources_by_iid: dict[int, list[ScreenerChangeSource]],
-    meta_by_iid: dict[int, ScreenerCandidate],
+    meta_by_iid: dict[int, tuple[date, ScreenerCandidate]],
 ) -> None:
     cur_map = {c.instrument_id: c for c in current.candidates}
     prev_map = {c.instrument_id: c for c in prior.candidates}
-    for change_kind, iids, src_map in (
-        ("added", sorted(set(cur_map) - set(prev_map)), cur_map),
-        ("exited", sorted(set(prev_map) - set(cur_map)), prev_map),
-    ):
-        kind: ScreenerChangeKind = "added" if change_kind == "added" else "exited"
-        for iid in iids:
-            cand = src_map[iid]
-            meta_by_iid.setdefault(iid, cand)
-            prev_cand = prev_map.get(iid)
-            prev_rank = prev_cand.rank if prev_cand is not None else cand.prev_rank
-            entry_thr = (
-                cand.entry_rank_threshold
-                if cand.entry_rank_threshold is not None
-                else current.entry_rank_threshold
+    for iid in sorted(cur_map.keys() | prev_map.keys()):
+        hit = cur_map.get(iid)
+        prev = prev_map.get(iid)
+        cand = hit if hit is not None else prev_map[iid]
+        entry_thr = (
+            current.entry_rank_threshold
+            if hit is None
+            else hit.entry_rank_threshold or current.entry_rank_threshold
+        )
+        exit_thr = (
+            current.exit_rank_threshold
+            if hit is None
+            else hit.exit_rank_threshold or current.exit_rank_threshold
+        )
+        kind: ScreenerChangeKind
+        if prev is None:
+            kind = "added"
+        elif hit is None:
+            kind = "exited"
+        elif entry_thr and prev.rank > entry_thr >= hit.rank:
+            kind = "added"
+        elif exit_thr and prev.rank <= exit_thr < hit.rank:
+            kind = "exited"
+        else:
+            continue
+        # An exit with no current price carries the comparison close. Prefer any
+        # observation-day source, otherwise the most recent comparison.
+        price_day = current.trade_date if hit is not None else prior.trade_date
+        if iid not in meta_by_iid or meta_by_iid[iid][0] < price_day:
+            meta_by_iid[iid] = (price_day, cand)
+        sources_by_iid.setdefault(iid, []).append(
+            ScreenerChangeSource(
+                screener_id=current.screener_id,
+                screener_name=current.screener_name,
+                change_kind=kind,
+                current_date=current.trade_date,
+                comparison_date=prior.trade_date,
+                rank=hit.rank if hit is not None else None,
+                score=cand.score,
+                hit_value=cand.hit_value,
+                threshold=cand.threshold,
+                metric_label=cand.metric_label,
+                prev_rank=prev.rank if prev is not None else None,
+                stay_days=cand.stay_days,
+                entry_rank_threshold=entry_thr,
+                exit_rank_threshold=exit_thr,
             )
-            exit_thr = (
-                cand.exit_rank_threshold
-                if cand.exit_rank_threshold is not None
-                else current.exit_rank_threshold
-            )
-            sources_by_iid.setdefault(iid, []).append(
-                ScreenerChangeSource(
-                    screener_id=current.screener_id,
-                    screener_name=current.screener_name,
-                    change_kind=kind,
-                    current_date=current.trade_date,
-                    comparison_date=prior.trade_date,
-                    rank=cand.rank if kind == "added" else None,
-                    score=cand.score,
-                    hit_value=cand.hit_value,
-                    threshold=cand.threshold,
-                    metric_label=cand.metric_label,
-                    prev_rank=prev_rank,
-                    stay_days=cand.stay_days,
-                    entry_rank_threshold=entry_thr,
-                    exit_rank_threshold=exit_thr,
-                )
-            )
+        )
 
 
 def _compute_prior_rank_and_stay_days(
@@ -552,7 +562,7 @@ class ScreenerBlockRunner:
         temporal_context: ScreenerTemporalContext | None = None,
     ) -> ScreenerChangeList:
         """
-        Compute aggregated per-instrument Added/Exited changes across screeners.
+        Compute aggregated membership changes and rank crossings across screeners.
 
         Each tuple is ``(current_run, prior_same_spec_run)``.
         Honest status states:
@@ -574,7 +584,7 @@ class ScreenerBlockRunner:
 
         comparable_count = 0
         sources_by_iid: dict[int, list[ScreenerChangeSource]] = {}
-        meta_by_iid: dict[int, ScreenerCandidate] = {}
+        meta_by_iid: dict[int, tuple[date, ScreenerCandidate]] = {}
 
         for current, prior in watched_pairs:
             if (
@@ -614,10 +624,10 @@ class ScreenerBlockRunner:
         items = tuple(
             ScreenerChangeItem(
                 instrument_id=iid,
-                ticker=meta_by_iid[iid].ticker,
-                name=meta_by_iid[iid].name,
-                close=meta_by_iid[iid].close,
-                sparkline_10d=meta_by_iid[iid].sparkline_10d,
+                ticker=meta_by_iid[iid][1].ticker,
+                name=meta_by_iid[iid][1].name,
+                close=meta_by_iid[iid][1].close,
+                sparkline_10d=meta_by_iid[iid][1].sparkline_10d,
                 sources=tuple(sources_by_iid[iid]),
             )
             for iid in sorted(sources_by_iid)

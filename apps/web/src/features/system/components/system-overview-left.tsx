@@ -247,7 +247,11 @@ export function SystemOverviewLeft({
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
 								<div className="font-data tabular-nums text-(--text-tertiary)">
-									{through && through <= health.current_clock.as_of_date ? `可用至 ${through}` : "截止待核"}
+									{through &&
+									(through < health.current_clock.as_of_date ||
+										(through === health.current_clock.as_of_date && health.current_clock.phase === "POST_CLOSE"))
+										? `可用至 ${through}`
+										: "截止待核"}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
 									<div className="w-full truncate font-data text-(--text-tertiary)">
@@ -344,7 +348,7 @@ export function SystemOverviewLeft({
 																		: wave.cutoff_status === "ready"
 																			? "已就绪"
 																			: wave.cutoff_status === "caught_up"
-																				? "已补齐"
+																				? "计划时刻后就绪"
 																				: "应到缺失"
 																}`
 															: ""}

@@ -89,7 +89,7 @@ export function useSignals1RSizer({
 	const override = capitalOverride?.accountId === effectiveManualId ? capitalOverride : null;
 	const hypothetical = !effectiveManualId || override !== null;
 	const ledgerEquity =
-		hasManualLedger && Number.isFinite(manualLedgerTotalValue) ? Number(manualLedgerTotalValue.toFixed(2)) : 0;
+		hasManualLedger && Number.isFinite(manualLedgerTotalValue) ? Number(manualLedgerTotalValue.toFixed(2)) : "";
 	const effectiveCapitalStr = override?.value ?? String(effectiveManualId ? ledgerEquity : DEFAULT_1R_CAPITAL);
 	const amount = Number(effectiveCapitalStr);
 	const effectiveCapitalNum = Number.isFinite(amount) && amount > 0 ? amount : 0;

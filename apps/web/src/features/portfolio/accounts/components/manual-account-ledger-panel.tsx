@@ -155,6 +155,7 @@ export function LedgerPanel({
 	valuationComplete,
 	busy,
 	readOnly = false,
+	historical = false,
 	reversalTarget,
 	reversalReason,
 	reversalPreview,
@@ -172,6 +173,7 @@ export function LedgerPanel({
 	readonly valuationComplete: boolean;
 	readonly busy: boolean;
 	readonly readOnly?: boolean | undefined;
+	readonly historical?: boolean;
 	readonly reversalTarget?: ManualAccountEvent | undefined;
 	readonly reversalReason: string;
 	readonly reversalPreview?: ReversalPreviewResponse | null | undefined;
@@ -208,9 +210,11 @@ export function LedgerPanel({
 				<div>
 					<h2 className="text-sm font-semibold text-(--text-primary)">流水与数据完整性</h2>
 					<p className="mt-0.5 text-xs text-(--text-tertiary)">
-						{readOnly
-							? "全部实盘合并只读审计流水；更正或冲正须切换至具体单账户"
-							: "不可直接编辑；冲正和更正会追加新事件"}
+						{historical
+							? "历史流水只读 · 返回实时后可更正或冲正"
+							: readOnly
+								? "全部实盘合并只读审计流水；更正或冲正须切换至具体单账户"
+								: "不可直接编辑；冲正和更正会追加新事件"}
 					</p>
 				</div>
 				<div className="flex items-center gap-2 text-xs">

@@ -158,7 +158,7 @@ describe("V15 Shared Visual Primitives", () => {
 				</div>,
 			);
 
-			expect(screen.getByTestId("rank-crossing-legend")).toHaveTextContent("○ 昨日 → ● 今日 · 右移升名");
+			expect(screen.getByTestId("rank-crossing-legend")).toHaveTextContent("○ 前次 → ● 本次 · 右移升名");
 
 			const plots = [...container.querySelectorAll('[data-slot="rank-crossing-plot"]')];
 			expect(plots).toHaveLength(3);
@@ -176,8 +176,8 @@ describe("V15 Shared Visual Primitives", () => {
 			expect(plots[0]).toHaveAttribute("data-crossing-direction", "right");
 			expect(plots[0]?.querySelector('[data-crossing-arrow="right"]')).toBeTruthy();
 			expect(plots[0]?.getAttribute("aria-label")).toContain("贵州茅台");
-			expect(plots[0]?.getAttribute("aria-label")).toContain("昨日 #18");
-			expect(plots[0]?.getAttribute("aria-label")).toContain("今日 #6");
+			expect(plots[0]?.getAttribute("aria-label")).toContain("前次 #18");
+			expect(plots[0]?.getAttribute("aria-label")).toContain("本次 #6");
 
 			// Row 2: crossed K2 downward (22 -> 35) => directional arrow pointing left
 			expect(plots[1]).toHaveAttribute("data-crossing", "exit");

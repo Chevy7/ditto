@@ -14,7 +14,12 @@ import {
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { hasValidId, InstrumentSourceClock, useInstrumentDetail } from "../hooks/use-instrument-workspace";
+import {
+	hasValidId,
+	InstrumentSourceClock,
+	useActiveQueryClockKey,
+	useInstrumentDetail,
+} from "../hooks/use-instrument-workspace";
 import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -40,6 +45,7 @@ export function InstrumentHubPage({
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
 	const detailQuery = useInstrumentDetail(instrumentId);
+	const clock = useActiveQueryClockKey();
 	// Identity is the gate for the whole page: an id missing from the master table
 	// must never fan out into six more 404s from the views below.
 	const unknownInstrument =
@@ -193,6 +199,13 @@ export function InstrumentHubPage({
 		);
 	}
 
+	if (!clock.asOfDate)
+		return (
+			<section className="p-6">
+				{pageTitle}
+				<p role="status">等待业务时钟 · 暂停读取行情、净值和计划</p>
+			</section>
+		);
 	const isIdentityStale = detailQuery.isError && detailQuery.data !== undefined;
 
 	return (

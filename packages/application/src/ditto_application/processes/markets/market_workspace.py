@@ -19,10 +19,9 @@ from ditto_execution.contracts import (
     WatchlistItemRecord,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.signal_execution_plan import (
-    ConfirmedPendingLeg,
     SignalExecutionPlan,
-    SignalPlanFillLeg,
     SignalPlanProgress,
     compute_plan_progress,
 )
@@ -32,6 +31,12 @@ from ditto_strategy.specs.store import (
 )
 
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
+from ditto_application.processes.portfolio.signal_plans import (
+    PlanLedger,
+    execution_plan_from_record,
+    plan_visible_at,
+    unambiguous_plans,
+)
 
 __all__ = [
     "CreateObservationCommand",
@@ -177,57 +182,14 @@ class InstrumentDualContextView:
     today_plan_object: DualContextTodayPlanView | None
 
 
-def _plan_progress_from_record(
-    record: SignalExecutionPlanRecord,
+def _plan_progress(
+    domain: SignalExecutionPlan,
 ) -> DualContextPlanProgressView:
-    domain = SignalExecutionPlan(
-        plan_id=record.plan_id,
-        account_id=record.account_id,
-        signal_date=record.signal_date,
-        basis_close_date=record.basis_close_date,
-        earliest_executable_date=record.earliest_executable_date,
-        instrument_id=record.instrument_id,
-        side=record.side,
-        planned_shares=record.planned_shares,
-        plan_price=record.plan_price,
-        stop_price=record.stop_price,
-        target_price=record.target_price,
-        risk_1r=record.risk_1r,
-        plan_version=record.plan_version,
-        status=record.status,
-        confirmed_pending=(
-            ConfirmedPendingLeg(
-                shares=record.confirmed_pending.shares,
-                price=record.confirmed_pending.price,
-                executed_at=record.confirmed_pending.executed_at,
-                confirmed_at=record.confirmed_pending.confirmed_at,
-            )
-            if record.confirmed_pending is not None
-            else None
-        ),
-        legs=tuple(
-            SignalPlanFillLeg(
-                leg_id=leg.leg_id,
-                plan_id=leg.plan_id,
-                leg_seq=leg.leg_seq,
-                manual_entry_id=leg.manual_entry_id,
-                shares=leg.shares,
-                price=leg.price,
-                executed_at=leg.executed_at,
-                status=leg.status,
-                reversal_entry_id=leg.reversal_entry_id,
-                created_at=leg.created_at,
-            )
-            for leg in record.legs
-        ),
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-    )
     prog: SignalPlanProgress = compute_plan_progress(domain)
     return DualContextPlanProgressView(
-        plan_id=record.plan_id,
-        account_id=record.account_id,
-        side=record.side,
+        plan_id=domain.plan_id,
+        account_id=domain.account_id,
+        side=domain.side,
         planned_shares=prog.planned_shares,
         booked_shares=prog.booked_shares,
         confirmed_pending_shares=prog.confirmed_pending_shares,
@@ -257,6 +219,7 @@ class MarketWorkspaceService:
         *,
         market_store: MarketWorkspaceStorePort,
         plan_store: SignalExecutionPlanStorePort,
+        account_journal: AccountEventJournalPort,
         screener_store: ScreenerStorePort,
         signal_store: EodSignalStorePort,
         catalog_store: LakeCatalogStore,
@@ -265,6 +228,7 @@ class MarketWorkspaceService:
     ) -> None:
         self._market_store = market_store
         self._plans = plan_store
+        self._journal = account_journal
         self._screeners = screener_store
         self._signals = signal_store
         self._reference_store = lake_query.reference_store
@@ -302,9 +266,17 @@ class MarketWorkspaceService:
             )
         }
         plan_by_iid: dict[int, DualContextPlanProgressView] = {}
-        for plan in self._plans.list_plans(account_id=account_id):
-            if plan.instrument_id not in plan_by_iid:
-                plan_by_iid[plan.instrument_id] = _plan_progress_from_record(plan)
+        clock = self._resolve_clock(None)
+        selected = unambiguous_plans(
+            self._plans.list_plans(account_id=account_id), clock
+        )
+        ledgers: dict[str, PlanLedger] = {}
+        for item in records:
+            plan = selected.get(item.instrument_id)
+            if plan is not None:
+                plan_by_iid[item.instrument_id] = _plan_progress(
+                    self._project_plan(plan, clock, ledgers)
+                )
 
         out: list[WatchlistItemView] = []
         for rec in records:
@@ -602,6 +574,21 @@ class MarketWorkspaceService:
             )
         return None
 
+    def _project_plan(
+        self,
+        record: SignalExecutionPlanRecord,
+        clock: QueryClock,
+        ledgers: dict[str, PlanLedger],
+    ) -> SignalExecutionPlan:
+        domain = execution_plan_from_record(record)
+        if not domain.legs:
+            return domain
+        if record.account_id not in ledgers:
+            ledgers[record.account_id] = PlanLedger.at_clock(
+                tuple(self._journal.list_events(record.account_id)), clock
+            )
+        return ledgers[record.account_id].project(domain)
+
     def _resolve_today_plan_object(
         self,
         instrument_id: int,
@@ -610,29 +597,16 @@ class MarketWorkspaceService:
         account_id: str | None,
     ) -> DualContextTodayPlanView | None:
         as_of = clock.as_of_date
-        as_of_iso = as_of.isoformat()
         is_pre_open = clock.phase == "PRE_OPEN"
-        plans = [
-            p
-            for p in self._plans.list_plans(
-                account_id=account_id,
-                instrument_id=instrument_id,
-            )
-            if p.signal_date <= as_of_iso
-            and (
-                p.basis_close_date < as_of_iso
-                or (not is_pre_open and p.basis_close_date == as_of_iso)
-            )
-        ]
-        if plans:
-            due = [p for p in plans if p.earliest_executable_date == as_of_iso]
-            # A screener entry can lack account context. Never silently
-            # substitute another account's plan or break a tie by row order.
-            candidates = due or plans
-            if len(candidates) != 1:
-                return None
-            chosen = candidates[0]
-            progress = _plan_progress_from_record(chosen)
+        plans = self._plans.list_plans(
+            account_id=account_id, instrument_id=instrument_id
+        )
+        selected = unambiguous_plans(plans, clock).get(instrument_id)
+        if selected is None and any(plan_visible_at(p, clock) for p in plans):
+            return None
+        if selected is not None:
+            chosen = self._project_plan(selected, clock, {})
+            progress = _plan_progress(chosen)
             return DualContextTodayPlanView(
                 source="signal_execution_plan",
                 plan_id=chosen.plan_id,

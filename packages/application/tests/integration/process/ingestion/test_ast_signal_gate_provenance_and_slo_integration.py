@@ -685,6 +685,51 @@ def test_c0_eltdx_emergency_provenance_5d_slo_and_new_q11_alerts(
         in view.strategy_gate_decisions[0].blocked_by_datasets,
     ) == (1, "held_pending_recovery", True)
 
+    # Package evidence is an as-issued fact, even after another failure and
+    # more than a full diagnostic page of unrelated ingestion attempts.
+    sig_store.save_package(
+        replace(
+            pkg, spec_hash=active_spec.spec_hash, created_at=now + timedelta(hours=5)
+        )
+    )
+    for wave, status, hour, count in (
+        ("wave2", "failed", 12, 0),
+        ("wave3", "success", 14, 1),
+        ("wave2", "failed", 16, 0),
+    ):
+        with patch(
+            "ditto_data.catalog.lake_catalog_store._now_iso",
+            return_value=now.replace(hour=hour).isoformat(),
+        ):
+            cat.record_ingestion_run(
+                IngestionRunInput(
+                    wave=wave,
+                    dataset_key="eq_chip_distribution_daily",
+                    target_date=d2,
+                    status=status,
+                    rows_written=count,
+                )
+            )
+
+    def dispatch_state() -> str:
+        return (
+            health_svc.get_data_health()
+            .signal_dispatches[active_spec.strategy_id]
+            .state
+        )
+
+    assert dispatch_state() == "reissued"
+    for _ in range(121):
+        cat.record_ingestion_run(
+            IngestionRunInput(
+                wave="wave2",
+                dataset_key="eq_bar_daily",
+                target_date=d1,
+                status="skipped",
+            )
+        )
+    assert dispatch_state() == "reissued"
+
 
 @pytest.mark.integration
 def test_new_q11_alerts_and_scheduler_historical_tamper_hook(

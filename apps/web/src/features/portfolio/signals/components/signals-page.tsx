@@ -448,7 +448,13 @@ function SignalsPageSession({
 							: String(value);
 					const quote = liveQuotes.quoteByInstrumentId.get(row.instrument_id);
 					if (!quote || quote.last_price == null) {
-						return <span className="font-tabular">{showPrice(row.reference_price)}</span>;
+						return (
+							<span className="font-tabular">
+								{liveQuotes.isActive
+									? `盘中缺价 · 参考 ${showPrice(row.reference_price)}`
+									: showPrice(row.reference_price)}
+							</span>
+						);
 					}
 					const pct = quote.change_rate != null ? quote.change_rate * 100 : null;
 					const toneClass =
@@ -942,7 +948,8 @@ function SignalsPageSession({
 			<>
 				{!wb.hypothetical && (
 					<p className="text-sm text-(--text-secondary)">
-						实盘账户权益 · {wb.activeManualAccountName} · 编辑后转为独立假设
+						{wb.valuationComplete ? "实盘账户权益" : "账户估值不全 · 1R 待核"} · {wb.activeManualAccountName} ·
+						编辑后转为独立假设
 					</p>
 				)}
 				<PreTrade1RCalculator

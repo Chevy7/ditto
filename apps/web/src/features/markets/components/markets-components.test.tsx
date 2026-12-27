@@ -255,6 +255,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	});
 
 	it("supports J/K cursor selection, Space quick-chart split toggle, and Esc close restoring focus", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
 		await batchUpsertWatchlistItems([
 			{ instrument_id: 1000001, sort_order: 0 },
 			{ instrument_id: 1000004, sort_order: 1 },

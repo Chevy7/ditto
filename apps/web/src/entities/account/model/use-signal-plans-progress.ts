@@ -29,19 +29,32 @@ export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = 
 	};
 
 	const query = useQuery(signalPlanQueries.list(params, { enabled, isReopening: options.isReopening }));
-	const plans = query.data ?? [];
+	const plans = enabled ? (query.data ?? []) : [];
 
 	const byInstrumentId = useMemo(() => {
 		const map = new Map<number, SignalPlanDetailResponse>();
+		const ambiguous = new Set<number>();
 		for (const plan of plans) {
-			const existing = map.get(plan.instrument_id);
-			// Prefer active/pending/partially_booked/confirmed plan over vetoed when multiple exist
-			if (!existing || (existing.status === "vetoed" && plan.status !== "vetoed")) {
-				map.set(plan.instrument_id, plan);
+			const id = plan.instrument_id;
+			const existing = map.get(id);
+			if (!existing) {
+				map.set(id, plan);
+				continue;
 			}
+			const due = valuation?.asOfDate;
+			if (due && existing.earliest_executable_date !== plan.earliest_executable_date) {
+				if (existing.earliest_executable_date === due) continue;
+				if (plan.earliest_executable_date === due) {
+					map.set(id, plan);
+					ambiguous.delete(id);
+					continue;
+				}
+			}
+			ambiguous.add(id);
 		}
+		for (const id of ambiguous) map.delete(id);
 		return map;
-	}, [plans]);
+	}, [plans, valuation?.asOfDate]);
 
 	const byPlanId = useMemo(() => {
 		const map = new Map<string, SignalPlanDetailResponse>();

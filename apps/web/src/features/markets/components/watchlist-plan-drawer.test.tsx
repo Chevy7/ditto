@@ -3,10 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { batchUpsertWatchlistItems, listWatchlistItems } from "@/entities/instrument";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { server } from "@/test/setup-msw";
 import { WatchlistPage } from "./watchlist-page";
 
@@ -75,6 +76,12 @@ const MOCK_ENTRIES: Readonly<
 };
 
 describe("WatchlistPage — SQLite Persistence, PriceRuler, Thesis Editing & QDII T+1 Lag", () => {
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "POST_CLOSE");
+	});
+	afterEach(() => {
+		useQueryClockStore.getState().reset();
+	});
 	it("keeps an outstanding list distinct from an unstarted watchlist and never infers a zero plan count on error", async () => {
 		let release = () => {};
 		const waiting = new Promise<void>((r) => {
