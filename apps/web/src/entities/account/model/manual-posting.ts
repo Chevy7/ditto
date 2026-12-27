@@ -1,0 +1,178 @@
+export type ManualBusinessEventType =
+	| "opening_cash"
+	| "opening_position"
+	| "buy"
+	| "sell"
+	| "deposit"
+	| "withdrawal"
+	| "fee"
+	| "tax"
+	| "interest"
+	| "dividend"
+	| "transfer_in"
+	| "transfer_out"
+	| "split"
+	| "merge"
+	| "other_corporate_action";
+
+export type ManualAccountEventType = ManualBusinessEventType | "reversal" | "correction";
+
+export type ManualFlowPosition = "start_of_day" | "end_of_day" | "intraday";
+
+export interface ManualEventRequest {
+	expected_ledger_hash?: string;
+	actor: string;
+	attachment_refs: string[];
+	event_type: ManualBusinessEventType;
+	external_reference?: string | null;
+	fees: number | string;
+	gross_amount: number | string;
+	idempotency_key: string;
+	instrument_id?: number | null;
+	net_cash?: number | string | null;
+	note: string;
+	price: number | string;
+	quantity: number | string;
+	settlement_date: string;
+	tax: number | string;
+	trade_date: string;
+	flow_position?: ManualFlowPosition | null;
+	planned_entry?: number | string | null;
+	planned_stop?: number | string | null;
+	planned_target?: number | string | null;
+	risk_1r?: number | string | null;
+	tags?: string[] | null;
+	signal_id?: string | null;
+	executed_at?: string | null;
+}
+
+export interface ManualAccountEvent {
+	readonly account_id: string;
+	readonly account_kind: "manual";
+	readonly actor: string;
+	readonly attachment_refs: readonly string[];
+	readonly corrects_event_id: string | null;
+	readonly currency: "CNY";
+	readonly event_hash: string;
+	readonly event_id: string;
+	readonly event_type: ManualAccountEventType;
+	readonly executed_at?: string | null | undefined;
+	readonly external_reference: string | null;
+	readonly fees: string;
+	readonly flow_position?: ManualFlowPosition | null | undefined;
+	readonly gross_amount: string;
+	readonly idempotency_key: string;
+	readonly instrument_id: number | null;
+	readonly net_cash: string;
+	readonly note: string;
+	readonly price: string;
+	readonly quantity: string;
+	readonly recorded_at: string;
+	readonly replacement_event_type: ManualBusinessEventType | null;
+	readonly reverses_event_id: string | null;
+	readonly settlement_date: string;
+	readonly source: "manual_entry" | "file_import";
+	readonly tax: string;
+	readonly trade_date: string;
+	readonly planned_entry?: string | null | undefined;
+	readonly planned_stop?: string | null | undefined;
+	readonly planned_target?: string | null | undefined;
+	readonly risk_1r?: string | null | undefined;
+	readonly tags?: readonly string[] | undefined;
+	readonly signal_id?: string | null | undefined;
+}
+
+// Keep the journal's exact ROUND_HALF_UP units. In particular, quantity × price
+// has eight decimals before rounding to cents. No binary floating point or
+// fallback to zero for damaged receipts.
+function roundMagnitude(value: bigint, divisor: bigint) {
+	return (value + divisor / 2n) / divisor;
+}
+function units(input: string | number, scale: number) {
+	if (typeof input !== "string" && typeof input !== "number") return null;
+	const value = String(input).trim();
+	if (value.length > 128) return null;
+	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
+	if (!match || (!match[2] && !match[3])) return null;
+	const fraction = match[3] ?? "";
+	const shift = scale + Number(match[4] ?? 0) - fraction.length;
+	if (Math.abs(shift) > 256) return null;
+	const raw = BigInt((match[2] ?? "") + fraction);
+	const factor = 10n ** BigInt(Math.abs(shift));
+	const magnitude = shift >= 0 ? raw * factor : roundMagnitude(raw, factor);
+	return match[1] === "-" ? -magnitude : magnitude;
+}
+function sameOptional(
+	received: string | null | undefined,
+	requested: number | string | null | undefined,
+	scale: number,
+) {
+	if (requested == null || received == null) return requested == null && received == null;
+	const expected = units(requested, scale);
+	return expected !== null && expected === units(received, scale);
+}
+function matchesAmounts(event: ManualAccountEvent, body: ManualEventRequest) {
+	const quantity = units(body.quantity, 4),
+		price = units(body.price, 4);
+	const fees = units(body.fees, 2),
+		tax = units(body.tax, 2);
+	let gross = units(body.gross_amount, 2);
+	if (quantity === null || price === null || gross === null || fees === null || tax === null) return false;
+	if (gross === 0n && (body.event_type === "buy" || body.event_type === "sell") && quantity > 0n && price > 0n)
+		gross = roundMagnitude(quantity * price, 1000000n);
+	let cash: bigint | null = 0n;
+	if (body.net_cash != null) cash = units(body.net_cash, 2);
+	else if (["opening_cash", "deposit", "interest", "dividend", "sell"].includes(body.event_type))
+		cash = gross - fees - tax;
+	else if (["withdrawal", "fee", "tax", "buy"].includes(body.event_type)) cash = -gross - fees - tax;
+	return (
+		cash !== null &&
+		cash === units(event.net_cash, 2) &&
+		gross === units(event.gross_amount, 2) &&
+		quantity === units(event.quantity, 4) &&
+		price === units(event.price, 4) &&
+		fees === units(event.fees, 2) &&
+		tax === units(event.tax, 2) &&
+		sameOptional(event.planned_entry, body.planned_entry, 4) &&
+		sameOptional(event.planned_stop, body.planned_stop, 4) &&
+		sameOptional(event.planned_target, body.planned_target, 4) &&
+		sameOptional(event.risk_1r, body.risk_1r, 2)
+	);
+}
+
+export function matchesEvent(
+	accountId: string,
+	event: ManualAccountEvent | null | undefined,
+	body: ManualEventRequest,
+	corrects?: string,
+) {
+	if (
+		!event ||
+		event.account_id !== accountId ||
+		event.account_kind !== "manual" ||
+		event.currency !== "CNY" ||
+		event.source !== "manual_entry" ||
+		!event.event_id?.trim() ||
+		!event.event_hash?.trim() ||
+		event.idempotency_key !== body.idempotency_key ||
+		event.event_type !== (corrects ? "correction" : body.event_type) ||
+		event.corrects_event_id !== (corrects ?? null) ||
+		event.replacement_event_type !== (corrects ? body.event_type : null) ||
+		event.reverses_event_id !== null
+	)
+		return false;
+	return (
+		event.trade_date === body.trade_date &&
+		event.settlement_date === body.settlement_date &&
+		event.actor === body.actor &&
+		event.note === body.note &&
+		event.instrument_id === (body.instrument_id ?? null) &&
+		event.external_reference === (body.external_reference ?? null) &&
+		(event.signal_id ?? null) === (body.signal_id?.trim() ?? null) &&
+		(event.executed_at ?? null) === (body.executed_at?.trim() ?? null) &&
+		(event.flow_position ?? null) === (body.flow_position ?? null) &&
+		JSON.stringify(event.attachment_refs) === JSON.stringify(body.attachment_refs) &&
+		JSON.stringify(event.tags ?? []) === JSON.stringify([...new Set(body.tags?.map((t) => t.trim()))]) &&
+		matchesAmounts(event, body)
+	);
+}

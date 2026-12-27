@@ -41,7 +41,6 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
-    PortfolioSnapshot,
     is_consolidated_manual_account_id,
     resolve_control_state,
 )
@@ -1408,7 +1407,7 @@ class ManualAccountCommandHandler:
         rebuild_ok = True
         if candidate_new_events:
             try:
-                after_snap = self._validate_append(
+                after_snap = self._rebuilder.validate_append(
                     account, existing_events, tuple(candidate_new_events)
                 )
                 after_cash = after_snap.cash.available
@@ -1630,7 +1629,7 @@ class ManualAccountCommandHandler:
 
         if candidate_new_events and not errors:
             try:
-                self._validate_append(
+                self._rebuilder.validate_append(
                     account, existing_events, tuple(candidate_new_events)
                 )
             except AccountLedgerError as exc:
@@ -1717,7 +1716,7 @@ class ManualAccountCommandHandler:
                         f"reversal target is already reversed: {reverses_event_id}"
                     )
             try:
-                self._validate_append(account, prefix, (event,))
+                self._rebuilder.validate_append(account, prefix, (event,))
                 self._journal.append_manual_if_revision(
                     (event,), expected_ledger_hash=revision
                 )
@@ -1731,36 +1730,6 @@ class ManualAccountCommandHandler:
             except AccountLedgerError as exc:
                 raise AppCommandError(str(exc)) from exc
             return AccountCommandReceipt(account=account, event=event, status="created")
-
-    def _validate_append(
-        self,
-        account: AccountDefinition,
-        prefix: tuple[AccountEvent, ...],
-        additions: tuple[AccountEvent, ...],
-    ) -> PortfolioSnapshot:
-        events = (*prefix, *additions)
-        first = min(event.trade_date for event in additions)
-        latest = max(event.trade_date for event in events)
-        # A backdated debit may not borrow later funding. In an ordered batch
-        # sales also have to pass at their own date, before later settlements.
-        cutoffs = {event.trade_date for event in prefix if event.trade_date > first}
-        if cutoffs:
-            cutoffs.update(event.trade_date for event in additions)
-        elif any(e.settlement_date > e.trade_date for e in events):
-            cutoffs.update(
-                e.trade_date
-                for e in additions
-                if e.event_type
-                in {
-                    AccountEventType.SELL,
-                    AccountEventType.TRANSFER_OUT,
-                    AccountEventType.MERGE,
-                    AccountEventType.OTHER_CORPORATE_ACTION,
-                }
-            )
-        for as_of in sorted(cutoffs - {latest}):
-            self._rebuilder.rebuild(account=account, events=events, as_of=as_of)
-        return self._rebuilder.rebuild(account=account, events=events, as_of=latest)
 
     def _manual_event(
         self,

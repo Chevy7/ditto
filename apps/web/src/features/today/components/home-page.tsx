@@ -99,6 +99,8 @@ export function HomePage({
 	const [bookingActionId, setBookingActionId] = useState<string | null>(null);
 	const [bookingErrorText, setBookingErrorText] = useState<string | null>(null);
 	const bookPendingActionMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: async (item: TodayPendingCorporateActionViewModel) => {
 			setBookingActionId(item.actionId);
 			setBookingErrorText(null);

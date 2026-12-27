@@ -302,8 +302,10 @@ def _resolve_symbol_or_id(
     return None
 
 
-def _draft_key(account_id: str, as_of: str, tag: str, payload: str) -> str:
-    digest = sha256(f"{account_id}|{as_of}|{tag}|{payload}".encode()).hexdigest()[:16]
+def _draft_key(revision_scope: str, as_of: str, tag: str, payload: str) -> str:
+    digest = sha256(f"{revision_scope}|{as_of}|{tag}|{payload}".encode()).hexdigest()[
+        :16
+    ]
     return f"reconcile:{as_of}:{tag}:{digest}"
 
 
@@ -323,7 +325,7 @@ def _classify_position_diff(
 
 def _build_position_draft(
     *,
-    account_id: str,
+    revision_scope: str,
     as_of: str,
     diff: PositionReconciliationDiff,
     fallback_market_price: Decimal | None = None,
@@ -366,7 +368,7 @@ def _build_position_draft(
         trade_date=as_of,
         settlement_date=as_of,
         idempotency_key=_draft_key(
-            account_id,
+            revision_scope,
             as_of,
             f"pos-{diff.instrument_id}",
             f"{event_type}:{abs_qty}:{ref_price}",
@@ -384,7 +386,7 @@ def _build_position_draft(
 
 def _build_cash_drafts(
     *,
-    account_id: str,
+    revision_scope: str,
     as_of: str,
     cash_delta: Decimal,
 ) -> list[ReconciliationAdjustmentDraft]:
@@ -399,7 +401,9 @@ def _build_cash_drafts(
                 event_type="interest",
                 trade_date=as_of,
                 settlement_date=as_of,
-                idempotency_key=_draft_key(account_id, as_of, "cash-in", str(abs_cash)),
+                idempotency_key=_draft_key(
+                    revision_scope, as_of, "cash-in", str(abs_cash)
+                ),
                 instrument_id=None,
                 symbol=None,
                 quantity=_ZERO,
@@ -419,7 +423,7 @@ def _build_cash_drafts(
                 trade_date=as_of,
                 settlement_date=as_of,
                 idempotency_key=_draft_key(
-                    account_id, as_of, "cash-dep", str(abs_cash)
+                    revision_scope, as_of, "cash-dep", str(abs_cash)
                 ),
                 instrument_id=None,
                 symbol=None,
@@ -441,7 +445,9 @@ def _build_cash_drafts(
             event_type="fee",
             trade_date=as_of,
             settlement_date=as_of,
-            idempotency_key=_draft_key(account_id, as_of, "cash-fee", str(abs_cash)),
+            idempotency_key=_draft_key(
+                revision_scope, as_of, "cash-fee", str(abs_cash)
+            ),
             instrument_id=None,
             symbol=None,
             quantity=_ZERO,
@@ -460,7 +466,7 @@ def _build_cash_drafts(
             event_type="withdrawal",
             trade_date=as_of,
             settlement_date=as_of,
-            idempotency_key=_draft_key(account_id, as_of, "cash-wd", str(abs_cash)),
+            idempotency_key=_draft_key(revision_scope, as_of, "cash-wd", str(abs_cash)),
             instrument_id=None,
             symbol=None,
             quantity=_ZERO,
@@ -524,7 +530,7 @@ def _resolve_broker_positions(
 
 def _diff_positions(
     *,
-    account_id: str,
+    revision_scope: str,
     as_of: str,
     as_of_day: date,
     ditto_by_id: dict[int, PortfolioPositionSnapshot],
@@ -586,7 +592,7 @@ def _diff_positions(
                 else None
             )
             draft = _build_position_draft(
-                account_id=account_id,
+                revision_scope=revision_scope,
                 as_of=as_of,
                 diff=diff,
                 fallback_market_price=fallback_px,
@@ -640,6 +646,8 @@ def reconcile_account_snapshot(
     )
     warnings.extend(resolve_warns)
 
+    revision = snapshot.ledger_hash if journal_revision is None else journal_revision
+    revision_scope = f"{account_id}|{revision}"
     ditto_by_id: dict[int, PortfolioPositionSnapshot] = {
         pos.instrument_id: pos for pos in snapshot.positions
     }
@@ -650,7 +658,7 @@ def reconcile_account_snapshot(
         matched_count,
         mismatch_count,
     ) = _diff_positions(
-        account_id=account_id,
+        revision_scope=revision_scope,
         as_of=effective_as_of,
         as_of_day=as_of_day,
         ditto_by_id=ditto_by_id,
@@ -668,7 +676,7 @@ def reconcile_account_snapshot(
     )
     adjustment_drafts.extend(
         _build_cash_drafts(
-            account_id=account_id, as_of=effective_as_of, cash_delta=cash_delta
+            revision_scope=revision_scope, as_of=effective_as_of, cash_delta=cash_delta
         )
     )
 
@@ -679,9 +687,7 @@ def reconcile_account_snapshot(
     )
     return AccountSnapshotReconciliationResult(
         account_id=account_id,
-        ledger_hash=snapshot.ledger_hash
-        if journal_revision is None
-        else journal_revision,
+        ledger_hash=revision,
         as_of=effective_as_of,
         reconciled=reconciled,
         ditto_cash_total=ditto_cash_total,

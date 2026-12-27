@@ -212,29 +212,7 @@ class AccountLedgerRebuilder:
         _parse_date(as_of, "as_of")
         retained = tuple(event for event in events if event.trade_date <= as_of)
         self._validate_stream(account, retained)
-        active, replacements = _resolve_controls(retained)
-        projection = _ProjectionState(
-            available_cash=_ZERO,
-            settled_cash=_ZERO,
-            positions={},
-        )
-        for event in retained:
-            if event.event_type in {
-                AccountEventType.CORRECTION,
-                AccountEventType.REVERSAL,
-            }:
-                continue
-            replacement = replacements.get(event.event_id)
-            if replacement is not None:
-                self._apply(
-                    replacement,
-                    replacement.replacement_event_type,
-                    projection,
-                    as_of,
-                )
-            elif event.event_id in active:
-                self._apply(event, event.event_type, projection, as_of)
-
+        projection = self._project(retained, as_of)
         prices = valuation_prices or {}
         valuation_complete = all(
             instrument_id in prices for instrument_id in projection.positions
@@ -286,6 +264,80 @@ class AccountLedgerRebuilder:
             ledger_hash=_ledger_hash(retained),
             valuation_complete=valuation_complete,
         )
+
+    def validate_append(
+        self,
+        account: AccountDefinition,
+        prefix: tuple[AccountEvent, ...],
+        additions: tuple[AccountEvent, ...],
+    ) -> PortfolioSnapshot:
+        """
+        Check a candidate suffix at every affected debit and merge boundary.
+
+        The committed prefix is replayable. Hashes, ownership and uniqueness
+        are independent of the cutoff. Validate them once on the complete stream.
+        """
+        events = prefix + additions
+        latest = max(e.trade_date for e in events)
+        snapshot = self.rebuild(account=account, events=events, as_of=latest)
+        first = min(e.trade_date for e in additions)
+        # Additional cash never invalidates a previously valid position or flow.
+        if all(
+            e.event_type in _CASH_IN_TYPES and e.net_cash >= _ZERO for e in additions
+        ):
+            return snapshot
+        cutoffs = {e.trade_date for e in prefix if e.trade_date > first}
+        if cutoffs:
+            cutoffs.update(e.trade_date for e in additions)
+        else:
+            cutoffs.update(
+                e.trade_date
+                for e in additions
+                if (e.replacement_event_type or e.event_type)
+                in _POSITION_OUT_TYPES
+                | _CORPORATE_ACTION_TYPES
+                | {AccountEventType.SELL}
+            )
+        # A pending merge is the only settlement that can decrease inventory.
+        cutoffs.update(
+            e.settlement_date
+            for e in events
+            if (e.replacement_event_type or e.event_type) is AccountEventType.MERGE
+            and e.settlement_date > e.trade_date
+            and e.settlement_date >= first
+        )
+        for day in sorted(cutoffs - {latest}):
+            retained = tuple(e for e in events if e.trade_date <= day)
+            self._project(retained, day)
+        return snapshot
+
+    def _project(
+        self, retained: tuple[AccountEvent, ...], as_of: str
+    ) -> _ProjectionState:
+        active, replacements = _resolve_controls(retained)
+        projection = _ProjectionState(
+            available_cash=_ZERO,
+            settled_cash=_ZERO,
+            positions={},
+        )
+        for event in retained:
+            if event.event_type in {
+                AccountEventType.CORRECTION,
+                AccountEventType.REVERSAL,
+            }:
+                continue
+            replacement = replacements.get(event.event_id)
+            if replacement is not None:
+                self._apply(
+                    replacement,
+                    replacement.replacement_event_type,
+                    projection,
+                    as_of,
+                )
+            elif event.event_id in active:
+                self._apply(event, event.event_type, projection, as_of)
+
+        return projection
 
     @staticmethod
     def _validate_control_target(
@@ -481,7 +533,10 @@ def _apply_corporate_action(
     available_change = (
         direction * event.quantity if event.settlement_date <= as_of else _ZERO
     )
-    new_available_quantity = _quantity(state.available_quantity + available_change)
+    # A pending merge cannot leave the sold quantity available for a second sale.
+    new_available_quantity = min(
+        new_quantity, _quantity(state.available_quantity + available_change)
+    )
     if new_quantity <= _ZERO:
         raise AccountLedgerError("corporate action must leave positive quantity")
     if new_available_quantity < _ZERO:

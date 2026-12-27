@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import struct
 import zipfile
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from xml.sax.saxutils import escape
@@ -753,6 +754,40 @@ def test_reconcile_account_snapshot_diffs_and_idempotent_drafts(tmp_path) -> Non
     )
     assert e2e.reconciled is False
     assert e2e.cash_delta == Decimal("88.50")
+    first = e2e.adjustment_drafts[1]
+    cmd = RecordManualEventCommand(
+        account_id="manual-e2e",
+        expected_ledger_hash=e2e.ledger_hash,
+        event=ManualEventInput.cash(
+            event_type="deposit",
+            trade_date="2026-08-31",
+            settlement_date="2026-08-31",
+            idempotency_key=first.idempotency_key,
+            actor="user",
+            amount=first.gross_amount,
+        ),
+    )
+    assert handler.record(cmd).status == "created"
+    assert handler.record(cmd).status == "replayed"
+    again = handler.reconcile_snapshot(
+        account_id="manual-e2e", as_of="2026-08-31", broker_cash=Decimal("100177.00")
+    )
+    assert again.cash_delta == e2e.cash_delta
+    second = again.adjustment_drafts[1]
+    assert first.idempotency_key != second.idempotency_key
+    assert (
+        handler.record(
+            replace(
+                cmd,
+                expected_ledger_hash=again.ledger_hash,
+                event=replace(cmd.event, idempotency_key=second.idempotency_key),
+            )
+        ).status
+        == "created"
+    )
+    assert handler.reconcile_snapshot(
+        account_id="manual-e2e", as_of="2026-08-31", broker_cash=Decimal("100177.00")
+    ).reconciled
     journal.close()
 
 

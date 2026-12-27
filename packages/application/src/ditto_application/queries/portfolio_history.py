@@ -86,6 +86,7 @@ __all__ = [
     "HistoryPointView",
     "HistoryQuality",
     "HistorySegmentView",
+    "ManualDisplayHistoryRequest",
     "PaperHistoryRequest",
     "PaperHistoryResolveInput",
 ]
@@ -160,6 +161,15 @@ class AccountHistoryRequest:
             "publication_cutoff": self.publication_cutoff.isoformat(),
             "data_version_ids": list(self.data_version_ids),
         }
+
+
+@dataclass(frozen=True, kw_only=True)
+class ManualDisplayHistoryRequest(AccountHistoryRequest):
+    """Read-only clock view. The full revision is verified before projecting it."""
+
+    def result_identity(self) -> dict[str, object]:
+        """Separate a projected view from a strict published revision replay."""
+        return {**super().result_identity(), "ledger_view": "historical"}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -418,6 +428,28 @@ class _AccountHistoryEngine:
             effective=effective,
         )
 
+    def _visible_manual_events(
+        self,
+        events: tuple[AccountEvent, ...],
+        request: AccountHistoryRequest,
+    ) -> tuple[AccountEvent, ...]:
+        if not isinstance(request, ManualDisplayHistoryRequest):
+            if any(event.recorded_at > request.knowledge_cutoff for event in events):
+                raise _error(
+                    self._flavor,
+                    "LEDGER_CUTOFF_HIDDEN",
+                    "ledger revision contains events recorded after the cutoff",
+                )
+            return events
+        # The revision names the journal, including later bookings. Resolve
+        # controls only after removing facts unavailable at the chosen clock.
+        return tuple(
+            e
+            for e in events
+            if e.trade_date <= request.end_date
+            and e.recorded_at <= request.knowledge_cutoff
+        )
+
     def _load_consolidated_manual_streams(
         self,
         request: AccountHistoryRequest,
@@ -446,15 +478,10 @@ class _AccountHistoryEngine:
         total_events = 0
         for acct in manual_accounts:
             evs = tuple(self._journal.list_events(acct.account_id))
-            if any(ev.recorded_at > request.knowledge_cutoff for ev in evs):
-                raise _error(
-                    self._flavor,
-                    "LEDGER_CUTOFF_HIDDEN",
-                    "consolidated ledger contains events recorded after the cutoff",
-                )
             total_events += len(evs)
             full_hashes.append((acct.account_id, ledger_hash(evs)))
-            streams.append((acct, evs, resolve_effective_events(evs)))
+            visible = self._visible_manual_events(evs, request)
+            streams.append((acct, visible, resolve_effective_events(visible)))
 
         composite_hash = consolidate_ledger_hash(full_hashes)
         if total_events != request.ledger_event_count:
@@ -579,7 +606,12 @@ class _AccountHistoryEngine:
         valuation_dates = sorted(
             day
             for day in valuation.trading_days | event_dates
-            if start <= day <= end and (inception is None or day >= inception)
+            if start <= day <= end
+            and (
+                inception is not None
+                or not isinstance(request, ManualDisplayHistoryRequest)
+            )
+            and (inception is None or day >= inception)
         )
         observations, priced_dates, display_cash, gap_quality = (
             self._collect_consolidated_observations(
@@ -688,6 +720,8 @@ class _AccountHistoryEngine:
                 "LEDGER_REVISION_MISMATCH",
                 "computed ledger revision hash differs from request",
             )
+        if self._flavor.account_kind is AccountKind.MANUAL:
+            return self._visible_manual_events(prefix, request)
         if any(event.recorded_at > request.knowledge_cutoff for event in prefix):
             raise _error(
                 self._flavor,
@@ -737,7 +771,12 @@ class _AccountHistoryEngine:
         valuation_dates = sorted(
             day
             for day in bar_dates | event_dates
-            if start <= day <= end and (inception is None or day >= inception)
+            if start <= day <= end
+            and (
+                inception is not None
+                or not isinstance(request, ManualDisplayHistoryRequest)
+            )
+            and (inception is None or day >= inception)
         )
         result = self._series(
             request=request,

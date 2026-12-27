@@ -126,6 +126,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					accountKind: "manual",
 					startDate: "2026-05-01",
 					endDate: "2026-05-15",
+					valuationEndDate: "2026-05-14",
+					dataGeneration: 2,
+					ledgerHash: "rev",
 					twrRate: -0.025,
 					mwrXirrRate: 0.0,
 					conservation: {
@@ -163,7 +166,8 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		const postedHeaders: string[] = [];
 		let failNext = false;
 		server.use(
-			http.post("/api/v1/portfolio/accounts/:accountId/events", ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
 				postedHeaders.push(request.headers.get("Idempotency-Key") ?? "");
 				if (failNext) {
 					return HttpResponse.json({ detail: "insufficient cash" }, { status: 422 });
@@ -173,6 +177,14 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 						data: {
 							account: { account_id: "manual-1" },
 							event: {
+								currency: "CNY",
+								source: "manual_entry",
+								corrects_event_id: null,
+								reverses_event_id: null,
+								replacement_event_type: null,
+								external_reference: null,
+								account_kind: "manual",
+								...body,
 								event_id: "ev-ca-1",
 								event_type: "dividend",
 								account_id: "manual-1",
@@ -287,6 +299,15 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 						data: {
 							account: { account_id: "manual-1" },
 							event: {
+								currency: "CNY",
+								source: "manual_entry",
+								corrects_event_id: null,
+								reverses_event_id: null,
+								replacement_event_type: null,
+								external_reference: null,
+								account_kind: "manual",
+								...body,
+								net_cash: String(-Number(body.gross_amount)),
 								event_id: "ev-mv-1",
 								event_type: "tax",
 								account_id: "manual-1",

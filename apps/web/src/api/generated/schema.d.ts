@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 762859d1ffa66d9881438ea94872f15f6a22aa0d7efe0755bba0ef3cf893e00a
+ * Schema SHA-256: 2557bcce7d91110509002c40f362a31cf0cff8bd157cd40a4ee489bd7c57de30
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6435,11 +6435,15 @@ export interface components {
             /** Account Kind */
             account_kind: string;
             conservation: components["schemas"]["SevenTermEquityConservationResponse"];
+            /** Data Generation */
+            data_generation: number;
             /**
              * End Date
              * Format: date
              */
             end_date: string;
+            /** Ledger Hash */
+            ledger_hash: string;
             /** Mwr Xirr Rate */
             mwr_xirr_rate?: number | null;
             /**
@@ -6449,6 +6453,11 @@ export interface components {
             start_date: string;
             /** Twr Rate */
             twr_rate?: number | null;
+            /**
+             * Valuation End Date
+             * Format: date
+             */
+            valuation_end_date: string;
         };
         /**
          * AccountResponse
@@ -32817,6 +32826,7 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                ledger_view?: ("working" | "historical") | null;
                 /** @description Value positions at the latest visible closes for this clock. */
                 mark_to_market?: boolean;
                 recorded_through?: string | null;
@@ -32928,6 +32938,7 @@ export interface operations {
             query: {
                 as_of_date: string;
                 phase?: components["schemas"]["QueryPhase"];
+                ledger_view?: ("working" | "historical") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -33036,6 +33047,7 @@ export interface operations {
                 end_date: string;
                 phase?: components["schemas"]["QueryPhase"];
                 start_date?: string | null;
+                ledger_view?: ("working" | "historical") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

@@ -36,6 +36,7 @@ function pendingAmount(item: PendingCorporateActionViewModel) {
  */
 export function PendingCorporateActionsCard({
 	items,
+	asOfDate,
 	compact = false,
 	onBooked,
 }: {
@@ -50,6 +51,8 @@ export function PendingCorporateActionsCard({
 	const [manualTaxAmounts, setManualTaxAmounts] = useState<Readonly<Record<string, string>>>({});
 
 	const bookMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: async ({
 			item,
 			overrideGrossAmount,
@@ -119,7 +122,7 @@ export function PendingCorporateActionsCard({
 							{KIND_LABEL[first.actionKind]} {pendingAmount(first)}
 							{items.length > 1 ? ` · 另 ${items.length - 1} 笔` : ""}
 						</span>
-						<span className="text-(--text-tertiary)">派息日 100% 税前入账 · 卖出按 FIFO 补扣</span>
+						<span className="text-(--text-tertiary)">{asOfDate} 核对 · 派息日 100% 税前入账 · 卖出按 FIFO 补扣</span>
 					</summary>
 
 					{errorText && (

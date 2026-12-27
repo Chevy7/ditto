@@ -123,6 +123,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None = None,
         recorded_through: datetime | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """
         Return the exact as-of ledger; never fall back to wall-clock latest.
@@ -147,11 +148,22 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 as_of=as_of,
             )
+        # Only a historical display can project a partial stream. Financial
+        # checks that supply recorded_through still reject hidden events.
+        if historical_at is not None and (
+            recorded_through is not None or historical_at.tzinfo is None
+        ):
+            raise AppQueryError(
+                "ambiguous account history cutoff",
+                code="ACCOUNT_RECORDED_THROUGH_INVALID",
+                account_id=account_id,
+            )
         if is_consolidated_manual_account_id(account_id):
             return self._get_consolidated_manual(
                 as_of=as_of,
                 valuation_prices=valuation_prices,
                 recorded_through=recorded_through,
+                historical_at=historical_at,
             )
         account = self._journal.get_account(account_id)
         if account is None:
@@ -175,11 +187,12 @@ class AccountLedgerQuery:
                 account_id=account_id,
                 as_of=as_of,
             )
+        cutoff = historical_at or recorded_through
         events = tuple(
             event
             for event in full_stream
             if event.trade_date <= as_of
-            and (recorded_through is None or event.recorded_at <= recorded_through)
+            and (cutoff is None or event.recorded_at <= cutoff)
         )
         try:
             snapshot = self._rebuilder.rebuild(
@@ -213,6 +226,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None,
         recorded_through: datetime | None,
+        historical_at: datetime | None,
     ) -> AccountLedgerReadModel:
         manual_accounts = sorted(
             (
@@ -228,6 +242,7 @@ class AccountLedgerQuery:
         full_hashes: list[tuple[str, str]] = []
         total_full_events = 0
 
+        cutoff = historical_at or recorded_through
         for acct in manual_accounts:
             full_stream = tuple(self._journal.list_events(acct.account_id))
             if recorded_through is not None and any(
@@ -244,7 +259,7 @@ class AccountLedgerQuery:
                 ev
                 for ev in full_stream
                 if ev.trade_date <= as_of
-                and (recorded_through is None or ev.recorded_at <= recorded_through)
+                and (cutoff is None or ev.recorded_at <= cutoff)
             )
             try:
                 snap = self._rebuilder.rebuild(
@@ -303,6 +318,7 @@ class AccountLedgerQuery:
         as_of: str,
         recorded_through: datetime | None,
         valuation_clock: QueryClock | None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """Use the same PIT marks as order checks only when requested."""
         prices = None
@@ -316,8 +332,15 @@ class AccountLedgerQuery:
                 self._lake_query, valuation_clock
             )
             require_lake_generation(self._lake_query.latest_generation_id(), generation)
-        read = self.get_manual if kind == "manual" else self.get_paper
-        return read(
+        if kind == "manual":
+            return self.get_manual(
+                account_id=account_id,
+                as_of=as_of,
+                recorded_through=recorded_through,
+                valuation_prices=prices,
+                historical_at=historical_at,
+            )
+        return self.get_paper(
             account_id=account_id,
             as_of=as_of,
             recorded_through=recorded_through,
@@ -331,6 +354,7 @@ class AccountLedgerQuery:
         as_of: str,
         valuation_prices: Mapping[InstrumentId, Decimal] | None = None,
         recorded_through: datetime | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
         """Read an exact MANUAL ledger without exposing portfolio types to hosts."""
         result = self.get(
@@ -338,6 +362,7 @@ class AccountLedgerQuery:
             as_of=as_of,
             valuation_prices=valuation_prices,
             recorded_through=recorded_through,
+            historical_at=historical_at,
         )
         if result.account.kind.value != "manual":
             raise AppQueryError(

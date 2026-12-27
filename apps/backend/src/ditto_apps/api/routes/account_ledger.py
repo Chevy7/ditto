@@ -7,7 +7,7 @@ import base64
 import binascii
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -30,12 +30,14 @@ from ditto_application.commands.manual_attachments import (
     ManualAttachmentCommandHandler,
     UploadManualAttachmentCommand,
 )
+from ditto_application.exceptions import AppFieldError, AppValidationError
 from ditto_application.queries.account_catalog import ListManualAccountsQuery
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.dividend_actions import AccountTrustQueryService
 from ditto_application.queries.portfolio_history import (
     AccountHistoryRequest,
     GetManualHistoryQuery,
+    ManualDisplayHistoryRequest,
 )
 from ditto_kernel.query_clock import QueryClock, QueryPhase
 from fastapi import APIRouter, Path, Query, status
@@ -511,6 +513,10 @@ async def upload_manual_attachment(
     return APIResponse(data=ManualAttachmentResponse.model_validate(receipt))
 
 
+# Unspecified view preserves the original end-of-day API for other consumers.
+LedgerView = Literal["working", "historical"]
+
+
 @router.get(
     "/{account_id}/ledger",
     response_model=APIResponse[AccountLedgerResponse],
@@ -522,6 +528,7 @@ async def get_manual_account_ledger(
     account_id: Annotated[str, Path(min_length=1)],
     as_of_date: Annotated[date, Query()],
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+    ledger_view: Annotated[LedgerView | None, Query()] = None,
     mark_to_market: Annotated[
         bool,
         Query(
@@ -532,7 +539,11 @@ async def get_manual_account_ledger(
     consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
     """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
-    effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
+    effective_as_of = (
+        as_of_date
+        if ledger_view == "working"
+        else clock_daily_end_bound(as_of_date, phase)
+    ).isoformat()
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     result = await asyncio.to_thread(
         query.get_for_display,
@@ -541,6 +552,9 @@ async def get_manual_account_ledger(
         account_id=target_account_id,
         as_of=effective_as_of,
         recorded_through=recorded_through,
+        historical_at=clock_to_shanghai_cutoff(as_of_date, phase)
+        if ledger_view == "historical"
+        else None,
     )
     return APIResponse(
         data=AccountLedgerResponse.model_validate(result),
@@ -564,14 +578,26 @@ async def get_manual_account_history(
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     clock_date = params.as_of_date or params.end_date
     if params.end_date > clock_daily_end_bound(clock_date, params.phase):
-        raise UnprocessableEntityError(
+        raise AppValidationError(
             "end_date exceeds the last completed day at the requested phase",
             error_code="INVALID_DATE_RANGE",
+            field_errors=(
+                AppFieldError(
+                    pointer="/end_date",
+                    code="INVALID_DATE_RANGE",
+                    detail="结束日超过当前时相最后一个已完成日",
+                ),
+            ),
         )
     cutoff = clock_to_shanghai_cutoff(clock_date, params.phase)
+    request_type = (
+        ManualDisplayHistoryRequest
+        if params.as_of_date is not None
+        else AccountHistoryRequest
+    )
     result = await asyncio.to_thread(
         query.history,
-        AccountHistoryRequest(
+        request_type(
             account_id=target_account_id,
             start_date=params.start_date.isoformat(),
             end_date=params.end_date.isoformat(),
@@ -600,6 +626,7 @@ async def get_account_performance_summary(
     end_date: Annotated[date, Query()],
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
     start_date: Annotated[date | None, Query()] = None,
+    ledger_view: Annotated[LedgerView | None, Query()] = None,
 ) -> APIResponse[AccountPerformanceSummaryResponse]:
     """Return TWR, MWR/XIRR (0..1), and 7-term Decimal equity conservation."""
     effective_end = clock_daily_end_bound(end_date, phase)
@@ -607,7 +634,11 @@ async def get_account_performance_summary(
         query.get_performance_summary,
         account_id=account_id,
         start_date=start_date,
-        end_date=effective_end,
+        end_date=end_date if ledger_view == "working" else effective_end,
+        valuation_end_date=effective_end,
+        historical_at=clock_to_shanghai_cutoff(end_date, phase)
+        if ledger_view == "historical"
+        else None,
     )
     return APIResponse(
         data=AccountPerformanceSummaryResponse.model_validate(summary),
@@ -626,6 +657,7 @@ async def list_pending_corporate_actions(
     account_id: Annotated[str, Path(min_length=1)],
     as_of_date: Annotated[date, Query()],
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
+    ledger_view: Annotated[LedgerView | None, Query()] = None,
 ) -> APIResponse[PendingCorporateActionListResponse]:
     """List unbooked Manual ex-date dividends/splits and sell-date FIFO dividend tax."""
     effective_as_of = clock_daily_end_bound(as_of_date, phase)
@@ -633,6 +665,10 @@ async def list_pending_corporate_actions(
         query.list_pending_corporate_actions,
         account_id=account_id,
         as_of_date=effective_as_of,
+        ledger_date=as_of_date if ledger_view == "working" else effective_as_of,
+        historical_at=clock_to_shanghai_cutoff(as_of_date, phase)
+        if ledger_view == "historical"
+        else None,
     )
     return APIResponse(
         data=PendingCorporateActionListResponse(

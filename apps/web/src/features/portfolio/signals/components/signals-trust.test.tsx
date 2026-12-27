@@ -119,10 +119,32 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		let sent: unknown;
 		server.use(
 			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ params, request }) => {
-				sent = await request.json();
-				return HttpResponse.json({
-					data: { status: "created", account: { account_id: params["accountId"] }, event: { event_id: "evt-1" } },
-				});
+				const body = (await request.json()) as Record<string, unknown>;
+				sent = body;
+				return HttpResponse.json(
+					{
+						data: {
+							status: "created",
+							account: { account_id: params["accountId"] },
+							event: {
+								...body,
+								account_id: params["accountId"],
+								account_kind: "manual",
+								source: "manual_entry",
+								currency: "CNY",
+								event_id: "evt-1",
+								event_hash: "digest",
+								net_cash: String(-Number(body["gross_amount"]) - Number(body["fees"]) - Number(body["tax"])),
+								external_reference: null,
+								reverses_event_id: null,
+								corrects_event_id: null,
+								replacement_event_type: null,
+								idempotency_key: request.headers.get("Idempotency-Key"),
+							},
+						},
+					},
+					{ status: 201 },
+				);
 			}),
 		);
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
@@ -131,6 +153,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		fireEvent.change(screen.getByLabelText("实盘成交股数"), { target: { value: "100" } });
 		fireEvent.click(screen.getByTestId("signal-fill-submit"));
 		await waitFor(() => expect(sent).toMatchObject({ quantity: 100, price: 12, risk_1r: null }));
+		expect(await screen.findByText(/已记入 Manual 实盘账本/)).toBeVisible();
 	});
 	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
 		server.use(

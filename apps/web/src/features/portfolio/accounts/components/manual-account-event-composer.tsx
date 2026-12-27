@@ -268,6 +268,8 @@ export type ManualPostingOutcome = "confirmed" | "rejected" | "unknown";
 function canRestore(intent: ManualPosting): boolean {
 	const { form, key, payload } = intent;
 	if (
+		typeof intent.sourceDate !== "string" ||
+		!/^\d{4}-\d{2}-\d{2}$/.test(intent.sourceDate) ||
 		typeof key !== "string" ||
 		!/^manual-event:[a-f0-9-]{36}$/.test(key) ||
 		!form ||
@@ -402,7 +404,7 @@ export function ManualAccountEventComposer({
 	const clearStoredDraft = useManualDraftsStore((state) => state.clearDraft);
 
 	const [initialPosting] = useState(() =>
-		isCorrection || isHistoricalReadOnly ? null : useManualDraftsStore.getState().peekPosting(draftAccountKey, asOf),
+		isCorrection || isHistoricalReadOnly ? null : useManualDraftsStore.getState().peekPosting(draftAccountKey),
 	);
 	const savedPosting = initialPosting?.posting;
 	const [pending, setPending] = useState(() => (savedPosting && canRestore(savedPosting) ? savedPosting : null));
@@ -420,7 +422,11 @@ export function ManualAccountEventComposer({
 		if (correctionTarget) {
 			return emptyForm(asOf, correctionTarget, instrumentOptions);
 		}
-		return pending?.form ?? initialBuyReadRef.current?.draft ?? emptyForm(asOf, undefined, instrumentOptions);
+		return (
+			(pending?.sourceDate === asOf ? pending.form : undefined) ??
+			initialBuyReadRef.current?.draft ??
+			emptyForm(asOf, undefined, instrumentOptions)
+		);
 	});
 	const [pendingOverwrite, setPendingOverwrite] = useState<IncomingManualPlanDraft | null>(null);
 	const lastHandledIncomingRef = useRef<IncomingManualPlanDraft | undefined>(undefined);
@@ -453,24 +459,24 @@ export function ManualAccountEventComposer({
 			return;
 		}
 		const store = useManualDraftsStore.getState();
-		const intent = pending ?? { key, form, payload: JSON.stringify(body) };
-		if (!store.startPosting(draftAccountKey, asOf, intent)) return;
+		const intent = pending ?? { sourceDate: asOf, key, form, payload: JSON.stringify(body) };
+		if (!store.startPosting(draftAccountKey, intent)) return;
 		setSubmitting(true);
 		const result = await onSubmit(body).finally(() => setSubmitting(false));
 		if (result !== "confirmed" && result !== "rejected") {
 			setPending(intent);
 			return;
 		}
-		store.endPosting(draftAccountKey, asOf, key);
+		store.endPosting(draftAccountKey, key);
 		setPending(null);
 		setDraftKey(key);
 		if (result === "confirmed") {
 			setConfirmedKey(key);
 			const dir = toManualDraftDirection(form.eventType);
 			if (dir) {
-				const stored = store.getScopedDraft(draftAccountKey, dir, asOf).draft;
+				const stored = store.getScopedDraft(draftAccountKey, dir, intent.sourceDate).draft;
 				if (stored && JSON.stringify(toBody(stored, key)) === intent.payload)
-					clearStoredDraft(draftAccountKey, dir, asOf);
+					clearStoredDraft(draftAccountKey, dir, intent.sourceDate);
 			}
 		}
 	}
@@ -497,7 +503,7 @@ export function ManualAccountEventComposer({
 			}
 		}
 		const targetDir = toManualDraftDirection(nextType);
-		if (pending?.form.eventType === nextType) {
+		if (pending?.sourceDate === asOf && pending.form.eventType === nextType) {
 			setForm(pending.form);
 			setDraftKey(pending.key);
 			return;
@@ -656,6 +662,7 @@ export function ManualAccountEventComposer({
 						回执待核对 · {pending.form.tradeDate} ·{" "}
 						{EVENT_OPTIONS.find((o) => o.value === pending.form.eventType)?.label} {pending.form.grossAmount}
 					</p>
+					{pending.sourceDate !== asOf && <p>这是 {pending.sourceDate} 提交的请求。核对时将保留原交易日期和金额。</p>}
 					{matchesPending ? (
 						<p>再次提交将使用原请求核对，未查到流水时也不会换键。</p>
 					) : (

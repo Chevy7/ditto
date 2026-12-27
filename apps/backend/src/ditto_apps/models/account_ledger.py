@@ -937,6 +937,9 @@ class AccountPerformanceSummaryResponse(BaseModel):
     account_kind: str
     start_date: date
     end_date: date
+    valuation_end_date: date
+    data_generation: int
+    ledger_hash: str
     twr_rate: float | None = None
     mwr_xirr_rate: float | None = None
     conservation: SevenTermEquityConservationResponse

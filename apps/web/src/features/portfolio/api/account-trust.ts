@@ -8,6 +8,7 @@ export type PendingCorporateActionListDto = components["schemas"]["PendingCorpor
 
 export async function fetchAccountPerformanceSummary(params: {
 	readonly accountId: string;
+	readonly ledgerView?: "working" | "historical" | undefined;
 	readonly endDate: string;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 	readonly startDate?: string | undefined;
@@ -18,6 +19,7 @@ export async function fetchAccountPerformanceSummary(params: {
 			query: {
 				end_date: params.endDate,
 				phase: params.phase ?? "POST_CLOSE",
+				...(params.ledgerView ? { ledger_view: params.ledgerView } : {}),
 				...(params.startDate ? { start_date: params.startDate } : {}),
 			},
 		},
@@ -26,6 +28,7 @@ export async function fetchAccountPerformanceSummary(params: {
 
 export async function fetchPendingCorporateActions(params: {
 	readonly accountId: string;
+	readonly ledgerView?: "working" | "historical" | undefined;
 	readonly asOfDate: string;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 }): Promise<PendingCorporateActionListDto> {
@@ -35,6 +38,7 @@ export async function fetchPendingCorporateActions(params: {
 			query: {
 				as_of_date: params.asOfDate,
 				phase: params.phase ?? "POST_CLOSE",
+				...(params.ledgerView ? { ledger_view: params.ledgerView } : {}),
 			},
 		},
 	});

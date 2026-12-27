@@ -1,13 +1,12 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import { requireLiveManualAccount } from "@/entities/account";
+import { matchesEvent, requireLiveManualAccount } from "@/entities/account";
 import {
 	type AccountCatalogEntry,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	type CorrectManualEventRequest,
 	type CreateManualAccountRequest,
 	isConsolidatedManualAccountId,
-	type ManualAccountEvent,
 	type ManualAccountHistory,
 	type ManualAccountLedger,
 	type ManualAccountReceipt,
@@ -87,6 +86,7 @@ export async function fetchManualAccountLedger(
 	options?: {
 		readonly consolidatedManual?: boolean | undefined;
 		readonly markToMarket?: boolean;
+		readonly ledgerView?: "working" | "historical";
 		readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 	},
 ): Promise<ManualAccountLedger> {
@@ -97,6 +97,7 @@ export async function fetchManualAccountLedger(
 			path: { account_id: resolvedAccountId },
 			query: {
 				as_of_date: asOf,
+				...(options?.ledgerView ? { ledger_view: options.ledgerView } : {}),
 				...(options?.phase ? { phase: options.phase } : {}),
 				...(options?.markToMarket ? { mark_to_market: true } : {}),
 				...(recordedThrough ? { recorded_through: recordedThrough } : {}),
@@ -130,36 +131,7 @@ export async function fetchManualAccountHistory(
 	});
 }
 
-export function matchesEvent(
-	accountId: string,
-	event: ManualAccountEvent | undefined | null,
-	body: ManualEventRequest,
-) {
-	if (
-		!event ||
-		event.account_id !== accountId ||
-		event.account_kind !== "manual" ||
-		!event.event_id?.trim() ||
-		!event.event_hash?.trim() ||
-		event.idempotency_key !== body.idempotency_key ||
-		event.event_type !== body.event_type
-	)
-		return false;
-	if (body.event_type === "deposit" || body.event_type === "withdrawal") {
-		const decimal = (value: string) =>
-			value
-				.trim()
-				.replace(/^0+(?=\d)/, "")
-				.replace(/(\.\d*?)0+$/, "$1")
-				.replace(/\.$/, "");
-		return (
-			event.trade_date === body.trade_date &&
-			event.settlement_date === body.settlement_date &&
-			decimal(event.gross_amount) === decimal(String(body.gross_amount))
-		);
-	}
-	return true;
-}
+export { matchesEvent };
 
 export function postedEvent(accountId: string, receipt: ManualAccountReceipt, key: string) {
 	const event = receipt.event;
@@ -200,7 +172,7 @@ export async function correctManualAccountEvent(
 ): Promise<ManualAccountReceipt> {
 	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...replacementPayload } = body.replacement;
-	return await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
+	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
 		body: {
 			corrects_event_id: body.corrects_event_id,
 			expected_ledger_hash: body.expected_ledger_hash,
@@ -211,6 +183,10 @@ export async function correctManualAccountEvent(
 			header: { "Idempotency-Key": idempotency_key },
 		},
 	});
+	const event = postedEvent(accountId, receipt, idempotency_key);
+	if (!matchesEvent(accountId, event, body.replacement, body.corrects_event_id))
+		throw new Error("更正回执与原请求不符");
+	return receipt;
 }
 
 export async function reverseManualAccountEvent(
@@ -234,17 +210,19 @@ export async function previewManualReversal(
 	asOf: string,
 	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
 ): Promise<ReversalPreviewResponse> {
-	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals/preview", {
+	const preview = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals/preview", {
 		params: { path: { account_id: accountId } },
 		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase },
 	});
+	if (typeof preview?.can_reverse !== "boolean") throw new Error("预览结果不完整，请重新预览");
+	return preview;
 }
 
 export async function previewManualStatementImport(
 	accountId: string,
 	body: ManualStatementImportBody,
 ): Promise<StatementImportPreviewResponse> {
-	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/statement-imports/preview", {
+	const preview = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/statement-imports/preview", {
 		params: { path: { account_id: accountId } },
 		body: {
 			actor: body.actor ?? "local-user",
@@ -255,6 +233,8 @@ export async function previewManualStatementImport(
 			parser_format: body.parser_format ?? "auto",
 		},
 	});
+	if (typeof preview?.can_commit !== "boolean") throw new Error("预览结果不完整，请重新预览");
+	return preview;
 }
 
 export async function importManualStatement(

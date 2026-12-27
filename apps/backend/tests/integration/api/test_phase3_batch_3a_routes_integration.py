@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import polars as pl
@@ -45,7 +46,10 @@ def _seed_lake(state_root: Path) -> list[date]:
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [(d, True) for d in days] + [(date(2026, 12, d), True) for d in range(22, 26)],
+    )
 
     masters = [
         InstrumentMasterRow(
@@ -803,6 +807,7 @@ def test_phase3_batch_3a_end_to_end_routes(
 @pytest.mark.pit
 def test_manual_cutoffs_and_preview_commit_are_one_revision(
     phase3_client: tuple[TestClient, list[date]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, _ = phase3_client
     root = "/api/v1/portfolio/accounts"
@@ -839,10 +844,15 @@ def test_manual_cutoffs_and_preview_commit_are_one_revision(
         assert response.status_code == 200, response.text
         return response.json()["data"]
 
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr("ditto_apps.registry.manual_attachments.datetime", clock)
     assert cash("open", "opening_cash", "2026-12-22", "1000").status_code == 201
+    clock.now.return_value = datetime(2026, 12, 25, 6, 30, tzinfo=UTC)
     posted = cash("D", "deposit", "2026-12-25", "800")
     assert posted.status_code == 201, posted.text
     event = posted.json()["data"]["event"]
+    assert event["recorded_at"].startswith("2026-12-25T06:30:00")
     retry = cash("D", "deposit", "2026-12-25", "800").json()["data"]
     assert retry["status"] == "replayed"
     assert retry["event"] == event
@@ -880,7 +890,57 @@ def test_manual_cutoffs_and_preview_commit_are_one_revision(
     )
     assert rejected.status_code == 422, rejected.text
     assert "end_date" in rejected.text
+    assert rejected.json()["errors"][0]["pointer"] == "/end_date"
 
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for phase, day, total in (
+            ("PRE_OPEN", 24, "1000.00"),
+            ("POST_CLOSE", 25, "1800.00"),
+            ("PRE_OPEN", 24, "1000.00"),
+        ):
+            query = {"phase": phase, "as_of_date": "2026-12-25"}
+            basis = client.get(f"{identity}/ledger", params=query).json()["data"][
+                "ledger_revision"
+            ]
+            history = client.get(
+                f"{identity}/history",
+                params={
+                    **query,
+                    "start_date": "2026-12-22",
+                    "end_date": f"2026-12-{day}",
+                    "data_version_ids": ["lake:eq_bar_daily:gen-1"],
+                    "ledger_hash": basis["ledger_hash"],
+                    "ledger_event_count": basis["event_count"],
+                },
+            )
+            assert history.status_code == 200, history.text
+            result = history.json()["data"]
+            assert result["ledger_revision"] == basis
+            assert result["points"][-1]["total_value"] == total
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for mode, total in (("historical", "1000.00"), ("working", "1800.00")):
+            params = {"phase": "PRE_OPEN", "ledger_view": mode}
+            ledger = client.get(
+                f"{identity}/ledger", params={**params, "as_of_date": "2026-12-25"}
+            ).json()["data"]
+            assert ledger["snapshot"]["cash"]["total"] == total
+            summary = client.get(
+                f"{identity}/performance-summary",
+                params={**params, "end_date": "2026-12-25"},
+            )
+            assert summary.status_code == 200, summary.text
+            result = summary.json()["data"]
+            assert result["conservation"]["ending_equity"] == total
+            assert result["valuation_end_date"] == "2026-12-24"
+            assert isinstance(result["data_generation"], int)
+            assert result["ledger_hash"] == ledger["ledger_revision"]["ledger_hash"]
+            assert result["twr_rate"] in (None, 0.0)
+            pending = client.get(
+                f"{identity}/pending-corporate-actions",
+                params={**params, "as_of_date": "2026-12-25"},
+            )
+            assert pending.status_code == 200, pending.text
+            assert pending.json()["data"]["items"] == []
     before = preview("PRE_OPEN")
     assert not before["can_reverse"]
     assert before["before_cash_available"] == "1000.00"
@@ -914,3 +974,24 @@ def test_manual_cutoffs_and_preview_commit_are_one_revision(
     final = read("POST_CLOSE")
     assert final["snapshot"]["cash"]["total"] == "1050.00"
     assert final["ledger_revision"]["event_count"] == 4
+
+    # Recorded after both historical cutoffs, but economically backdated.
+    clock.now.return_value = datetime(2026, 12, 26, 3, tzinfo=UTC)
+    assert cash("backfill", "deposit", "2026-12-24", "60").status_code == 201
+    for identity in (account, f"{root}/ALL_MANUAL"):
+        for phase, total in (("PRE_OPEN", "1000.00"), ("POST_CLOSE", "1050.00")):
+            params = {"phase": phase, "ledger_view": "historical"}
+            historical = client.get(
+                f"{identity}/ledger", params={**params, "as_of_date": "2026-12-25"}
+            ).json()["data"]
+            assert historical["snapshot"]["cash"]["total"] == total
+            assert historical["ledger_revision"]["event_count"] == 5
+            metrics = client.get(
+                f"{identity}/performance-summary",
+                params={**params, "end_date": "2026-12-25"},
+            ).json()["data"]
+            assert metrics["conservation"]["ending_equity"] == total
+            assert (
+                metrics["ledger_hash"] == historical["ledger_revision"]["ledger_hash"]
+            )
+    assert read("POST_CLOSE")["snapshot"]["cash"]["total"] == "1110.00"

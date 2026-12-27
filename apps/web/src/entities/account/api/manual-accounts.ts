@@ -1,6 +1,7 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import { useQueryClockStore } from "@/entities/query-clock";
+import { type ManualEventRequest, matchesEvent } from "../model/manual-posting";
 
 export const CONSOLIDATED_MANUAL_ACCOUNT_ID = "ALL_MANUAL" as const;
 
@@ -74,22 +75,23 @@ export async function bookManualCorporateAction(item: PendingCorporateActionView
 	if (!item.ledgerHash?.trim() || !item.idempotencyKey?.trim())
 		throw new Error("缺少公司行动的账本版本或登记标识，请刷新后重试");
 	if (item.actionKind === "dividend_tax_manual_verify" && !overrideGrossAmount) throw new Error("请先人工核对代扣金额");
+	const body: Omit<ManualEventRequest, "idempotency_key"> = {
+		actor: "local-user",
+		attachment_refs: [],
+		expected_ledger_hash: item.ledgerHash,
+		event_type: item.suggestedEventType,
+		trade_date: item.eventDate,
+		settlement_date: item.eventDate,
+		instrument_id: item.instrumentId,
+		quantity: item.suggestedQuantity,
+		price: "0.0000",
+		gross_amount: overrideGrossAmount ?? item.suggestedGrossAmount,
+		fees: "0.00",
+		tax: "0.00",
+		note: overrideGrossAmount === "0.00" ? `${item.explanation}（人工确认实扣 0.00 元核销）` : item.explanation,
+	};
 	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
-		body: {
-			actor: "local-user",
-			attachment_refs: [],
-			expected_ledger_hash: item.ledgerHash,
-			event_type: item.suggestedEventType,
-			trade_date: item.eventDate,
-			settlement_date: item.eventDate,
-			instrument_id: item.instrumentId,
-			quantity: item.suggestedQuantity,
-			price: "0.0000",
-			gross_amount: overrideGrossAmount ?? item.suggestedGrossAmount,
-			fees: "0.00",
-			tax: "0.00",
-			note: overrideGrossAmount === "0.00" ? `${item.explanation}（人工确认实扣 0.00 元核销）` : item.explanation,
-		},
+		body,
 		params: {
 			path: { account_id: item.accountId },
 			header: { "Idempotency-Key": item.idempotencyKey },
@@ -97,12 +99,8 @@ export async function bookManualCorporateAction(item: PendingCorporateActionView
 	});
 	const event = receipt.event;
 	if (
-		!event?.event_id ||
-		!event.event_hash ||
-		event.event_type !== item.suggestedEventType ||
-		event.account_id !== item.accountId ||
+		!matchesEvent(item.accountId, event, { ...body, idempotency_key: item.idempotencyKey }) ||
 		receipt.account?.account_id !== item.accountId ||
-		event.idempotency_key !== item.idempotencyKey ||
 		(receipt.status !== "created" && receipt.status !== "replayed")
 	) {
 		throw new Error("公司行动回执待核对，请刷新账本");

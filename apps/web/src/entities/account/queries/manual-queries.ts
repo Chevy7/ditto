@@ -11,6 +11,7 @@ export async function refreshManualAccount(client: QueryClient, accountId: strin
 			["account-performance-summary", id],
 			["pending-corporate-actions", id],
 		]),
+		["trading", "manual-accounts"],
 		["trading", "history-comparison"],
 		["trading", "portfolio-comparison"],
 		["signal-plans", "sizing-capital-basis"],

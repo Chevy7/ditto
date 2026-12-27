@@ -193,6 +193,66 @@ def test_same_inventory_cannot_be_sold_twice(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("delayed_opening", [True, False])
+def test_merge_cannot_break_a_future_settlement_or_oversell(
+    tmp_path: Path,
+    *,
+    delayed_opening: bool,
+) -> None:
+    path = str(tmp_path / "merge.sqlite")
+    _seed(path)
+
+    def position(
+        key: str, event_type: AccountEventType, day: int, due: int, qty: int
+    ) -> RecordManualEventCommand:
+        price = Decimal("0") if event_type is AccountEventType.MERGE else Decimal("10")
+        return RecordManualEventCommand(
+            account_id="cash",
+            event=ManualEventInput(
+                event_type=event_type,
+                actor="user",
+                idempotency_key=key,
+                trade_date=f"2026-12-{day}",
+                settlement_date=f"2026-12-{due}",
+                instrument_id=InstrumentId(600519),
+                price=price,
+                quantity=Decimal(qty),
+                gross_amount=price * qty,
+            ),
+        )
+
+    with SqliteAccountEventJournal(path, ensure_schema=False) as store:
+        handler = _handler(store)
+        handler.record(
+            position(
+                "seed",
+                AccountEventType.TRANSFER_IN,
+                22,
+                25 if delayed_opening else 22,
+                100,
+            )
+        )
+        if delayed_opening:
+            with pytest.raises(AppCommandError, match="available quantity"):
+                handler.record(position("too-soon", AccountEventType.MERGE, 23, 24, 50))
+        handler.record(position("merge", AccountEventType.MERGE, 23, 25, 80))
+        with pytest.raises(AppCommandError, match="insufficient available position"):
+            handler.record(position("sell", AccountEventType.SELL, 24, 24, 50))
+    with SqliteAccountEventJournal(path, ensure_schema=False) as store:
+        events = store.list_events("cash")
+        assert len(events) == 3
+        for day in (23, 24, 25):
+            snapshot = AccountLedgerRebuilder().rebuild(
+                account=_ACCOUNT, events=events, as_of=f"2026-12-{day}"
+            )
+            current = snapshot.positions[0]
+            assert current.quantity == 20
+            assert current.available_quantity == (
+                0 if delayed_opening and day < 25 else 20
+            )
+        _handler(store).record(position("legal", AccountEventType.SELL, 25, 25, 20))
+
+
 def test_backfill_cannot_spend_later_funding(tmp_path: Path) -> None:
     path = str(tmp_path / "ledger.sqlite")
     _seed(path)

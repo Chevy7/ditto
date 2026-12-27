@@ -27,6 +27,9 @@ export interface AccountPerformanceSummaryViewModel {
 	readonly accountKind: string;
 	readonly startDate: string;
 	readonly endDate: string;
+	readonly valuationEndDate: string;
+	readonly dataGeneration: number;
+	readonly ledgerHash: string;
 	readonly twrRate: number | null;
 	readonly mwrXirrRate: number | null;
 	readonly conservation: SevenTermConservationViewModel;
@@ -66,6 +69,9 @@ export function mapAccountPerformanceDtoToViewModel(
 		accountKind: dto.account_kind,
 		startDate: dto.start_date,
 		endDate: dto.end_date,
+		valuationEndDate: dto.valuation_end_date,
+		dataGeneration: dto.data_generation,
+		ledgerHash: dto.ledger_hash,
 		twrRate: dto.twr_rate ?? null,
 		mwrXirrRate: dto.mwr_xirr_rate ?? null,
 		conservation: mapSevenTermConservationDtoToViewModel(dto.conservation),

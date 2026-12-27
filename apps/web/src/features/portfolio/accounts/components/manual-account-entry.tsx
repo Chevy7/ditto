@@ -12,7 +12,7 @@ import {
 	isConsolidatedManualAccountId,
 	recordManualAccountEvent,
 } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
+
 import { manualAccountsQueryOptions } from "../queries/accounts-queries";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountOnboardingWizard } from "./manual-account-onboarding-wizard";
@@ -89,7 +89,7 @@ export function ManualAccountEntry({
 				});
 			}
 			void refreshManualAccount(queryClient, accountId);
-			void queryClient.invalidateQueries({ queryKey: tradingKeys.manualAccounts() });
+
 			setStatus(cash > 0 ? "账户已创建，期初现金已写入不可变账本" : "账户已创建");
 			onAccountSelected?.(accountId);
 		} catch (error) {

@@ -1071,3 +1071,61 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
     assert perf_all.account_id == "ALL_MANUAL"
     assert perf_all.conservation.is_reconciled is True
     assert perf_all.conservation.residual == Decimal("0.00")
+
+    # A reversed booking is no longer effective. The same economic action can
+    # be booked again, without replaying its stale receipt or hiding sale 2.
+    action = "manual-ca:divtax:manual-1:101:2026-05-11:m1-sell-1"
+    keys = {action}
+
+    def pending_taxes() -> dict[str, str]:
+        return {
+            item.action_id: item.idempotency_key
+            for item in trust_svc.list_pending_corporate_actions(
+                account_id="manual-1", as_of_date=date(2026, 5, 11)
+            )
+            if item.action_kind == "dividend_tax_withholding"
+        }
+
+    target = "m1-tax-1"
+    for i in range(2):
+        journal.append(
+            create_account_event(
+                account=m1,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.REVERSAL,
+                    event_id=f"reverse-tax-{i}",
+                    trade_date="2026-05-11",
+                    settlement_date="2026-05-11",
+                    recorded_at=_NOW + timedelta(seconds=30 + i * 2),
+                    idempotency_key=f"reverse-tax-{i}",
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    reverses_event_id=target,
+                    note="核对后重记",
+                ),
+            )
+        )
+        key = pending_taxes()[action]
+        assert key not in keys
+        assert key == pending_taxes()[action]
+        assert len(key) <= 256
+        keys.add(key)
+        target = f"rebook-{i}"
+        journal.append(
+            create_account_event(
+                account=m1,
+                draft=AccountEventDraft(
+                    event_type=AccountEventType.TAX,
+                    event_id=target,
+                    trade_date="2026-05-11",
+                    settlement_date="2026-05-11",
+                    recorded_at=_NOW + timedelta(seconds=31 + i * 2),
+                    idempotency_key=key,
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=InstrumentId(101),
+                    gross_amount=Decimal("80.00"),
+                ),
+            )
+        )
+        assert pending_taxes() == {tax_items[0].action_id: tax_items[0].idempotency_key}

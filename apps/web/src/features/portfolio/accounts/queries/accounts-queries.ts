@@ -89,13 +89,18 @@ export function manualLedgerQueryOptions(
 	accountId: string,
 	asOf: string,
 	consolidatedManual: boolean,
-	options?: { readonly staleTime?: number | undefined; readonly phase?: "PRE_OPEN" | "POST_CLOSE" },
+	options?: {
+		readonly staleTime?: number | undefined;
+		readonly historical?: boolean;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE";
+	},
 ) {
 	const phase = options?.phase ?? "POST_CLOSE";
+	const ledgerView = options?.historical ? "historical" : "working";
 	const key = tradingKeys.manualLedger(accountId || "unselected", asOf);
 	return queryOptions({
-		queryKey: phase === "PRE_OPEN" ? ([...key, phase] as const) : key,
-		queryFn: () => fetchManualAccountLedger(accountId, asOf, undefined, { consolidatedManual, phase }),
+		queryKey: [...key, ledgerView, phase] as const,
+		queryFn: () => fetchManualAccountLedger(accountId, asOf, undefined, { consolidatedManual, phase, ledgerView }),
 		enabled: Boolean(accountId),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});
@@ -277,13 +282,13 @@ export function accountPerformanceSummaryQueryOptions(
 	accountId: string,
 	endDate: string,
 	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
-	enabled = true,
+	ledgerView?: "working" | "historical",
 ) {
 	return queryOptions({
-		queryKey: ["account-performance-summary", accountId || "unselected", endDate, phase] as const,
-		queryFn: () => fetchAccountPerformanceSummary({ accountId, endDate, phase }),
+		queryKey: ["account-performance-summary", accountId || "unselected", endDate, phase, ledgerView] as const,
+		queryFn: () => fetchAccountPerformanceSummary({ accountId, endDate, phase, ledgerView }),
 		select: mapAccountPerformanceDtoToViewModel,
-		enabled: enabled && Boolean(accountId),
+		enabled: Boolean(accountId),
 		retry: false,
 	});
 }
@@ -292,13 +297,13 @@ export function pendingCorporateActionsQueryOptions(
 	accountId: string,
 	asOfDate: string,
 	phase: "PRE_OPEN" | "POST_CLOSE" = "POST_CLOSE",
-	enabled = true,
+	ledgerView?: "working" | "historical",
 ) {
 	return queryOptions({
-		queryKey: ["pending-corporate-actions", accountId || "unselected", asOfDate, phase] as const,
-		queryFn: () => fetchPendingCorporateActions({ accountId, asOfDate, phase }),
+		queryKey: ["pending-corporate-actions", accountId || "unselected", asOfDate, phase, ledgerView] as const,
+		queryFn: () => fetchPendingCorporateActions({ accountId, asOfDate, phase, ledgerView }),
 		select: mapPendingCorporateActionListDtoToViewModels,
-		enabled: enabled && Boolean(accountId),
+		enabled: Boolean(accountId),
 		retry: false,
 	});
 }

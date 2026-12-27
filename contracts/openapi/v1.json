@@ -7317,9 +7317,17 @@
           "conservation": {
             "$ref": "#/components/schemas/SevenTermEquityConservationResponse"
           },
+          "data_generation": {
+            "title": "Data Generation",
+            "type": "integer"
+          },
           "end_date": {
             "format": "date",
             "title": "End Date",
+            "type": "string"
+          },
+          "ledger_hash": {
+            "title": "Ledger Hash",
             "type": "string"
           },
           "mwr_xirr_rate": {
@@ -7348,6 +7356,11 @@
               }
             ],
             "title": "Twr Rate"
+          },
+          "valuation_end_date": {
+            "format": "date",
+            "title": "Valuation End Date",
+            "type": "string"
           }
         },
         "required": [
@@ -7355,6 +7368,9 @@
           "account_kind",
           "start_date",
           "end_date",
+          "valuation_end_date",
+          "data_generation",
+          "ledger_hash",
           "conservation"
         ],
         "title": "AccountPerformanceSummaryResponse",
@@ -69911,6 +69927,26 @@
             }
           },
           {
+            "in": "query",
+            "name": "ledger_view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "working",
+                    "historical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ledger View"
+            }
+          },
+          {
             "description": "Value positions at the latest visible closes for this clock.",
             "in": "query",
             "name": "mark_to_market",
@@ -70150,6 +70186,26 @@
             }
           },
           {
+            "in": "query",
+            "name": "ledger_view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "working",
+                    "historical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ledger View"
+            }
+          },
+          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -70364,6 +70420,26 @@
                 }
               ],
               "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ledger_view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "working",
+                    "historical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ledger View"
             }
           },
           {

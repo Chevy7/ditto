@@ -23,7 +23,7 @@ import {
 	renameManualAccount,
 	reverseManualAccountEvent,
 } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
+
 import {
 	consolidatedManualRiskQueryOptions,
 	manualLedgerQueryOptions,
@@ -122,7 +122,11 @@ function AccountSession({
 	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
 	const [postedId, setPostedId] = useState<string>();
-	const [message, setMessage] = useState<string | null>(null);
+	const [message, updateMessage] = useState<string | null>(null);
+	function setMessage(value: string, id?: string) {
+		setPostedId(id);
+		updateMessage(value);
+	}
 	const [renamingAccount, setRenamingAccount] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
@@ -144,7 +148,7 @@ function AccountSession({
 
 	const readOnly = isConsolidated || clockMode === "historical";
 	// 实时账本包含当日已登记流水，历史盘前只读前一日截止的流水和计划。
-	const clockPhase = useQueryClockStore((state) => (state.mode === "historical" ? state.phase : "POST_CLOSE"));
+	const clockPhase = useQueryClockStore((state) => state.phase);
 	useEffect(() => {
 		if (!readOnly) return;
 		setReversalDraft(undefined);
@@ -153,9 +157,11 @@ function AccountSession({
 		setReconcileDrawerOpen(false);
 		setRenamingAccount(false);
 	}, [readOnly]);
-	const ledgerQuery = useQuery(
-		manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated, { phase: clockPhase }),
-	);
+	const ledgerOptions = manualLedgerQueryOptions(accountId ?? "", effectiveAsOf, isConsolidated, {
+		phase: clockPhase,
+		historical: clockMode === "historical",
+	});
+	const ledgerQuery = useQuery(ledgerOptions);
 	const consolidatedRiskQuery = useQuery(
 		consolidatedManualRiskQueryOptions(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidated, clockPhase),
 	);
@@ -178,7 +184,7 @@ function AccountSession({
 	const reversalPreviewQuery = useQuery(
 		manualReversalPreviewQueryOptions({
 			accountId,
-			phase: clockPhase,
+			phase: clockMode === "historical" ? clockPhase : "POST_CLOSE",
 			revision: activeReversalDraft?.revision,
 			reversesEventId: readOnly ? undefined : activeReversalDraft?.target.event_id,
 			asOf: effectiveAsOf,
@@ -217,9 +223,13 @@ function AccountSession({
 		}
 	};
 	const recordMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: (body: ManualEventRequest) => recordManualAccountEvent(accountId ?? "", body),
 	});
 	const correctionMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: ({
 			targetId,
 			body,
@@ -236,6 +246,8 @@ function AccountSession({
 			}),
 	});
 	const reversalMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		mutationFn: ({
 			targetId,
 			reason,
@@ -323,7 +335,7 @@ function AccountSession({
 			setExplanation(undefined);
 			return;
 		}
-		const fresh = queryClient.getQueryState<ManualAccountLedger>(tradingKeys.manualLedger(accountId, effectiveAsOf));
+		const fresh = queryClient.getQueryState<ManualAccountLedger>(ledgerOptions.queryKey);
 		const after = fresh?.status === "success" ? fresh.data : undefined;
 		setExplanation(
 			after ? { accountId, value: buildLedgerChangeExplanation(action, targetEventId, before, after) } : undefined,
@@ -348,12 +360,13 @@ function AccountSession({
 					event.replacement_event_type !== body.event_type
 				)
 					throw new Error("更正回执与原请求不符");
-				setPostedId(event.event_id);
+
 				setCorrectionTarget(undefined);
 				setMessage(
 					receipt.status === "replayed"
 						? "更正事件已重放（未重复入账）；原记录保持不变"
 						: "更正事件已追加；原记录保持不变",
+					event.event_id,
 				);
 				await refresh();
 				recordExplanation("correction", correction.event_id, before, receipt.status);
@@ -364,9 +377,9 @@ function AccountSession({
 					: await recordMutation.mutateAsync(body);
 				const event = postedEvent(accountId, receipt, body.idempotency_key);
 
-				setPostedId(event.event_id);
 				setMessage(
 					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
+					event.event_id,
 				);
 				await refresh();
 				setExplanation(undefined);
@@ -384,7 +397,7 @@ function AccountSession({
 	async function reverse(): Promise<void> {
 		if (!accountId || readOnly) return;
 		const draft = activeReversalDraft;
-		if (!draft?.reason.trim() || !verifiedPreview?.can_reverse || busy) return;
+		if (!draft?.reason.trim() || verifiedPreview?.can_reverse !== true || busy) return;
 		const before = ledgerQuery.data;
 		try {
 			if (useQueryClockStore.getState().mode === "historical") return;
@@ -397,12 +410,13 @@ function AccountSession({
 			const event = postedEvent(accountId, receipt, draft.key);
 			if (event.event_type !== "reversal" || event.reverses_event_id !== draft.target.event_id)
 				throw new Error("冲正回执与原请求不符");
-			setPostedId(event.event_id);
+
 			setReversalDraft(undefined);
 			setMessage(
 				receipt.status === "replayed"
 					? "冲正事件已重放（未重复入账）；原记录仍可审计"
 					: "冲正事件已追加；原记录仍可审计",
+				event.event_id,
 			);
 			await refresh();
 			recordExplanation("reversal", draft.target.event_id, before, receipt.status);

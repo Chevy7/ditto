@@ -40,6 +40,7 @@ from ditto_portfolio.account_projection import (
     CONSOLIDATED_MANUAL_ACCOUNT_NAME,
     AccountLedgerRebuilder,
     PortfolioSnapshot,
+    consolidate_ledger_hash,
     consolidate_portfolio_snapshots,
     is_consolidated_manual_account_id,
     resolve_effective_events,
@@ -69,6 +70,7 @@ from ditto_portfolio.accounting.lots import (
     apply_ledger_event_to_lots,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
 
 __all__ = [
@@ -180,6 +182,9 @@ class AccountPerformanceSummary:
     account_kind: str
     start_date: date
     end_date: date
+    valuation_end_date: date
+    data_generation: int
+    ledger_hash: str
     twr_rate: float | None
     mwr_xirr_rate: float | None
     conservation: SevenTermEquityConservation
@@ -352,8 +357,31 @@ def _accrue_tax_base_without_adding_shares(
     )
 
 
+def _booking_keys(
+    stream: Sequence[AccountEvent],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Map rebookings to their action, and pending actions to their next unused key.
+
+    Old receipts must remain replayable after reversal. Follow the append order
+    so a second reversal of the same action gets another bounded, stable key.
+    """
+    originals: dict[str, str] = {}
+    next_key: dict[str, str] = {}
+    for event in stream:
+        key = event.idempotency_key
+        if not key.startswith("manual-ca:"):
+            continue
+        action = originals.get(key, key)
+        successor = f"manual-ca:rebook:{event.event_hash}"
+        originals[successor] = action
+        next_key[action] = successor
+    return originals, next_key
+
+
 def _index_booked_markers(
     effective: Sequence[AccountEvent],
+    originals: Mapping[str, str],
 ) -> tuple[dict[str, list[AccountEvent]], _BookedMarkers]:
     booked_div: set[tuple[int, str]] = set()
     booked_split: set[tuple[int, str]] = set()
@@ -371,8 +399,9 @@ def _index_booked_markers(
         elif et is AccountEventType.SPLIT:
             booked_split.add(key)
         elif et is AccountEventType.TAX:
-            if ev.idempotency_key.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
-                tax_idems.add(ev.idempotency_key)
+            action = originals.get(ev.idempotency_key, ev.idempotency_key)
+            if action.startswith(DIVIDEND_TAX_IDEMPOTENCY_PREFIX):
+                tax_idems.add(action)
             else:
                 unlinked_tax_counts[key] += 1
     return by_date, _BookedMarkers(
@@ -774,6 +803,8 @@ class AccountTrustQueryService:
         *,
         account_id: str | None,
         as_of_date: date,
+        ledger_date: date | None = None,
+        historical_at: datetime | None = None,
     ) -> tuple[PendingCorporateActionItem, ...]:
         """
         Detect unbooked ex-date dividends/splits and sell-date FIFO dividend taxes.
@@ -797,6 +828,7 @@ class AccountTrustQueryService:
         if not accounts:
             return ()
 
+        generation = self._lake_query.latest_generation_id()
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
         }
@@ -807,8 +839,11 @@ class AccountTrustQueryService:
                     acct,
                     as_of_date=as_of_date,
                     inst_meta=inst_meta,
+                    ledger_date=ledger_date or as_of_date,
+                    historical_at=historical_at,
                 )
             )
+        require_lake_generation(self._lake_query.latest_generation_id(), generation)
         items.sort(key=lambda item: (item.event_date, item.account_id, item.action_id))
         return tuple(items)
 
@@ -817,11 +852,16 @@ class AccountTrustQueryService:
         acct: AccountDefinition,
         *,
         as_of_date: date,
+        ledger_date: date,
+        historical_at: datetime | None,
         inst_meta: Mapping[int, InstrumentMasterRow],
     ) -> list[PendingCorporateActionItem]:
         stream = self._journal.list_events(acct.account_id)
         raw_events = tuple(
-            ev for ev in stream if ev.trade_date <= as_of_date.isoformat()
+            ev
+            for ev in stream
+            if ev.trade_date <= ledger_date.isoformat()
+            and (historical_at is None or ev.recorded_at <= historical_at)
         )
         effective = resolve_effective_events(raw_events)
         touched_iids = sorted(
@@ -843,7 +883,8 @@ class AccountTrustQueryService:
                 divs_by_date.setdefault(div.ex_date.isoformat(), []).append(div)
                 divs_by_iid.setdefault(div.instrument_id, []).append(div)
 
-        events_by_date, markers = _index_booked_markers(effective)
+        originals, next_key = _booking_keys(stream)
+        events_by_date, markers = _index_booked_markers(effective, originals)
         lots: tuple[PositionLot, ...] = ()
         pending: list[PendingCorporateActionItem] = []
         for d_iso in sorted(set(events_by_date) | set(divs_by_date)):
@@ -867,18 +908,27 @@ class AccountTrustQueryService:
                 divs_by_iid=divs_by_iid,
             )
         revision = ledger_hash(stream)
-        return [replace(item, ledger_hash=revision) for item in pending]
+        return [
+            replace(
+                item,
+                ledger_hash=revision,
+                idempotency_key=next_key.get(item.action_id, item.idempotency_key),
+            )
+            for item in pending
+        ]
 
     def _resolve_account_and_events(
         self,
         account_id: str,
         *,
         end_date: date,
+        historical_at: datetime | None,
     ) -> tuple[
         AccountDefinition,
         tuple[AccountEvent, ...],
         tuple[AccountEvent, ...],
         AccountLedgerRebuilder,
+        str,
     ]:
         e_iso = end_date.isoformat()
         if is_consolidated_manual_account_id(account_id):
@@ -898,11 +948,15 @@ class AccountTrustQueryService:
             )
             visible_list: list[AccountEvent] = []
             effective_list: list[AccountEvent] = []
+            hashes: list[tuple[str, str]] = []
             for aid in sorted(manual_accts):
+                stream = self._journal.list_events(aid)
+                hashes.append((aid, ledger_hash(stream)))
                 vis = tuple(
                     ev
-                    for ev in self._journal.list_events(aid)
+                    for ev in stream
                     if ev.trade_date <= e_iso
+                    and (historical_at is None or ev.recorded_at <= historical_at)
                 )
                 visible_list.extend(vis)
                 effective_list.extend(resolve_effective_events(vis))
@@ -913,15 +967,26 @@ class AccountTrustQueryService:
                 _ConsolidatedManualRebuilder(
                     inner=self._rebuilder, accounts=manual_accts
                 ),
+                consolidate_ledger_hash(hashes),
             )
 
         acct = self._journal.get_account(account_id)
         if acct is None:
             raise AppNotFoundError(f"account not found: {account_id}")
+        stream = self._journal.list_events(account_id)
         visible = tuple(
-            ev for ev in self._journal.list_events(account_id) if ev.trade_date <= e_iso
+            ev
+            for ev in stream
+            if ev.trade_date <= e_iso
+            and (historical_at is None or ev.recorded_at <= historical_at)
         )
-        return acct, visible, resolve_effective_events(visible), self._rebuilder
+        return (
+            acct,
+            visible,
+            resolve_effective_events(visible),
+            self._rebuilder,
+            ledger_hash(stream),
+        )
 
     def get_performance_summary(
         self,
@@ -929,14 +994,18 @@ class AccountTrustQueryService:
         account_id: str,
         start_date: date | None = None,
         end_date: date,
+        valuation_end_date: date | None = None,
+        historical_at: datetime | None = None,
     ) -> AccountPerformanceSummary:
         """
         Compute ``twr_rate``, ``mwr_xirr_rate`` (0..1) and exact 7-term conservation.
 
         Supports ``MANUAL``, ``PAPER``, and consolidated ``ALL_MANUAL`` accounts.
         """
-        acct, visible, effective, rebuilder = self._resolve_account_and_events(
-            account_id, end_date=end_date
+        acct, visible, effective, rebuilder, revision = (
+            self._resolve_account_and_events(
+                account_id, end_date=end_date, historical_at=historical_at
+            )
         )
         if start_date is None:
             opening_dates = [
@@ -974,11 +1043,13 @@ class AccountTrustQueryService:
         held_iids = sorted(
             {int(ev.instrument_id) for ev in effective if ev.instrument_id is not None}
         )
+        generation = self._lake_query.latest_generation_id()
+        valuation_end = valuation_end_date or end_date
         raw_closes = _load_raw_closes_by_date(
             self._lake_query,
             instrument_ids=held_iids,
             start_date=prior_day - timedelta(days=15),
-            end_date=end_date,
+            end_date=valuation_end,
         )
         conservation = compute_seven_term_equity_conservation(
             account=acct,
@@ -1002,7 +1073,11 @@ class AccountTrustQueryService:
                 rebuilder=rebuilder,
             )
         )
+        require_lake_generation(self._lake_query.latest_generation_id(), generation)
         return AccountPerformanceSummary(
+            valuation_end_date=valuation_end,
+            ledger_hash=revision,
+            data_generation=generation,
             account_id=acct.account_id,
             account_kind=acct.kind.value,
             start_date=eff_start,

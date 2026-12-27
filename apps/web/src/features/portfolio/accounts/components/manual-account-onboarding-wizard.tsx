@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { refreshManualAccount } from "@/entities/account";
 import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
@@ -11,7 +12,6 @@ import {
 	type OnboardingPreviewResponse,
 	previewAccountOnboarding,
 } from "../../api/manual-accounts";
-import { tradingKeys } from "../../api/query-keys";
 
 const INPUT_CLASS =
 	"h-8 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus) disabled:opacity-60";
@@ -280,7 +280,7 @@ export function ManualAccountOnboardingWizard({ defaultCutoffDate, onCompleted }
 			);
 			setCommitReceipt(receipt);
 			setElapsedSec(Number(((Date.now() - startedAtRef.current) / 1000).toFixed(1)));
-			void queryClient.invalidateQueries({ queryKey: tradingKeys.manualAccounts() });
+			void refreshManualAccount(queryClient, accountId);
 		} catch (err) {
 			setErrorMsg(`原子建账提交失败（未留下半个账户）：${describeApiError(err)}`);
 		} finally {

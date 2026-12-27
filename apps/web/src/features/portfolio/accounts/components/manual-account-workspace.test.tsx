@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
@@ -101,6 +101,36 @@ const ledger: Ledger = {
 		valuation_complete: true,
 	},
 };
+
+function receiptFields(body: ManualEventRequest): Partial<Ledger["events"][number]> {
+	const gross =
+		Number(body.gross_amount) || (body.event_type === "buy" ? Number(body.price) * Number(body.quantity) : 0);
+	return {
+		actor: body.actor,
+		trade_date: body.trade_date,
+		settlement_date: body.settlement_date,
+		instrument_id: body.instrument_id ?? null,
+		flow_position: body.flow_position ?? null,
+		price: String(body.price),
+		quantity: String(body.quantity),
+		gross_amount: gross.toFixed(2),
+		fees: String(body.fees),
+		tax: String(body.tax),
+		net_cash: String(
+			body.net_cash ?? (body.event_type === "buy" ? -gross : gross) - Number(body.fees) - Number(body.tax),
+		),
+		note: body.note,
+		attachment_refs: body.attachment_refs,
+		external_reference: body.external_reference ?? null,
+		tags: body.tags ?? [],
+		planned_entry: body.planned_entry?.toString(),
+		planned_stop: body.planned_stop?.toString(),
+		planned_target: body.planned_target?.toString(),
+		risk_1r: body.risk_1r?.toString(),
+		executed_at: body.executed_at,
+		signal_id: body.signal_id,
+	};
+}
 
 function responseEvent(overrides: Partial<Ledger["events"][number]>): Ledger["events"][number] {
 	const original = ledger.events[0];
@@ -251,6 +281,7 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...receiptFields(body),
 								event_type: body.event_type,
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 							}),
@@ -305,6 +336,7 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...receiptFields(body),
 								event_type: body.event_type,
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 							}),
@@ -385,6 +417,7 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...receiptFields(body),
 								event_type: body.event_type,
 								idempotency_key: idempotencyKey,
 							}),
@@ -472,6 +505,7 @@ describe("ManualAccountWorkspace", () => {
 				return HttpResponse.json({ data: { plans: [] } });
 			}),
 			http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+				expect(new URL(request.url).searchParams.get("ledger_view")).toBe("historical");
 				phases.push(new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE");
 				return HttpResponse.json({ data: ledger });
 			}),
@@ -580,6 +614,7 @@ describe("ManualAccountWorkspace", () => {
 								corrects_event_id: body.corrects_event_id,
 								event_type: "correction",
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
+								...receiptFields(body.replacement),
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -645,6 +680,7 @@ describe("ManualAccountWorkspace", () => {
 							account: receiptAccount(postedAccount),
 							event: responseEvent({
 								account_id: postedAccount,
+								...receiptFields(body),
 								event_type: body.event_type,
 								idempotency_key: idempotencyKey,
 							}),
@@ -703,7 +739,7 @@ describe("ManualAccountWorkspace", () => {
 				);
 			}),
 			http.post(/\/api\/v1\/portfolio\/accounts\/[^/]+\/events$/, async ({ request }) => {
-				await request.json();
+				const body = (await request.json()) as ManualEventRequest;
 				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
 				eventKeys.push(idempotencyKey);
 				openingAttempts += 1;
@@ -717,6 +753,7 @@ describe("ManualAccountWorkspace", () => {
 							account: receiptAccount(postedAccount),
 							event: responseEvent({
 								account_id: postedAccount,
+								...receiptFields(body),
 								event_type: "opening_cash",
 								idempotency_key: idempotencyKey,
 							}),
@@ -772,6 +809,7 @@ describe("ManualAccountWorkspace", () => {
 							account: receiptAccount(postedAccount),
 							event: responseEvent({
 								account_id: postedAccount,
+								...receiptFields(body),
 								event_type: body.event_type,
 								idempotency_key: idempotencyKey,
 							}),
@@ -1013,6 +1051,7 @@ describe("ManualAccountWorkspace", () => {
 								corrects_event_id: "event-001",
 								event_type: "correction",
 								idempotency_key: idempotencyKey,
+								...receiptFields(body.replacement),
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1059,6 +1098,7 @@ describe("ManualAccountWorkspace", () => {
 								corrects_event_id: "event-001",
 								event_type: "correction",
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
+								...receiptFields(body.replacement),
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1132,6 +1172,7 @@ describe("ManualAccountWorkspace", () => {
 								corrects_event_id: "event-001",
 								event_type: "correction",
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
+								...receiptFields(body.replacement),
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -1379,6 +1420,7 @@ describe("ManualAccountWorkspace", () => {
 						data: {
 							account: ledger.account,
 							event: responseEvent({
+								...receiptFields(postedEvent),
 								event_type: postedEvent.event_type,
 								idempotency_key: request.headers.get("Idempotency-Key") ?? "",
 							}),
@@ -1581,6 +1623,8 @@ describe("Manual preview and posting recovery", () => {
 	function deposit(key: string) {
 		return responseEvent({
 			event_type: "deposit",
+			note: "",
+			attachment_refs: [],
 			event_id: "evt-deposit",
 			trade_date: "2026-08-31",
 			settlement_date: "2026-08-31",
@@ -1589,6 +1633,63 @@ describe("Manual preview and posting recovery", () => {
 			idempotency_key: key,
 		});
 	}
+	it("never queues an offline mutation that would run after switching account", async () => {
+		const writes: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) =>
+				HttpResponse.json({ data: { ...ledger, account: receiptAccount(String(params["accountId"])) } }),
+			),
+			http.post("/api/v1/portfolio/accounts/:accountId/events", ({ params }) => {
+				writes.push(String(params["accountId"]));
+				return HttpResponse.error();
+			}),
+		);
+		const view = render(account, { wrapper: createWrapper() });
+		await screen.findByTestId("manual-draft-tab-deposit");
+		onlineManager.setOnline(false);
+		try {
+			await enterDeposit();
+			await screen.findByText(/回执待核对/);
+			expect(writes).toEqual(["manual-a"]);
+			view.rerender(<ManualAccountWorkspace accountId="manual-b" asOf="2026-08-31" />);
+		} finally {
+			act(() => onlineManager.setOnline(true));
+		}
+		await screen.findByTestId("manual-draft-tab-deposit");
+		expect(writes).toEqual(["manual-a"]);
+		expect(screen.queryByText(/回执待核对/)).toBeNull();
+	});
+	it("requires explicit restoration of the previous day's intent, never sends the new date", async () => {
+		const writes: { key: string | null; body: string }[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+				const key = request.headers.get("Idempotency-Key");
+				writes.push({ key, body: await request.text() });
+				return writes.length === 1
+					? HttpResponse.error()
+					: HttpResponse.json(
+							{ data: { account: ledger.account, event: deposit(key ?? ""), status: "replayed" } },
+							{ status: 201 },
+						);
+			}),
+		);
+		const view = render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/回执待核对/);
+		view.unmount();
+		useManualDraftsStore.getState().resetAll();
+		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-09-01" />, { wrapper: createWrapper() });
+		await screen.findByText(/回执待核对.*2026-08-31/);
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-09-01");
+		expect(writes).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "恢复待核对输入" }));
+		expect(screen.getByLabelText("交易日期")).toHaveValue("2026-08-31");
+		fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
+		await screen.findByText(/evt-deposit/);
+		expect(writes).toHaveLength(2);
+		expect(writes[1]).toEqual(writes[0]);
+	});
 	it.each(["before", "after", "wrong receipt", "different amount"])(
 		"retains a single deposit through %s delivery, tab change, account switch and reload",
 		async (failure) => {
