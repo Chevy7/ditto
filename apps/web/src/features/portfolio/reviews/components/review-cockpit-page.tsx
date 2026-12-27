@@ -180,9 +180,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				accessor: (t) => t.ticker,
 				render: (t) => (
 					<span className="font-data font-medium text-(--text-primary)">
-						<span className="block max-w-40 whitespace-normal break-all">
-							{t.name} {t.ticker}
-						</span>
+						<span className="block max-w-28 whitespace-normal break-words">{t.name}</span>
+						<span className="block whitespace-nowrap">{t.ticker}</span>
 						<span className="font-tabular">
 							{t.quantity} 股 · {t.is_closed ? "已平仓" : "持仓"}
 						</span>
@@ -202,21 +201,18 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			},
 			{
 				id: "net_pnl",
-				header: "净损益（元）",
+				header: "净损益(元) / R",
 				numeric: true,
 				sortable: true,
 				accessor: (t) => t.net_pnl,
 				render: (t) => (
-					<span className={t.net_pnl > 0 ? "text-(--market-up-fg)" : t.net_pnl < 0 ? "text-(--market-down-fg)" : ""}>
-						{fmtReviewSignedMoney(t.net_pnl)}
-					</span>
+					<div className="grid justify-items-end">
+						<span className={t.net_pnl > 0 ? "text-(--market-up-fg)" : t.net_pnl < 0 ? "text-(--market-down-fg)" : ""}>
+							{fmtReviewSignedMoney(t.net_pnl)}
+						</span>
+						<span>{t.realized_r !== null ? `${t.realized_r >= 0 ? "+" : ""}${t.realized_r.toFixed(2)}R` : "—"}</span>
+					</div>
 				),
-			},
-			{
-				id: "realized_r",
-				header: "实际 R",
-				numeric: true,
-				render: (t) => (t.realized_r !== null ? `${t.realized_r >= 0 ? "+" : ""}${t.realized_r.toFixed(2)}R` : "—"),
 			},
 			{
 				id: "mae_mfe",
@@ -238,6 +234,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					<Button
 						size="xs"
 						variant="secondary"
+						aria-label={`${t.name} ${t.ticker} K 线回放`}
 						data-testid={`review-replay-btn-${t.trade_id}`}
 						onClick={(e) => {
 							rc.tradeReplayReturnFocusRef.current = e.currentTarget;
@@ -245,7 +242,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 							rc.setSelectedTradeId(t.trade_id);
 						}}
 					>
-						K 线回放
+						回放
 					</Button>
 				),
 			},

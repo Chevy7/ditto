@@ -94,14 +94,19 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 		setExpandedCategory((prev) => (prev === category ? null : category));
 	};
 
-	const displayPrice =
+	const livePrice =
 		liveQuote?.last_price != null && Number.isFinite(liveQuote.last_price) && liveQuote.last_price > 0
 			? liveQuote.last_price
-			: risk?.latest_close != null && Number.isFinite(risk.latest_close) && risk.latest_close > 0
-				? risk.latest_close
-				: null;
+			: null;
+	const displayPrice =
+		livePrice ??
+		(risk?.latest_close != null && Number.isFinite(risk.latest_close) && risk.latest_close > 0
+			? risk.latest_close
+			: null);
 	const displayChangePct =
-		liveQuote?.change_rate != null && Number.isFinite(liveQuote.change_rate) ? liveQuote.change_rate : null;
+		livePrice !== null && liveQuote?.change_rate != null && Number.isFinite(liveQuote.change_rate)
+			? liveQuote.change_rate
+			: null;
 	const pricePrecision = resolvePricePrecision({
 		priceIncrement: instrument.price_increment,
 		assetClass: instrument.asset_class,
@@ -125,6 +130,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 						data-testid="instrument-meta-price"
 						className={`flex shrink-0 items-baseline gap-1.5 font-data tabular-nums ${pctDirectionClass(displayChangePct)}`}
 					>
+						{livePrice === null && <span className="text-sm text-(--text-secondary)">收盘</span>}
 						<span className="text-lg font-semibold leading-none">
 							<span className="num-currency">¥</span>
 							{displayPriceParts.integer}
@@ -133,7 +139,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 						{displayChangePct !== null && (
 							<span className="text-xs font-medium">{formatSignedPct(displayChangePct)}</span>
 						)}
-						{liveQuotes.isActive && liveQuote && (
+						{liveQuotes.isActive && livePrice !== null && (
 							<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)">
 								盘中
 							</span>
@@ -144,7 +150,11 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 				<StatusBadge
 					variant={instrument.is_active ? "healthy" : "warning"}
 					label={
-						!instrument.is_active ? "停牌 / 非活跃" : liveQuotes.isActive && liveQuote ? "正常上市 · 盘中" : "正常上市"
+						!instrument.is_active
+							? "停牌 / 非活跃"
+							: liveQuotes.isActive && livePrice !== null
+								? "正常上市 · 盘中"
+								: "正常上市"
 					}
 					size="sm"
 				/>

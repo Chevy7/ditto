@@ -603,6 +603,14 @@ tr[data-selected="true"],
 	transition: grid-template-columns var(--duration-sidebar-collapse) var(--ease-default);
 }
 
+/* Keep hover and selection transitions outside the theme change itself. */
+:root[data-applying-theme],
+:root[data-applying-theme] *,
+:root[data-applying-theme] *::before,
+:root[data-applying-theme] *::after {
+	transition-property: none;
+}
+
 /* ── Respect reduced motion (zeroes tokens + global fallback without !important) ── */
 @media (prefers-reduced-motion: reduce) {
 	:root {

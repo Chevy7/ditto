@@ -152,6 +152,23 @@ function isExpectedOfflineTca422(line: string): boolean {
 	return line.includes("status of 422");
 }
 
+test("switching palettes never interpolates calendar text against a new background", async ({ page }) => {
+	await page.goto(`${webOrigin}/markets/calendar`, { waitUntil: "networkidle" });
+	await expect(page.locator("main")).toBeVisible();
+	for (const theme of ["carbon", "mist"]) {
+		const colors = await page.getByTestId(`theme-pair-${theme}`).evaluate((button) => {
+			if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a theme switch button");
+			button.click();
+			return document.getAnimations().filter((a) =>
+				a instanceof CSSTransition && a.transitionProperty.includes("color") &&
+				a.effect instanceof KeyframeEffect && a.effect.target?.closest("main")
+			).length;
+		});
+		await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+		expect(colors).toBe(0);
+	}
+});
+
 test("count only exposed text, including the visible portion beside a fixed overlay", async ({ page }) => {
 	await page.setContent(`<style>body{margin:0}main{margin-top:100px;font:14px/22px sans-serif}span{font-size:12px}</style>
 <main>

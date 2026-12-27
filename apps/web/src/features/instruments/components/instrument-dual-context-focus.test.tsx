@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
-	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '今日已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
+	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
 		// Seed a today plan for instrument 1000001 so dual-context has BOTH tomorrow candidate + today plan
@@ -127,9 +127,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
 		});
 
-		// Switcher "查看今日已有计划" is visible because has_both_objects === true
+		// Switcher "查看已有计划" is visible because has_both_objects === true
 		const switchBtn = screen.getByTestId("chart-dual-object-switch-btn");
-		expect(switchBtn).toHaveTextContent("查看今日已有计划");
+		expect(switchBtn).toHaveTextContent("查看已有计划");
 		await user.click(switchBtn);
 
 		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"

@@ -274,7 +274,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						<span className="text-(--text-secondary)">
 							视角：
 							<strong className="text-(--text-primary)">
-								{activeObjectMode === "today_plan" ? "今日已有计划" : candidateLabel}
+								{activeObjectMode === "today_plan" ? "已有计划" : candidateLabel}
 							</strong>
 						</span>
 					)}
@@ -286,7 +286,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							data-testid="chart-dual-object-switch-btn"
 							onClick={onSwitchObjectMode}
 						>
-							{activeObjectMode === "tomorrow_candidate" ? "查看今日已有计划" : `切回${candidateLabel}`}
+							{activeObjectMode === "tomorrow_candidate" ? "查看已有计划" : `切回${candidateLabel}`}
 						</Button>
 					)}
 				</div>

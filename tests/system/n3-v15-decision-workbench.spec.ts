@@ -145,7 +145,7 @@ async function recordDecisionState(page: Page, name: string) {
 					await test.info().attach(`unbranded-${name}-${theme}`, {
 						body: await page.screenshot({
 							animations: "disabled",
-							style: '[aria-label="Ditto 首页"] { visibility:hidden!important }',
+							style: '[aria-label="Ditto 首页"], [data-testid="status-bar-theme-badge"] { visibility:hidden!important }',
 						}),
 						contentType: "image/png",
 					});
@@ -180,7 +180,7 @@ async function recordDecisionState(page: Page, name: string) {
 				if (name === "risk" || name === "factor") {
 					expect(audit.maxPrimaryPanelRatio, key).toBeLessThanOrEqual(1.25);
 				}
-				if (name === "veto") {
+				if (["veto", "trades", "timing", "linked"].includes(name)) {
 					const left = panels.find((panel) => panel.id === "split-pane-left");
 					expect(left?.ratio, key).toBeLessThanOrEqual(1.3);
 				}
@@ -309,7 +309,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(batch).toContainText(`${first < 0 ? "缺口" : "可用"} ¥${fmt(first)}`);
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
-			else await expect(batch).toContainText(`暂不计入余 ${700 - qty} 股`);
+			else await expect(batch).toContainText(`预览暂不计入余 ${700 - qty} 股`);
 			const whole = axis.getByTestId("shared-zero-row-focus-whole");
             await expect(whole).toContainText("韦尔");
             await expect(whole).toContainText("327,868.00");
@@ -1206,7 +1206,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 
 		const switchBtn = page.getByTestId("chart-dual-object-switch-btn");
-		await expect(switchBtn).toContainText("查看今日已有计划");
+		await expect(switchBtn).toContainText("查看已有计划");
 		await switchBtn.click();
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
@@ -1783,6 +1783,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByRole("button", { name: "回测对比" }).click();
 		const cmpDialog = page.getByRole("dialog", { name: "回测对比" });
 		await expect(cmpDialog.getByTestId("backtest-divergence-panel")).toBeVisible();
+		await expect(cmpDialog.getByTestId("full-period-decision")).toContainText("05-11 首次达到");
 		await expect(cmpDialog.getByTestId("divergence-same-day-diff")).toContainText("分歧当日收益差");
 		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日复合收益差");
 		const costTable = cmpDialog.getByTestId("divergence-cost-breakdown-table");
@@ -1835,12 +1836,18 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-n3-alpha");
 		const wfSlider = page.getByTestId("execution-alpha-waterfall-kbd-track");
 		await expect(wfSlider).toBeVisible();
+		// The veto filter has no filled trades. Measure populated rows first.
+		await expect(page.locator('[data-testid^="review-replay-btn-"]').first()).toBeVisible();
+		await recordDecisionState(page, "trades");
 		await wfSlider.focus();
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("ArrowRight");
 		const rail = page.getByTestId("review-waterfall-evidence-rail");
 		await expect(rail).toBeVisible();
+		await expect(wfSlider).toHaveAttribute("aria-valuetext", /第 4 .*择时价差/);
+		await expect(page.getByRole("button", { name: /当前按「择时价差」筛选/ })).toBeVisible();
+		await recordDecisionState(page, "timing");
 		await page.keyboard.press("ArrowRight");
 		await expect(wfSlider).toHaveAttribute("aria-valuenow", "4");
 		await expect(wfSlider).toHaveAttribute("aria-valuetext", /主动否决.*\+1\.12 个百分点/);
@@ -1881,6 +1888,23 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				contentType: "application/json",
 			});
 		expect(reviewBounds.ratio, JSON.stringify(reviewBounds)).toBeLessThanOrEqual(1.3);
+		// Fifth step is a veto. Sixth step has actual executions to open and return to.
+		await page.keyboard.press("ArrowRight");
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
+		const executions = rail.locator('[data-testid^="waterfall-evidence-case-"]');
+		await expect(executions).toHaveCount(2);
+		await recordDecisionState(page, "linked");
+		await page.keyboard.press("Tab");
+		await expect(executions.first()).toBeFocused();
+		await page.keyboard.press("Enter");
+		const replayFromRow = page.getByTestId("review-trade-replay-drawer");
+		await expect(replayFromRow).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(replayFromRow).toHaveCount(0);
+		await expect(executions.first()).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(wfSlider).toBeFocused();
+		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
 		if (reviewSize) await page.setViewportSize(reviewSize);
 
         // Return to the exact tagged trade rather than inferring the first item.

@@ -55,6 +55,7 @@ describe("useUIPreferences store (V15 v3)", () => {
 		useUIPreferences.getState().setTheme("carbon");
 		expect(useUIPreferences.getState().theme).toBe("carbon");
 		expect(document.documentElement).toHaveAttribute("data-theme", "carbon");
+		expect(document.documentElement).not.toHaveAttribute("data-applying-theme");
 
 		useUIPreferences.getState().toggleTheme();
 		expect(useUIPreferences.getState().theme).toBe("mist");

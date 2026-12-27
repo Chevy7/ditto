@@ -428,6 +428,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			wrapper: createWrapper(),
 		});
 
+		expect(await screen.findByTestId("instrument-meta-price")).toHaveTextContent(/收盘.*1,?500/);
 		// Newest quarter (2024-06-30) MUST appear first even though backend sent 14 rows ascending
 		expect((await screen.findAllByText("2024-06-30")).length).toBeGreaterThan(0);
 		const container = screen.getByTestId("instrument-fundamentals-ttm");

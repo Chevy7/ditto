@@ -162,6 +162,7 @@ describe("BacktestMultiRunCompare", () => {
 		await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("不可比较"));
 		expect(cockpitProps.at(-1)?.subPanes?.map((p) => p.id)).not.toContain("nav-point-spread");
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("不可比较");
+		expect(screen.getByTestId("full-period-decision")).toHaveTextContent("全期不可比较");
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).not.toContain("一致");
 	});
 	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {

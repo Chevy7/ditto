@@ -597,7 +597,16 @@ export function BacktestMultiRunCompare({
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<p className="text-(--status-warn-fg)">
-					受限历史研究对比 · 所有差值统一采用「变体 − 基线」口径（区间差值单位 pp，净值差单位归一净值点）。
+					受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
+					{comparison && (
+						<strong className="ml-2" data-testid="full-period-decision">
+							{comparison.analysis.comparison_status === "incomparable_no_overlap"
+								? "全期不可比较"
+								: comparison.analysis.comparison_status === "coincident"
+									? "全期单日差绝对值未达 0.15 个百分点"
+									: `全期单日差绝对值 · ${comparison.analysis.first_divergence_date} 首次达到 0.15 个百分点`}
+						</strong>
+					)}
 				</p>
 				<div className="flex flex-wrap items-center gap-1.5">
 					{compareTabHref && (

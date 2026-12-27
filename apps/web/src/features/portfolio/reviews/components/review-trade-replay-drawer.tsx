@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	type BarPeriod,
 	ChartCockpit,
@@ -55,6 +55,11 @@ export function TradeReplayDrawer({
 	initialPeriod = "daily",
 	onClose,
 }: TradeReplayDrawerProps) {
+	const drawerRef = useRef<HTMLElement>(null);
+	// Move focus off the initiating evidence button, whose own Escape returns to the waterfall.
+	useEffect(() => {
+		drawerRef.current?.focus();
+	}, []);
 	const [period, setPeriod] = useState<BarPeriod>(initialPeriod);
 	const [showSwing, setShowSwing] = useState(false);
 	const [showFvg, setShowFvg] = useState(false);
@@ -399,6 +404,8 @@ export function TradeReplayDrawer({
 
 	return (
 		<section
+			ref={drawerRef}
+			tabIndex={-1}
 			aria-label="K 线交易回放与逐根推演"
 			data-testid="review-trade-replay-drawer"
 			className="space-y-3 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3"

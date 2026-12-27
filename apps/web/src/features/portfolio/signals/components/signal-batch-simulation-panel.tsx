@@ -197,7 +197,7 @@ export function SignalBatchSimulationPanel({
 					<div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-(--border-subtle) pt-1.5">
 						<span className="text-base font-semibold">
 							{main?.can_remove
-								? `${main.name} · 暂不计入余 ${main.removable_shares} 股`
+								? `${main.name} · 预览暂不计入余 ${main.removable_shares} 股`
 								: `勾选 ${selectedCount} 笔 · ${executionScope}`}
 						</span>
 						<strong

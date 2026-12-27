@@ -369,11 +369,14 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			expect(play.closest("tr")).toHaveTextContent("MAE −1.20%");
 			expect(play.closest("tr")).toHaveTextContent(/MFE \+[0-9.]+%/);
 			expect(play.closest("tr")).toHaveTextContent("股");
+			expect(play).toHaveAccessibleName(/K 线回放/);
+			expect(screen.getByRole("columnheader", { name: /净损益.*R/ })).toBeInTheDocument();
 			fireEvent.click(play);
-			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
-
-			fireEvent.keyDown(window, { key: "Escape" });
+			const drawer = await screen.findByTestId("review-trade-replay-drawer");
+			await waitFor(() => expect(drawer).toHaveFocus());
+			fireEvent.keyDown(drawer, { key: "Escape" });
 			await waitFor(() => expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument());
+			expect(play).toHaveFocus();
 			expect(fallbackTrailPop).not.toHaveBeenCalled();
 		} finally {
 			detachFallback();
