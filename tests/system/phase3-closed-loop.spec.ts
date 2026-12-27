@@ -586,9 +586,18 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const barsRespPromise = page.waitForResponse(
 			(res) => res.url().includes("/intraday/bars") && res.request().method() === "GET",
 		);
-		await tcaCard.getByRole("button", { name: /000001\.SZ/ }).first().click();
+		const opener = tcaCard.getByRole("button", { name: /000001\.SZ/ }).first();
+		await opener.focus();
+		await page.keyboard.press("Enter");
 		expect((await barsRespPromise).status()).toBe(200);
 		await expect(page.getByTestId("review-replay-period-5m")).toHaveAttribute("aria-pressed", "true");
+		const drawer = page.getByTestId("review-trade-replay-drawer");
+		await expect(drawer).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(drawer).toHaveCount(0);
+		await expect(opener).toBeFocused();
+		await opener.click();
+		await expect(drawer).toBeFocused();
 
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);

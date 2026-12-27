@@ -384,7 +384,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 							rc.setLastReadTcaTradeId(tradeId ?? null);
 							rc.setActiveTab("tags");
 						}}
-						onSelectTrade5m={(tradeId) => {
+						onSelectTrade5m={(tradeId, trigger) => {
+							rc.tradeReplayReturnFocusRef.current = trigger;
 							rc.setLastReadTcaTradeId(tradeId);
 							rc.setSelectedTradeInitialPeriod("5m");
 							rc.setSelectedTradeId(tradeId);

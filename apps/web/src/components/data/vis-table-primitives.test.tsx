@@ -53,8 +53,20 @@ describe("V15 vis-primitives & table-primitives", () => {
 				]}
 			/>,
 		);
-		fireEvent.click(screen.getByTestId("mae-mfe-point-t2"));
-		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "t2" }));
+		const first = screen.getByTestId("mae-mfe-point-t1");
+		const second = screen.getByTestId("mae-mfe-point-t2");
+		first.focus();
+		expect(onSelect).not.toHaveBeenCalled();
+		fireEvent.keyDown(first, { key: "ArrowRight" });
+		expect(second).toHaveFocus();
+		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "t2" }), second);
+		onSelect.mockClear();
+		first.focus();
+		expect(onSelect).not.toHaveBeenCalled();
+		fireEvent.keyDown(first, { key: "Enter" });
+		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), first);
+		fireEvent.click(second);
+		expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t2" }), second);
 	});
 
 	it("renders all 4 table micro-primitives cleanly", () => {

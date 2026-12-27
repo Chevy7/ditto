@@ -22,7 +22,7 @@ export interface ReviewTcaTabProps {
 	readonly tradeTagsById: Readonly<Record<string, readonly string[]>>;
 	readonly onClearTagFilter: () => void;
 	readonly onReturnToTag: (tag: string, tradeId?: string | null) => void;
-	readonly onSelectTrade5m: (tradeId: string) => void;
+	readonly onSelectTrade5m: (tradeId: string, trigger: HTMLButtonElement | SVGCircleElement) => void;
 }
 
 /**
@@ -112,7 +112,7 @@ export function ReviewTcaTab({
 				<MaeMfeScatterPlot
 					points={scatterPoints}
 					selectedId={lastReadTcaTradeId}
-					onSelectPoint={(pt) => onSelectTrade5m(pt.id)}
+					onSelectPoint={(pt, trigger) => onSelectTrade5m(pt.id, trigger)}
 				/>
 			</section>
 
@@ -129,7 +129,7 @@ export function ReviewTcaTab({
 								<li key={tr.trade_id}>
 									<button
 										type="button"
-										onClick={() => onSelectTrade5m(tr.trade_id)}
+										onClick={(event) => onSelectTrade5m(tr.trade_id, event.currentTarget)}
 										className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
 									>
 										<span className="truncate font-data text-(--text-primary)">

@@ -87,7 +87,7 @@ export function useReviewCockpit({
 	const [lastReadTcaTradeId, setLastReadTcaTradeId] = useState<string | null>(null);
 	const [blindReplayOpen, setBlindReplayOpen] = useState(false);
 	const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
-	const tradeReplayReturnFocusRef = useRef<HTMLElement | null>(null);
+	const tradeReplayReturnFocusRef = useRef<HTMLElement | SVGCircleElement | null>(null);
 	const [calendarYm, setCalendarYm] = useState(() => {
 		const [y, m] = (initialEndDate ?? anchorDate).split("-");
 		return { year: Number(y) || 2026, month: Number(m) || 12 };

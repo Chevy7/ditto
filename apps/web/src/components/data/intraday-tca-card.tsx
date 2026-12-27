@@ -74,7 +74,7 @@ export interface IntradayTcaViewModel {
 
 export interface IntradayTcaCardProps {
 	readonly tca: IntradayTcaViewModel;
-	readonly onSelectTrade?: ((tradeId: string) => void) | undefined;
+	readonly onSelectTrade?: ((tradeId: string, trigger: HTMLButtonElement) => void) | undefined;
 	readonly activeTagFilter?: string | null | undefined;
 	readonly highlightedTradeId?: string | null | undefined;
 	readonly tradeTagsById?: Readonly<Record<string, readonly string[]>> | undefined;
@@ -381,7 +381,7 @@ export function IntradayTcaCard({
 													{onSelectTrade ? (
 														<button
 															type="button"
-															onClick={() => onSelectTrade(trade.trade_id)}
+															onClick={(event) => onSelectTrade(trade.trade_id, event.currentTarget)}
 															className="text-left font-medium text-(--brand-accent) underline-offset-2 hover:underline"
 														>
 															{trade.ticker} {trade.name}
