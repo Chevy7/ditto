@@ -292,7 +292,6 @@ def _collect_etf_nav_and_shares(
         "etf_share_size",
         "trade_date,ts_code,total_share,nav",
         trade_dates,
-        options=_DailyCollectOptions(has_alternate_source=True),
     )
     zone_nav, zone_share = _shape_etf_zone_rows(zone)
     published = _published_days(zone)

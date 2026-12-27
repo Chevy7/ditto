@@ -10,9 +10,11 @@ export type TechnicalAnalysisIndicator = components["schemas"]["TechnicalAnalysi
 export function queryTechnicalAnalysis(
 	instrumentId: number,
 	body: TechnicalAnalysisRequest,
+	signal: AbortSignal,
 ): Promise<TechnicalAnalysisSnapshot> {
 	return apiClient.post("/api/v1/instruments/{instrument_id}/technical-analysis", {
 		params: { path: { instrument_id: instrumentId } },
 		body,
+		signal,
 	});
 }

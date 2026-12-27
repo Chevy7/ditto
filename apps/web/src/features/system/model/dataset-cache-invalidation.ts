@@ -182,78 +182,94 @@ export interface DataHealthSyncState {
 	syncToken: number;
 }
 
-function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): boolean {
-	const key = query.queryKey;
-	if (!prefixes.some((prefix) => queryKeyMatchesPrefix(key, prefix))) {
-		return false;
-	}
-	for (const segment of key) {
-		if (
-			typeof segment === "object" &&
-			segment !== null &&
-			"mode" in segment &&
-			(segment as { readonly mode?: unknown }).mode === "historical"
-		) {
-			return false;
-		}
-	}
-	return true;
+function isHistorical(query: Query): boolean {
+	return query.queryKey.some(
+		(segment) => typeof segment === "object" && segment !== null && "mode" in segment && segment.mode === "historical",
+	);
+}
+
+// A positive primary-source observation count rules out the macro fallback.
+// Missing, failed or still-changing evidence must be rechecked.
+function hasDailyYield(query: Query): boolean {
+	const { status, fetchStatus, isInvalidated, data } = query.state;
+	if (status !== "success" || fetchStatus !== "idle" || isInvalidated) return false;
+	if (typeof data !== "object" || !data || !("q1_erp_bands" in data)) return false;
+	const band = data.q1_erp_bands;
+	if (typeof band !== "object" || !band || !("cn_yield" in band)) return false;
+	const evidence = band.cn_yield;
+	return (
+		typeof evidence === "object" &&
+		evidence !== null &&
+		"source" in evidence &&
+		evidence.source === "rate_cn_yield_daily" &&
+		"observation_count" in evidence &&
+		typeof evidence.observation_count === "number" &&
+		Number.isSafeInteger(evidence.observation_count) &&
+		evidence.observation_count > 0
+	);
 }
 
 // A paused request may outlive several health polls. Retire it once.
 const retiringReads = new WeakSet<Promise<unknown>>();
 
-function invalidateChangedSources(
-	queryClient: QueryClient,
-	prefixes: readonly QueryKeyPrefix[],
-	historical: boolean,
-): void {
-	if (prefixes.length === 0) return;
-	// A late success clears isInvalidated even with no observer. Fence the old
-	// request first, including readers that do not consume their AbortSignal.
-	const predicate = (query: Query) => isLiveDomainQuery(query, prefixes);
-	// Date-only keys may belong to either mode. Let a historical reader
-	// finish, but its success cannot make a pre-refresh response fresh again.
-	if (historical) {
-		for (const query of queryClient.getQueryCache().findAll({ type: "active", predicate })) {
-			const pending = query.promise;
-			if (!pending || retiringReads.has(pending)) continue;
-			retiringReads.add(pending);
-			// A superseded request rejects. Only success clears the invalidation.
-			void pending.then(
-				() => query.invalidate(),
-				() => undefined,
-			);
-		}
-	}
-	void queryClient.cancelQueries({ predicate: (query) => (!historical || !query.isActive()) && predicate(query) });
-	void queryClient.invalidateQueries({ predicate, refetchType: "none" });
+function retireHistoricalRead(query: Query) {
+	const pending = query.promise;
+	if (!pending || query.state.fetchStatus === "idle" || retiringReads.has(pending)) return;
+	retiringReads.add(pending);
+	// Success would otherwise erase the invalidation. Never move the reader's clock.
+	void pending.then(
+		() => query.invalidate(),
+		() => undefined,
+	);
 }
 
-async function refetchActivePrefixesAndCountErrors(
+function invalidateChangedSources(
 	queryClient: QueryClient,
-	prefixes: readonly QueryKeyPrefix[],
-): Promise<number> {
-	if (prefixes.length === 0) return 0;
-	const activeQueries = queryClient
-		.getQueryCache()
-		.findAll({ type: "active" })
-		.filter((query) => isLiveDomainQuery(query, prefixes));
-	if (activeQueries.length === 0) return 0;
-
-	await Promise.allSettled(
-		activeQueries.map((query) => {
-			return queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" });
-		}),
-	);
-	let failed = 0;
-	for (const query of activeQueries) {
-		const latest = queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true });
-		if (latest?.state.status === "error") {
-			failed += 1;
+	changedDatasets: readonly string[],
+	historical: boolean,
+): Query[] {
+	const prefixes = resolveAffectedQueryPrefixes(changedDatasets);
+	if (prefixes.length === 0) return [];
+	// The overview and full macro response both select the primary Chinese
+	// yield before trying vintages. A simultaneous change to another input
+	// of either view must still refresh that view.
+	const independentOfFallback = changedDatasets.includes("macro_cn_indicator_vintages")
+		? resolveAffectedQueryPrefixes(changedDatasets.filter((key) => key !== "macro_cn_indicator_vintages"))
+		: prefixes;
+	const refresh: Query[] = [];
+	for (const query of queryClient.getQueryCache().getAll()) {
+		const prefix = prefixes.find((candidate) => queryKeyMatchesPrefix(query.queryKey, candidate));
+		if (!prefix) continue;
+		const historyKey = isHistorical(query);
+		// A snapshot-pinned request has no moving sources. Unpinned historical
+		// reads stay visible and are re-evaluated only on a subsequent opening.
+		const observed = query.meta?.["observedDatasets"];
+		if (Array.isArray(observed)) {
+			if (!changedDatasets.some((name) => observed.includes(name))) continue;
+		} else if (historyKey) continue;
+		if (
+			(prefix === MACRO_OVERVIEW_PREFIX || prefix === MARKETS_MACRO_PREFIX) &&
+			!independentOfFallback.includes(prefix) &&
+			hasDailyYield(query)
+		)
+			continue;
+		const active = query.isActive();
+		if (active && (historical || historyKey)) {
+			retireHistoricalRead(query);
+		} else {
+			void query.cancel({ revert: true });
+			if (active) refresh.push(query);
 		}
+		query.invalidate();
 	}
-	return failed;
+	return refresh;
+}
+
+async function refetchAndCountErrors(queryClient: QueryClient, activeQueries: readonly Query[]): Promise<number> {
+	await Promise.allSettled(
+		activeQueries.map((query) => queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" })),
+	);
+	return activeQueries.filter((query) => query.state.status === "error").length;
 }
 
 export interface LiveHealthTransitionInput {
@@ -286,9 +302,8 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 	} = input;
 	if (sync.syncToken !== token) return;
 
-	const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
 	const store = useQueryClockStore.getState();
-	invalidateChangedSources(queryClient, affectedPrefixes, store.mode === "historical");
+	const toRefresh = invalidateChangedSources(queryClient, changedDatasets, store.mode === "historical");
 	if (store.mode === "historical") {
 		sync.committedClock = { date: asOfDate, phase };
 
@@ -312,7 +327,11 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		const activeNewQueries = queryClient
 			.getQueryCache()
 			.findAll({ type: "active" })
-			.filter((q) => isLiveDomainQuery(q, ALL_LIVE_DOMAIN_QUERY_PREFIXES));
+			.filter(
+				(q) =>
+					!isHistorical(q) &&
+					ALL_LIVE_DOMAIN_QUERY_PREFIXES.some((prefix) => queryKeyMatchesPrefix(q.queryKey, prefix)),
+			);
 		await Promise.allSettled(
 			activeNewQueries.map((q) => {
 				if (q.state.fetchStatus === "fetching" && q.promise) {
@@ -350,12 +369,7 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 	}
 
 	if (changedDatasets.length > 0) {
-		if (affectedPrefixes.length === 0) {
-			sync.pendingDatasets.clear();
-			return;
-		}
-
-		const failedCount = await refetchActivePrefixesAndCountErrors(queryClient, affectedPrefixes);
+		const failedCount = await refetchAndCountErrors(queryClient, toRefresh);
 		if (sync.syncToken !== token) return;
 		const currentState = useQueryClockStore.getState();
 		if (currentState.mode !== "live") return;

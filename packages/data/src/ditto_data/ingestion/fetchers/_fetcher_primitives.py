@@ -707,11 +707,50 @@ class _DailyCollectOptions:
     """Policy options for ``_collect_daily_parts``."""
 
     date_param: str = "trade_date"
-    has_alternate_source: bool = False
     auxiliary_permission_degradable: bool = False
     catalog_store: LakeCatalogStore | None = None
     dataset_key: str | None = None
     check_single_date: bool = True
+
+
+def _record_auxiliary_denial(
+    options: _DailyCollectOptions,
+    api_name: str,
+    error: Exception,
+    *,
+    last_day: date,
+    first_day: date | None = None,
+) -> bool:
+    """Only an explicitly permitted denial may produce an empty result."""
+    if not options.auxiliary_permission_degradable or not is_permission_denied_error(
+        error
+    ):
+        return False
+    detail = failure_detail(error)
+    window = (
+        {"trade_date": last_day.isoformat()}
+        if first_day is None
+        else {"start_date": first_day.isoformat(), "end_date": last_day.isoformat()}
+    )
+    logger.warning(
+        "Auxiliary endpoint permission denied; L3 degradation recorded",
+        event="ingestion_auxiliary_permission_denied",
+        api_name=api_name,
+        error=detail,
+        **window,
+    )
+    if options.catalog_store is not None:
+        options.catalog_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key=options.dataset_key or api_name,
+                trade_date=last_day,
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="AUXILIARY_PERMISSION_DEGRADED",
+                reason=f"{api_name} permission denied: {detail}",
+                disposition="open",
+            )
+        )
+    return True
 
 
 def _collect_daily_parts(
@@ -743,40 +782,7 @@ def _collect_daily_parts(
         try:
             part = worker.query(api_name=api_name, fields=fields, **params)
         except Exception as exc:
-            # Only ETF share size has the approved by-date fund source.
-            # Plain RuntimeError is its legacy unavailable signal. A typed
-            # transport error (including StreamClosed) is never an empty day.
-            if (
-                opts.has_alternate_source
-                and type(exc) is RuntimeError
-                and not is_permission_denied_error(exc)
-            ):
-                logger.warning(
-                    "ETF share size unavailable, reading the alternative source",
-                    event="ingestion_etf_share_size_unavailable",
-                    api_name=api_name,
-                    trade_date=day.isoformat(),
-                )
-                return pl.DataFrame()
-            if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
-                logger.warning(
-                    "Auxiliary endpoint permission denied; L3 degradation recorded",
-                    event="ingestion_auxiliary_permission_denied",
-                    api_name=api_name,
-                    trade_date=day.isoformat(),
-                    error=failure_detail(exc),
-                )
-                if opts.catalog_store is not None:
-                    opts.catalog_store.record_dq_anomaly(
-                        DQAnomalyInput(
-                            dataset_key=ds_label,
-                            trade_date=day,
-                            severity="L3_DEGRADE_WITH_BADGE",
-                            rule_code="AUXILIARY_PERMISSION_DEGRADED",
-                            reason=f"{api_name} permission denied: {exc}",
-                            disposition="open",
-                        )
-                    )
+            if _record_auxiliary_denial(opts, api_name, exc, last_day=day):
                 return pl.DataFrame()
             raise
 
@@ -837,7 +843,6 @@ def _collect_sparse_daily_range(
             client, api_name, fields, trade_dates, options=options
         )
     opts = options or _DailyCollectOptions()
-    ds_label = opts.dataset_key or api_name
     min_day = min(trade_dates)
     max_day = max(trade_dates)
     try:
@@ -850,26 +855,9 @@ def _collect_sparse_daily_range(
             max_window_days=max_window_days,
         )
     except Exception as exc:
-        if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
-            logger.warning(
-                "Auxiliary endpoint permission denied on range; L3 degradation",
-                event="ingestion_auxiliary_permission_denied",
-                api_name=api_name,
-                start_date=min_day.isoformat(),
-                end_date=max_day.isoformat(),
-                error=failure_detail(exc),
-            )
-            if opts.catalog_store is not None:
-                opts.catalog_store.record_dq_anomaly(
-                    DQAnomalyInput(
-                        dataset_key=ds_label,
-                        trade_date=max_day,
-                        severity="L3_DEGRADE_WITH_BADGE",
-                        rule_code="AUXILIARY_PERMISSION_DEGRADED",
-                        reason=f"{api_name} permission denied: {exc}",
-                        disposition="open",
-                    )
-                )
+        if _record_auxiliary_denial(
+            opts, api_name, exc, first_day=min_day, last_day=max_day
+        ):
             return pl.DataFrame()
         raise
     if raw.is_empty() or opts.date_param not in raw.columns:

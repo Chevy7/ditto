@@ -32,6 +32,7 @@ import {
 	fetchInstrumentBars,
 	fetchInstrumentIdentity,
 	type InstrumentBarRange,
+	type InstrumentIdentity,
 	parseInstrumentId,
 } from "../api/instrument-workspace";
 import { queryTechnicalAnalysis, type TechnicalAnalysisRequest } from "../api/technical-analysis";
@@ -186,6 +187,7 @@ export const instrumentQueries = {
 		}),
 	technicalAnalysis: (params: {
 		readonly mode: QueryClockKey["mode"];
+		readonly assetClass: InstrumentIdentity["asset_class"] | undefined;
 		readonly id: string;
 		readonly instrumentId: number | null;
 		readonly effectiveDate: string | null;
@@ -202,11 +204,17 @@ export const instrumentQueries = {
 				params.effectivePhase,
 				params.body,
 			] as const,
-			queryFn: () => {
+			// Unpinned evidence is resolved against the current bar publication at read time.
+			meta: {
+				observedDatasets: params.body?.source_snapshot_ids?.length
+					? []
+					: [params.assetClass === "etf" ? "etf_bar_daily" : "eq_bar_daily"],
+			},
+			queryFn: ({ signal }) => {
 				if (!params.body || params.instrumentId === null) {
 					throw new Error("technical analysis requires an explicit observation date context");
 				}
-				return queryTechnicalAnalysis(params.instrumentId, params.body);
+				return queryTechnicalAnalysis(params.instrumentId, params.body, signal);
 			},
 			enabled: params.body !== null,
 			staleTime: Number.POSITIVE_INFINITY,

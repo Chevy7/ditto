@@ -82,8 +82,10 @@ const snapshot = {
 	warnings: [],
 } satisfies TechnicalAnalysisSnapshot;
 
-function wrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+function testClient() {
+	return new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+}
+function wrapper(client = testClient()) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -140,6 +142,8 @@ describe("InstrumentTechnicalView", () => {
 		current.setLiveBoundary("2026-09-01", "PRE_OPEN");
 		current.enterHistorical(OBSERVE_DATE, "POST_CLOSE");
 		const replies: string[] = [];
+		let earlierFinished = false;
+		const client = testClient();
 		let release = () => {};
 		const pending = new Promise<void>((resolve) => {
 			release = resolve;
@@ -151,7 +155,10 @@ describe("InstrumentTechnicalView", () => {
 					const body: TechnicalAnalysisRequest = await request.json();
 					const historical = replies.length === 0;
 					replies.push(`${body.as_of_date}|${body.phase}`);
-					if (historical) await pending;
+					if (historical) {
+						await pending;
+						earlierFinished = true;
+					}
 					return HttpResponse.json({
 						data: {
 							...snapshot,
@@ -162,7 +169,7 @@ describe("InstrumentTechnicalView", () => {
 				},
 			),
 		);
-		render(<InstrumentTechnicalView id="600519" observeDate={OBSERVE_DATE} />, { wrapper: wrapper() });
+		render(<InstrumentTechnicalView id="600519" observeDate={OBSERVE_DATE} />, { wrapper: wrapper(client) });
 		try {
 			await waitFor(() => expect(replies).toHaveLength(1));
 			act(() => current.returnToLive());
@@ -170,6 +177,9 @@ describe("InstrumentTechnicalView", () => {
 		} finally {
 			release();
 		}
+		await waitFor(() => expect(earlierFinished).toBe(true));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		expect(screen.getByText("after refresh")).toBeInTheDocument();
 		expect(replies).toEqual([`${OBSERVE_DATE}|POST_CLOSE`, `${OBSERVE_DATE}|POST_CLOSE`]);
 		expect(screen.queryByText("before refresh")).toBeNull();
 	});

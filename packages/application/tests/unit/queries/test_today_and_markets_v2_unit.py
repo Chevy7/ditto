@@ -2327,7 +2327,6 @@ def test_market_prices_select_valid_quotes_within_window(stale: float | None) ->
     assert missing.gold_symbol is missing.latest_gold_close is None
 
 
-@pytest.mark.pit
 def _valuation_with_no_daily_yield(
     tmp_path: Path,
 ) -> tuple[
@@ -2370,6 +2369,7 @@ def _valuation_with_no_daily_yield(
     return store, catalog, writer, lake, d1, d2, d3
 
 
+@pytest.mark.pit
 def test_overview_after_china_macro_repair_without_daily_quotes(tmp_path: Path) -> None:
     store, catalog, writer, lake, d1, d2, d3 = _valuation_with_no_daily_yield(tmp_path)
     markets = MarketsQueryFacade(
@@ -2398,6 +2398,7 @@ def test_overview_after_china_macro_repair_without_daily_quotes(tmp_path: Path) 
     assert repaired.cn_yield.observation_count == 1
 
 
+@pytest.mark.pit
 @pytest.mark.parametrize("with_earlier_quote", [True, False])
 def test_same_valuation_yields_in_today_and_markets(
     tmp_path: Path, *, with_earlier_quote: bool

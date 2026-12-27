@@ -206,10 +206,18 @@ def test_collect_sparse_daily_range_thresholds_filter_and_permission_degrade() -
     assert sorted(long_df["trade_date"].to_list()) == ["20241008", "20241016"]
     assert len(long_client.calls) == 1
 
-    # Permission denial with auxiliary_permission_degradable=True degrades to L3.
+
+@pytest.mark.parametrize("days", [1, 6])
+def test_permission_anomaly_keeps_actionable_reason_without_remote_query(
+    days: int,
+) -> None:
+    dates = [date(2024, 10, 8) + timedelta(days=i) for i in range(days)]
+
     def _perm_handler(_api: str, _fields: str, _params: dict[str, Any]) -> pl.DataFrame:
         raise SourceFetchError(
-            "没有接口访问权限", source="tushare", details={"code": 40203}
+            "没有接口访问权限 https://example.invalid/data?key=fixture-only-value",
+            source="tushare",
+            details={"code": 40203},
         )
 
     catalog = _FakeCatalogStore()
@@ -218,7 +226,7 @@ def test_collect_sparse_daily_range_thresholds_filter_and_permission_degrade() -
         cast(TushareClient, perm_client),
         "stock_st",
         "ts_code,trade_date,name",
-        long_days,
+        dates,
         max_window_days=7,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
@@ -229,6 +237,12 @@ def test_collect_sparse_daily_range_thresholds_filter_and_permission_degrade() -
     assert degraded.is_empty()
     assert len(catalog.anomalies) == 1
     assert catalog.anomalies[0].rule_code == "AUXILIARY_PERMISSION_DEGRADED"
+    anomaly = catalog.anomalies[0]
+    assert anomaly.dataset_key == "eq_bar_daily"
+    assert anomaly.trade_date == dates[-1]
+    assert "permission denied" in anomaly.reason
+    assert "fixture-only-value" not in anomaly.reason
+    assert len(perm_client.calls) == 1
 
 
 def test_sparse_daily_fetchers_use_range_windows_on_multi_day_backfill() -> None:

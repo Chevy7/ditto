@@ -248,12 +248,31 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
                 coalesce_existing=True,
             )
 
-    # Wave 4 re-reads 06-09 & 06-10 while etf_share_size fails and NAV/share empty!
-    class _EmptyAuxWave4Client(_SeedClient):
+    # A failed request cannot be published as an empty day or displace settled rows.
+    class _ProxyFailure(_SeedClient):
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             if api_name == "etf_share_size":
                 raise RuntimeError("transient proxy error")
             if api_name in {"fund_nav", "fund_share"}:
+                pytest.fail("a failed request is not an unpublished day")
+            return super().query(api_name, fields, **params)
+
+    before = reader.read_partition("etf_nav_daily", "2026")
+    with pytest.raises(RuntimeError, match="transient proxy error"):
+        fetch_etf_nav_daily_dates(
+            client=cast(TushareClient, _ProxyFailure()),
+            reference_store=ref_store,
+            catalog_store=catalog_store,
+            trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
+            lake_reader=reader,
+            coalesce_existing=True,
+        )
+    assert reader.read_partition("etf_nav_daily", "2026").equals(before)
+
+    # A successful empty result can use the fund feeds and coalesce both days.
+    class _EmptyAuxWave4Client(_SeedClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name in {"etf_share_size", "fund_nav", "fund_share"}:
                 return pl.DataFrame()
             return super().query(api_name, fields, **params)
 
