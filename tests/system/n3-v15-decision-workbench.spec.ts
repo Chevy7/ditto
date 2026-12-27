@@ -291,6 +291,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			expect(sale.can_remove).toBe(without !== null);
 			if (without !== null) expect(sale.cash_after_removing).toBe(without);
 			await expect(page.getByTestId("shared-zero-cash-axis")).toBeVisible();
+			if (state === "pending300") {
+				const orderCheck=page.getByTestId("signals-order-check");
+				await expect(orderCheck).toContainText("账户估值不完整");
+				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
+				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+				await expect(page.getByTestId("batch-headline")).toContainText("试算可用 ¥29,760");
+			}
 			await snap("batch");
 			if (state === "pending300") await recordDecisionState(page, "batch");
 			const axis = page.getByTestId("shared-zero-cash-axis");

@@ -337,7 +337,7 @@ function SignalsPageSession({
 								/>
 								<TriStateDecisionGlyph state={glyphState} />
 								<span className="max-w-44 font-data font-medium whitespace-normal break-all text-(--text-primary) @max-[880px]/queue:max-w-28">
-									{row.name} {row.ticker}
+									{row.name} <span className="inline-block whitespace-nowrap">{row.ticker}</span>
 								</span>
 								{router ? (
 									<Link

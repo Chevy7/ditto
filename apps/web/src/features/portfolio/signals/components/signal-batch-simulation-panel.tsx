@@ -204,7 +204,7 @@ export function SignalBatchSimulationPanel({
 							data-testid="batch-headline"
 							className={`text-3xl font-semibold leading-tight ${after < 0 ? "text-(--status-danger-fg)" : "text-(--text-primary)"}`}
 						>
-							{after < 0 ? "缺口" : "可用"} ¥{fmtCny(Math.abs(after))}
+							{after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
 						</strong>
 					</div>
 					<p>

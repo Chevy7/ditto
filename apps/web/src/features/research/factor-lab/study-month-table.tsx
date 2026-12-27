@@ -39,7 +39,7 @@ export function StudyMonthTable({
 			<h2 className="text-sm font-semibold">
 				{studyTopic(draft.preset_key)} · {studyQuestion(draft)}
 				<span className="block font-normal text-(--text-secondary)">
-					{studyContext(draft)} · {draft.start_date} 至 {draft.end_date}
+					保存时 · {studyContext(draft)} · {draft.start_date} 至 {draft.end_date}
 				</span>
 			</h2>
 			<p>
@@ -52,7 +52,8 @@ export function StudyMonthTable({
 				配对变化 {signed(scope.mean_ic_delta)}
 			</p>
 			<p>
-				观察 {month ?? "—"} · 原固定 {typeof pin === "string" ? pin : "未固定"} · 高亮 {draft.regime_highlight ?? "无"}
+				当前观察 {month ?? "—"} · 原固定 {typeof pin === "string" ? pin : "未固定"} · 高亮{" "}
+				{draft.regime_highlight ?? "无"}
 			</p>
 			{current < 0 && <p role="status">{rows.length === 0 ? "暂无有效月份" : "原表没有所选月份"}</p>}
 			{draft.ablated_months.length > 0 && !pressure.data && (

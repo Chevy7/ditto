@@ -14,6 +14,9 @@ import { priceStrokeCenter } from "./reference-lines-overlay";
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
 
+/** Reserve the merged plan/what-if label, its elbow and the gap before the price scale. */
+export const PRICE_LABEL_MARGIN_PX = 180;
+
 /** Strict V15 right price label priority hierarchy: stop > plan/cost > drift > prevClose/VPOC > note. */
 export const PRICE_LABEL_PRIORITY = {
 	stop: 0,

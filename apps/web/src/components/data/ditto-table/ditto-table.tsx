@@ -519,6 +519,7 @@ export function DittoTable<T extends object>({
 			if (isInteractiveElement(event.target)) return;
 			if (renderExpandedRow && !(onEnterRow && expandedKeys.has(getRowKey(row)))) {
 				event.preventDefault();
+				if (getRowKey(row) !== effectiveActiveKey) activateIndex(index);
 				toggleExpand(getRowKey(row));
 			} else if (onEnterRow) {
 				event.preventDefault();

@@ -306,6 +306,9 @@ describe("DecisionBracketLiveBarOverlay (ISeriesPrimitive)", () => {
 		});
 		expect(geom).not.toBeNull();
 		expect(geom?.deltaPx).toBe(70);
+		// The marker and the brass stroke must both clear the right-hand plan/PDH label lane.
+		expect(geom?.xRight).toBeLessThanOrEqual(800 - 170);
+		expect(computeBracketGeometry({ planY: 200, measureY: 130, paneWidth: 195, paneHeight: 320 })).toBeNull();
 		expect(computeBracketGeometry({ planY: 200, measureY: 192, paneWidth: 800, paneHeight: 320 })).toBeNull();
 
 		const overlay = new DecisionBracketLiveBarOverlay({

@@ -226,6 +226,12 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 
 			for (const route of routeManifest.productRoutes) {
 				await page.goto(`${webOrigin}${route.e2ePath}`, { waitUntil: "networkidle" });
+				// Fix the business sample before either width is captured. The saved observation otherwise leaks into the second width.
+				if (route.id === "/markets/screener") {
+					await page.getByLabel("选股观察日").fill("2026-06-05");
+					await page.getByLabel("选股观察日").blur();
+					await expect(page.getByTestId("ditto-table-row").first()).toBeVisible();
+				}
 				await expect(page.locator("#root"), `route ${route.id} @ ${vp.label} rendered`).not.toBeEmpty();
 				await expect(page.getByText("Not Found"), `route ${route.id} @ ${vp.label} not 404`).toHaveCount(0);
 
@@ -292,10 +298,7 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 				// Measure populated rows separately from the unmodified 68 entry screens.
 				if (route.id === "/markets/screener" || route.id === "/portfolio/accounts") {
 					const screener = route.id === "/markets/screener";
-					if (screener) {
-						await page.getByLabel("选股观察日").fill("2026-06-05");
-						await page.getByLabel("选股观察日").blur();
-					} else {
+					if (!screener) {
 						await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n3-primary`, {
 							waitUntil: "networkidle",
 						});

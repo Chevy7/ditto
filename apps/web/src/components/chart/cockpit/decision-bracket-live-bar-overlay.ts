@@ -8,6 +8,7 @@ import type {
 	SeriesType,
 	Time,
 } from "lightweight-charts";
+import { PRICE_LABEL_MARGIN_PX } from "./collision-price-labels-overlay";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
@@ -67,7 +68,8 @@ export function computeBracketGeometry(params: {
 	if (planY < 0 || planY > paneHeight || measureY < 0 || measureY > paneHeight) return null;
 	const deltaPx = Math.abs(measureY - planY);
 	if (deltaPx < minDeltaPx) return null;
-	const xRight = Math.max(24, paneWidth - 18);
+	const xRight = paneWidth - PRICE_LABEL_MARGIN_PX;
+	if (xRight < 24) return null;
 	const xArm = xRight - 8;
 	return {
 		xRight,

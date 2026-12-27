@@ -499,10 +499,19 @@ def test_orders_reserve_pending_buys_before_sales() -> None:
     )
     assert check(replace(portfolio, pending_legs=()), buy).reasons == ()
     assert "行业资料" in check(replace(portfolio, industries={}), buy).reasons[0]
-    assert (
-        "估值不完整"
-        in check(replace(portfolio, valuation_complete=False), buy).reasons[0]
-    )
+    # Incomplete marks cannot establish a breach, even when the stale denominator would.
+    high_risk = replace(buy, stop_price=5)
+    assert len(check(portfolio, high_risk).reasons) == 2
+    for unknown in (
+        replace(portfolio, valuation_complete=False),
+        replace(portfolio, equity=Decimal(0)),
+    ):
+        rejected = check(unknown, high_risk)
+        assert rejected.reasons == (
+            "第 1 行 600519.SH 账户估值不完整。无法核算风险预算和行业上限",
+        )
+        assert rejected.required_cash == Decimal(30000)
+        assert check(unknown, sell).reasons == ()
 
 
 @pytest.mark.unit
