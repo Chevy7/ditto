@@ -98,10 +98,10 @@ from ditto_application.contracts.account_review import AccountPeriodReviewReader
 from ditto_application.contracts.next_day_plan import NextDayPlanReader
 from ditto_application.exceptions import AppQueryError, AppValidationError
 from ditto_application.queries._lake_frames import shift_date_clamped
+from ditto_application.queries._review_brinson import build_multi_period_brinson_inputs
 from ditto_application.queries._review_cockpit_attribution import (
     BrinsonAssemblyContext,
     ReviewStrategySpecLike,
-    build_multi_period_brinson_inputs,
     build_multi_period_style_attribution_inputs,
     build_veto_counterfactual_inputs,
     compute_rebalancing_model_return,

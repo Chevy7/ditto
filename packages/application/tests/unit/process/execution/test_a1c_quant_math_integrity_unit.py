@@ -23,8 +23,8 @@ from ditto_analysis.validation.deflated_sharpe import (
     estimate_effective_trials,
 )
 from ditto_analysis.validation.walk_forward import build_walk_forward_splits
+from ditto_application.queries._review_brinson import _build_day_portfolio_buckets
 from ditto_application.queries._review_cockpit_attribution import (
-    _build_day_portfolio_buckets,
     _portfolio_day_weights_and_return,
 )
 from ditto_backtest.vectorized.engine import (

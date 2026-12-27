@@ -171,7 +171,7 @@ def _seed_lake(
     basic_rows: list[dict[str, object]] = []
     for idx, d in enumerate(days):
         # Stock 1 dips to low=8.0 on day 0 (Mar 2), then rises 10 -> 30!
-        px1 = 10.0 if market == "flat" else 10.0 + idx * 1.5
+        px1 = 10.0 if market in {"flat", "index_flat"} else 10.0 + idx * 1.5
         pre1 = max(1.0, px1 - 1.0)
         low1 = 8.0 if idx == 0 else px1 - 0.5
         eq_rows.append(
@@ -248,9 +248,18 @@ def _seed_lake(
                 "volume_ratio": 1.0,
             }
         )
-    if market in {"stale", "index_stale"}:
+    if market == "unpriced_basket":
+        eq_rows = [r for r in eq_rows if r["instrument_id"] != 1]
+    if market in {"stale", "index_stale", "unpriced_basket"}:
         eq_rows = [row for row in eq_rows if row["trade_date"] != days[1]]
-    if market in {"mixed_index", "index_stale"}:
+    if market in {
+        "mixed_index",
+        "index_stale",
+        "index_flat",
+        "unpriced_basket",
+        "mixed_fresh",
+    }:
+        observation = 1 if market == "mixed_fresh" else 0
         control.upsert_instruments(
             [
                 InstrumentMasterRow(
@@ -270,15 +279,15 @@ def _seed_lake(
                     {
                         "index_instrument_id": 300001,
                         "instrument_id": 1,
-                        "obs_date": days[0],
-                        "available_date": days[1],
+                        "obs_date": days[observation],
+                        "available_date": days[observation + 1],
                         "weight": 1.0,
                     }
                 ]
             ),
             partition_key="2026",
         )
-    if market.startswith("mixed"):
+    if market in {"mixed", "mixed_index"}:
         # The first period has no price pair. The following two have fresh quotes.
         eq_rows = [row for row in eq_rows if row["trade_date"] != days[0]]
     if market == "partial":
@@ -1796,6 +1805,9 @@ def test_review_uses_original_slot_for_paper_timing(
         (False, "flat"),
         (False, "mixed_index"),
         (False, "index_stale"),
+        (False, "mixed_fresh"),
+        (False, "index_flat"),
+        (False, "unpriced_basket"),
         (False, "stale"),
         (False, "mixed"),
         (False, "partial"),
@@ -1857,10 +1869,23 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             )
         )
         after = report()
+        if market == "mixed_fresh":
+            assert after.benchmark_fallback_reason == (
+                "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)"
+                "+no_pit_visible_index_weights(1/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(1.075 * 14.5 / 11.5 - 1)
+            return
+        if market == "index_flat":
+            assert after.benchmark_return == 0.0
+            assert after.benchmark_caliber == "index_weights"
+            assert after.benchmark_fallback_reason is None
+            return
         if market == "mixed_index":
             assert (
                 after.benchmark_fallback_reason
                 == "cash_proxy_missing_prices(1/3 periods)+index_weights(2/3 periods)"
+                "+index_constituent_prices_missing(1/3 periods)"
             )
             assert after.benchmark_return == pytest.approx(14.5 / 11.5 - 1)
             return
@@ -1869,38 +1894,48 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
                 after.benchmark_fallback_reason
                 == "cash_proxy_missing_prices(1/3 periods)"
                 "+equal_weight_fallback(2/3 periods)"
+                "+no_pit_visible_index_weights(3/3 periods)"
             )
             assert after.benchmark_return == pytest.approx(
                 (1 + 1.5 / 11.5 / 2) * (1 + 1.5 / 13 / 2) - 1
             )
             return
         if market == "partial":
-            # A constituent without a new quote retains its previous mark.
+            # One of two stocks has an updated price. The other keeps its mark.
             assert after.benchmark_return == pytest.approx(0.075)
+            assert (
+                after.benchmark_fallback_reason
+                == "no_pit_visible_index_weights(1/1 periods)"
+            )
             return
         if market != "normal":
             assert after.benchmark_return == 0
             assert after.portfolio_return == pytest.approx(0.001)
-            assert after.benchmark_fallback_reason is not None
-            if market == "stale":
-                assert (
-                    after.benchmark_fallback_reason
-                    == "equal_weight_fallback(1/1 periods)"
+            reasons = {
+                "stale": (
+                    "equal_weight_fallback(1/1 periods)"
                     "+previous_prices_only(1/1 periods)"
-                )
-            elif market == "index_stale":
-                assert (
-                    after.benchmark_fallback_reason
-                    == "index_weights(1/1 periods)+previous_prices_only(1/1 periods)"
-                )
-                assert after.benchmark_caliber == "index_weights"
-            elif market == "missing":
-                assert (
-                    after.benchmark_fallback_reason
-                    == "cash_proxy_missing_prices(1/1 periods)"
-                )
-            else:
-                assert "cash_proxy" not in after.benchmark_fallback_reason
+                    "+no_pit_visible_index_weights(1/1 periods)"
+                ),
+                "unpriced_basket": (
+                    "equal_weight_fallback(1/1 periods)"
+                    "+previous_prices_only(1/1 periods)"
+                    "+index_constituent_prices_missing(1/1 periods)"
+                ),
+                "index_stale": (
+                    "index_weights(1/1 periods)+previous_prices_only(1/1 periods)"
+                ),
+                "missing": (
+                    "cash_proxy_missing_prices(1/1 periods)"
+                    "+no_pit_visible_index_weights(1/1 periods)"
+                ),
+                "flat": "no_pit_visible_index_weights(1/1 periods)",
+            }
+            assert after.benchmark_fallback_reason == reasons[market]
+            expected_method = (
+                "index_weights" if market == "index_stale" else "equal_weight_fallback"
+            )
+            assert after.benchmark_caliber == expected_method
             return
         # The two eligible industries rose 15% and 0% respectively.
         assert before.benchmark_return == pytest.approx(0.075)

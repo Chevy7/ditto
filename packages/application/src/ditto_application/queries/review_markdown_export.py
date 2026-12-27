@@ -15,6 +15,7 @@ from ditto_application.contracts.intraday_tca import (
     IntradayTcaReportLike,
 )
 from ditto_application.exceptions import AppError
+from ditto_application.queries._review_brinson import benchmark_description
 from ditto_application.queries.live_backtest_drift import (
     LiveBacktestDriftQueryService,
     LiveBacktestDriftView,
@@ -77,35 +78,15 @@ def _fmt_num(val: float | None, digits: int = 2, *, suffix: str = "") -> str:
     return f"{val:.{digits}f}{suffix}"
 
 
-def _benchmark_description(cockpit: ReviewCockpitView) -> str:
-    br = cockpit.brinson
-    reason = br.benchmark_fallback_reason
-    if not reason:
-        return br.benchmark_caliber
-    descriptions = {
-        "cash_proxy_missing_prices": "个时段以零收益现金代理 (缺少可用市场行情)",
-        "equal_weight_fallback": "个时段采用行业等权",
-        "index_weights": "个时段采用指数权重",
-        "previous_prices_only": "个时段仅沿用前值",
-    }
-    labels = []
-    for part in reason.split("+"):
-        code, _, detail = part.partition("(")
-        if code not in descriptions:
-            return f"{br.benchmark_caliber} · {reason}"
-        count = detail.removesuffix(" periods)")
-        prefix = "其中 " if code == "previous_prices_only" else ""
-        labels.append(f"{prefix}{count} {descriptions[code]}")
-    return " · ".join(labels)
-
-
 def _render_metadata(
     cockpit: ReviewCockpitView,
     *,
     paper_account_id: str | None,
     strategy_id: str | None,
 ) -> list[str]:
-    benchmark = _benchmark_description(cockpit)
+    benchmark = benchmark_description(
+        cockpit.brinson.benchmark_caliber, cockpit.brinson.benchmark_fallback_reason
+    )
     lines = [
         f"# Ditto 周期复盘报告 — `{cockpit.account_id}`",
         "",

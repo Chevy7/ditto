@@ -13,8 +13,7 @@ const BENCHMARK_FALLBACK_LABEL: Record<string, string> = {
 export function benchmarkCoverage(reason: string | null | undefined) {
 	const parts = reason?.split("+").map(benchmarkPart) ?? [];
 	const cashProxy = parts.some((item) => item.code === "cash_proxy_missing_prices");
-	const carried = parts.some((item) => item.code === "previous_prices_only");
-	return { cashProxy, carried, label: parts.map((item) => item.label).join(" · ") };
+	return { cashProxy, label: parts.map((item) => item.label).join(" · ") };
 }
 
 /** Unknown reasons remain visible with their original text. */

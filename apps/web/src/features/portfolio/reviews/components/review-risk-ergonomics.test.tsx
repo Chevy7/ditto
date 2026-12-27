@@ -5,7 +5,9 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExecutionAlphaWaterfall } from "@/components/data";
 import { server } from "@/test/setup-msw";
+import { fetchReviewCockpit } from "../../api/review-cockpit";
 import { RiskPage } from "../../risk/components/risk-page";
+import { buildReviewMarkdown } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@/components/chart", async () => {
@@ -214,9 +216,10 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 		);
 	});
 
-	it.each([false, true])(
-		"ReviewCockpitPage benchmark cash proxy %s hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names",
-		async (cashProxy) => {
+	it.each(["equal", "cash", "mixed"] as const)(
+		"ReviewCockpitPage benchmark %s hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names",
+		async (source) => {
+			const cashProxy = source === "cash";
 			const requestedParams: URLSearchParams[] = [];
 			server.use(
 				http.get("/api/v1/portfolio/paper/accounts", () =>
@@ -296,7 +299,9 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 								benchmark_caliber: "equal_weight_fallback",
 								benchmark_fallback_reason: cashProxy
 									? "cash_proxy_missing_prices(1/3 periods)+equal_weight_fallback(2/3 periods)"
-									: "missing_index_weights_for_window",
+									: source === "mixed"
+										? "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)+no_pit_visible_index_weights(1/3 periods)"
+										: "missing_index_weights_for_window",
 								portfolio_return: 0.02,
 								benchmark_return: 0.01,
 								excess_return: 0.01,
@@ -355,6 +360,14 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 			// Brinson fallback caliber disclosure visible
 			expect(screen.getByTestId("brinson-benchmark-caliber")).toHaveTextContent(cashProxy ? "含现金代理" : "等权降级");
 			if (cashProxy) expect(screen.getByText(/缺少可用市场行情.*1\/3.*行业等权.*2\/3/)).toBeVisible();
+			if (source === "mixed") {
+				expect(screen.getByTestId("brinson-benchmark-caliber")).not.toHaveTextContent("非真实宽基权重");
+				const mixed = /行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/;
+				expect(screen.getByText(mixed)).toBeVisible();
+				const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
+				const cockpit = await fetchReviewCockpit(window);
+				expect(buildReviewMarkdown({ ...window, cockpit, tagRows: [] })).toMatch(mixed);
+			}
 
 			// Plan row displays security name + ticker + observation_date (NO bare #100002!)
 			const planCard = screen.getByTestId("review-plan-plan-1");

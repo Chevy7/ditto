@@ -100,7 +100,7 @@ export function BrinsonAttributionChart({
 								}`}
 							>
 								{benchmarkCaliber !== "index_weights"
-									? `${benchmarkCaliber === "cash_proxy" ? "基准含现金代理" : "行业等权降级（非真实宽基权重）"}${benchmarkIndexCode ? ` · 目标 ${benchmarkIndexCode}` : ""}`
+									? `${benchmarkCaliber === "cash_proxy" ? "基准含现金代理" : "基准含行业等权降级"}${benchmarkIndexCode ? ` · 目标 ${benchmarkIndexCode}` : ""}`
 									: `真实指数权重 · ${benchmarkIndexCode ?? "宽基"}（Carino 多期）`}
 							</span>
 						)}

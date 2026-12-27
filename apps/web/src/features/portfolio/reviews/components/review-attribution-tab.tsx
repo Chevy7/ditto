@@ -141,7 +141,7 @@ export function ReviewAttributionTab({
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
 
-	const { cashProxy, carried, label: benchmarkLabel } = benchmarkCoverage(cockpit.brinson.benchmark_fallback_reason);
+	const { cashProxy, label: benchmarkLabel } = benchmarkCoverage(cockpit.brinson.benchmark_fallback_reason);
 	const brinsonBlock = (
 		<BrinsonAttributionChart
 			portfolioReturn={cockpit.brinson.portfolio_return}
@@ -251,7 +251,7 @@ export function ReviewAttributionTab({
 			<details data-testid="review-secondary-diagnostics" className="border-t border-(--border-subtle) px-4 py-2">
 				<summary className="cursor-pointer list-none text-sm font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
 					{isComparable
-						? `展开基准 Brinson（${cashProxy || carried ? `${benchmarkLabel} · ` : ""}超额 ${brinsonExcessText}）· 风格归因 · 实盘漂移 · 月度盈亏日历`
+						? `展开基准 Brinson（${benchmarkLabel ? `${benchmarkLabel} · ` : ""}超额 ${brinsonExcessText}）· 风格归因 · 实盘漂移 · 月度盈亏日历`
 						: "展开风格归因 · 实盘漂移 · 月度盈亏日历"}
 				</summary>
 				<div className="divide-y divide-(--border-subtle) pt-2">
