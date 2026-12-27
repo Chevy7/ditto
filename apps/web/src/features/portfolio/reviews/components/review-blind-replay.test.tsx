@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
+import { selectReplayTrade } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@/components/chart", async (importOriginal) => ({
@@ -97,10 +99,10 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		}
 	});
 
-	it.each(["exact", "other", "sell", "closed", "repriced"] as const)(
+	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(
 		"keeps only verified buy evidence from the daily entry (%s)",
 		async (scenario) => {
-			const trade = {
+			const trade: TradeReplayMetricsResponse = {
 				trade_id: "trd-1",
 				instrument_id: 1000001,
 				ticker: "600519.SH",
@@ -108,8 +110,9 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 				entry_date: "2026-10-08",
 				entry_price: 1500,
 				quantity: 100,
-				return_rate: null,
-				net_pnl: null,
+				return_rate: 0,
+				net_pnl: 0,
+				signal_id: null,
 				realized_r: null,
 				mae_price: null,
 				mfe_price: null,
@@ -127,6 +130,33 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 				attachment_refs: [],
 				note: "",
 			};
+			const fill: TradeIntradayTcaResponse = {
+				trade_id: scenario === "other" ? "sibling" : trade.trade_id,
+				trade_date: scenario === "day" ? "2026-10-09" : trade.entry_date,
+				instrument_id: scenario === "instrument" ? 1000002 : trade.instrument_id,
+				ticker: trade.ticker,
+				name: trade.name,
+				quantity: 100,
+				fees_cny: 0,
+				notional_cny: 150000,
+				session_bucket: "morning",
+				fill_va_position: "unavailable",
+				vwap_caliber: "bar_5m_typical",
+				fill_price: scenario === "repriced" ? 1490 : 1500,
+				day_vwap: 1200,
+				executed_at: "10:15:20",
+				has_exact_timestamp: true,
+				side: scenario === "sell" ? "sell" : "buy",
+			};
+			const historical = scenario === "historical";
+			expect(
+				selectReplayTrade({ id: trade.trade_id, period: "daily", trades: [trade], fills: [fill], historical })
+					.activeTradeTca,
+			).toEqual(scenario === "exact" ? fill : null);
+			if (historical) {
+				useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+				useQueryClockStore.getState().enterHistorical("2026-10-16", "PRE_OPEN");
+			}
 			const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
 			server.use(
 				http.get("/api/v1/portfolio/reviews/trades", () =>
@@ -145,22 +175,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 							total_net_excess_cny: 0,
 							time_buckets: [],
 							orthogonality_note: "样本",
-							trades: [
-								{
-									trade_id: scenario === "other" ? "sibling" : trade.trade_id,
-									trade_date: trade.entry_date,
-									instrument_id: trade.instrument_id,
-									ticker: trade.ticker,
-									name: trade.name,
-									quantity: 100,
-									fees_cny: 0,
-									fill_price: scenario === "repriced" ? 1490 : 1500,
-									day_vwap: 1200,
-									executed_at: "10:15:20",
-									has_exact_timestamp: true,
-									side: scenario === "sell" ? "sell" : "buy",
-								},
-							],
+							trades: [fill],
 						},
 					}),
 				),

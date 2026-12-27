@@ -248,6 +248,45 @@ def _seed_lake(
                 "volume_ratio": 1.0,
             }
         )
+    if market in {"stale", "index_stale"}:
+        eq_rows = [row for row in eq_rows if row["trade_date"] != days[1]]
+    if market in {"mixed_index", "index_stale"}:
+        control.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=300001,
+                    vendor_code="000300.SH",
+                    ticker="000300",
+                    name="CSI 300",
+                    exchange="SSE",
+                    asset_class="index",
+                )
+            ]
+        )
+        writer.write_partition(
+            "idx_constituent_weight_monthly",
+            pl.DataFrame(
+                [
+                    {
+                        "index_instrument_id": 300001,
+                        "instrument_id": 1,
+                        "obs_date": days[0],
+                        "available_date": days[1],
+                        "weight": 1.0,
+                    }
+                ]
+            ),
+            partition_key="2026",
+        )
+    if market.startswith("mixed"):
+        # The first period has no price pair. The following two have fresh quotes.
+        eq_rows = [row for row in eq_rows if row["trade_date"] != days[0]]
+    if market == "partial":
+        eq_rows = [
+            row
+            for row in eq_rows
+            if row["trade_date"] != days[1] or row["instrument_id"] == 1
+        ]
     if market != "missing":
         writer.write_partition(
             "eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026"
@@ -1750,7 +1789,17 @@ def test_review_uses_original_slot_for_paper_timing(
 @pytest.mark.pit
 @pytest.mark.parametrize(
     ("invested", "market"),
-    [(False, "normal"), (True, "normal"), (False, "missing"), (False, "flat")],
+    [
+        (False, "normal"),
+        (True, "normal"),
+        (False, "missing"),
+        (False, "flat"),
+        (False, "mixed_index"),
+        (False, "index_stale"),
+        (False, "stale"),
+        (False, "mixed"),
+        (False, "partial"),
+    ],
 )
 def test_brinson_fallback_market_is_independent_of_unallocated_income(
     tmp_path: Path, invested: bool, market: str
@@ -1797,7 +1846,8 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             return service.get_cockpit(
                 account_id="manual",
                 start_date=date(2026, 3, 2),
-                end_date=date(2026, 3, 3),
+                end_date=date(2026, 3, 5 if market.startswith("mixed") else 3),
+                benchmark_index_code="000300.SH",
             ).brinson
 
         before = report()
@@ -1807,11 +1857,44 @@ def test_brinson_fallback_market_is_independent_of_unallocated_income(
             )
         )
         after = report()
+        if market == "mixed_index":
+            assert (
+                after.benchmark_fallback_reason
+                == "cash_proxy_missing_prices(1/3 periods)+index_weights(2/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(14.5 / 11.5 - 1)
+            return
+        if market == "mixed":
+            assert (
+                after.benchmark_fallback_reason
+                == "cash_proxy_missing_prices(1/3 periods)"
+                "+equal_weight_fallback(2/3 periods)"
+            )
+            assert after.benchmark_return == pytest.approx(
+                (1 + 1.5 / 11.5 / 2) * (1 + 1.5 / 13 / 2) - 1
+            )
+            return
+        if market == "partial":
+            # A constituent without a new quote retains its previous mark.
+            assert after.benchmark_return == pytest.approx(0.075)
+            return
         if market != "normal":
             assert after.benchmark_return == 0
             assert after.portfolio_return == pytest.approx(0.001)
             assert after.benchmark_fallback_reason is not None
-            if market == "missing":
+            if market == "stale":
+                assert (
+                    after.benchmark_fallback_reason
+                    == "equal_weight_fallback(1/1 periods)"
+                    "+previous_prices_only(1/1 periods)"
+                )
+            elif market == "index_stale":
+                assert (
+                    after.benchmark_fallback_reason
+                    == "index_weights(1/1 periods)+previous_prices_only(1/1 periods)"
+                )
+                assert after.benchmark_caliber == "index_weights"
+            elif market == "missing":
                 assert (
                     after.benchmark_fallback_reason
                     == "cash_proxy_missing_prices(1/1 periods)"

@@ -687,6 +687,24 @@ def _build_day_portfolio_buckets(
     return tuple(buckets)
 
 
+def _benchmark_change(
+    series: Sequence[tuple[date, float]], prev_d: date, curr_d: date
+) -> tuple[float, bool] | None:
+    """Keep PIT marks, but distinguish one carried quote from two equal prints."""
+    end = bisect_right(series, curr_d, key=lambda point: point[0])
+    if not end:
+        return None
+    day, close = series[end - 1]
+    if not math.isfinite(close) or close <= _EPS:
+        return None
+    if day <= prev_d:
+        return 0.0, False
+    previous = latest_series_value_on_or_before(series, prev_d)
+    if previous is None or not math.isfinite(previous) or previous <= _EPS:
+        return None
+    return (close - previous) / previous, True
+
+
 def _build_day_index_benchmark_buckets(
     *,
     basket: Mapping[int, float] | None,
@@ -694,27 +712,27 @@ def _build_day_index_benchmark_buckets(
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     prev_d: date,
     curr_d: date,
-) -> tuple[tuple[BrinsonBucketInput, ...] | None, str | None]:
+) -> tuple[tuple[BrinsonBucketInput, ...] | None, str | None, bool]:
     if not basket:
-        return None, "no_pit_visible_index_weights"
+        return None, "no_pit_visible_index_weights", False
+    observed = False
     ind_w: dict[str, float] = {}
     ind_wr: dict[str, float] = {}
     for iid, w in basket.items():
         if w <= _EPS:
             continue
-        series = adj_closes.get(iid, ())
-        p0 = latest_series_value_on_or_before(series, prev_d)
-        p1 = latest_series_value_on_or_before(series, curr_d)
-        if p0 is None or p1 is None or p0 <= _EPS or p1 <= _EPS:
+        change = _benchmark_change(adj_closes.get(iid, ()), prev_d, curr_d)
+        if change is None:
             continue
-        ret = (p1 - p0) / p0
+        ret, fresh = change
+        observed |= fresh
         ind = resolve_industry_on(ind_intervals, iid, curr_d)
         ind_w[ind] = ind_w.get(ind, 0.0) + w
         ind_wr[ind] = ind_wr.get(ind, 0.0) + w * ret
 
     covered_w = sum(ind_w.values())
     if covered_w <= _EPS:
-        return None, "index_constituent_prices_missing"
+        return None, "index_constituent_prices_missing", False
     buckets = tuple(
         BrinsonBucketInput(
             bucket=ind,
@@ -724,7 +742,7 @@ def _build_day_index_benchmark_buckets(
         for ind, w in sorted(ind_w.items())
         if w > _EPS
     )
-    return buckets, None
+    return buckets, None, observed
 
 
 def _build_day_equal_weight_fallback_buckets(
@@ -733,20 +751,22 @@ def _build_day_equal_weight_fallback_buckets(
     ind_intervals: Mapping[int, Sequence[tuple[date, date | None, str]]],
     prev_d: date,
     curr_d: date,
-) -> tuple[BrinsonBucketInput, ...]:
+) -> tuple[tuple[BrinsonBucketInput, ...], bool]:
+    observed = False
     univ_rets: dict[str, list[float]] = {}
     for iid, series in adj_closes.items():
-        p0 = latest_series_value_on_or_before(series, prev_d)
-        p1 = latest_series_value_on_or_before(series, curr_d)
-        if p0 is not None and p1 is not None and p0 > _EPS and p1 > _EPS:
+        change = _benchmark_change(series, prev_d, curr_d)
+        if change is not None:
+            ret, fresh = change
+            observed |= fresh
             ind = resolve_industry_on(ind_intervals, iid, curr_d)
-            univ_rets.setdefault(ind, []).append((p1 - p0) / p0)
+            univ_rets.setdefault(ind, []).append(ret)
     bench_ret = {ind: sum(vals) / len(vals) for ind, vals in univ_rets.items() if vals}
     # The benchmark depends only on observable market prices. Portfolio-only
     # cash, corrections and industries without quotes cannot provide its returns.
     bench_inds = sorted(bench_ret)
     if not bench_inds:
-        return ()
+        return (), False
     bw = 1.0 / len(bench_inds)
     return tuple(
         BrinsonBucketInput(
@@ -755,7 +775,7 @@ def _build_day_equal_weight_fallback_buckets(
             period_return=bench_ret[ind],
         )
         for ind in bench_inds
-    )
+    ), observed
 
 
 def _prices_on_day(
@@ -820,6 +840,7 @@ def build_multi_period_brinson_inputs(
     periods: list[BrinsonPeriodInput] = []
     fallback_reasons: list[str] = []
     cash_proxy_days = 0
+    carried_days = 0
     for prev_d, curr_d in pairs:
         open_snap = ctx.rebuilder.rebuild(
             account=ctx.account,
@@ -844,7 +865,7 @@ def build_multi_period_brinson_inputs(
         if p_buckets is None:
             continue
         basket = _visible_basket_for_day(visible_baskets, curr_d)
-        b_buckets, fb_reason = _build_day_index_benchmark_buckets(
+        b_buckets, fb_reason, observed = _build_day_index_benchmark_buckets(
             basket=basket,
             adj_closes=adj_closes,
             ind_intervals=ind_intervals,
@@ -853,15 +874,17 @@ def build_multi_period_brinson_inputs(
         )
         if b_buckets is None:
             fallback_reasons.append(fb_reason or "index_weights_missing")
-            b_buckets = _build_day_equal_weight_fallback_buckets(
+            b_buckets, observed = _build_day_equal_weight_fallback_buckets(
                 adj_closes=adj_closes,
                 ind_intervals=ind_intervals,
                 prev_d=prev_d,
                 curr_d=curr_d,
             )
-            if not b_buckets:
-                cash_proxy_days += 1
-                b_buckets = (BrinsonBucketInput("Cash", 1.0, 0.0),)
+        if not b_buckets:
+            cash_proxy_days += 1
+            b_buckets = (BrinsonBucketInput("Cash", 1.0, 0.0),)
+        elif not observed:
+            carried_days += 1
         periods.append(
             BrinsonPeriodInput(
                 period_label=curr_d.isoformat(),
@@ -877,23 +900,29 @@ def build_multi_period_brinson_inputs(
             benchmark_caliber="equal_weight_fallback",
             benchmark_fallback_reason="no_active_portfolio_periods",
         )
-    if not fallback_reasons:
-        return BrinsonPeriodsResult(
-            periods=tuple(periods),
-            benchmark_index_code=ctx.benchmark_index_code,
-            benchmark_caliber="index_weights",
-            benchmark_fallback_reason=None,
+    total = len(periods)
+    fallback_count = len(fallback_reasons)
+    reason_text: str | None = None
+    if cash_proxy_days or carried_days:
+        # The first three categories partition the window. Carried prices are
+        # a subset of the index/equal-weight periods, never extra periods.
+        counts = (
+            ("cash_proxy_missing_prices", cash_proxy_days),
+            ("equal_weight_fallback", fallback_count - cash_proxy_days),
+            ("index_weights", total - fallback_count),
+            ("previous_prices_only", carried_days),
         )
-    # Distinguish a missing market from observed flat prices in a mixed window.
-    primary_reason = (
-        "cash_proxy_missing_prices" if cash_proxy_days else fallback_reasons[0]
-    )
-    count = cash_proxy_days or len(fallback_reasons)
-    reason_text = f"{primary_reason}({count}/{len(periods)} periods)"
+        reason_text = "+".join(
+            f"{code}({count}/{total} periods)" for code, count in counts if count
+        )
+    elif fallback_reasons:
+        reason_text = f"{fallback_reasons[0]}({fallback_count}/{total} periods)"
     return BrinsonPeriodsResult(
         periods=tuple(periods),
         benchmark_index_code=ctx.benchmark_index_code,
-        benchmark_caliber="equal_weight_fallback",
+        benchmark_caliber="equal_weight_fallback"
+        if fallback_reasons
+        else "index_weights",
         benchmark_fallback_reason=reason_text,
     )
 

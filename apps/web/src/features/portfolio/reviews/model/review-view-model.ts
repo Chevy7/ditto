@@ -2,7 +2,7 @@ import {
 	mapSevenTermConservationDtoToViewModel,
 	type SevenTermConservationViewModel,
 } from "../../accounts/model/account-trust-view-model";
-import { benchmarkFallbackLabel, usesCashProxy } from "../../api/benchmark-fallback-label";
+import { benchmarkFallbackLabel } from "../../api/benchmark-fallback-label";
 import type {
 	ReviewCockpitResponse,
 	TagExpectancyRowResponse,
@@ -174,6 +174,7 @@ export function buildReviewMarkdown(params: {
 	const ci = cockpit.cash_identity;
 	const wf = cockpit.alpha_waterfall;
 	const br = cockpit.brinson;
+	const benchmarkLabel = br.benchmark_fallback_reason ? benchmarkFallbackLabel(br.benchmark_fallback_reason) : null;
 	const lines = [
 		`# Ditto 深度复盘备忘录（${accountId} · ${startDate} ~ ${endDate}）`,
 		"",
@@ -182,7 +183,7 @@ export function buildReviewMarkdown(params: {
 		wf
 			? `- 四腿执行 Alpha：Model ${(wf.model_return * 100).toFixed(2)}% 至 Paper ${(wf.paper_return * 100).toFixed(2)}% 至 Manual ${(wf.manual_return * 100).toFixed(2)}%（摩擦 ${fmtReviewSignedPp(wf.delta_friction)} / 择时 ${fmtReviewSignedPp(wf.delta_timing)} / 否决 ${fmtReviewSignedPp(wf.delta_veto)} / 覆盖与离场 ${fmtReviewSignedPp(wf.delta_override_exit)} / 未解释残差 ${fmtReviewSignedPp(wf.delta_unexplained_residual)}）`
 			: "- 执行 Alpha 瀑布：当前缺少独立 Paper 对照或策略信号基线，未满足三轨可比条件",
-		`- Brinson 归因${br.benchmark_fallback_reason && usesCashProxy(br.benchmark_fallback_reason) ? `（${benchmarkFallbackLabel(br.benchmark_fallback_reason)}）` : ""}：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
+		`- Brinson 归因${benchmarkLabel ? `（${benchmarkLabel}）` : ""}：超额 ${(br.excess_return * 100).toFixed(2)}% = 配置 ${(br.total_allocation * 100).toFixed(2)}% + 选股 ${(br.total_selection * 100).toFixed(2)}% + 交互 ${(br.total_interaction * 100).toFixed(2)}%`,
 		"",
 		"## PA / ICT / 威科夫标签 1R 期望矩阵",
 		"| 标签 | 笔数 | 胜率 | 1R样本 | 期望R | 平均MAE(R) | 平均MFE(R) |",

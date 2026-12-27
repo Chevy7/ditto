@@ -108,9 +108,7 @@ export function BrinsonAttributionChart({
 					<p className="mt-0.5 text-sm text-(--color-foreground-secondary)">
 						组合 {formatSignedPct(portfolioReturn)} vs 基准 {formatSignedPct(benchmarkReturn)} · 超额{" "}
 						<span className="font-data tabular-nums text-(--color-foreground)">{formatSignedPct(excessReturn)}</span>
-						{benchmarkCaliber !== "index_weights" && benchmarkFallbackReason
-							? ` · 降级原因：${benchmarkFallbackReason}`
-							: ""}
+						{benchmarkFallbackReason ? ` · 基准说明 ${benchmarkFallbackReason}` : ""}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-3 font-data text-xs tabular-nums">

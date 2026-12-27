@@ -295,7 +295,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 								benchmark_code: "000300.SH",
 								benchmark_caliber: "equal_weight_fallback",
 								benchmark_fallback_reason: cashProxy
-									? "cash_proxy_missing_prices(1/3 periods)"
+									? "cash_proxy_missing_prices(1/3 periods)+equal_weight_fallback(2/3 periods)"
 									: "missing_index_weights_for_window",
 								portfolio_return: 0.02,
 								benchmark_return: 0.01,
@@ -354,7 +354,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 			// Brinson fallback caliber disclosure visible
 			expect(screen.getByTestId("brinson-benchmark-caliber")).toHaveTextContent(cashProxy ? "含现金代理" : "等权降级");
-			if (cashProxy) expect(screen.getByText(/缺少可用市场行情.*1\/3/)).toBeVisible();
+			if (cashProxy) expect(screen.getByText(/缺少可用市场行情.*1\/3.*行业等权.*2\/3/)).toBeVisible();
 
 			// Plan row displays security name + ticker + observation_date (NO bare #100002!)
 			const planCard = screen.getByTestId("review-plan-plan-1");
