@@ -137,6 +137,7 @@ describe("BacktestMultiRunCompare", () => {
 						variant_run_id: "run-b",
 						analysis: {
 							comparison_status: "incomparable_no_overlap",
+							summary_sentence: "交易日缺失",
 							common_date_count: 2,
 							first_divergence_date: null,
 							same_day_return_diff_pp: null,
@@ -160,6 +161,8 @@ describe("BacktestMultiRunCompare", () => {
 		await screen.findByTestId("chart-cockpit-stub");
 		await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("不可比较"));
 		expect(cockpitProps.at(-1)?.subPanes?.map((p) => p.id)).not.toContain("nav-point-spread");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("不可比较");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).not.toContain("一致");
 	});
 	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {
 		const days = [
@@ -290,7 +293,7 @@ describe("BacktestMultiRunCompare", () => {
 			identity: { dataSourceName: expect.stringContaining("run-a#1 · run-b#2") },
 		});
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("严格历史可得性未认证");
-		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("口径核对：一致");
+		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toMatch(/口径核对：(配对待核|已记录轴相同)/);
 		// 口径核对表：六轴 + 结论，两个 run 均并入
 		const caliber = await screen.findByTestId("multi-run-caliber");
 		expect(caliber.querySelector("tr[data-run-id='run-a']")).toHaveTextContent("并入叠加");

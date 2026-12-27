@@ -3,6 +3,7 @@ import type { BacktestDivergenceAnalysisResponse } from "../api/backtest-diverge
 type Readings = Pick<
 	BacktestDivergenceAnalysisResponse,
 	| "comparison_status"
+	| "summary_sentence"
 	| "first_divergence_date"
 	| "same_day_return_diff_pp"
 	| "post_5d_cumulative_diff_pp"
@@ -36,6 +37,9 @@ export function divergenceRecord({ baseline, variant, analysis: a }: ComparisonR
 		`first_divergence=${a.comparison_status}`,
 		direction,
 		divergenceLabel(a),
+		...(a.comparison_status === "incomparable_no_overlap" && a.summary_sentence
+			? [`reason=${a.summary_sentence.replace(/[\r\n,]/g, " ")}`]
+			: []),
 		"threshold_pp=0.15",
 		`common_days=${a.common_date_count}`,
 		`first=${a.first_divergence_date ?? "NA"}`,

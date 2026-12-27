@@ -525,15 +525,19 @@ export function BacktestMultiRunCompare({
 					backtestExportContext(item.run.runId, `${item.run.strategyId}@${item.run.strategyVersion}`, item.report),
 				)
 				.join("；")}；口径核对：${
-				partition.unverifiedAxes.length > 0
-					? `一致（未记录轴：${partition.unverifiedAxes.map((axis) => CALIBER_AXIS_LABELS[axis]).join("、")}）`
-					: "各轴一致"
+				!comparison
+					? "配对待核"
+					: !pairVerified
+						? "不可比较"
+						: partition.unverifiedAxes.length > 0
+							? `已记录轴相同（未记录轴：${partition.unverifiedAxes.map((axis) => CALIBER_AXIS_LABELS[axis]).join("、")}）`
+							: "各轴一致"
 			}`,
 			snapshotId: null,
 			knowledgeCutoff: null,
 			publicationCutoff: null,
 		}),
-		[visibleRunLabels, resources, partition, hiddenRuns],
+		[visibleRunLabels, resources, partition, hiddenRuns, comparison, pairVerified],
 	);
 
 	const exportMarkdown = useCallback(() => {

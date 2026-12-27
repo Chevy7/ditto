@@ -544,6 +544,10 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
         "empty",
         "legacy",
         "legacy_no_index",
+        "legacy_promoted",
+        "legacy_conflict",
+        "verified_conflict",
+        "promoted_no_curve",
         "missing_nav_digest",
         "missing_benchmark",
         "gap",
@@ -557,6 +561,8 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     pool, runs, artifacts = backtest_catalog
     config = {
         "legacy_no_index": "{}",
+        "legacy_promoted": "{}",
+        "promoted_no_curve": "{}",
         "gap_explicit_none": '{"benchmark_id":null}',
         "gap_derived_id": "{}",
         "gap_wrong_id": '{"benchmark_id":2000002}',
@@ -571,6 +577,19 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
         json.dumps(
             {
                 "run_id": "saved",
+                "strategy_promotion": (
+                    {"benchmark": 3000001}
+                    if evidence
+                    in (
+                        "legacy_promoted",
+                        "legacy_conflict",
+                        "verified_conflict",
+                        "promoted_no_curve",
+                    )
+                    else {"benchmark": 2000001}
+                    if evidence == "frozen"
+                    else {}
+                ),
                 **(
                     {
                         "benchmark_gap": {
@@ -593,7 +612,13 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     dates = ["2026-11-16", "2026-11-17"]
     if evidence != "empty":
         frame = pl.DataFrame({"trade_date": dates, "nav": [100.0, 105.0]})
-        if evidence in {"frozen", "missing_nav_digest", "gap_with_complete_curve"}:
+        if evidence in {
+            "frozen",
+            "missing_nav_digest",
+            "gap_with_complete_curve",
+            "legacy_conflict",
+            "verified_conflict",
+        }:
             frame = frame.with_columns(pl.Series("benchmark_nav", [100.0, 110.0]))
         frame.write_parquet(nav)
     digests = {
@@ -629,7 +654,18 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
 
 def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) -> None:
     url = "/api/v1/backtests/runs/saved"
+    if evidence.endswith("_conflict"):
+        for endpoint in ("report", "benchmark", "nav?require_report=true"):
+            response = client.get(f"{url}/{endpoint}")
+            assert response.status_code == 400, (endpoint, response.text)
+            assert "identity" in response.json()["detail"]
+        detail = client.get(url)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["data"]["report_state"] == "missing"
+        assert detail.json()["data"]["report_availability"] == "identity_mismatch"
+        return
     if evidence in {
+        "promoted_no_curve",
         "gap_wrong_id",
         "gap_explicit_none",
         "gap_with_complete_curve",
@@ -670,6 +706,7 @@ def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) 
             == {
                 "frozen": [1.0, 1.1],
                 "legacy": [],
+                "legacy_promoted": [],
                 "empty": [],
             }[evidence]
         )

@@ -111,6 +111,7 @@ it.each([
 		variant: "v3.4",
 		analysis: {
 			comparison_status: status,
+			summary_sentence: status === "incomparable_no_overlap" ? "币种冲突,USD\nCNY" : "已核对",
 			first_divergence_date: day == null ? null : "2026-06-02",
 			same_day_return_diff_pp: day,
 			post_5d_cumulative_diff_pp: post,
@@ -126,6 +127,7 @@ it.each([
 		comparison,
 	});
 	expect(record).toContain(`# first_divergence=${status}`);
+	if (status === "incomparable_no_overlap") expect(record).toContain("币种冲突 USD CNY");
 	expect(record).toContain("v3.4 − v3.3");
 	expect(record).toContain(`d0_pp=${day ?? "NA"}`);
 	expect(record).toContain(`observed=${n}/5`);

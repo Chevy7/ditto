@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { useBacktestComparison } from "../stores/backtest-comparison-store";
+import { comparisonStoreFor, useBacktestComparison } from "../stores/backtest-comparison-store";
 import { BacktestPage } from "./backtest-page";
 
 // jsdom 无法承载 fancy-canvas：stub 掉图表 shell，页面测试聚焦资源身份与信息单元。
@@ -161,6 +161,28 @@ describe("BacktestPage governed workspace", () => {
 		useBacktestComparison.setState({ runIds: [], error: null });
 	});
 
+	it.each(["live", "historical"])("keeps a single %s selection separate from the report being viewed", async (mode) => {
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		if (mode === "historical") clock.enterHistorical("2026-09-18", "POST_CLOSE");
+		const store = comparisonStoreFor(mode === "live" ? null : "2026-09-18:POST_CLOSE");
+		store.setState({ runIds: ["only-choice"], error: null });
+		const view = render(
+			<BacktestPage
+				routeSearch={mode === "live" ? { tab: "compare" } : { tab: "compare", runs: "bt-live-001,other" }}
+			/>,
+			{ wrapper },
+		);
+		try {
+			const panel = await screen.findByTestId("backtest-compare-tab-panel");
+			expect(panel).toHaveTextContent("仅含 1 笔运行（only-choice）");
+			expect(panel).not.toHaveTextContent("bt-live-001");
+		} finally {
+			view.unmount();
+			store.setState({ runIds: [] });
+			clock.reset();
+		}
+	});
 	it("ignores a live URL comparison and cursor in a historical report", async () => {
 		const clock = useQueryClockStore.getState();
 		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");

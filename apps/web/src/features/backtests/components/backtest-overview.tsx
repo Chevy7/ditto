@@ -38,7 +38,7 @@ function formatCapitalWan(capitalCny: number): string {
 export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const navQuery = useBacktestNav(jobId);
 	const reportQuery = useBacktestReport(jobId);
-	const shouldFetchBenchmark = !reportQuery.isLoading && reportQuery.data?.benchmarkStatus !== "not_configured";
+	const shouldFetchBenchmark = reportQuery.isSuccess && reportQuery.data.benchmarkStatus !== "not_configured";
 	const benchmarkQuery = useBacktestBenchmark(jobId, shouldFetchBenchmark);
 	const runQuery = useBacktestRun(jobId);
 
@@ -60,7 +60,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 					}
 				: undefined,
 		);
-		const benchmark = benchmarkQuery.data;
+		const benchmark = shouldFetchBenchmark ? benchmarkQuery.data : undefined;
 		const checked = benchmarkPath(rows, benchmark, report?.coverage?.plannedSessions);
 		const allow =
 			report?.benchmarkStatus !== "unavailable" &&
@@ -88,7 +88,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 			bands: drawdownBands(bars, basis.initialPeak),
 			benchmarkGaps: benchmarkGapCount(aligned),
 		};
-	}, [navQuery.data, reportQuery.data, benchmarkQuery.data, benchmarkQuery.isError]);
+	}, [navQuery.data, reportQuery.data, benchmarkQuery.data, benchmarkQuery.isError, shouldFetchBenchmark]);
 	const {
 		basis,
 		checked,
@@ -300,12 +300,12 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 
 	const nav = navQuery.data ?? [];
 	const lastNav = nav.at(-1)?.nav;
-	const benchmark = benchmarkQuery.data;
+	const benchmark = shouldFetchBenchmark ? benchmarkQuery.data : undefined;
 	const report = reportQuery.data;
 	const archivedGap = report?.benchmarkGap;
 	const lastBenchmarkNav = hasBenchmark ? (benchmarkBars.at(-1)?.close ?? null) : null;
-	const reported = benchmark?.benchmarkReturn ?? runQuery.data?.benchmarkReturn;
-	const benchmarkError = benchmarkQuery.error;
+	const reported = reportQuery.isSuccess ? (benchmark?.benchmarkReturn ?? runQuery.data?.benchmarkReturn) : null;
+	const benchmarkError = shouldFetchBenchmark ? benchmarkQuery.error : null;
 	const benchmarkErrorText = benchmarkError ? describeApiError(benchmarkError) : null;
 	const benchmarkUnconfigured = benchmarkError instanceof ApiError && benchmarkError.status === 404;
 
@@ -433,21 +433,33 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 							{nav.length ? "净值序列无效，无法绘图。" : "运行尚未产出净值点。"}
 						</p>
 					)}
-					{!benchmarkQuery.isLoading && !benchmarkErrorText && !benchmarkAvailable && nav.length > 0 && (
-						<p data-state="benchmark-unavailable" className="mt-3 text-xs text-(--color-foreground-secondary)">
-							{archivedGap
-								? archivedBenchmarkLabel(reportQuery.data)
-								: report?.benchmarkStatus === "not_configured"
-									? "本运行未配置基准（benchmark 未发布）"
-									: checked.status === "invalid"
-										? "基准日期或净值无效"
-										: checked.status === "conflict"
-											? "基准摘要与序列冲突，暂停叠加"
-											: checked.status === "partial"
-												? "起始日不同，无法叠加"
-												: "未找到冻结基准轨迹，无法复算"}
-						</p>
+					{reportQuery.isError && (
+						<div role="alert" data-state="benchmark-unavailable" className="mt-3 text-sm text-(--color-led-danger)">
+							报告无法核对，暂停基准比较。{describeApiError(reportQuery.error)}
+							<Button size="sm" variant="outline" onClick={() => void reportQuery.refetch()}>
+								重读报告
+							</Button>
+						</div>
 					)}
+					{reportQuery.isSuccess &&
+						!benchmarkQuery.isLoading &&
+						!benchmarkErrorText &&
+						!benchmarkAvailable &&
+						nav.length > 0 && (
+							<p data-state="benchmark-unavailable" className="mt-3 text-xs text-(--color-foreground-secondary)">
+								{archivedGap
+									? archivedBenchmarkLabel(reportQuery.data)
+									: report?.benchmarkStatus === "not_configured"
+										? "本运行未配置基准（benchmark 未发布）"
+										: checked.status === "invalid"
+											? "基准日期或净值无效"
+											: checked.status === "conflict"
+												? "基准摘要与序列冲突，暂停叠加"
+												: checked.status === "partial"
+													? "起始日不同，无法叠加"
+													: "未找到冻结基准轨迹，无法复算"}
+							</p>
+						)}
 					{benchmarkQuery.isLoading && (
 						<p className="mt-3 text-xs text-(--color-foreground-secondary)">正在加载基准…</p>
 					)}

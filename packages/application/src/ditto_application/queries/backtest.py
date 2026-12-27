@@ -589,8 +589,14 @@ class BacktestQueryFacade:
             if nav_check is None or not self._artifact_reader.exists(str(nav_check)):
                 missing = (_REPORT_FILENAME, _NAV_FILENAME)
             return "missing_nav_series", missing, False
-        if not has_manifest and self._read_report(report) is None:
-            return "corrupted_artifact", (), False
+        if check_nav or not has_manifest:
+            payload = self._read_report(report)
+            if payload is None:
+                return "corrupted_artifact", (), True
+            try:
+                _saved_benchmark_id(payload, _saved_run_config(record), record.run_id)
+            except AppQueryError:
+                return "identity_mismatch", (), True
         return self._classify_nav_availability(report, check_nav=check_nav)
 
     def _summarize(
@@ -612,10 +618,6 @@ class BacktestQueryFacade:
             report is None
             or path is None
             or not self._artifact_reader.exists(str(path))
-            or (
-                "report_files" not in report.metadata
-                and self._read_report(report) is None
-            )
         ):
             state = "missing"
         elif (
@@ -907,39 +909,25 @@ class BacktestQueryFacade:
             for key in ("decision_dates", "financial_coverage", "planned_sessions"):
                 if key in inputs.metadata:
                     report[key] = inputs.metadata[key]
-        if report.get("run_id") not in (None, "", run_id):
-            raise AppQueryError(
-                "stored backtest report run identity differs",
-                category=AppErrorCategory.BAD_REQUEST,
-            )
+        config = _saved_run_config(run)
+        benchmark_id = _saved_benchmark_id(report, config, run_id)
         if include_yearly:
-            config = _saved_run_config(run)
             report["run_id"] = run_id
             report["artifact_created_at"] = record.created_at or None
-            benchmark_id = _saved_benchmark_id(report, config)
-            report["benchmark_instrument_id"] = (
-                benchmark_id if type(benchmark_id) is int and benchmark_id > 0 else None
-            )
+            report["benchmark_instrument_id"] = benchmark_id
             nav_rows = self._read_nav(record, report)
             report["yearly_performance"] = self._yearly_from_nav(nav_rows, report)
             report["coverage"] = _saved_report_coverage(
                 run, record, report, nav_rows, inputs.metadata if inputs else {}
             )
-            indexed = "report_files" in record.metadata
-            captured = _captured_benchmark_levels(nav_rows)
-            if indexed and nav_rows:
-                report["benchmark_status"] = _archived_benchmark_status(
-                    report, nav_rows, run, captured
-                )
-            elif captured is None:
-                # A saved strategy series alone cannot supply a benchmark. Tell
-                # readers when no benchmark was requested before they fetch it.
-                report["benchmark_status"] = (
-                    "unavailable"
-                    if report["benchmark_instrument_id"] is not None
-                    or report.get("benchmark_gap") is not None
-                    else "not_configured"
-                )
+            report["benchmark_status"] = _archived_benchmark_status(
+                report,
+                nav_rows,
+                config,
+                _captured_benchmark_levels(nav_rows),
+                benchmark_id=benchmark_id,
+                indexed="report_files" in record.metadata,
+            )
         return report
 
     def _read_report(self, record: StrategyArtifactRecord) -> dict[str, Any] | None:
@@ -1193,47 +1181,48 @@ class BacktestQueryFacade:
         record = self._nav_report(run_id)
         if record is None:
             return None, False
-        rows = self._read_nav(record)
-        captured = _captured_benchmark_levels(rows)
         indexed = "report_files" in record.metadata
-        if indexed:
-            run = self._run_model.get_run(run_id)
-            if rows:
-                report = self._read_report(record)
-                if report is None:
-                    raise AppQueryError(
-                        "stored backtest report is missing or has changed",
-                        category=AppErrorCategory.BAD_REQUEST,
-                    )
-                if (
-                    _archived_benchmark_status(report, rows, run, captured)
-                    == "unavailable"
-                ):
-                    return [], True
-            elif run is not None and _benchmark_request(run) is not None:
-                return [], True
-        if not indexed and captured is None and rows:
-            # A legacy run may have saved only the strategy series. Keep
-            # "configured but no frozen curve" distinct from "not configured".
-            run = self._run_model.get_run(run_id)
-            if run is not None and _benchmark_request(run) is not None:
-                return [], False
-        return captured, indexed
+        report = self._read_report(record)
+        if report is None and indexed:
+            raise AppQueryError(
+                "stored backtest report is missing or has changed",
+                category=AppErrorCategory.BAD_REQUEST,
+            )
+        rows = self._read_nav(record, report)
+        captured = _captured_benchmark_levels(rows)
+        if report is None:
+            return None, False
+        run = self._run_model.get_run(run_id)
+        config = _saved_run_config(run) if run is not None else {}
+        benchmark_id = _saved_benchmark_id(report, config, run_id)
+        status = _archived_benchmark_status(
+            report, rows, config, captured, benchmark_id=benchmark_id, indexed=indexed
+        )
+        return ([] if status == "unavailable" else captured), indexed
 
 
 def _saved_benchmark_id(
-    report: Mapping[str, object], config: Mapping[str, object]
-) -> object:
+    report: Mapping[str, object], config: Mapping[str, object], run_id: str
+) -> int | None:
+    if report.get("run_id") not in (None, "", run_id):
+        raise AppQueryError(
+            "stored backtest report run identity differs",
+            category=AppErrorCategory.BAD_REQUEST,
+        )
     # Track 2 records the resolved benchmark in the promotion, even for a default.
     promotion = report.get("strategy_promotion")
     captured = promotion.get("benchmark") if isinstance(promotion, Mapping) else None
     requested = config.get("benchmark_id")
-    if captured is not None and requested is not None and captured != requested:
+    if any(
+        value is not None and (type(value) is not int or value <= 0)
+        for value in (requested, captured)
+    ) or (captured is not None and requested is not None and captured != requested):
         raise AppQueryError(
             "stored benchmark identity differs from the request",
             category=AppErrorCategory.BAD_REQUEST,
         )
-    return requested if captured is None else captured
+    resolved = requested if captured is None else captured
+    return resolved if type(resolved) is int else None
 
 
 def _saved_report_coverage(
@@ -1333,18 +1322,22 @@ def _benchmark_return(captured: list[tuple[str, float]] | None) -> float | None:
 def _archived_benchmark_status(
     report: Mapping[str, Any],
     rows: list[dict[str, object]],
-    run: StrategyRunRecord | None,
+    config: Mapping[str, object],
     captured: list[tuple[str, float]] | None,
+    *,
+    benchmark_id: int | None,
+    indexed: bool,
 ) -> Literal["unavailable", "complete", "not_configured"]:
-    config = _saved_run_config(run) if run is not None else {}
     sessions = report.get("planned_sessions", config.get("planned_sessions"))
     if captured and sessions is not None and sessions != [day for day, _ in captured]:
         return "unavailable"
-    if _has_archived_benchmark_gap(report, rows, run):
+    if _has_archived_benchmark_gap(report, rows, config, benchmark_id):
         return "unavailable"
     if captured:
         return "complete"
-    if run is not None and _benchmark_request(run) is not None:
+    if benchmark_id is not None:
+        if not indexed or not rows:
+            return "unavailable"
         raise AppQueryError(
             "stored backtest benchmark is missing",
             category=AppErrorCategory.BAD_REQUEST,
@@ -1355,7 +1348,8 @@ def _archived_benchmark_status(
 def _has_archived_benchmark_gap(
     report: Mapping[str, Any],
     rows: list[dict[str, object]],
-    run: StrategyRunRecord | None,
+    config: Mapping[str, object],
+    benchmark_id: int | None,
 ) -> bool:
     """Recognize explicitly archived missing closes on actual NAV sessions."""
     gap = report.get("benchmark_gap")
@@ -1366,7 +1360,6 @@ def _has_archived_benchmark_gap(
             "stored backtest benchmark gap is invalid",
             category=AppErrorCategory.BAD_REQUEST,
         )
-    config = _saved_run_config(run) if run is not None else {}
     fields = cast("dict[str, object]", gap)
     iid = fields.get("benchmark_id")
     ticker = fields.get("benchmark_ticker")
@@ -1381,6 +1374,7 @@ def _has_archived_benchmark_gap(
     if (
         type(iid) is not int
         or iid <= 0
+        or (benchmark_id is not None and iid != benchmark_id)
         or (
             "benchmark_id" in config
             and (

@@ -923,10 +923,18 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
         service = MagicMock(spec=["list_for_runs"])
         service.list_for_runs.return_value = [_make_artifact_record()]
         reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_json.return_value = {
+            "run_id": "run-001",
+            "strategy_promotion": {"benchmark": 2000001},
+        }
+        model = MagicMock(spec=["get_run", "list_runs"])
+        model.get_run.return_value = _make_run_record()
         reader.read_parquet.return_value = pl.DataFrame(
             {"trade_date": ["2026-10-08"], "nav": [100.0], "benchmark_nav": [4000.0]}
         )
-        facade = _make_facade(artifact_service=service, artifact_reader=reader)
+        facade = _make_facade(
+            run_model=model, artifact_service=service, artifact_reader=reader
+        )
         assert facade.get_benchmark("run-001") == ([("2026-10-08", 1.0)], None)
 
     def test_captured_benchmark_survives_changed_market_data(self) -> None:
@@ -934,6 +942,12 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
         service = MagicMock(spec=["list_for_runs"])
         service.list_for_runs.return_value = [artifact]
         reader = MagicMock(spec=["read_json", "read_parquet", "exists"])
+        reader.read_json.return_value = {
+            "run_id": "run-001",
+            "strategy_promotion": {"benchmark": 2000001},
+        }
+        model = MagicMock(spec=["get_run", "list_runs"])
+        model.get_run.return_value = _make_run_record()
         reader.read_parquet.return_value = pl.DataFrame(
             {
                 "trade_date": ["2026-10-08", "2026-10-09"],
@@ -946,7 +960,10 @@ class TestBacktestQueryFacadeGetBenchmarkNavSeries:
             {"trade_date": ["2026-10-08", "2026-10-09"], "close": [1.0, 999999.0]}
         )
         facade = _inject_market(
-            _make_facade(artifact_service=service, artifact_reader=reader), market
+            _make_facade(
+                run_model=model, artifact_service=service, artifact_reader=reader
+            ),
+            market,
         )
         assert facade.get_benchmark_return("run-001") == pytest.approx(0.01)
         assert facade.get_benchmark_nav_series("run-001") == [
@@ -1293,6 +1310,7 @@ def test_report_availability_covers_all_six_states(
     rm5.get_run.return_value = _make_run_record("r-tr")
     rd5 = MagicMock(spec=["read_json", "read_parquet", "exists"])
     rd5.exists.return_value = True
+    rd5.read_json.return_value = {}
     f5 = _make_facade(run_model=rm5, artifact_service=as5, artifact_reader=rd5)
 
     def _raise_os(_report: object) -> list[dict[str, object]]:
@@ -1314,6 +1332,7 @@ def test_report_availability_covers_all_six_states(
     rm6.get_run.return_value = _make_run_record("r-ok")
     rd6 = MagicMock(spec=["read_json", "read_parquet", "exists"])
     rd6.exists.return_value = True
+    rd6.read_json.return_value = {}
     rd6.read_parquet.return_value = pl.DataFrame(
         {"trade_date": ["2026-01-02"], "nav": [1.0]}
     )

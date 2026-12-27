@@ -128,8 +128,8 @@ function ReportWorkspace({
 
 	const activeCompareIds = useMemo(() => {
 		if (urlCompareIds.length >= 2) return urlCompareIds;
-		if (sessionCompareIds.length >= 2) return sessionCompareIds;
-		return runId ? [...new Set([runId, ...sessionCompareIds])] : sessionCompareIds;
+		if (sessionCompareIds.length) return sessionCompareIds;
+		return runId ? [runId] : [];
 	}, [runId, sessionCompareIds, urlCompareIds]);
 
 	const [compareNotice, setCompareNotice] = useState("");
