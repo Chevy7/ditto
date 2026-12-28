@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -23,7 +23,9 @@ from ditto_data.ingestion.guards import (
 )
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.quality.lake_dq_gate import LakeDQGateOutcome, LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.exceptions import DataError
 
 
 @pytest.mark.integration
@@ -141,6 +143,9 @@ def test_fuyao_fallback_guard_persists_and_survives_concurrent_toggles(
     [
         ("eq_moneyflow_daily", True, True),
         ("eq_moneyflow_daily", False, False),
+        ("fut_index_basis_daily", True, True),
+        ("fut_index_basis_daily", None, True),
+        ("eq_moneyflow_daily", None, True),
         ("corp_repurchase_events", True, False),
     ],
 )
@@ -149,7 +154,7 @@ def test_empty_heal_never_clears_an_expected_publication(
     monkeypatch: pytest.MonkeyPatch,
     dataset: str,
     *,
-    is_open: bool,
+    is_open: bool | None,
     missing: bool,
 ) -> None:
     ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
@@ -170,6 +175,11 @@ def test_empty_heal_never_clears_an_expected_publication(
     monkeypatch.setattr(writer, "write_partition", deny_write)
     events: list[BootstrapProgressEvent] = []
     attempts: list[int] = []
+    calendar = (
+        []
+        if is_open is None
+        else [(date(2026, 1, 1) + timedelta(days=n), is_open) for n in range(365)]
+    )
 
     def fetch(_key: str, year: int) -> pl.DataFrame:
         attempts.append(year)
@@ -183,7 +193,7 @@ def test_empty_heal_never_clears_an_expected_publication(
         lake_writer=writer,
         doctor=doctor,
         sources=BootstrapSources(
-            calendar_fetcher=lambda: [(date(2026, 6, 3), is_open)],
+            calendar_fetcher=lambda: calendar,
             instrument_fetcher=lambda: [],
             yearly_dataset_fetcher=fetch,
             dataset_keys=(dataset,),
@@ -206,3 +216,130 @@ def test_empty_heal_never_clears_an_expected_publication(
     )
     assert not cat.load_bootstrap_checkpoint()
     assert cat.get_watermark(dataset) is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("dataset", "start", "end", "calendar", "reason"),
+    [
+        ("rate_cn_yield_daily", 2024, 2025, [(date(2024, 1, 2), True)], "open trading"),
+        (
+            "fut_index_basis_daily",
+            2024,
+            2024,
+            [(date(2024, 1, 2), True)],
+            "open trading",
+        ),
+        ("fut_index_basis_daily", 2009, 2009, [(date(2009, 1, 5), True)], None),
+        ("rate_cn_yield_daily", 2024, 2024, [], "calendar"),
+        ("eq_moneyflow_daily", 2024, 2024, [(date(2024, 1, 1), False)], "calendar"),
+        ("corp_repurchase_events", 2024, 2024, [], None),
+    ],
+)
+def test_empty_initial_fetch_respects_the_effective_calendar(
+    tmp_path: Path,
+    dataset: str,
+    start: int,
+    end: int,
+    calendar: list[tuple[date, bool]],
+    reason: str | None,
+) -> None:
+    ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    root = tmp_path / "lake"
+    events: list[BootstrapProgressEvent] = []
+    attempts: list[int] = []
+
+    def fetch(_key: str, year: int) -> pl.DataFrame:
+        attempts.append(year)
+        return pl.DataFrame()
+
+    report = DataLakeBootstrap(
+        reference_store=ref,
+        catalog_store=cat,
+        lake_writer=LakePartitionWriter(lake_root=root, catalog_store=cat),
+        doctor=DataLakeDoctor(
+            lake_reader=LakePartitionReader(lake_root=root),
+            catalog_store=cat,
+            reference_store=ref,
+        ),
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: calendar,
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=fetch,
+            dataset_keys=(dataset,),
+        ),
+    ).run(start_year=start, end_year=end, on_progress=events.append)
+    assert attempts == [end]
+    assert not cat.load_bootstrap_checkpoint()
+    assert cat.get_watermark(dataset) is None
+    assert not report.healed_partitions
+    status = [e.status for e in events if e.phase == "dataset"][-1]
+    if reason is None:
+        assert status == "succeeded"
+        assert not report.failed_partitions
+    else:
+        assert not report.ok
+        assert status == "failed"
+        (failure,) = report.failed_partitions
+        assert failure.dataset_key == dataset
+        assert failure.year == (end if dataset == "eq_moneyflow_daily" else None)
+        assert reason in failure.error
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("filtered", [True, False])
+def test_unresolved_heal_and_initial_gaps_are_both_in_the_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    filtered: bool,
+) -> None:
+    ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    root = tmp_path / "lake"
+
+    gate = LakeDQGateService(catalog_store=cat)
+
+    def drop_rows(
+        _key: str, frame: pl.DataFrame, **_kwargs: object
+    ) -> LakeDQGateOutcome:
+        return LakeDQGateOutcome(
+            frame=frame.head(0),
+            status="ready",
+            degraded_reason=None,
+            quarantined_anomalies=(),
+            business_issues=(),
+        )
+
+    monkeypatch.setattr(gate, "evaluate", drop_rows)
+
+    def fetch(key: str, _year: int) -> pl.DataFrame:
+        if key == "eq_moneyflow_daily":
+            raise RuntimeError("offline")
+        if filtered:
+            return pl.DataFrame({"trade_date": [date(2024, 1, 2)]})
+        return pl.DataFrame()
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref,
+        dq_gate=gate,
+        catalog_store=cat,
+        lake_writer=LakePartitionWriter(lake_root=root, catalog_store=cat),
+        doctor=DataLakeDoctor(
+            lake_reader=LakePartitionReader(lake_root=root),
+            catalog_store=cat,
+            reference_store=ref,
+        ),
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2024, 1, 2), True)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=fetch,
+            dataset_keys=("eq_moneyflow_daily", "rate_cn_yield_daily"),
+        ),
+    )
+    with pytest.raises(DataError) as error:
+        bootstrap.run(start_year=2024, end_year=2024, continue_on_error=True)
+    assert "eq_moneyflow_daily:2024" in str(error.value)
+    assert "rate_cn_yield_daily:all" in str(error.value)
+    assert "no published rows" in str(error.value)
+    assert not cat.load_bootstrap_checkpoint()
+    assert cat.get_watermark("rate_cn_yield_daily") is None

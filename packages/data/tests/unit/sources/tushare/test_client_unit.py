@@ -1668,15 +1668,16 @@ def test_transient_diagnostics_protect_urls_before_retry(respx_mock, fake_time, 
         200,
         json={
             "code": 50101,
-            "msg": "每分钟最多访问该接口2次 https://example.invalid/data?key=fixture-only-value",
+            "msg": "每分钟最多访问该接口2次 https://example.invalid/data?name=O'Reilly&key=fixture-only-value",
         },
     )
     client = TushareClient(settings=_settings())
     warnings = mocker.spy(tushare_client_mod.logger, "warning")
     limiter = mocker.spy(client.aimd_controller, "on_congestion")
     breaker = mocker.spy(client.circuit_breaker, "record_transient_failure")
-    with pytest.raises(SourceRateLimitError):
+    with pytest.raises(SourceRateLimitError) as error:
         client.query("fund_nav", "ts_code")
+    assert "fixture-only-value" not in str(error.value)
     assert route.call_count == limiter.call_count == breaker.call_count == 5
     messages = [
         c.kwargs["error"]

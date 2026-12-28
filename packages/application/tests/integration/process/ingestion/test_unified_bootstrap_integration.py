@@ -415,14 +415,29 @@ def test_unified_bootstrap_handles_doctor_failure_unresolved_and_lock_busy(
     snap_doc = actions_doc_fail.start_bootstrap(
         start_date=date(2026, 1, 1),
         end_date=date(2026, 6, 3),
-        # Empty events are legitimate. A required open-day bar cannot
-        # reach the doctor without a publication.
         datasets=("corp_dividend_events",),
         run_async=False,
     )
     assert snap_doc.status == "failed"
     assert snap_doc.error is not None
     assert "non_null_sla" in snap_doc.error
+
+    mixed = actions_doc_fail.start_bootstrap(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 3),
+        datasets=("eq_bar_daily", "corp_dividend_events"),
+        run_async=False,
+    )
+    assert mixed.status == "failed"
+    assert mixed.error is not None
+    assert "non_null_sla" in mixed.error
+    assert mixed.failed_datasets == mixed.completed_datasets == 1
+    assert any(
+        item.dataset_key == "eq_bar_daily"
+        and item.status == "failed"
+        and "open trading" in (item.detail or "")
+        for item in mixed.datasets
+    )
 
     # 2. Unresolved C2 partition failure -> applied onto dataset progress item
     def _fail_c2(_ds: str, _y: int) -> pl.DataFrame:

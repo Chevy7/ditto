@@ -47,7 +47,8 @@ _LOGGING_LOCK = threading.Lock()
 # 异常原文会进入可导出的留证。抹掉 URL 可能带出的敏感片段：
 # 查询串（FRED/企微/钉钉密钥）、代理用户信息、Telegram Bot 路径令牌与 Webhook 路径密钥。
 # 孤立的代理项会让 UTF-8 JSON 编码拒绝整条事件。
-_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
+# Apostrophes are legal URL characters. Discard the full query before truncation.
+_QUERY_STRING = re.compile(r"\?\S+")
 _URL_USERINFO = re.compile(r"//[^/\s]*@")
 _TELEGRAM_BOT_PATH = re.compile(r"/bot[^/\s'\"<>]+")
 _WEBHOOK_PATH_SECRET = re.compile(

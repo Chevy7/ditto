@@ -127,6 +127,12 @@ def test_unclassified_environment_emits_no_environment_banner(
             ),
             "POST https://qyapi.weixin.qq.com/cgi-bin/webhook/v2/<redacted> failed",
         ),
+        (
+            RuntimeError(
+                "GET https://h.test/a?name=O'Reilly&key=fixture-only-value failed"
+            ),
+            "GET https://h.test/a?<redacted> failed",
+        ),
         (ValueError("x" * 4000), "x" * 300),
     ],
 )

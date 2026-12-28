@@ -454,9 +454,18 @@ def bootstrap_cmd(
                 "instruments_synced": report.instruments_synced,
                 "completed_partitions": report.completed_partitions,
                 "skipped_from_checkpoint": report.skipped_from_checkpoint,
-                "healed_partitions": getattr(report, "healed_partitions", 0),
-                "degraded_datasets": list(getattr(report, "degraded_datasets", ())),
-                "doctor_ok": report.ok,
+                "healed_partitions": report.healed_partitions,
+                "degraded_datasets": list(report.degraded_datasets),
+                "ok": report.ok,
+                "failed_partitions": [
+                    {
+                        "dataset_key": gap.dataset_key,
+                        "year": gap.year,
+                        "error": gap.error,
+                    }
+                    for gap in report.failed_partitions
+                ],
+                "doctor_ok": report.doctor_report.ok,
                 "doctor_duration_ms": round(report.doctor_report.duration_ms, 2),
             },
             ensure_ascii=False,

@@ -567,7 +567,7 @@ class SystemOperatorActions:
             )
             if report.is_cancelled:
                 fatal_error = "Bootstrap cancelled by operator"
-            elif not report.doctor_report.ok and not report.failed_partitions:
+            elif not report.doctor_report.ok:
                 failed_checks = [
                     c.name for c in report.doctor_report.checks if c.status == "fail"
                 ]
