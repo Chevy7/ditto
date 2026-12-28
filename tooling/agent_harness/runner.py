@@ -1511,6 +1511,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--format", choices=("text", "json"), default="text")
     args = p.parse_args(argv)
+    if args.dry_run and args.event != "verify-push":
+        p.error(
+            f"{args.event} does not support --dry-run. Use "
+            "'task verify-push -- --dry-run' to preview branch and worktree changes. "
+            "check-changed checks only the worktree. "
+            "pre-push checks push identity and scope."
+        )
     try:
         root = pm.git_root(Path.cwd())
         if args.event in {"pre-push", "verify-push"}:

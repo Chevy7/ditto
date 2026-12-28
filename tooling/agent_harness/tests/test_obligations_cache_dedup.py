@@ -14,6 +14,7 @@ from tooling.agent_harness import impact_scope as isc
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
 from tooling.agent_harness.tests._git_helpers import git as _git
+from tooling.agent_harness.tests._git_helpers import git_output
 from tooling.agent_harness.tests._git_helpers import init_repo as _init
 
 _TACH = (
@@ -224,6 +225,78 @@ def test_obligations_frontend_gates_cumulative_merge_base_and_dry_run(
     full_json = json.loads(capsys.readouterr().out)
     assert full_json["obligations"]["full_check_escalation"] is True
     assert "explicit --full flag" in full_json["escalation_reasons"]
+
+
+def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    _init(repo)
+    old, new = "apps/web/src/old.ts", "apps/web/src/new.ts"
+    risk = "packages/risk/src/ditto_risk/limits.py"
+    _write_files(repo, {old: "export const n = 1;", risk: "LIMIT = 1"})
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = git_output(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-qb", "feature")
+    service = "packages/app/src/ditto_app/service.py"
+    view = "apps/web/src/view.ts"
+    _write_files(repo, {service: "X = 1", view: "export const x = 1;"})
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "cross-stack")
+    _write_files(repo, {"README.md": "notes"})
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "docs only")
+
+    # Capture the actual task boundary, including the frozen paths passed to check.
+    task = tmp_path / "task"
+    task.write_text(
+        '#!/bin/sh\n[ "$1" = --version ] && exit 0\n'
+        'echo "$@" >> ../commands\n'
+        'if [ "$1" = check ]; then\n'
+        '  echo "$DITTO_VERIFICATION_FROZEN_PATHS" > ../paths\nfi\n',
+        encoding="utf-8",
+    )
+    task.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(repo)
+    commands = tmp_path / "commands"
+    assert rm.main(["--event", "check-changed", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["scope"] == "none"
+    push = ["--event", "verify-push", "--base", base, "--format", "json"]
+    assert rm.main([*push, "--dry-run"]) == 0
+    clean = json.loads(capsys.readouterr().out)
+    assert clean["scope"] == "cross-stack"
+    assert clean["obligations"]["system_e2e"]
+    assert [s["command"][1] for s in clean["steps"]] == ["check", "test-system"]
+
+    _git(repo, "mv", old, new)
+    (repo / risk).unlink()
+    contract = "apps/web/src/api/transport.ts"
+    _write_files(repo, {contract: "export const send = 1;"})
+    assert pm.changed_paths(repo) == sorted([old, new, risk, contract])
+    assert rm.main([*push, "--dry-run"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert set(plan["trigger_paths"]) == {service, view, old, new, risk, contract}
+    for gate in ("pit_gate", "contract_gate", "system_e2e"):
+        assert plan["obligations"][gate]
+    expected = [
+        ["task", "check", "--", "--include-pit", "--base", base],
+        ["task", "test-system"],
+    ]
+    assert [s["command"] for s in plan["steps"]] == expected
+    assert not commands.exists()
+    assert rm.main(push) == 0
+    assert commands.read_text().splitlines() == [" ".join(c[1:]) for c in expected]
+    assert set(json.loads((tmp_path / "paths").read_text())) == {
+        service,
+        view,
+        "README.md",
+        old,
+        new,
+        risk,
+        contract,
+    }
 
 
 def test_init_submodule_closure_leaf_modules_and_content_verified_cache(

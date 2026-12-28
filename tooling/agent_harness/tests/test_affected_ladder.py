@@ -780,6 +780,39 @@ def test_runner_json_contract_all_modes_escalation_and_large_payload(
     assert "boom" in str(err["error"])
 
 
+@pytest.mark.parametrize("event", ["check-changed", "pre-push"])
+def test_dry_run_rejects_non_preview_events_before_work_or_stdin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    event: str,
+) -> None:
+    root = _ws(tmp_path / "repo", {"apps/web/src/view.ts": ""})
+    _commit(root)
+    (root / _SVC).write_text("VALUE = 2\n", encoding="utf-8")
+    (root / "apps/web/src/view.ts").write_text(
+        "export const v = 2;\n", encoding="utf-8"
+    )
+    task = tmp_path / "task"
+    task.write_text('#!/bin/sh\necho "$@" >> tasks.log\n', encoding="utf-8")
+    task.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(root)
+    push = io.StringIO("refs/heads/feat source refs/heads/feat target\n")
+    monkeypatch.setattr(sys, "stdin", push)
+    with pytest.raises(SystemExit) as error:
+        rm.main(["--event", event, "--dry-run"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "task verify-push -- --dry-run" in output.err
+    assert "branch" in output.err
+    assert "worktree" in output.err
+    assert not output.out
+    assert push.tell() == 0
+    assert not (root / "tasks.log").exists()
+    assert not (root / ".cache/ditto-agent-harness").exists()
+
+
 def test_pre_push_verify_push_and_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -898,6 +931,13 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
         [],
     ]
 
+    # An explicit invalid base must not turn into a successful empty/full preview.
+    assert (
+        rm.main(["--event", "verify-push", "--dry-run", "--full", "--base", "bad-ref"])
+        == 1
+    )
+    assert "cannot resolve git commit ref" in capsys.readouterr().out
+
     # 2. Detached checkout + empty range + --full --dry-run lists the complete ladder.
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
     dry_full_out = capsys.readouterr().out
@@ -935,7 +975,7 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     assert rm.main(["--event", "verify-push", "--full"]) == 0
     assert executed == expected_full
 
-    # 5. Docs-only diff + --full also escalates to the full 4-step ladder.
+    # 5. Docs-only diff + --full also escalates to the full ladder.
     _git(root, "checkout", "-q", "-b", "main", base)
     _git(root, "checkout", "-q", "-b", "docs-only")
     (root / "README.md").write_text("# updated\n", "utf-8")

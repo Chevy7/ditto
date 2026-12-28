@@ -22,7 +22,8 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
 - **`platform-macos.yml` 独立可复用 macOS 平台验证（`local-230` `B3` / `D2`）**：
   - 同时支持 `workflow_call`（供 `release.yml` 内联调用）、`workflow_dispatch`（按需单独跑 Mac 专项）与每日活跃开发日 `schedule`（`23 17 * * *` UTC）；
   - `precheck` 轻量 Linux 作业通过纯标准库 `tooling/ci/macos_platform_proof.py` 决策：`schedule` 模式下定位最近一次 `Platform smoke (macos-arm64)` 实跑通过（`steps > 0`）的 `main` SHA，若当前 `main` HEAD 累计无非文档/非技能代码或文件模式变化则直接跳过不申请 `macos-15` 运行器；`release`（`if-unproven`）模式下仅当**同一精确 `GITHUB_SHA`** 已具备实跑通过且无更晚失败/取消尝试的 Mac 证据时免重复取机，否则内联拉起 `platform-smoke`；
-  - `platform-smoke` 与 `deep-ci.yml` 共用 `./.github/actions/verify-macos-platform` -> `task verify-macos` -> `tooling/dev/verify_macos.py`（单源消费 `tooling/quality/platform_manifest.py` 的 `MACOS_PLATFORM_SUITE` 四项专项）。
+  - 两个工作流的 `platform-smoke` 都先记录取得 runner，再在同一作业中检出当前提交一次并关闭凭据留存。Linux 作业的文件不会带到 Mac，本地动作加载前必须已有仓库。检出或加载失败时保留 `runner_started`，查首个失败步骤，区分启动失败与套件失败。
+  - 两者共用 `./.github/actions/verify-macos-platform` -> `task verify-macos` -> `tooling/dev/verify_macos.py`（单源消费 `tooling/quality/platform_manifest.py` 的 `MACOS_PLATFORM_SUITE` 四项专项）。
 
 **本地权威覆盖率门禁（2026-12-11 local-179 / 2026-12-15 local-185）**：`backend-tests` 与 `web-quality` 使用无云端 SaaS 依赖的 `tooling.quality.coverage_gate` 强制阻断全部 4 条红线（后端总行 ≥90%、分支棘轮基线 `tooling/quality/coverage_baseline.json`、`backend-critical` ≥90%、双栈 PR Patch ≥90%）。废弃的 `codecov/codecov-action` 与 `id-token: write` 已从 `ci.yml` 移除；`.github/codecov.yml` 仅作为覆盖率忽略规则同源配置保留。
 

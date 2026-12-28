@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from tooling.ci.gitleaksignore import validate_gitleaksignore
@@ -278,23 +279,38 @@ def test_ci_backend_sharding_coverage_contract_and_web_gates() -> None:
     assert "--shard" not in web_s
 
 
-def test_deep_ci_platform_smoke_macos_only() -> None:
+@pytest.mark.parametrize("workflow", ["deep-ci.yml", "platform-macos.yml"])
+def test_deep_ci_platform_smoke_macos_only(workflow: str) -> None:
+    job = _wf(workflow)["jobs"]["platform-smoke"]
+    assert job["runs-on"] == "macos-15"
+    assert "windows" not in json.dumps(job).lower()
+    assert job["outputs"]["runner_started"] == "${{ steps.started.outputs.started }}"
+    steps = job["steps"]
+    started = steps[0]
+    assert started["id"] == "started"
+    assert started["run"] == 'echo "started=true" >> "$GITHUB_OUTPUT"'
+
+    # A fresh runner cannot load any local action until this job checks out its SHA.
+    checkouts = [s for s in steps if s.get("uses", "").startswith("actions/checkout@")]
+    assert len(checkouts) == 1
+    checkout = checkouts[0]
+    assert PINNED_ACTION.fullmatch(checkout["uses"])
+    assert checkout["with"] == {"persist-credentials": False}
+    suite = next(s for s in steps if s.get("uses", "").startswith("./"))
+    assert 0 < steps.index(checkout) < steps.index(suite)
+    assert suite["uses"] == "./.github/actions/verify-macos-platform"
+    assert suite["with"]["artifact-suffix"] == (
+        "${{ github.run_id }}-a${{ github.run_attempt }}"
+    )
+    for step in (started, checkout, suite):
+        assert "if" not in step
+        assert "continue-on-error" not in step
+
+
+def test_platform_macos_shared_suite_uses_caller_checkout() -> None:
     tasks = _tasks()
-    plat = _wf("deep-ci.yml")["jobs"]["platform-smoke"]
-    pm_wf = _wf("platform-macos.yml")
-    pm_plat = pm_wf["jobs"]["platform-smoke"]
     action_raw = (LOCAL_ACTIONS / "verify-macos-platform/action.yml").read_text("utf-8")
-    for job in (plat, pm_plat):
-        job_s = json.dumps(job["steps"])
-        assert (job["runs-on"], "windows" in json.dumps(job).lower()) == (
-            "macos-15",
-            False,
-        )
-        assert "./.github/actions/verify-macos-platform" in job_s
-        assert "-a${{ github.run_attempt }}" in job_s
-        assert job.get("outputs", {}).get("runner_started") == (
-            "${{ steps.started.outputs.started }}"
-        )
+    assert "actions/checkout@" not in action_raw
     assert all(
         x in action_raw
         for x in (
@@ -309,7 +325,7 @@ def test_deep_ci_platform_smoke_macos_only() -> None:
     assert "tooling.dev.verify_macos" in _cmd(tasks["verify-macos"])
     assert "python-environment-check" in set(tasks["verify-macos"].get("deps", ()))
     assert "platform-webkit-smoke" not in tasks
-    assert pm_wf["jobs"]["platform-gate"]["permissions"] == {}
+    assert _wf("platform-macos.yml")["jobs"]["platform-gate"]["permissions"] == {}
 
 
 def test_merge_freeze_retired_and_notify_optional_with_timeouts() -> None:

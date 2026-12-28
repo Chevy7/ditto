@@ -47,9 +47,16 @@ validator 按 [Agent Skills 开放规范](https://agentskills.io/specification)�
 
 按需显式运行测试。提交前[整理本批文件](toolchain.md#提交前整理)，复核混合归属并在有待提交差异时执行下方检查。验证失败可加 `-- --format json` 获取摘要和复现命令。`runner.py` 将阶段耗时、候选身份、首错及选测比例等允许字段写入本地限量日志 `.cache/ditto-agent-harness/telemetry.jsonl`。可用 `DITTO_HARNESS_TELEMETRY=0` 关闭。
 
-`task check-changed` 检查工作区。`task verify-push` 合并分支差异与工作区改动，送审前在干净工作树上执行。混合改动以[整体分类](../../tooling/agent_harness/policy.py)为准，用 `task verify-push -- --dry-run` 查看[验证计划](../../tooling/agent_harness/runner.py)。
+`task check-changed` 实查工作区的暂存、未暂存、未跟踪、删除和改名两侧，并核对当前受保护差异的
+[单写者身份](#integrator-单写者-lease)。Git pre-push 核对推送身份和范围。两者误传 `--dry-run` 均以用法错误退出。
 
-- 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
+只有 `task verify-push -- --dry-run --base <基线SHA>` 提供[计划预览](../../tooling/agent_harness/runner.py)，
+加 `--format json` 可读步骤、触发路径和升级原因。与实跑一样，取基线和 HEAD 的共同祖先至 HEAD
+的差异与当前工作区并集，按[整体分类](../../tooling/agent_harness/policy.py)选路。末次提交仅补文档也须保留
+之前的跨栈责任。显式非法基线会失败。预览不会启动验证、签发成功收据或追认写入。
+送审实跑按[交付约定](development-workflow.md#提交审查与交付)在干净工作树执行。
+
+- 所选范围无差异时默认零步骤。显式 `--full` 仍执行完整阶梯，预览时列出全部步骤。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
 - `skills` 包括项目技能文本和元数据、各级 `AGENTS.md` 及指定工程文档。普通 `100644` 文件仅累加 `harness_validate`（运行 `task harness-validate`，检查结构、仓内链接与锚点）。
 - **组合式验证义务单调并集（local-229 V2）**：`policy.compute_obligations` 按路径逐项累加原子义务集合（`backend_affected` / `web_affected` / `harness_validate` / `tooling_tests` / `contract_gate` / `pit_gate` / `system_e2e` / `full_check_escalation`），满足 $\text{Obligations}(A \cup B) \supseteq \text{Obligations}(A) \cup \text{Obligations}(B)$。代码改动同时更新普通 `AGENTS.md` 或技能文本时仅正交追加 `harness-validate` 而不再引爆 `root` 全栈检查；若同时触及契约/高危路径与未知/根级路径，既触发 `full_check_escalation` 也绝不丢失 `contract_gate`、`pit_gate` 或 `system_e2e`。`--dry-run` 同步展示 `obligations`、`trigger_paths` 与 `escalation_reasons`。
