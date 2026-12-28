@@ -39,11 +39,13 @@ from ditto_data.quality.eltdx_market_sample_audit import (
 )
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.transport.gateway_response import invalid_response
 
 __all__ = [
     "build_weekly_dividend_reconciler",
     "build_weekly_dual_source_auditor",
     "fetch_bootstrap_instruments",
+    "parse_trading_calendar",
     "parse_yyyymmdd",
     "refresh_instrument_master_and_aliases",
     "refresh_trading_calendar",
@@ -452,6 +454,25 @@ def sync_bse_code_aliases(
     return synced
 
 
+def parse_trading_calendar(frame: pl.DataFrame) -> list[tuple[date, bool]]:
+    """Validate the entire source batch before any calendar row is replaced."""
+    days: dict[date, bool] = {}
+    for row in frame.iter_rows(named=True):
+        day = parse_yyyymmdd(row.get("cal_date"))
+        if day is None:
+            continue
+        value = row.get("is_open")
+        if not isinstance(value, (int, str)) or str(value) not in {"0", "1"}:
+            raise invalid_response(f"trade_cal: invalid is_open for {day}")
+        is_open = value in (1, "1")
+        if day in days and days[day] != is_open:
+            raise invalid_response(f"trade_cal: conflicting is_open for {day}")
+        days[day] = is_open
+    if not days and not frame.is_empty():
+        raise invalid_response("trade_cal: missing or invalid cal_date")
+    return list(days.items())
+
+
 def refresh_trading_calendar(
     *,
     reference_store: ReferenceStore,
@@ -472,11 +493,7 @@ def refresh_trading_calendar(
             start_date=f"{target_date.year}0101",
             end_date=f"{target_date.year + 1}1231",
         )
-    rows: list[tuple[date, bool]] = []
-    for row in df.iter_rows(named=True):
-        cal_day = parse_yyyymmdd(row.get("cal_date"))
-        if cal_day is not None:
-            rows.append((cal_day, bool(int(row.get("is_open") or 0))))
+    rows = parse_trading_calendar(df)
     if not rows:
         return 0
     reference_store.upsert_trading_calendar("SSE", rows)

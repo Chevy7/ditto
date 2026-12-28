@@ -21,6 +21,7 @@ from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion._bar_context import (
+    all_bars_quarantined,
     load_dividend_ex_dates,
     load_prior_bar_frame,
 )
@@ -116,12 +117,13 @@ class BootstrapSources:
     exchange: str = "SSE"
     alias_syncer: Callable[[], int] | None = None
     quarterly_dataset_fetcher: Callable[[str, int, int], pl.DataFrame] | None = None
+    full_end: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _PartitionResult:
-    rows_written: int = 0
-    degraded: bool = False
+    written_row_count: int = 0
+    is_degraded: bool = False
     missing: BootstrapFailedPartition | None = None
 
 
@@ -249,6 +251,7 @@ class DataLakeBootstrap:
         self._quarterly_fetcher = sources.quarterly_dataset_fetcher
         self._dataset_keys = tuple(sources.dataset_keys)
         self._exchange = sources.exchange
+        self._full_end = sources.full_end or datetime.now(_SHANGHAI_TZ).date()
         if staging_dir is not None:
             self._staging_dir: Path | None = staging_dir.expanduser()
         elif catalog_store.db_path.name != ":memory:":
@@ -304,8 +307,7 @@ class DataLakeBootstrap:
             return None
 
         q_start, q_end = _quarter_bounds(year, quarter)
-        today = datetime.now(_SHANGHAI_TZ).date()
-        effective_end = min(q_end, today)
+        effective_end = min(q_end, self._full_end)
         if effective_end >= q_start:
             expected_days = self._reference_store.list_trading_days(
                 q_start, effective_end, exchange=self._exchange
@@ -411,7 +413,9 @@ class DataLakeBootstrap:
                 dividend_ex_dates=div_ex_dates,
             )
             target_frame = gate_outcome.frame
-            if target_frame.is_empty():
+            if target_frame.is_empty() or all_bars_quarantined(
+                dataset_key, target_frame
+            ):
                 return [], False
             degraded = gate_outcome.status == "degraded"
             wm_status: Literal["ready", "degraded"] = (
@@ -472,7 +476,7 @@ class DataLakeBootstrap:
             date(year if year is not None else state.start_year, 1, 1),
             min(
                 date(year if year is not None else state.end_year, 12, 31),
-                datetime.now(_SHANGHAI_TZ).date(),
+                self._full_end,
             ),
         )
         if window is None:
@@ -521,12 +525,15 @@ class DataLakeBootstrap:
         receipts, degraded = self._commit_frame(dataset_key, frame, yearly=is_yearly)
         rows = sum(r.row_count for r in receipts)
         if not rows:
+            # A staged quarter with no usable output must be fetched again.
+            if year is not None and dataset_key in _QUARTERLY_STAGED_DATASETS:
+                self._clear_year_staging(dataset_key, year)
             return self._empty_partition(dataset_key, year, state)
         state.completed.add(token)
         self._catalog_store.save_bootstrap_checkpoint(state.completed)
         if is_yearly and year is not None and dataset_key in _QUARTERLY_STAGED_DATASETS:
             self._clear_year_staging(dataset_key, year)
-        return _PartitionResult(rows_written=rows, degraded=degraded)
+        return _PartitionResult(written_row_count=rows, is_degraded=degraded)
 
     def _handle_partition_error(
         self,
@@ -628,7 +635,7 @@ class DataLakeBootstrap:
         elif result.missing is not None:
             state.unpublished.append(result.missing)
             status, detail = "failed", result.missing.error
-        elif result.degraded:
+        elif result.is_degraded:
             state.degraded_datasets.add(dataset_key)
             status = "degraded"
         else:
@@ -639,7 +646,7 @@ class DataLakeBootstrap:
                 phase="dataset",
                 dataset_key=dataset_key,
                 status=status,
-                rows_written=result.rows_written,
+                rows_written=result.written_row_count,
                 detail=detail,
             ),
         )
@@ -692,8 +699,8 @@ class DataLakeBootstrap:
                     state.unpublished.append(result.missing)
                     any_failed = True
                     progress_detail = result.missing.error
-                total_rows += result.rows_written
-                any_degraded = any_degraded or result.degraded
+                total_rows += result.written_row_count
+                any_degraded = any_degraded or result.is_degraded
             except Exception as exc:
                 outcome, detail = self._handle_partition_error(
                     dataset_key,
@@ -812,7 +819,7 @@ class DataLakeBootstrap:
                     if result.missing is not None:
                         raise DataError(result.missing.error)
                     healed += 1
-                    if result.degraded:
+                    if result.is_degraded:
                         state.degraded_datasets.add(dataset_key)
                     self._emit_progress(
                         state.on_progress,
@@ -820,8 +827,8 @@ class DataLakeBootstrap:
                             phase="heal_pass",
                             dataset_key=dataset_key,
                             year=year,
-                            status="degraded" if result.degraded else "succeeded",
-                            rows_written=result.rows_written,
+                            status="degraded" if result.is_degraded else "succeeded",
+                            rows_written=result.written_row_count,
                             detail="healed_on_pass2",
                         ),
                     )

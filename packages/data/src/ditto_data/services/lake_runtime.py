@@ -18,6 +18,7 @@ from ditto_platform.foundation import failure_detail
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.bootstrap import BootstrapSources
 from ditto_data.ingestion.descriptors import (
     AUXILIARY_PERMISSION_DATASETS,
     DEFAULT_DESCRIPTOR_REGISTRY,
@@ -51,7 +52,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.master_refresh import (
     build_weekly_dividend_reconciler,
     fetch_bootstrap_instruments,
-    parse_yyyymmdd,
+    parse_trading_calendar,
     sync_bse_code_aliases,
 )
 from ditto_data.services.master_refresh import (
@@ -730,6 +731,19 @@ class LakeBootstrapFetchers:
     dataset_keys: tuple[str, ...]
     alias_syncer: Callable[[], int] | None = None
     quarterly_dataset_fetcher: Callable[[str, int, int], pl.DataFrame] | None = None
+    full_end: date | None = None
+
+    def as_sources(self) -> BootstrapSources:
+        """Bind the effective source window to both bootstrap entry points."""
+        return BootstrapSources(
+            calendar_fetcher=self.calendar_fetcher,
+            instrument_fetcher=self.instrument_fetcher,
+            yearly_dataset_fetcher=self.yearly_dataset_fetcher,
+            dataset_keys=self.dataset_keys,
+            alias_syncer=self.alias_syncer,
+            quarterly_dataset_fetcher=self.quarterly_dataset_fetcher,
+            full_end=self.full_end,
+        )
 
 
 def _fetch_bootstrap_calendar(
@@ -748,11 +762,7 @@ def _fetch_bootstrap_calendar(
             start_date=f"{start_year}0101",
             end_date=f"{end_year + 1}1231",
         )
-    return [
-        (cal_day, bool(int(row.get("is_open") or 0)))
-        for row in df.iter_rows(named=True)
-        if (cal_day := parse_yyyymmdd(row.get("cal_date"))) is not None
-    ]
+    return parse_trading_calendar(df)
 
 
 def _select_bootstrap_datasets(
@@ -806,6 +816,7 @@ def build_lake_bootstrap_fetchers(
         ):
             return fn(client)
 
+    request_day = _today()
     ctx = BootstrapRuntimeContext(
         reference_store=reference_store,
         catalog_store=catalog_store,
@@ -819,7 +830,7 @@ def build_lake_bootstrap_fetchers(
         make_tushare_client=_make_tushare_client,
         field_omission_context=_field_omission_context,
         dataset_tier_context=_dataset_tier_context,
-        today_fn=_today,
+        today_fn=lambda: request_day,
     )
 
     selected_keys = _select_bootstrap_datasets(
@@ -863,6 +874,7 @@ def build_lake_bootstrap_fetchers(
         dataset_keys=selected_keys,
         alias_syncer=_sync_aliases,
         quarterly_dataset_fetcher=quarterly_fetcher,
+        full_end=ctx.full_end,
     )
 
 

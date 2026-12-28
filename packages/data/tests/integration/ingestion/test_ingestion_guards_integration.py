@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.bootstrap import (
     BootstrapProgressEvent,
     BootstrapSources,
@@ -25,6 +27,8 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateOutcome, LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services import lake_runtime
+from ditto_data.sources.base import SourceFetchError
 from ditto_kernel.exceptions import DataError
 
 
@@ -343,3 +347,115 @@ def test_unresolved_heal_and_initial_gaps_are_both_in_the_summary(
     assert "no published rows" in str(error.value)
     assert not cat.load_bootstrap_checkpoint()
     assert cat.get_watermark("rate_cn_yield_daily") is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pl.DataFrame({"cal_date": ["20250102"]}),
+        pl.DataFrame({"is_open": [0]}),
+        pl.DataFrame({"cal_date": ["20250102"], "is_open": [0.3]}),
+        pl.DataFrame({"cal_date": ["20250102"], "is_open": [None]}),
+        pl.DataFrame({"cal_date": ["20250102"], "is_open": [""]}),
+        pl.DataFrame({"cal_date": ["20250102"], "is_open": [2]}),
+        pl.DataFrame({"cal_date": ["20250102", "20250102"], "is_open": [1, 0]}),
+    ],
+)
+def test_calendar_input_cannot_turn_unknown_or_conflicting_days_into_closures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad: pl.DataFrame,
+) -> None:
+    class Client:
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            pass
+
+        def query(self, *_args: object, **_kwargs: object) -> pl.DataFrame:
+            return bad
+
+    monkeypatch.setattr(
+        lake_runtime, "_make_tushare_client", lambda _settings: Client()
+    )
+    ref = ReferenceStore(tmp_path)
+    day = date(2025, 1, 2)
+    ref.upsert_trading_calendar("SSE", [(day, True)])
+    settings = DataSourceSettings(tushare_token="fixture")
+    fetchers = lake_runtime.build_lake_bootstrap_fetchers(
+        reference_store=ref,
+        catalog_store=LakeCatalogStore(tmp_path),
+        source_settings=settings,
+        year_range=(2025, 2025),
+        dataset_keys=("eq_bar_daily",),
+    )
+    with pytest.raises(SourceFetchError) as bootstrap:
+        list(fetchers.calendar_fetcher())
+    assert bootstrap.value.details["failure_code"] == "SOURCE_CONTRACT_ERROR"
+    with pytest.raises(SourceFetchError) as refresh:
+        lake_runtime.refresh_trading_calendar(
+            reference_store=ref, source_settings=settings, target_date=day
+        )
+    assert refresh.value.details["retryable"] is False
+    assert ref.is_trading_day(day)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("heal", [False, True])
+def test_empty_single_file_uses_the_original_request_cutoff_across_midnight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    heal: bool,
+) -> None:
+    ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    root = tmp_path / "lake"
+    as_of = date(2025, 1, 1)
+    monkeypatch.setattr(lake_runtime, "_today", lambda: as_of)
+    key = "fut_index_basis_daily"
+    fetchers = lake_runtime.build_lake_bootstrap_fetchers(
+        reference_store=ref,
+        catalog_store=cat,
+        source_settings=DataSourceSettings(tushare_token="fixture"),
+        year_range=(2025, 2025),
+        dataset_keys=(key,),
+    )
+    as_of = date(2025, 1, 2)
+    attempts: list[int] = []
+
+    def fetch(_key: str, year: int) -> pl.DataFrame:
+        attempts.append(year)
+        if heal and len(attempts) == 1:
+            raise RuntimeError("temporary disk failure")
+        return pl.DataFrame()
+
+    sources = replace(
+        fetchers,
+        calendar_fetcher=lambda: [(date(2025, 1, 1), False), (as_of, True)],
+        instrument_fetcher=lambda: [],
+        alias_syncer=None,
+        yearly_dataset_fetcher=fetch,
+    )
+    result = DataLakeBootstrap(
+        reference_store=ref,
+        catalog_store=cat,
+        lake_writer=LakePartitionWriter(lake_root=root, catalog_store=cat),
+        doctor=DataLakeDoctor(
+            lake_reader=LakePartitionReader(lake_root=root),
+            reference_store=ref,
+            catalog_store=cat,
+        ),
+        sources=sources.as_sources(),
+    ).run(
+        start_year=2025,
+        end_year=2025,
+        continue_on_error=True,
+        raise_on_unresolved=False,
+    )
+    assert attempts == [2025] * (1 + int(heal))
+    assert not result.failed_partitions
+    assert result.healed_partitions == int(heal)
+    assert not cat.load_bootstrap_checkpoint()

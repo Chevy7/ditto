@@ -9,8 +9,10 @@ import polars as pl
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.quality.adj_quarantine import ADJ_STATUS_SUSPECT_JUMP
 
 __all__ = [
+    "all_bars_quarantined",
     "incoming_instrument_ids",
     "latest_prior_in_partition",
     "load_companion_anchor_frame",
@@ -18,6 +20,14 @@ __all__ = [
     "load_prior_bar_frame",
     "min_incoming_trade_date",
 ]
+
+
+def all_bars_quarantined(dataset_key: str, frame: pl.DataFrame) -> bool:
+    """L2 retains isolated rows alongside usable bars, never as the only output."""
+    column = LAKE_DATASET_SPECS[dataset_key].quarantine_column
+    if not column or frame.is_empty() or column not in frame.columns:
+        return False
+    return (frame.get_column(column) == ADJ_STATUS_SUSPECT_JUMP).fill_null(False).all()
 
 
 def min_incoming_trade_date(incoming: pl.DataFrame) -> date | None:

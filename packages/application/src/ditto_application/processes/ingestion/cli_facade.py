@@ -12,7 +12,6 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.di.sources import build_lake_source_registry
 from ditto_data.ingestion.bootstrap import (
     BootstrapReport,
-    BootstrapSources,
     DataLakeBootstrap,
 )
 from ditto_data.ingestion.bootstrap_lock import (
@@ -419,14 +418,7 @@ def run_cli_bootstrap(
             catalog_store=bundle.catalog_store,
             refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
         ),
-        sources=BootstrapSources(
-            calendar_fetcher=fetchers.calendar_fetcher,
-            instrument_fetcher=fetchers.instrument_fetcher,
-            yearly_dataset_fetcher=fetchers.yearly_dataset_fetcher,
-            dataset_keys=fetchers.dataset_keys,
-            alias_syncer=fetchers.alias_syncer,
-            quarterly_dataset_fetcher=fetchers.quarterly_dataset_fetcher,
-        ),
+        sources=fetchers.as_sources(),
     )
     try:
         with (

@@ -29,6 +29,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.ingestion._bar_context import (
+    all_bars_quarantined,
     incoming_instrument_ids,
     latest_prior_in_partition,
     load_companion_anchor_frame,
@@ -1924,6 +1925,15 @@ class DataLakeWaveScheduler:
                         companion_anchor_frame=companion_anchor,
                     ),
                 )
+                if all_bars_quarantined(dataset_key, gate_outcome.frame):
+                    raise EmptySuspectError(
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        row_count=payload.frame.height,
+                        baseline_row_count=None,
+                        reason="all_bars_quarantined",
+                        source=payload.source,
+                    )
                 wm_status: Literal["ready", "degraded"] = (
                     "degraded" if gate_outcome.status == "degraded" else "ready"
                 )
