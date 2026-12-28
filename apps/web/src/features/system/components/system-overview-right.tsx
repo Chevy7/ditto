@@ -134,6 +134,11 @@ export function SystemOverviewRight({
 							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
 						</div>
 					</div>
+					{selectedWave.cutoff_status === "pending_window" && <p>尚未到计划时刻，届时再核对本批数据。</p>}
+					{selectedWave.cutoff_status === "overdue" && (
+						<p>计划时刻已过，核对缺失表与任务记录。补跑后请重验用途状态。</p>
+					)}
+					{selectedWave.cutoff_status === "caught_up" && <p>本批已补齐，请在用途列表核实其他依赖。</p>}
 				</section>
 			)}
 

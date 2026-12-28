@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "@/features/portfolio";
 import { useQueryClockStore } from "@/features/shell";
-import { useSystemDataHealth } from "@/features/system";
+import { formatReadinessDetail, statusLabelZh, useSystemDataHealth } from "@/features/system";
 import { HomePage as HomeView } from "@/features/today";
 import { ActionDiagnostic } from "@/lib/error-boundary";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
@@ -33,6 +33,21 @@ export function HomePage({
 	return (
 		<HomeView
 			availableAccounts={availableAccounts}
+			readiness={
+				live && health.isSuccess && health.data.use_readiness?.length ? (
+					<details className="px-4 py-2 text-xs">
+						<summary className="cursor-pointer">
+							数据用途 · {health.data.current_clock.as_of_date}{" "}
+							{health.data.current_clock.phase === "POST_CLOSE" ? "盘后" : "盘前"}
+						</summary>
+						{health.data.use_readiness.map((item) => (
+							<p className="break-words py-1" key={item.use_key}>
+								{item.label} · {statusLabelZh(item.status)} · {formatReadinessDetail(health.data.current_clock, item)}
+							</p>
+						))}
+					</details>
+				) : null
+			}
 			accountsDegraded={accountsDegraded}
 			accountsLoading={manual.isPending || paper.isPending}
 			clockCheck={

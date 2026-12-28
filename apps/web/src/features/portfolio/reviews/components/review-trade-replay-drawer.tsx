@@ -439,6 +439,7 @@ export function TradeReplayDrawer({
 			tabIndex={-1}
 			aria-label="K 线交易回放与逐根推演"
 			data-testid="review-trade-replay-drawer"
+			data-trade-id={trade.trade_id}
 			className="space-y-3 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">

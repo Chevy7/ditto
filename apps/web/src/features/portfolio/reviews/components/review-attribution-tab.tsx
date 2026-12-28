@@ -54,6 +54,7 @@ export interface ReviewAttributionTabProps {
 		readonly label: string;
 		readonly delta_return: number;
 		readonly detail_note?: string | null;
+		readonly linked_trade_ids: readonly string[];
 		readonly linked_veto_ids?: readonly string[];
 	} | null;
 	readonly evidenceRailTrades: readonly TradeReplayMetricsResponse[];
@@ -350,6 +351,7 @@ export function ReviewAttributionTab({
 					</h2>
 					{deltaPoints !== null && (
 						<span className="font-tabular text-(--text-primary)">
+							{linkedVetoIds.length > 0 && "反事实 · "}
 							{deltaPoints > 0 ? "+" : ""}
 							{deltaPoints.toFixed(2)} 个百分点
 						</span>
@@ -375,8 +377,7 @@ export function ReviewAttributionTab({
 									>
 										{row ? (
 											<>
-												{row.instrument_name} {row.ticker || row.instrument_id} · {row.signal_date} ·{" "}
-												{row.note.trim() || "未记录理由"}
+												{row.instrument_name} · {row.signal_date} · {row.note.trim() || "未记录理由"}
 											</>
 										) : (
 											"缺少对应的否决记录"
@@ -384,7 +385,7 @@ export function ReviewAttributionTab({
 									</button>
 									{expandedVeto === id && (
 										<p className="pb-2 text-xs text-(--text-secondary)">
-											否决 {id}
+											否决 {id} · 标的 {row?.ticker || row?.instrument_id || "待核"}
 											{row && (
 												<>
 													{" "}
@@ -398,8 +399,14 @@ export function ReviewAttributionTab({
 						})}
 					</ul>
 				)}
+				{activeWaterfallLeg && activeWaterfallLeg.linked_trade_ids.length > evidenceRailTrades.length && (
+					<p role="status">
+						关联成交明细不全，已匹配 {evidenceRailTrades.length} / {activeWaterfallLeg.linked_trade_ids.length}
+						，请核对原始流水。
+					</p>
+				)}
 				{evidenceRailTrades.length === 0 ? (
-					linkedVetoIds.length > 0 ? null : (
+					!activeWaterfallLeg || activeWaterfallLeg.linked_trade_ids.length > 0 || linkedVetoIds.length > 0 ? null : (
 						<p className="text-(--text-tertiary)">该归因步骤暂无关联个案成交。</p>
 					)
 				) : (

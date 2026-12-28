@@ -8,6 +8,7 @@ import {
 	CLOCK_AXIS_START_MIN,
 	formatDurationMs,
 	formatIsoShort,
+	formatReadinessDetail,
 	parseScheduleMinutes,
 	statusBadgeVariant,
 	statusLabelZh,
@@ -225,7 +226,7 @@ export function SystemOverviewLeft({
 						const action = parseRecoveryAction(useItem.recovery_action);
 						const useRecovery = action && !shown.has(action.rawAction) ? action : null;
 						if (useRecovery) shown.add(useRecovery.rawAction);
-						const through = useItem.latest_available_date;
+
 						const variant = statusBadgeVariant(useItem.status);
 						const dotClass =
 							variant === "healthy"
@@ -247,11 +248,7 @@ export function SystemOverviewLeft({
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
 								<div className="font-data tabular-nums text-(--text-tertiary)">
-									{through &&
-									(through < health.current_clock.as_of_date ||
-										(through === health.current_clock.as_of_date && health.current_clock.phase === "POST_CLOSE"))
-										? `可用至 ${through}`
-										: "截止待核"}
+									{formatReadinessDetail(health.current_clock, useItem)}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
 									<div className="w-full truncate font-data text-(--text-tertiary)">

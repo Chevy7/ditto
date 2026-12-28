@@ -26,6 +26,7 @@ export type CockpitSeriesSpec = {
 
 /** 主图（pane 0）叠加线，如 MA/Donchian 轨道/ETF 净值。 */
 export type CockpitOverlay = {
+	readonly isBand?: boolean;
 	readonly id: string;
 	readonly points: readonly CockpitBar[];
 	readonly color: string;

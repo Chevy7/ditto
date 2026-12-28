@@ -63,6 +63,7 @@ export interface HomePageProps {
 	readonly availableAccounts?: readonly HomeAccountOption[];
 	readonly accountsDegraded?: boolean;
 	readonly accountsLoading?: boolean;
+	readonly readiness?: ReactNode;
 	readonly accountRecovery?: ReactNode;
 	readonly clockCheck?:
 		| "pending"
@@ -86,6 +87,7 @@ export function HomePage({
 	availableAccounts = [],
 	accountsDegraded = false,
 	accountsLoading = false,
+	readiness,
 	clockCheck,
 	accountRecovery,
 	recentResearch,
@@ -158,6 +160,10 @@ export function HomePage({
 		[onSortModeChange],
 	);
 
+	const rememberQueue = (entry: string) =>
+		useNavigationTrailStore
+			.getState()
+			.pushFrame({ route: "/", label: "今日驾驶舱", selectionKey: entry, focusSelector: `[data-testid="${entry}"]` });
 	const openInstrumentFullScreen = useCallback(
 		(instrumentId: number, observeDate?: string | null) => {
 			useNavigationTrailStore.getState().pushFrame({
@@ -556,6 +562,7 @@ export function HomePage({
 						accountPnl={vm.accountPnl}
 						csi300ChangeRate={csi300?.changeRate ?? null}
 						queue={queue}
+						onOpenQueue={() => rememberQueue("today-signal-badge")}
 						onRetry={() => {
 							void packages.refetch();
 							if (packageDate) void plans.refetch();
@@ -663,7 +670,12 @@ export function HomePage({
 									</Button>
 								) : (
 									<Button asChild size="sm">
-										<Link to="/portfolio/signals" data-testid="today-primary-signals" search={queue.search ?? {}}>
+										<Link
+											to="/portfolio/signals"
+											data-testid="today-primary-signals"
+											onClick={() => rememberQueue("today-primary-signals")}
+											search={queue.search ?? {}}
+										>
 											<span>{priorityDecision.ctaLabel}</span>
 											<DittoIcon name="arrow-right" size={13} />
 										</Link>
@@ -879,6 +891,7 @@ export function HomePage({
 
 	const rightPane = !quickChartOpen ? (
 		<TodayContinueRail
+			readiness={readiness}
 			snapshot={recentResearch ?? null}
 			studyDrafts={studyDraftsQuery.data?.drafts}
 			watchlistAlerts={vm?.watchlistAlerts}

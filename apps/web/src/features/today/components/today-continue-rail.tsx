@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, useMemo } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -71,6 +71,7 @@ export interface TodayContinueRailProps {
 	readonly snapshot?: RecentResearchSnapshot | null;
 	readonly studyDrafts?: readonly ResearchStudyDraftResponse[] | undefined;
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
+	readonly readiness?: ReactNode;
 	readonly dataAvailable?: boolean | undefined;
 	readonly alertsVerified?: boolean | undefined;
 	readonly asOfDate?: string | null | undefined;
@@ -86,17 +87,12 @@ export interface TodayContinueRailProps {
 	) => void;
 }
 
-/**
- * V15 `300px` Right Rail (`--surface-canvas`) structured into 3 hairline sections + bottom Wave status anchor:
- * 1. 风险提醒 (Risk & Signal alerts with direct `核对 →`)
- * 2. 待复查的研究 (Recent research snapshot + counterexample-month study jump)
- * 3. 近期持仓事件 / 活跃策略 (Watchlist triggers + calendar jump)
- * Bottom: Wave data-readiness bar (`运维`)
- */
+/** Research and watchlist evidence, followed by data readiness for the active clock. */
 export function TodayContinueRail({
 	snapshot,
 	studyDrafts,
 	watchlistAlerts = [],
+	readiness,
 	dataAvailable,
 	alertsVerified = false,
 	asOfDate = null,
@@ -303,6 +299,7 @@ export function TodayContinueRail({
 				)}
 			</section>
 
+			{readiness}
 			{/* Bottom-anchored Wave status bar */}
 			<div className="mt-auto flex items-center justify-between gap-2 border-t border-(--border-subtle) px-4 py-2.5 text-xs">
 				<span className="inline-flex items-center gap-1.5 text-(--text-secondary)">

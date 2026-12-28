@@ -182,7 +182,7 @@ export function CockpitReadoutToolbar(props: {
 	);
 	const firstGap = gaps[0];
 	const bandId = useId();
-	const isBand = (overlay: CockpitOverlay) => /^vwap-[ul][12]$/.test(overlay.id);
+	const isBand = (overlay: CockpitOverlay) => overlay.isBand === true;
 	const renderOverlay = (overlay: CockpitOverlay, index: number, expanded = false) => (
 		<span key={overlay.id} className="inline-flex items-center gap-1.5">
 			<span
@@ -248,6 +248,10 @@ export function CockpitReadoutToolbar(props: {
 						id={bandId}
 						className="m-auto rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) p-3 text-(--text-primary)"
 					>
+						<p>
+							{activeReadout ? formatReadoutTime(activeReadout.time) : "暂无读数"} ·{" "}
+							{pinnedTime === null ? "点击图中柱可固定时刻" : "已钉住"}
+						</p>
 						<div className="grid gap-2">
 							{overlays.map((overlay, index) => (isBand(overlay) ? renderOverlay(overlay, index, true) : null))}
 						</div>

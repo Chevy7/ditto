@@ -104,6 +104,7 @@ export function mapIntradayBarsToCockpit(
 				},
 				{
 					id: "vwap-u1",
+					isBand: true,
 					label: "VWAP +1σ",
 					color: "var(--chart-run-3)",
 					lineWidth: 1,
@@ -113,6 +114,7 @@ export function mapIntradayBarsToCockpit(
 				},
 				{
 					id: "vwap-l1",
+					isBand: true,
 					label: "VWAP -1σ",
 					color: "var(--chart-run-3)",
 					lineWidth: 1,
@@ -122,6 +124,7 @@ export function mapIntradayBarsToCockpit(
 				},
 				{
 					id: "vwap-u2",
+					isBand: true,
 					label: "VWAP +2σ",
 					color: "var(--chart-run-5)",
 					lineWidth: 1,
@@ -131,6 +134,7 @@ export function mapIntradayBarsToCockpit(
 				},
 				{
 					id: "vwap-l2",
+					isBand: true,
 					label: "VWAP -2σ",
 					color: "var(--chart-run-5)",
 					lineWidth: 1,

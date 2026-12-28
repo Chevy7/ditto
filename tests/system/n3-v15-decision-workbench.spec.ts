@@ -29,6 +29,15 @@ async function recordRenderedType(page: Page, name: string, selector: string) {
 	}
 }
 
+async function countReachableReplays(page: Page) {
+	return page.locator('[data-testid^="waterfall-evidence-case-"]').evaluateAll(rows => rows.filter(row => {
+		const label = [...row.querySelectorAll("span")].find(el=>el.textContent==="回放");
+		if(!label)return false;
+		const rect=label.getBoundingClientRect();
+		return [rect.left+1,rect.right-1].every(x=>[rect.top+1,rect.bottom-1].every(y=>row.contains(document.elementFromPoint(x,y))));
+	}).length);
+}
+
 async function recordDecisionState(page: Page, name: string) {
 	const previous = page.viewportSize();
 	const original =
@@ -64,6 +73,7 @@ async function recordDecisionState(page: Page, name: string) {
 						expect(excess, `${name} ${size.width} ${theme} chart toolbar ${index} overflow`).toBeLessThanOrEqual(2);
 					}
 				}
+				if(name==="linked") expect(await countReachableReplays(page),`${size.width} ${theme}`).toBe(2);
 				const audit = await page.evaluate(runDomVisualCraftAudit, size.height - 32);
 				const texts = await page.locator("main").evaluate((root) =>
 					[...root.querySelectorAll("h1,h2,h3,strong,span,button,th,td,p,label,input,summary,div")].flatMap((el) => {
@@ -643,6 +653,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(page.getByLabel("对照 Manual 账户")).toHaveValue("manual-n3-primary");
             for(const id of ["sig-n3-buy-smic","sig-n3-exit-700"]) await expect(page.locator(`[data-row-key="${id}"]`)).toBeVisible();
             traces.push({entry,href,as_of_date,phase,rows:await page.locator("[data-row-key]").evaluateAll(rows=>rows.map(r=>r.getAttribute("data-row-key")))});
+            await page.keyboard.press("Escape");
+            await expect(action).toBeFocused();
+            if(entry==="today-primary-signals") await page.keyboard.press("Enter");
         }
         const panel=page.getByTestId("signal-plan-execution-panel");
         const link=page.getByTestId("signal-risk-link");
@@ -1918,17 +1931,26 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(execution).toBeInViewport({ ratio: 1 });
 		}
 		await recordDecisionState(page, "linked");
-		await page.keyboard.press("Tab");
-		await expect(executions.first()).toBeFocused();
-		await page.keyboard.press("Enter");
-		const replayFromRow = page.getByTestId("review-trade-replay-drawer");
-		await expect(replayFromRow).toBeFocused();
-		await page.keyboard.press("Escape");
-		await expect(replayFromRow).toHaveCount(0);
-		await expect(executions.first()).toBeFocused();
-		await page.keyboard.press("Escape");
-		await expect(wfSlider).toBeFocused();
-		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
+		const curtain=await page.addStyleTag({content:'body::after{content:"";position:fixed;inset:0;z-index:2147483647;pointer-events:auto}'});
+		expect(await countReachableReplays(page)).toBe(0);
+		await curtain.evaluate(el=>el.parentNode?.removeChild(el));
+		expect(await countReachableReplays(page)).toBe(2);
+		for(const index of [0,1]){
+			const execution=executions.nth(index);
+			const id=(await execution.getAttribute("data-testid"))?.replace("waterfall-evidence-case-","");
+			for(let i=0;i<=index;i++)await page.keyboard.press("Tab");
+			await expect(execution).toBeFocused();
+			await page.keyboard.press("Enter");
+			const replayFromRow=page.getByTestId("review-trade-replay-drawer");
+			await expect(replayFromRow).toBeFocused();
+			await expect(replayFromRow).toHaveAttribute("data-trade-id",String(id));
+			await page.keyboard.press("Escape");
+			await expect(replayFromRow).toHaveCount(0);
+			await expect(execution).toBeFocused();
+			await page.keyboard.press("Escape");
+			await expect(wfSlider).toBeFocused();
+			await expect(wfSlider).toHaveAttribute("aria-valuenow","5");
+		}
 		if (reviewSize) await page.setViewportSize(reviewSize);
 
         // Return to the exact tagged trade rather than inferring the first item.
@@ -2108,6 +2130,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("saved-observation-2026-03").getByRole("button")).toBeFocused();
 		await expect(page.getByTestId(/^saved-observation-\d{4}-\d\d$/)).toHaveCount(18);
 		await recordDecisionState(page, "c1");
+		const savedTable = page.getByRole("region", { name: "保存的研究月表" });
+		await expect(savedTable).toContainText(/保存时.*观察 2026-09.*定位配对月 2025-09.*-0.020 → \+0.010.*当前观察 2026-03/);
+		await savedTable.getByRole("button",{name:"定位配对月 2025-09"}).click();
+		await expect(page.getByTestId("saved-observation-2025-09")).toBeFocused();
+		await expect(page.getByTestId("saved-observation-2026-03")).toHaveAttribute("aria-selected","true");
 		await page.goto(`${webOrigin}/research/factors?month=2026-09&studyId=${study}`, { waitUntil: "networkidle" });
 		await expect(page.getByTestId("saved-observation-2026-09")).toContainText("+0.100");
 		await expect(page.getByTestId("saved-observation-2026-09").getByRole("button")).toBeFocused();
@@ -2126,6 +2153,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const first = await row.boundingBox();
 		await recordDecisionState(page, "c3");
+		await expect(panel).toContainText("保存时 2026-09");
 		await panel.getByTestId("study-scope-toggle-failed_only").click();
 		await expect(badge).toContainText("2 / 3");
 		await expect(panel.getByTestId("study-scope-paired-badge")).toContainText("1 / 2");

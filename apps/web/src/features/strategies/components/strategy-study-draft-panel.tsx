@@ -8,6 +8,7 @@ import {
 	researchWorkspaceKeys,
 	STUDY_SCOPE_LABELS,
 	type StudyValidationScopeLiteral,
+	soleStudyPair,
 	studyContext,
 	studyTopic,
 	toDisplayRegime,
@@ -112,11 +113,8 @@ export function StrategyStudyDraftPanel({
 	// Use the target (including its counterexamples), never the highlight or inclusion flag.
 	const months = scopeEval?.rows ?? [];
 	const pairedRow = useRef<HTMLTableRowElement>(null);
-	const onlyPair =
-		scopeEval?.paired_post_filter_month_count === 1
-			? months.find((row) => row.included && row.raw_ic != null && row.post_filter_ic != null)
-			: undefined;
-	const savedMonth = activeDraft?.origin_snapshot["pinned_month"];
+	const onlyPair = soleStudyPair(scopeEval);
+	const savedMonth = activeDraft?.active_month;
 	const targeted = target ? months.filter((row) => toDisplayRegime(row.regime) === target) : [];
 	const byTarget = targeted.length > 0 && targeted.length < months.length;
 	const monthRows = byTarget
