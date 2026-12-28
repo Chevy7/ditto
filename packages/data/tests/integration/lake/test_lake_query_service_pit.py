@@ -9,23 +9,33 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.ingestion.fetchers.corporate_events import (
+    ShareFloatFetchOptions,
     fetch_corp_equity_pledge_weekly_dates,
+    fetch_smart_share_float_range,
 )
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.calendar_fallback import (
     next_trading_day_with_fallback,
     offset_trading_days_with_fallback,
 )
-from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
+from ditto_data.lake.contracts import get_lake_field_contract
+from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
+    enrich_event_lifecycle_columns,
+)
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.intervals import build_margin_eligibility_intervals
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.sources.tushare.adapters.capital_corporate import (
+    normalize_share_float_frame,
+)
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_kernel.lake_alignment import EvaluationSpine
+from ditto_kernel.lake_alignment import EvaluationSpine, EventWindowSpec
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -1624,3 +1634,144 @@ def test_pit_weekly_pledge_fetcher_to_query_holiday_and_horizon_bounds(
         trade_dates=(date(2026, 6, 12),),
     )
     assert open_only_df["available_date"].to_list() == [date(2026, 6, 17)]
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(("ann_day", "next_open"), [(5, 8), (12, 16)])
+def test_share_unlock_source_units_survive_both_fetches_and_pit(
+    tmp_path: Path, ann_day: int, next_open: int
+) -> None:
+    reference, writer, service = _build_env(tmp_path)
+    reference.upsert_trading_calendar("SSE", [(date(2026, 6, 15), False)])
+    reference.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "平安银行", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+    announcement = date(2026, 6, ann_day)
+    unlock = date(2026, 6, 25)
+    dataset = "corp_share_unlock_events"
+    sample = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ"] * 3,
+            "ann_date": [announcement.strftime("%Y%m%d")] * 3,
+            "float_date": ["20260625"] * 3,
+            "float_share": ["50", "0", None],
+            "float_ratio": ["2.5", "0", None],
+            "holder_name": ["A", "B", "C"],
+            "share_type": ["首发"] * 3,
+        }
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            assert api_name == "share_float"
+            assert "float_share" in fields
+            return sample
+
+    expected = [(50.0, 0.025), (0.0, 0.0), (None, None)]
+    assert (
+        normalize_share_float_frame(sample).select("float_share", "float_ratio").rows()
+        == expected
+    )
+    for by_ann_date, target in [(False, unlock), (True, announcement)]:
+        fetched = fetch_smart_share_float_range(
+            client=cast(TushareClient, Source()),
+            reference_store=reference,
+            start_date=target,
+            end_date=target,
+            options=ShareFloatFetchOptions(by_ann_date=by_ann_date),
+        )
+        writer.write_partition(dataset, fetched, merge_existing=True)
+        assert service.query(
+            dataset, clock=QueryClock.post_close(date(2026, 6, next_open - 1))
+        ).is_empty()
+        visible = service.query(
+            dataset, clock=QueryClock.pre_open(date(2026, 6, next_open))
+        )
+        assert (
+            visible.sort("holder_name")
+            .select("unlock_shares", "unlock_share_ratio")
+            .rows()
+            == expected
+        )
+    assert get_lake_field_contract(dataset, "unlock_shares").vendor_scale == 1
+    assert get_lake_field_contract(dataset, "unlock_share_ratio").vendor_scale == 0.01
+
+    original = sample
+    for field in ("float_share", "float_ratio"):
+        for invalid in ("oops", True, float("inf"), float("nan")):
+            sample = original.with_columns(pl.lit(invalid).alias(field))
+            with pytest.raises(ValidationError, match=field):
+                fetch_smart_share_float_range(
+                    client=cast(TushareClient, Source()),
+                    reference_store=reference,
+                    start_date=unlock,
+                    end_date=unlock,
+                )
+    sample = original.drop("float_share", "float_ratio")
+    missing = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=reference,
+        start_date=unlock,
+        end_date=unlock,
+    )
+    assert (
+        missing.select("unlock_shares", "unlock_share_ratio").rows()
+        == [(None, None)] * 3
+    )
+
+
+@pytest.mark.pit
+def test_same_open_unlock_revisions_agree_on_raw_active_and_aligned_reads(
+    tmp_path: Path,
+) -> None:
+    reference, writer, service = _build_env(tmp_path)
+    dataset = "corp_share_unlock_events"
+    friday, saturday, monday = (date(2026, 6, d) for d in (5, 6, 8))
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 2, 2],
+            "ann_date": [friday, saturday] * 2,
+            "unlock_date": [date(2026, 6, 25)] * 4,
+            "holder_name": ["甲"] * 4,
+            "share_type": ["首发"] * 4,
+            "is_cancelled": [True, False, False, True],
+            "unlock_shares": [0.0, 50.0, 50.0, 0.0],
+            "unlock_share_ratio": [0.0, 0.06, 0.06, 0.0],
+        }
+    )
+    writer.write_partition(
+        dataset,
+        enrich_event_lifecycle_columns(dataset, rows, reference_store=reference),
+    )
+    clock = QueryClock.pre_open(monday)
+    expected = [(1, saturday, 0.06)]
+    for frame in (
+        service.query(dataset, clock=clock),
+        service.query_active_events(dataset, clock=clock),
+    ):
+        visible = active_unlock_versions(frame, as_of=monday)
+        assert (
+            visible.select("instrument_id", "ann_date", "unlock_share_ratio").rows()
+            == expected
+        )
+    aligned = service.query_aligned(
+        dataset,
+        spine=EvaluationSpine(
+            frame=pl.DataFrame(
+                {"instrument_id": [1, 2], "trade_date": [monday, monday]}
+            ),
+            decision_phase=ClockPhase.PRE_OPEN,
+        ),
+        clock=clock,
+        event_window=EventWindowSpec(
+            anchor_col="unlock_date",
+            offset_start=0,
+            offset_end=30,
+            aggs=(("*", "any", "upcoming"),),
+        ),
+    )
+    assert aligned.sort("instrument_id")["upcoming"].to_list() == [True, False]

@@ -6,18 +6,20 @@ import asyncio
 import hashlib
 import importlib
 import json
+import math
 import multiprocessing
 import os
 import shutil
 import sqlite3
 import threading
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from statistics import NormalDist, stdev
 from time import monotonic
 from typing import Any
 
@@ -65,6 +67,12 @@ from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_artifact_service import StrategyArtifactService
 from ditto_strategy.services.strategy_run_service import StrategyRunLifecycleStore
 from ditto_strategy.storage.sqlite.strategy_run_store import SQLiteStrategyRunWriter
+from ditto_strategy.storage.sqlite.trial_counter import SQLiteStrategyTrialCounterStore
+from ditto_strategy.trial_counter import (
+    TrialDedupEntry,
+    TrialRecordBatchResult,
+    TrialScope,
+)
 from typer.testing import CliRunner
 
 
@@ -3436,3 +3444,219 @@ async def test_z3_studio_rechecks_inputs_after_additional_panel_reads(
         report = await client.get(target + "/report")
         assert (detail["status"], report.status_code, trials) == ("failed", 404, 0)
         assert not list(state.rglob(".completion.json"))
+
+
+async def _studio_trial_request(
+    client: httpx.AsyncClient, days: Sequence[date], sid: str
+) -> dict[str, Any]:
+    created = await client.post(
+        "/api/v1/strategies", json=_etf_strategy_payload(sid, name=sid)
+    )
+    assert created.status_code == 201, created.text
+    spec = created.json()["data"]
+    return {
+        "strategy_version": spec["version"],
+        "expected_spec_hash": spec["spec_hash"],
+        "start_date": days[15].isoformat(),
+        "end_date": days[-1].isoformat(),
+        "as_of_date": days[-1].isoformat(),
+        "phase": "PRE_OPEN",
+        "initial_cash": 500_000.0,
+    }
+
+
+async def _sync_trial(
+    client: httpx.AsyncClient, sid: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    response = await client.post(
+        f"/api/v1/strategies/{sid}/full-backtest", json=request
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+async def _read_studio_trial(client: httpx.AsyncClient, run: str) -> dict[str, Any]:
+    response = await client.get(f"/api/v1/backtests/runs/{run}/report")
+    assert response.status_code == 200, response.text
+    report = response.json()["data"]
+    screen = report["studio_result"]["screen"]
+    assert report["trial_count"] == screen["trial_count"]
+    assert report["dsr"] == screen["dsr"]["deflated_sharpe_prob"]
+    return report["studio_result"]
+
+
+def _assert_trial_calibration(result: dict[str, Any], samples: list[float]) -> None:
+    """Compute the expected maximum and tail probability from the frozen family."""
+    count = len(samples)
+    assert result["screen"]["trial_count"] == count
+    assert not result["walk_forward"]["dsr"]["trial_incremented"]
+    for stage in ("screen", "walk_forward"):
+        dsr = result[stage]["dsr"]
+        assert dsr["n_trials"] == count
+        observed = dsr["n_observations"]
+        if observed < 3:
+            assert dsr["deflated_sharpe_prob"] == 0.5
+            continue
+        assert dsr["sharpe_std_error"] > 0
+        target = 0.0
+        normal = NormalDist()
+        if count > 1:
+            gamma = 0.5772156649015329
+            scale = max(stdev(samples), math.sqrt(244 / observed))
+            target = scale * (
+                (1 - gamma) * normal.inv_cdf(1 - 1 / count)
+                + gamma * normal.inv_cdf(1 - 1 / (count * math.e))
+            )
+        assert dsr["expected_max_sharpe"] == pytest.approx(target)
+        probability = normal.cdf(
+            (dsr["observed_sharpe"] - target) / dsr["sharpe_std_error"]
+        )
+        assert dsr["deflated_sharpe_prob"] == pytest.approx(probability)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second", "prior", "day_count"),
+    [
+        ("none", False, 355),
+        ("sync", False, 355),
+        ("async", False, 355),
+        ("async", True, 355),
+        ("finish_a_first", False, 355),
+        ("recover", True, 355),
+        ("other_family", False, 355),
+        ("sync", False, 65),
+    ],
+)
+async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    second: str,
+    prior: bool,
+    day_count: int,
+) -> None:
+    """Pause A just after COMMIT. B can finish without changing either DSR in A."""
+    family = "studio_momentum"
+    other = "studio_other" if second == "other_family" else family
+    path = "/api/v1/backtests/runs"
+    committed, release = threading.Event(), threading.Event()
+    b_committed, finish_b = threading.Event(), threading.Event()
+    original = SQLiteStrategyTrialCounterStore.record_strategy_trials_idempotent
+
+    def commit_then_wait(
+        store: SQLiteStrategyTrialCounterStore,
+        strategy_family: str,
+        entries: Sequence[TrialDedupEntry],
+        *,
+        trial_scope: TrialScope,
+        record: bool = True,
+    ) -> TrialRecordBatchResult:
+        receipt = original(
+            store, strategy_family, entries, trial_scope=trial_scope, record=record
+        )
+        if record and strategy_family == family and trial_scope == "candidate":
+            if not committed.is_set():
+                committed.set()
+                if second == "recover":
+                    raise SystemExit(73)
+                assert release.wait(25), "A was not released"
+            else:
+                b_committed.set()
+                if second == "finish_a_first":
+                    assert finish_b.wait(25), "B was not released"
+        return receipt
+
+    async with _open_z3_env(tmp_path, monkeypatch, day_count=day_count) as (
+        client,
+        days,
+        state,
+        pending,
+    ):
+
+        async def submit(request: dict[str, Any], key: str) -> str:
+            response = await client.post(
+                path,
+                json={**request, "strategy_id": family, "studio_validation": True},
+                headers={"Idempotency-Key": key},
+            )
+            assert response.status_code == 202, response.text
+            return response.json()["data"]["run_id"]
+
+        request = await _studio_trial_request(client, days, family)
+        historical: list[float] = []
+        if prior:
+            previous = await _sync_trial(
+                client, family, {**request, "start_date": days[-12].isoformat()}
+            )
+            historical.append(previous["screen"]["sharpe"])
+        request_b = {
+            **(
+                await _studio_trial_request(client, days, other)
+                if other != family
+                else request
+            ),
+            "start_date": days[16].isoformat(),
+        }
+        monkeypatch.setattr(
+            SQLiteStrategyTrialCounterStore,
+            "record_strategy_trials_idempotent",
+            commit_then_wait,
+        )
+        b = None
+        try:
+            held: list[str] = []
+            if second == "recover":
+                monkeypatch.setattr(
+                    backtest_run_routes, "submit_backtest_flow", held.append
+                )
+            run = await submit(request, "first-trial")
+            if second == "recover":
+                assert held == [run]
+                with pytest.raises(SystemExit):
+                    execute_workbench_backtest(run, in_subprocess=False)
+                assert (await client.get(f"{path}/{run}/report")).status_code != 200
+            assert await asyncio.to_thread(committed.wait, 15)
+            async with asyncio.timeout(18):
+                if second in ("async", "finish_a_first"):
+                    run_b = await submit(request_b, "second-trial")
+                    assert run_b != run
+                    assert await asyncio.to_thread(b_committed.wait, 15)
+                    if second == "finish_a_first":
+                        release.set()
+                        await pending[0]
+                        finish_b.set()
+                    await pending[1]
+                    b = await _read_studio_trial(client, run_b)
+                elif second != "none":
+                    b = await _sync_trial(client, other, request_b)
+                    if second == "recover":
+                        await asyncio.to_thread(
+                            execute_workbench_backtest,
+                            run,
+                            in_subprocess=False,
+                            recovering=True,
+                        )
+        finally:
+            release.set()
+            finish_b.set()
+        await asyncio.gather(*pending)
+        a = await _read_studio_trial(client, run)
+        samples = [*historical, a["screen"]["sharpe"]]
+        if prior:
+            assert stdev(samples) > math.sqrt(
+                244 / a["walk_forward"]["dsr"]["n_observations"]
+            ), samples
+        _assert_trial_calibration(a, samples)
+        assert a["screen"]["dsr"]["trial_incremented"]
+        assert bool(a["walk_forward"]["folds"]) is (day_count == 355)
+        if b is not None:
+            _assert_trial_calibration(
+                b, [*(samples if other == family else []), b["screen"]["sharpe"]]
+            )
+        assert await submit(request, "first-trial") == run
+        assert await _read_studio_trial(client, run) == a
+        _assert_runs_and_trials(
+            state, family, len(samples) + int(b is not None and other == family)
+        )
+        if other != family:
+            _assert_runs_and_trials(state, other)

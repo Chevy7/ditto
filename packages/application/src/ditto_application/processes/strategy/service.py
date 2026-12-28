@@ -96,6 +96,7 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     FastScreenOutput,
     FastScreenRequest,
     ScreenInputs,
+    TrialSnapshot,
     WalkForwardOutput,
     WalkForwardRequest,
 )
@@ -1180,7 +1181,7 @@ class StrategyService:
         )
         cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
 
-        score_walk_forward: Callable[[], WalkForwardOutput] | None = None
+        score_walk_forward: Callable[[TrialSnapshot], WalkForwardOutput] | None = None
         if request.include_walk_forward:
             score_walk_forward = self._dual_speed.prepare_studio_walk_forward(
                 WalkForwardRequest(
@@ -1281,7 +1282,7 @@ class StrategyService:
                 cash=request.initial_cash,
                 generation=generation,
             ),
-            walk_forward=score_walk_forward()
+            walk_forward=score_walk_forward(screen.trials)
             if score_walk_forward is not None
             else None,
             capacity=cap_out,

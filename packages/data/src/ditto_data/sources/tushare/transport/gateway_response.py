@@ -66,7 +66,7 @@ def invalid_response(message: str) -> SourceFetchError:
 
 
 def validate_tushare_response(
-    response_json: object, *, token: str = ""
+    response_json: object, *, token: str = "", api_name: str | None = None
 ) -> dict[str, object]:
     """Classify the gateway response before retaining or interpreting rows."""
     if not isinstance(response_json, dict):
@@ -87,6 +87,15 @@ def validate_tushare_response(
     fields, rows = payload.get("fields"), payload.get("items")
     if not _valid_rows(fields, rows):
         raise invalid_response("响应行与字段声明不匹配")
+    if api_name == "share_float":
+        # Polars coerces bools mixed with numbers to 0/1. Reject them on each
+        # validated page, before that loses the distinction from genuine zero.
+        items = cast(list[list[object]], rows)
+        for i, field in enumerate(cast(list[str], fields)):
+            if field in {"float_share", "float_ratio"} and any(
+                isinstance(row[i], bool) for row in items
+            ):
+                raise invalid_response(f"share_float.{field} 不接受布尔值")
     return payload
 
 

@@ -61,6 +61,7 @@ __all__ = [
     "LakePartitionWriter",
     "LakeWriteOptions",
     "LakeWriteReceipt",
+    "UnverifiedSourceUnitError",
     "acquire_partition_write_lock",
 ]
 
@@ -73,6 +74,10 @@ _TAMPER_MODIFIED_RATIO: float = 0.001
 _NON_CORE_DRIFT_COLUMNS: frozenset[str] = frozenset(
     {"adj_status", "limit_source", "source", "is_suspended"}
 )
+
+
+class UnverifiedSourceUnitError(DittoError):
+    """The old partition cannot be merged under the incoming source unit."""
 
 
 class HistoricalTamperError(DittoError):
@@ -693,6 +698,21 @@ class LakePartitionWriter:
             partition_key=partition_key,
             timeout=opts.lock_timeout,
         ):
+            if (
+                eff_merge
+                and dataset_key == "corp_share_unlock_events"
+                and target_path.is_file()
+                and validate_parquet_lineage_metadata(
+                    dataset_key, pl.read_parquet_metadata(target_path)
+                )
+            ):
+                # A successful incremental write would stamp a new, misleading
+                # scale on the whole single-file partition, including old rows.
+                msg = (
+                    "Unverified unlock_shares units: rebuild the partition "
+                    "from source before merging"
+                )
+                raise UnverifiedSourceUnitError(msg)
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )

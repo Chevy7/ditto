@@ -39,10 +39,12 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | 物理维度 | 数据湖唯一标准单位 | Tushare 常见原始单位与必做换算 |
 | --- | --- | --- |
 | **货币金额 / 市值 / 资金流** | **人民币元（RMB Yuan，`Float64`）** | `daily.amount` / `fund_daily.amount` / `index_daily.amount`（千元 → `× 1_000`）；`daily_basic.total_mv/circ_mv`、`moneyflow.*`、`forecast.net_profit_*`、`pledge_stat`（万元 → `× 10_000`）；`income_vip`/`balancesheet_vip`/`cashflow_vip`/`express_vip`（已为元 → `× 1.0`） |
-| **成交量 / 股本 / 基金份额** | **股（Shares）、份（Units）或 张（Bonds，`Float64` / `Int64`，统一复数 `*_shares`）** | `daily.vol` / `fund_daily.vol`（手 → `× 100` 股/份）；`cb_daily.vol`（手 → `× 10` 张，每张面值 100 元）；`daily_basic.total_share/float_share/free_share`、`share_float.float_share`、**`dividend.base_share`**、`fund_share.fd_share`（万股/万份 → **`× 10_000`**）；`stk_holdertrade.change_vol`（股 → `× 1.0`） |
+| **成交量 / 股本 / 基金份额** | **股（Shares）、份（Units）或 张（Bonds，`Float64` / `Int64`，统一复数 `*_shares`）** | `daily.vol` / `fund_daily.vol`（手 → `× 100` 股/份）；`cb_daily.vol`（手 → `× 10` 张，每张面值 100 元）；`daily_basic.total_share/float_share/free_share`、**`dividend.base_share`**、`fund_share.fd_share`（万股/万份 → **`× 10_000`**）；`share_float.float_share`、`stk_holdertrade.change_vol`（股 → `× 1.0`） |
 | **比率 / 收益率 / 换手率 / 涨跌幅 / 质押率 / 利率** | **小数（Decimal Fraction，`Float64`，如 `5.2%` 存 `0.052`；强制使用 `*_rate` / `*_ratio` / `*_yield` / `*_weight` / `*_margin` 后缀，严禁把 `0..1` 小数列命名为 `*_pct` 或把价格列命名为 `cost_*pct`）** | Tushare 与 FRED 绝大多数百分比字段（`pct_chg`、`turnover_rate*`、`dv_ratio`、`winner_rate`、`pledge_ratio`、`p_change_min/max`、`roe`、`grossprofit_margin`、`cn_cpi`/`cn_m`、**FRED 全部 `unit == "%"` 序列如 `DGS10`/`UNRATE`/`SOFR`**、`cb_over_rate`/`bond_over_rate`、`repo_daily.weight_r`）均为百分点（`5.2`），入湖必须 **`× 0.01`**；仅在最终 UI 展示层按需格式化为 `%` |
 | **证券身份与上游字段溯源** | **`instrument_id: Int64` + Arrow Field Metadata（`reference.instrument` 唯一主档）** | 所有摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`）并解析 `reference.instrument` 分配的全局唯一 `instrument_id: Int64`；展示用 `ticker` / `name` 由应用与 DTO 边界经 `ReferenceStore` 内存 `O(1)` 快照拼装；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% 血缘 |
 | **板块枚举（`board`）** | **`"main" \| "chinext" \| "star" \| "bse"`** | Tushare `stock_basic.market` 返回中文（`主板`/`中小板`/`创业板`/`科创板`/`CDR`/`北交所`），入湖必须转换为规范英文枚举（含 `300/301/302 → chinext`、`688/689 → star`、`.BJ → bse`） |
+
+**解禁披露**　[`share_float` 来源定义](https://tushare.pro/document/2?doc_id=160)中 `float_share` 已是股，`float_ratio` 乘 0.01。解禁日与公告日两个入口共用字段契约。原字段缺失或空值保留未知，布尔值、无法解析的数值及非有限数拒收。按公告后的下一交易日生效，同一证券、解禁日、持有人和股份类型组成版本链。同一开盘日生效取最新公告，剔除已替代版本后再排撤销。按证券和解禁日分别求和，股数或占比任一分量缺失时该项总数未知，合法零保留。大额提示只比较该日占比与 5%，持仓提醒独立。旧来源尺度未经核验时股数和估值不可用，增量混写受阻。见[存量核对与恢复](../../../docs/runbooks/share-unlock-recovery.md)。
 
 ---
 

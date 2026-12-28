@@ -9,6 +9,7 @@ import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/test/setup-msw";
+import { fetchInstrumentRiskProfile } from "../api/instrument-risk";
 import { InstrumentHubPage } from "./instrument-hub-page";
 
 let mockRouteId = "1000001";
@@ -132,6 +133,31 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		// Earnings forecast events rendered in fundamentals structured events with decimal -> % scaling
 		expect(fundamentals).toHaveTextContent("业绩预告与快报（1）");
 		expect(fundamentals).toHaveTextContent("+12.5%~+18.0%");
+	});
+
+	it.each([0.035714, null])("keeps each unlock day separate including missing ratios (%s)", async (ratio) => {
+		const profile = await fetchInstrumentRiskProfile(mockRouteId);
+		const event = { ann_date: "2026-12-02", holder_name: "甲", share_type: "首发" };
+		server.use(
+			http.get("/api/v1/instruments/:id/risk-profile", () =>
+				HttpResponse.json({
+					data: {
+						...profile,
+						share_float_events: [
+							{ ...event, float_date: "2026-12-18", float_share: 50, float_ratio: 0.049999 },
+							{ ...event, float_date: "2026-12-21", float_share: null, float_ratio: ratio },
+						],
+					},
+				}),
+			),
+		);
+		render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+		const pill = await screen.findByTestId("risk-pill-share-float");
+		expect(pill).toHaveTextContent(ratio === null ? "占比待核" : "单日最高 4.9999%");
+		fireEvent.click(pill);
+		const details = screen.getByTestId("risk-minefield-detail");
+		expect(details).toHaveTextContent("50 股（4.9999%）");
+		expect(details).toHaveTextContent(ratio === null ? "— 股（—）" : "— 股（3.5714%）");
 	});
 
 	it("displays structured 30-day risk-minefield pills and expands/collapses all 3 categories", async () => {

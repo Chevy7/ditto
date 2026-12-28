@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
+import { formatDisclosurePct } from "@/lib/format-market";
 import {
 	type CalendarDetailParams,
 	type FetchMarketsCalendarParams,
@@ -45,7 +46,7 @@ export function CalendarDisclosure({
 								</summary>
 								<p>
 									{batch.records} 条来源记录 ·{" "}
-									{batch.ratio == null ? "占比待核" : `占比 ${(batch.ratio * 100).toFixed(2)}%`}
+									{batch.ratio == null ? "占比待核" : `占比 ${formatDisclosurePct(batch.ratio)}`}
 								</p>
 							</details>
 						))}

@@ -78,6 +78,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 from ditto_strategy.storage.sqlite.trial_counter import (
     SQLiteStrategyTrialCounterStore,
 )
+from ditto_strategy.trial_counter import TrialDedupEntry, TrialPublicationError
 from typer.testing import CliRunner
 
 pytestmark = [pytest.mark.integration]
@@ -702,7 +703,6 @@ def test_ops_reset_trial_counters_cli_confirmation_archive_and_atomic_clear(
     _seed_h2_workstation(tmp_path, n_days=20)
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     store = SQLiteStrategyTrialCounterStore(ws_db)
-    from ditto_strategy.trial_counter import TrialDedupEntry
 
     store.record_strategy_trials_idempotent(
         "cli_reset_fam",
@@ -1147,3 +1147,50 @@ def test_interactive_callers_share_only_identical_inputs(
         )
     finally:
         pool.close_all()
+
+
+def test_studio_trial_receipts_are_atomic_and_scoped_to_one_run(tmp_path: Path) -> None:
+    _seed_h2_workstation(tmp_path, n_days=20)
+    db = tmp_path / "workstation/workstation.sqlite"
+    store = SQLiteStrategyTrialCounterStore(db)
+    first = TrialDedupEntry("window1", "spec", 0.13, publication_run_id="run-a")
+
+    def register(entry: TrialDedupEntry):
+        return store.record_strategy_trials_idempotent(
+            "family", [entry], trial_scope="candidate"
+        )
+
+    with pytest.raises(TrialPublicationError, match="no matching"):
+        register(first)
+    assert store.get_strategy_trial_counter("family") is None
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute("SELECT COUNT(*) FROM strategy_trial_dedup").fetchone() == (
+            0,
+        )
+        conn.executemany(
+            "INSERT INTO backtest_run(run_id, strategy_id) VALUES (?, 'family')",
+            [("run-a",), ("run-b",)],
+        )
+
+    a = register(first)
+    assert a.counter.sharpe_samples == (0.13,)
+    assert a.newly_recorded_count == 1
+    register(TrialDedupEntry("window2", "spec", 1.3))
+    store = SQLiteStrategyTrialCounterStore(db)
+    assert register(first) == a
+    # A separate request with the same hypothesis sees the current family.
+    second = replace(first, publication_run_id="run-b")
+    b = register(second)
+    assert b.counter.sharpe_samples == (0.13, 1.3)
+    assert b.newly_recorded_count == 0
+    assert register(second) == b
+    with pytest.raises(TrialPublicationError, match="Invalid studio trial"):
+        register(replace(first, dedup_key="another-window"))
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "UPDATE backtest_artifact SET metadata = "
+            "json_set(metadata, '$.counter.trial_count', 9) WHERE run_id='run-a'"
+        )
+    with pytest.raises(TrialPublicationError, match="Invalid studio trial"):
+        register(first)
+    assert store.get_strategy_trial_counter("family") == b.counter

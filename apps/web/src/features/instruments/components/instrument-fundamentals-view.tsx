@@ -6,6 +6,7 @@ import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
 import { formatHolderTradeStageLabel, holderTradeEventKey } from "../lib/holder-trade-format";
+import { instrumentUnlocks } from "../model/share-unlocks";
 
 interface InstrumentFundamentalsViewProps {
 	readonly id: string;
@@ -22,7 +23,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 
 	const rows = fundamentalsQuery.data ?? [];
 	const risk = riskQuery.data;
-	const shareFloatEvents = risk?.share_float_events ?? [];
+	const { rows: shareFloatEvents } = instrumentUnlocks(risk?.share_float_events ?? []);
 	const holderTradeEvents = risk?.holder_trade_events ?? [];
 	const repurchaseEvents = risk?.repurchase_events ?? [];
 	const earningsEvents = risk?.earnings_events ?? [];
@@ -154,12 +155,12 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 								<ul className="divide-y divide-(--color-border-subtle) text-xs">
 									{shareFloatEvents.map((ev) => (
 										<li
-											key={`${ev.ann_date}-${ev.float_date}-${ev.holder_name}`}
+											key={`${ev.announcement}-${ev.date}-${ev.holder}`}
 											className="flex justify-between gap-2 py-1.5"
 										>
-											<span className="text-(--color-foreground)">{ev.holder_name}</span>
+											<span className="text-(--color-foreground)">{ev.holder}</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												解禁 {ev.float_date} · {formatPct(ev.float_ratio)}
+												解禁 {ev.date} · {ev.ratio}
 											</span>
 										</li>
 									))}

@@ -126,6 +126,7 @@ __all__ = [
     "ParameterSweepRequest",
     "ScreenInputs",
     "TearsheetAnalyticsView",
+    "TrialSnapshot",
     "WalkForwardOutput",
     "WalkForwardRequest",
     "extra_filter_dependencies",
@@ -399,18 +400,41 @@ class ScreenInputs:
 
 
 @dataclass(frozen=True, slots=True)
+class TrialSnapshot:
+    """One family counter receipt, including its bounded sample, for this report."""
+
+    strategy_family: str
+    count: int
+    sharpe_samples: tuple[float, ...]
+
+    def score(
+        self, returns: Sequence[float] | npt.NDArray[np.float64]
+    ) -> DeflatedSharpeResult:
+        return compute_deflated_sharpe(
+            returns, n_trials=self.count, trial_sharpes=self.sharpe_samples
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class FastScreenOutput:
     """Track 1 fast-screen output with tearsheet analytics and cumulative DSR."""
 
     result: VectorizedBacktestResult
     tearsheet: TearsheetAnalytics
     dsr: DeflatedSharpeResult
-    trial_count: int
-    strategy_family: str
+    trials: TrialSnapshot
     elapsed_ms: float
     trial_incremented: bool = False
     trial_note: str | None = None
     inputs: ScreenInputs | None = None
+
+    @property
+    def trial_count(self) -> int:
+        return self.trials.count
+
+    @property
+    def strategy_family(self) -> str:
+        return self.trials.strategy_family
 
 
 @dataclass(frozen=True, slots=True)
@@ -1301,6 +1325,7 @@ class DualSpeedBacktestService:
         sharpe: float,
         record: bool = True,
         already_persisted: bool = False,
+        publication_run_id: str | None = None,
     ) -> tuple[int, tuple[float, ...], bool, str]:
         """Record a candidate trial atomically once per (family, spec, window)."""
         dedup_key = make_dedup_key(
@@ -1314,6 +1339,7 @@ class DualSpeedBacktestService:
             dedup_key=dedup_key,
             spec_fingerprint=spec_fingerprint,
             sharpe=sharpe,
+            publication_run_id=publication_run_id,
         )
         if not record:
             count, samples, _ = self._record_entries_idempotent(
@@ -1794,11 +1820,7 @@ class DualSpeedBacktestService:
             )
         )
 
-        dsr = compute_deflated_sharpe(
-            res.daily_returns,
-            n_trials=trial_count,
-            trial_sharpes=trial_samples,
-        )
+        trials = TrialSnapshot(request.strategy_family, trial_count, trial_samples)
         nav_series = tuple(zip(res.dates, res.nav, strict=True))
         tearsheet = build_tearsheet_analytics(
             nav_series,
@@ -1807,9 +1829,8 @@ class DualSpeedBacktestService:
         return FastScreenOutput(
             result=res,
             tearsheet=tearsheet,
-            dsr=dsr,
-            trial_count=trial_count,
-            strategy_family=request.strategy_family,
+            dsr=trials.score(res.daily_returns),
+            trials=trials,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             trial_incremented=incremented,
             trial_note=trial_note,
@@ -2054,7 +2075,7 @@ class DualSpeedBacktestService:
 
         def run(token: CancelToken) -> WalkForwardOutput:
             score = self._measure_walk_forward(request, wf_fp, token, generation)
-            return score()
+            return score(None)
 
         try:
             return self._compute_gate.run(
@@ -2067,7 +2088,7 @@ class DualSpeedBacktestService:
 
     def prepare_studio_walk_forward(
         self, request: WalkForwardRequest
-    ) -> Callable[[], WalkForwardOutput]:
+    ) -> Callable[[TrialSnapshot], WalkForwardOutput]:
         """Read panels now and score returns after recording the verified trial."""
         if request.record_trials:
             raise AppValidationError("工作室滚动验证不能额外登记试验。")
@@ -2089,7 +2110,7 @@ class DualSpeedBacktestService:
         wf_fingerprint: str,
         cancel_token: CancelToken | None,
         generation: int,
-    ) -> Callable[[], WalkForwardOutput]:
+    ) -> Callable[[TrialSnapshot | None], WalkForwardOutput]:
         t0 = time.perf_counter()
         check_cancel(cancel_token)
         rendered_exprs = list(
@@ -2231,23 +2252,17 @@ class DualSpeedBacktestService:
         self._generation(generation)
         measured = time.perf_counter() - t0
 
-        def score() -> WalkForwardOutput:
+        def score(studio_trials: TrialSnapshot | None) -> WalkForwardOutput:
+            # The measured returns may be shared by overlapping callers. Bind
+            # each registration only here, after its final input validation.
             started = time.perf_counter()
-            trial_count, trial_samples, trial_incremented, trial_note = (
-                self._record_walk_forward_trials(
-                    request=request,
-                    wf_fingerprint=wf_fingerprint,
-                    fold_count=len(summary.folds),
-                    combined_oos_sharpe=summary.combined_oos_sharpe,
-                    observed_days=observed_days,
-                    required_min_days=required_min_days,
-                )
+            trials, trial_incremented, trial_note = self._walk_forward_trials(
+                request=request,
+                wf_fingerprint=wf_fingerprint,
+                summary=summary,
+                studio_trials=studio_trials,
             )
-            dsr = compute_deflated_sharpe(
-                stitched_oos_rets,
-                n_trials=trial_count,
-                trial_sharpes=trial_samples,
-            )
+            dsr = trials.score(stitched_oos_rets)
             return WalkForwardOutput(
                 summary=summary,
                 dsr=dsr,
@@ -2261,86 +2276,67 @@ class DualSpeedBacktestService:
 
         return score
 
-    def _record_walk_forward_trials(
+    def _walk_forward_trials(
         self,
         *,
         request: WalkForwardRequest,
         wf_fingerprint: str,
-        fold_count: int,
-        combined_oos_sharpe: float,
-        observed_days: int,
-        required_min_days: int,
-    ) -> tuple[int, tuple[float, ...], bool, str]:
-        if fold_count <= 0:
-            trial_count, trial_samples, _ = self._record_entries_idempotent(
+        summary: WalkForwardSummary,
+        studio_trials: TrialSnapshot | None,
+    ) -> tuple[TrialSnapshot, bool, str]:
+        if studio_trials is not None:
+            if (
+                studio_trials.strategy_family != request.strategy_family
+                or request.record_trials
+            ):
+                raise AppValidationError("工作室试验与滚动验证的策略族或登记模式不符。")
+            trials = studio_trials
+            newly_recorded = 0
+        else:
+            entries = ()
+            if summary.folds:
+                entries = (
+                    TrialDedupEntry(
+                        dedup_key=make_dedup_key(
+                            scope="walk_forward_design",
+                            strategy_family=request.strategy_family,
+                            spec_fingerprint=wf_fingerprint,
+                            start_date=request.start_date,
+                            end_date=effective_dedup_end_date(
+                                request.end_date, request.clock
+                            ),
+                        ),
+                        spec_fingerprint=wf_fingerprint,
+                        sharpe=summary.combined_oos_sharpe,
+                    ),
+                )
+            count, samples, newly_recorded = self._record_entries_idempotent(
                 strategy_family=request.strategy_family,
-                entries=(),
+                entries=entries,
                 trial_scope="walk_forward_design",
-                record=False,
-                min_count=1,
+                record=request.record_trials and bool(entries),
             )
-            return (
-                trial_count,
-                trial_samples,
-                False,
-                (
-                    f"Walk-Forward window insufficient ({observed_days} < "
-                    f"{required_min_days} days); 0 folds, "
-                    f"trial count unchanged (N={trial_count})."
-                ),
+            trials = TrialSnapshot(request.strategy_family, count, samples)
+
+        if not summary.folds:
+            note = (
+                f"Walk-Forward window insufficient ({summary.observed_days} < "
+                f"{summary.required_min_days} days); 0 folds, "
+                f"trial count unchanged (N={trials.count})."
             )
-        dedup_end_date = effective_dedup_end_date(request.end_date, request.clock)
-        entry = TrialDedupEntry(
-            dedup_key=make_dedup_key(
-                scope="walk_forward_design",
-                strategy_family=request.strategy_family,
-                spec_fingerprint=wf_fingerprint,
-                start_date=request.start_date,
-                end_date=dedup_end_date,
-            ),
-            spec_fingerprint=wf_fingerprint,
-            sharpe=combined_oos_sharpe,
-        )
-        if not request.record_trials:
-            trial_count, trial_samples, _ = self._record_entries_idempotent(
-                strategy_family=request.strategy_family,
-                entries=(entry,),
-                trial_scope="walk_forward_design",
-                record=False,
-                min_count=1,
+        elif not request.record_trials:
+            note = f"Walk-Forward trials not incremented (N={trials.count})."
+        elif not newly_recorded:
+            note = (
+                "Identical Walk-Forward design and window already recorded; "
+                f"trial count unchanged (N={trials.count})."
             )
-            return (
-                trial_count,
-                trial_samples,
-                False,
-                f"Walk-Forward trials not incremented (N={trial_count}).",
-            )
-        trial_count, trial_samples, newly_recorded = self._record_entries_idempotent(
-            strategy_family=request.strategy_family,
-            entries=(entry,),
-            trial_scope="walk_forward_design",
-            record=True,
-            min_count=1,
-        )
-        if newly_recorded == 0:
-            return (
-                trial_count,
-                trial_samples,
-                False,
-                (
-                    "Identical Walk-Forward design and window already recorded; "
-                    f"trial count unchanged (N={trial_count})."
-                ),
-            )
-        return (
-            trial_count,
-            trial_samples,
-            True,
-            (
+        else:
+            note = (
                 "Recorded +1 Walk-Forward meta-strategy design trial "
-                f"for '{request.strategy_family}' (N={trial_count})."
-            ),
-        )
+                f"for '{request.strategy_family}' (N={trials.count})."
+            )
+        return trials, newly_recorded > 0, note
 
     def run_capacity_curve(
         self,

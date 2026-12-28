@@ -21,6 +21,7 @@ import {
 	marketsCalendarKeys,
 	updateCalendarCustomEvent,
 } from "../api/calendar";
+import { calendarUnlock } from "../model/share-unlock";
 import { marketsQueries } from "../queries/markets-queries";
 import { CalendarCoverage, CalendarDisclosure } from "./calendar-disclosure";
 import { useCalendarPage } from "./calendar-event-pages";
@@ -87,12 +88,6 @@ function monthBounds(monthIso: string) {
 		daysInMonth,
 		firstWeekdayMon0,
 	};
-}
-
-function formatCnyCompact(value: number): string {
-	if (Math.abs(value) >= 1e8) return `¥${(value / 1e8).toFixed(2)}亿`;
-	if (Math.abs(value) >= 1e4) return `¥${(value / 1e4).toFixed(2)}万`;
-	return `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(Math.round(value))}`;
 }
 
 function countdownLabel(daysRemaining: number): string {
@@ -660,6 +655,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						{monthPage.pager}
 						<ul className="divide-y divide-(--border-subtle)">
 							{monthPage.items.map((ev, offset) => {
+								const unlock = calendarUnlock(ev);
 								const progress = ev.plan_progress;
 								const isSelected = activeSelectedDate === ev.event_date;
 								return (
@@ -759,12 +755,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 														: ""}
 												</span>
 											)}
-											{(ev.category === "share_unlock" || ev.category === "unlock") && ev.float_ratio != null && (
+											{unlock && (
 												<span>
-													解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
-													{ev.estimated_unlock_value_cny
-														? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
-														: ""}
+													解禁 {unlock.shares} 股 · 解禁占比 {unlock.ratio} · {unlock.estimate}
 												</span>
 											)}
 											{progress && (

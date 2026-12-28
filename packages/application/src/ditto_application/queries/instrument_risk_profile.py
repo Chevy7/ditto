@@ -10,6 +10,7 @@ from typing import Final, Literal
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import DQAnomalyRow, LakeCatalogStore
 from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
 )
@@ -28,6 +29,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.scalars import finite_float as safe_float
 
+from ditto_application.contracts.markets_calendar import is_large_unlock
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import (
     get_instrument_master,
@@ -52,7 +54,6 @@ type RiskLevel = Literal["normal", "elevated", "high"]
 
 _ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
-_LARGE_UNLOCK_RATIO: Final[float] = 0.05
 _HIGH_RISK_FLAGS: Final[frozenset[str]] = frozenset(
     {"ADJ_QUARANTINED", "ST_WARNING", "OPEN_DQ_ANOMALY", "LARGE_SHARE_UNLOCK"}
 )
@@ -224,10 +225,7 @@ def _collect_event_risk_flags(
     flags: list[str] = []
     if share_floats:
         flags.append("SHARE_UNLOCK")
-        if any(
-            ev.float_ratio is not None and ev.float_ratio >= _LARGE_UNLOCK_RATIO
-            for ev in share_floats
-        ):
+        if any(is_large_unlock(ev.float_ratio) for ev in share_floats):
             flags.append("LARGE_SHARE_UNLOCK")
     if has_active_reduction:
         flags.append("INSIDER_REDUCTION")
@@ -660,7 +658,9 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
-        df = aggregate_share_float_by_unlock_date(df)
+        df = aggregate_share_float_by_unlock_date(
+            active_unlock_versions(df, as_of=clock.as_of_date)
+        )
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         win_end = shift_date_clamped(clock.as_of_date, window_days)
         filtered = df.filter(

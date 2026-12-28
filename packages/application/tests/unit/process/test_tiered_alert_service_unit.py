@@ -524,41 +524,32 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     # Seed share unlocks:
     # - 2026-06-16 (within 3 trading days, ann_date=2026-06-10)
     # - 2026-06-18 (beyond 3 trading days)
+    # - 2026-06-17 (withdrawn before the clock)
     # - 2026-06-17 (future-announced PIT sentinel, ann_date=2026-06-15)
     writer.write_partition(
         dataset_key="corp_share_unlock_events",
         partition_key="all",
         frame=pl.DataFrame(
             {
-                "instrument_id": [1001, 1001, 1001],
-                "ann_date": [
-                    date(2026, 6, 10),
-                    date(2026, 6, 10),
-                    date(2026, 6, 15),
-                ],
-                "available_date": [
-                    date(2026, 6, 10),
-                    date(2026, 6, 10),
-                    date(2026, 6, 15),
-                ],
-                "event_key": ["unlock-1", "unlock-2", "unlock-3"],
-                "is_cancelled": [False, False, False],
-                "superseded_date": [
-                    date(9999, 12, 31),
-                    date(9999, 12, 31),
-                    date(9999, 12, 31),
-                ],
+                "instrument_id": [1001] * 4,
+                "ann_date": [date(2026, 6, 10)] * 3 + [date(2026, 6, 15)],
+                "available_date": [date(2026, 6, 11)] * 3 + [date(2026, 6, 16)],
+                "event_key": ["unlock-1", "unlock-2", "unlock-4", "unlock-3"],
+                "is_cancelled": [False, False, True, False],
+                "superseded_date": [date.max] * 4,
                 "unlock_date": [
                     date(2026, 6, 16),
                     date(2026, 6, 18),
                     date(2026, 6, 17),
+                    date(2026, 6, 17),
                 ],
-                "unlock_shares": [1000.0, 2000.0, 3000.0],
-                "unlock_share_ratio": [0.06, 0.02, 0.03],
-                "holder_name": ["HolderA", "HolderFar", "HolderFutureAnn"],
+                "unlock_shares": [1000.0, 2000.0, 4000.0, 3000.0],
+                "unlock_share_ratio": [0.06, 0.02, 0.04, 0.03],
+                "holder_name": ["HolderA", "HolderFar", "Withdrawn", "HolderFutureAnn"],
                 "share_type": [
                     "首发原股东限售股份",
                     "定向增发机构配售股份",
+                    "首发",
                     "股权激励限售股份",
                 ],
             }

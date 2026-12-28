@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from datetime import date
 from pathlib import Path
 
 import polars as pl
+import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.contracts import (
     LAKE_FIELD_CONTRACTS,
@@ -18,6 +21,7 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_kernel import DittoError
 
 EXPECTED_39_DATASETS: frozenset[str] = frozenset(
     {
@@ -323,3 +327,63 @@ def test_eq_margin_daily_non_null_sla_catches_corruption_and_allows_margin_secs(
         }
     )
     assert evaluate_non_null_slas("eq_margin_daily", margin_secs_only) == []
+
+
+def test_old_unlock_units_cannot_be_quoted_or_relabelled_by_incremental_writes(
+    tmp_path: Path,
+) -> None:
+    dataset = "corp_share_unlock_events"
+    root = tmp_path / "lake"
+    store = LakeCatalogStore(tmp_path)
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+    reader = LakePartitionReader(root)
+    day = date(2026, 12, 18)
+    row = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "unlock_date": [day],
+            "ann_date": [date(2026, 12, 16)],
+            "available_date": [date(2026, 12, 17)],
+            "superseded_date": [date.max],
+            "event_key": ["holder"],
+            "is_cancelled": [False],
+            "share_type": ["首发"],
+            "holder_name": ["甲"],
+            "unlock_shares": [500_000.0],
+            "unlock_share_ratio": [0.025],
+        }
+    )
+    metadata = build_parquet_lineage_metadata(dataset)
+    contracts = parse_parquet_lineage_metadata(metadata)
+    contracts["unlock_shares"]["vendor_scale"] = 10_000
+    metadata["ditto.field_contracts"] = json.dumps(contracts)
+    path = LAKE_DATASET_SPECS[dataset].partition_path(root, "all")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row.write_parquet(path, metadata=metadata)
+    before = path.read_bytes()
+    for frame in (
+        reader.read_partition(dataset),
+        reader.scan_dataset(dataset).collect(),
+    ):
+        assert frame.item(0, "unlock_shares") is None
+        assert frame.item(0, "unlock_share_ratio") == 0.025
+    assert reader.inspect_lake_files().schema_errors
+    corrected = row.with_columns(pl.lit(50.0).alias("unlock_shares"))
+    with pytest.raises(DittoError, match="unlock_shares"):
+        writer.write_partition(dataset, corrected, merge_existing=True)
+    assert path.read_bytes() == before
+    assert store.latest_partition_checksums(dataset) == {}
+    writer.write_partition(dataset, corrected)
+    writer.write_partition(dataset, corrected, merge_existing=True)
+    assert reader.read_partition(dataset).item(0, "unlock_shares") == 50
+    assert not reader.inspect_lake_files().schema_errors
+
+    # A restore can replace a path between planning a lazy scan and collection.
+    planned = reader.scan_dataset(dataset, columns=["unlock_shares"])
+    restored = path.with_suffix(".restored")
+    restored.write_bytes(before)
+    restored.replace(path)
+    assert planned.collect().item() == 50
+    assert (
+        reader.scan_dataset(dataset, columns=["unlock_shares"]).collect().item() is None
+    )

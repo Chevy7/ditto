@@ -8,7 +8,10 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
-from ditto_data.lake.corporate_events import aggregate_share_float_by_unlock_date
+from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
+    aggregate_share_float_by_unlock_date,
+)
 from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.query_clock import QueryClock
@@ -17,6 +20,7 @@ from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
 from ditto_strategy.specs.store import EodSignalStorePort
 
+from ditto_application.contracts.markets_calendar import format_unlock_ratio
 from ditto_application.processes.alerts.service import (
     IntradayStopBreachCandidate,
     PreopenAuctionAnomaly,
@@ -207,7 +211,9 @@ def _extract_share_float_rows(
         if ev_date is None:
             continue
         ratio = row.get("unlock_share_ratio")
-        detail = f"解禁占比 {float(ratio) * 100:.2f}%" if ratio is not None else ""
+        detail = (
+            f"解禁占比 {format_unlock_ratio(float(ratio))}" if ratio is not None else ""
+        )
         out.append((int(row["instrument_id"]), "share_unlock", ev_date, detail))
     return out
 
@@ -285,14 +291,15 @@ def evaluate_upcoming_corporate_events_3d(
     meta_by_id = {row.instrument_id: row for row in reference_store.list_instruments()}
 
     raw_rows: list[tuple[int, _CorporateEventType, date, str]] = []
+    unlocks = _query_pit_events_frame(
+        lake_query,
+        "corp_share_unlock_events",
+        clock=clock,
+        instrument_ids=holding_ids,
+    )
     raw_rows.extend(
         _extract_share_float_rows(
-            _query_pit_events_frame(
-                lake_query,
-                "corp_share_unlock_events",
-                clock=clock,
-                instrument_ids=holding_ids,
-            )
+            active_unlock_versions(unlocks, as_of=clock.as_of_date)
         )
     )
     raw_rows.extend(

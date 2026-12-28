@@ -14,11 +14,15 @@ from ditto_data.lake.holder_trade import classify_holder_trade_stage
 __all__ = [
     "OPEN_ENDED_EVENT_SENTINEL",
     "active_event_versions",
+    "active_unlock_versions",
     "aggregate_share_float_by_unlock_date",
     "classify_and_dedup_repurchases",
     "enrich_event_lifecycle_columns",
     "filter_implemented_etf_dividends",
+    "latest_unlock_disclosures",
     "sessionize_repurchase_events",
+    "unlock_event_key",
+    "unlock_total",
 ]
 
 OPEN_ENDED_EVENT_SENTINEL: Final[date] = date(9999, 12, 31)
@@ -57,6 +61,50 @@ def active_event_versions(frame: pl.DataFrame, *, as_of: date) -> pl.DataFrame:
     return frame
 
 
+def active_unlock_versions(frame: pl.DataFrame, *, as_of: date) -> pl.DataFrame:
+    """Resolve disclosures already visible at the clock, including weekend revisions."""
+    return active_event_versions(latest_unlock_disclosures(frame), as_of=as_of)
+
+
+def latest_unlock_disclosures(frame: pl.DataFrame) -> pl.DataFrame:
+    """Keep the last announcement per open, retaining cancellations for alignment."""
+    # Two announcement days can have the same next open. In that case the
+    # supersession interval alone cannot distinguish them. Select the latest
+    # announcement before removing cancellations so an old row never reappears.
+    batch = ["event_key", "share_type", "available_date"]
+    if {"ann_date", *batch}.issubset(frame.columns):
+        frame = frame.filter(pl.col("ann_date") == pl.col("ann_date").max().over(batch))
+    return frame
+
+
+def unlock_event_key() -> pl.Expr:
+    """A revision replaces only the same holder and type on this unlock day."""
+    return pl.concat_str(
+        pl.col("instrument_id").cast(pl.String),
+        pl.col("unlock_date").cast(pl.String),
+        pl.col("share_type").fill_null(""),
+        pl.col("holder_name").fill_null(""),
+        separator=":",
+    )
+
+
+def unlock_total(column: str) -> pl.Expr:
+    """Never publish a partial sum. Sum ratios in decimal before the 5% test."""
+    raw = pl.col(column).cast(pl.Float64)
+    values = pl.when(raw.is_finite()).then(raw)
+    # Source ratios have up to eight observed decimal places. Keep extra digits
+    # through split rows, batches and days, independent of parallel sum order.
+    amounts = (
+        values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
+    )
+    return (
+        pl.when(amounts.is_not_null().all())
+        .then(amounts.sum())
+        .cast(pl.Float64)
+        .alias(column)
+    )
+
+
 def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Aggregate ``corp_share_unlock_events`` by ``(instrument_id, unlock_date)``.
@@ -82,20 +130,12 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
             else pl.lit(None, dtype=pl.Date).alias("ann_date")
         ),
         (
-            pl.when(pl.col("unlock_shares").is_not_null().any())
-            .then(pl.col("unlock_shares").sum())
-            .otherwise(None)
-            .cast(pl.Float64)
-            .alias("unlock_shares")
+            unlock_total("unlock_shares")
             if "unlock_shares" in cols
             else pl.lit(None, dtype=pl.Float64).alias("unlock_shares")
         ),
         (
-            pl.when(pl.col("unlock_share_ratio").is_not_null().any())
-            .then(pl.col("unlock_share_ratio").sum())
-            .otherwise(None)
-            .cast(pl.Float64)
-            .alias("unlock_share_ratio")
+            unlock_total("unlock_share_ratio")
             if "unlock_share_ratio" in cols
             else pl.lit(None, dtype=pl.Float64).alias("unlock_share_ratio")
         ),
@@ -565,14 +605,7 @@ def _default_event_key_expr(dataset_key: str, cols: set[str]) -> pl.Expr:
             separator=":",
         )
     if dataset_key == "corp_share_unlock_events":
-        return pl.concat_str(
-            [
-                iid,
-                pl.col("unlock_date").cast(pl.String).fill_null(""),
-                pl.col("holder_name").cast(pl.String).fill_null(""),
-            ],
-            separator=":",
-        )
+        return unlock_event_key()
     if dataset_key == "corp_insider_trade_events":
         begin_expr = (
             pl.col("begin_date").cast(pl.String).fill_null("")

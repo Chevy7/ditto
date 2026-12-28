@@ -7,16 +7,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
+from ditto_strategy.errors import StrategyError
+
 __all__ = [
     "StrategyTrialCounterRow",
     "StrategyTrialCounterStorePort",
     "TrialCounterResetAudit",
     "TrialDedupEntry",
+    "TrialPublicationError",
     "TrialRecordBatchResult",
     "TrialScope",
 ]
 
 type TrialScope = Literal["candidate", "walk_forward_design"]
+
+
+class TrialPublicationError(StrategyError):
+    """A publication cannot be bound to its original trial receipt."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +44,8 @@ class TrialDedupEntry:
     dedup_key: str
     spec_fingerprint: str
     sharpe: float | None = None
+    # Only a durable single-report publication is recoverable by run identity.
+    publication_run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

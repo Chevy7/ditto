@@ -173,7 +173,6 @@ CORPORATE_EVENT_FIELD_CONTRACTS: Final[dict[str, tuple[LakeFieldContract, ...]]]
             "shares",
             "tushare.share_float",
             "float_share",
-            10_000.0,
         ),
         _fc(
             "unlock_share_ratio",
