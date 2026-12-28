@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import tarfile
@@ -13,7 +12,12 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from tooling.agent_harness import impact_scope
-from tooling.agent_harness.policy import classify_diff, git_root, is_prose_path
+from tooling.agent_harness.policy import (
+    classify_diff,
+    clean_git_env,
+    git_root,
+    is_prose_path,
+)
 from tooling.agent_harness.runner import _git_out, affected_plan
 
 ReplayCategory = Literal["affected_verified", "full_complete", "incomplete_escalated"]
@@ -30,16 +34,12 @@ class ReplayRow(NamedTuple):
     incomplete_reason: str = ""
 
 
-def _clean_git_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-
 def _stage_historical_prose(root: Path, sha: str, paths: list[str], tree: Path) -> None:
     """Populate a lightweight git index in `tree` with historical prose file modes."""
     prose = [p for p in paths if is_prose_path(p)]
     if not prose:
         return
-    git_env = _clean_git_env()
+    git_env = clean_git_env()
     subprocess.run(
         ["git", "init", "-q"],
         cwd=tree,
@@ -95,7 +95,7 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
     subprocess.run(
         ["git", "archive", f"--output={archive}", sha, *roots],
         cwd=root,
-        env=_clean_git_env(),
+        env=clean_git_env(),
         check=True,
     )
     with tarfile.open(archive) as tar:
@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.limit < 1:
         p.error("--limit must be >= 1")
-    rows = replay(git_root(), a.since, a.limit)
+    rows = replay(git_root(Path.cwd()), a.since, a.limit)
     stats = summarize(rows)
     if a.format == "json":
         payload = {

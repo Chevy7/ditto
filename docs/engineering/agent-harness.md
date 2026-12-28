@@ -204,7 +204,8 @@ origin/main fork point）与权威 PR CI。纯 Web 推送和文件删除
 扩大的是显式验证范围，不把重测试暗中加回 push。
 
 显式执行的检查子进程启动前按 [Git 官方说明](https://git-scm.com/docs/githooks#_description)
-清除 `git rev-parse --local-env-vars` 列出的仓库环境变量。范围选择仍使用原推送上下文；
+清除 `git rev-parse --local-env-vars` 列出的仓库环境变量。显式验证、影响报告与回放都按当前工作树
+读取提交、索引和工作区。仅 pre-push 钩子沿用 Git 提供的推送上下文。
 测试创建临时仓库时不得继承 `GIT_DIR`、`GIT_INDEX_FILE` 等变量并误写当前仓库。
 
 常规使用单分支推送；上游 pre-commit 不承诺逐一验收一次 push 的所有 ref。本地结果只覆盖

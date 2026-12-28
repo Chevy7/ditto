@@ -94,11 +94,20 @@ class AffectedPlan(NamedTuple):
 
 
 _Outcome = tuple[AffectedStep, int, str, float]
+# Only Git's hook owns an inherited repository and index. Explicit commands
+# resolve refs against the same worktree as policy.changed_paths.
+_IN_PRE_PUSH = contextvars.ContextVar("in_pre_push", default=False)
 
 
 def _git_run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=root,
+        env=None if _IN_PRE_PUSH.get() else pm.clean_git_env(),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
 
 
@@ -1491,11 +1500,15 @@ def _main_push(root: Path, args: argparse.Namespace) -> int:
                 True,
             )
             return 0
-        return _run_pre_push(
-            root,
-            "" if sys.stdin.isatty() else sys.stdin.read(),
-            args.base,
-        )
+        token = _IN_PRE_PUSH.set(True)
+        try:
+            return _run_pre_push(
+                root,
+                "" if sys.stdin.isatty() else sys.stdin.read(),
+                args.base,
+            )
+        finally:
+            _IN_PRE_PUSH.reset(token)
     paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(
         root,

@@ -239,6 +239,9 @@ def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "base")
     base = git_output(repo, "rev-parse", "HEAD")
+    # A caller in another worktree at the same base must not hide the branch.
+    other = tmp_path / "other"
+    _git(repo, "worktree", "add", "--detach", str(other), base)
     _git(repo, "checkout", "-qb", "feature")
     service = "packages/app/src/ditto_app/service.py"
     _git(repo, "config", "core.quotePath", "true")
@@ -262,6 +265,10 @@ def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
     task.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.chdir(repo)
+    foreign = Path(git_output(other, "rev-parse", "--absolute-git-dir"))
+    monkeypatch.setenv("GIT_DIR", str(foreign))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(foreign / "index"))
     commands = tmp_path / "commands"
     assert rm.main(["--event", "check-changed", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["scope"] == "none"
@@ -271,6 +278,12 @@ def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
     assert clean["scope"] == "cross-stack"
     assert clean["obligations"]["system_e2e"]
     assert [s["command"][1] for s in clean["steps"]] == ["check", "test-system"]
+
+    assert fc._resolve_changed_paths(repo, base) == sorted([service, view, "README.md"])
+    assert rm._candidate_identity(repo) == (
+        git_output(repo, "rev-parse", "--short=12", "HEAD"),
+        False,
+    )
 
     _git(repo, "mv", old, new)
     (repo / risk).unlink()

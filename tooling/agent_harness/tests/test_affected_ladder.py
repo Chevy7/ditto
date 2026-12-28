@@ -876,6 +876,12 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
     check_pp(0, "task backend-static", "task verify-push")
+    # A hook must still honor its actual index, even if the default one is clean.
+    with monkeypatch.context() as hook:
+        hook.setenv("GIT_INDEX_FILE", str(root / ".git" / "empty-index"))
+        check_pp(1, "clean worktree")
+        assert rm._candidate_identity(root) == (head[:12], False)
+    check_pp(0, "task backend-static", "task verify-push")
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", "f" * 40)
     check_pp(0, "full gate required", "task check", "task verify-push")
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
@@ -1098,9 +1104,10 @@ def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> 
 def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     isolate_git_env(monkeypatch)
-    root = _ws(tmp_path, {"docs/note.md": "# base\n"})
+    root = _ws(tmp_path / "repo", {"docs/note.md": "# base\n"})
     base = _commit(root, "base")
 
     # 1. Plain 100644 prose + backend edit stays "backend" (not "unknown" or "root")
@@ -1129,6 +1136,15 @@ def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     (root / f"{_PT}/test_行情.py").unlink()
     _commit(root, "c4-del-prose")
 
+    other = tmp_path / "other"
+    init_repo(other, empty_commit=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.chdir(root)
+    assert isc.main(["report", "--base", base, "--head", "HEAD"]) == 0
+    assert "changed_paths: 2" in capsys.readouterr().out
+    assert rep.main(["--since", base, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["replayed"] == 3
     rows = rep.replay(root, base, limit=10)
     assert rows[0].changed_tests == [f"{_PT}/test_行情.py"]
     assert rows[0].unreached == []
