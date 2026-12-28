@@ -17,7 +17,7 @@ import {
 	type ReportReadOutcome,
 } from "../lib/comparability";
 import { toComparisonCsv } from "../lib/comparison-csv";
-import { divergenceRecord } from "../lib/divergence-readings";
+import { divergenceLabel, divergenceRecord } from "../lib/divergence-readings";
 import { downloadTextBlob } from "../lib/download";
 import { backtestExportContext } from "../lib/export-context";
 import {
@@ -600,11 +600,15 @@ export function BacktestMultiRunCompare({
 					受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
 					{comparison && (
 						<strong className="ml-2" data-testid="full-period-decision">
+							{comparison.variant} − {comparison.baseline} ·{" "}
 							{comparison.analysis.comparison_status === "incomparable_no_overlap"
 								? "全期不可比较"
 								: comparison.analysis.comparison_status === "coincident"
 									? "全期单日差绝对值未达 0.15 个百分点"
 									: `全期单日差绝对值 · ${comparison.analysis.first_divergence_date} 首次达到 0.15 个百分点`}
+							{comparison.analysis.comparison_status === "incomparable_no_overlap"
+								? comparison.analysis.summary_sentence && ` · ${comparison.analysis.summary_sentence}`
+								: comparison.analysis.first_divergence_date && ` · ${divergenceLabel(comparison.analysis)}`}
 						</strong>
 					)}
 				</p>

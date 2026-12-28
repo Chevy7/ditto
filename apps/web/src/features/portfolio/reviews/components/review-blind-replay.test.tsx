@@ -67,6 +67,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(evidenceRail).toBeInTheDocument();
 
 		await user.tab();
+		expect(document.activeElement).toHaveTextContent(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
 		expect(document.activeElement).toHaveAttribute("data-testid", "waterfall-evidence-case-trd-1");
 		await user.tab({ shift: true });
 		expect(slider).toHaveFocus();

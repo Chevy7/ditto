@@ -268,6 +268,8 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(screen.getByText(/急跌月在前/)).toBeVisible();
 		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("急跌月过滤后，IC 是否改善");
 		expect(screen.getByTestId("strategy-study-draft-panel")).toHaveTextContent("缺同月对照 2026-06、2026-09");
+		await user.click(screen.getByRole("button", { name: "定位配对月 2026-03" }));
+		expect(screen.getByTestId("study-scope-row-2026-03")).toHaveFocus();
 		// Switch from 3/3 to 2/3
 		await user.click(screen.getByTestId("study-scope-toggle-failed_only"));
 

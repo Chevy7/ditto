@@ -73,14 +73,12 @@ export function ScreenerInspectorPane({
 								{focusedChange.close != null ? `¥${focusedChange.close.toFixed(2)}` : "—"}
 							</div>
 							<span
-								className={`inline-block whitespace-nowrap rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium ${
-									isAdded
-										? "bg-(--status-ok-bg) text-(--status-ok-fg)"
-										: "bg-(--status-warn-bg) text-(--status-warn-fg)"
-								}`}
+								className={`inline-block whitespace-nowrap rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium bg-(--surface-canvas) text-(--text-primary)`}
 							>
-								{isAdded ? "新增进入" : "退出跌出"}
-								{rankDelta !== null ? ` (${rankDelta > 0 ? "+" : ""}${rankDelta} 位)` : ""}
+								{!primarySrc ? "暂无可比来源" : isAdded ? "新增" : "退出"}
+								{rankDelta !== null
+									? ` · 第 ${primarySrc?.prev_rank} → ${primarySrc?.rank} 名 · K1 ${k1} / K2 ${k2}`
+									: " · 无可比名次"}
 							</span>
 						</div>
 					</div>

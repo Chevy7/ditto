@@ -613,7 +613,7 @@ export function HomePage({
 											)}
 											{todayPreOpenVm.wave4Status === "ready" && (
 												<span data-testid="today-wave4-ready-badge" className="text-(--status-ok-fg)">
-													Wave 4 已就绪
+													隔夜公告 · Wave 4 已就绪
 												</span>
 											)}
 											{todayPreOpenVm.crossMarketAlertCount > 0 && (
@@ -882,7 +882,6 @@ export function HomePage({
 			snapshot={recentResearch ?? null}
 			studyDrafts={studyDraftsQuery.data?.drafts}
 			watchlistAlerts={vm?.watchlistAlerts}
-			queue={queue}
 			alertsVerified={alertsVerified}
 			dataAvailable={!clockCheck && summaryQuery.isSuccess ? vm?.dataAvailable : undefined}
 			asOfDate={vm?.asOfDate}
@@ -899,7 +898,7 @@ export function HomePage({
 			left={leftPane}
 			right={rightPane}
 			leftHint="J/K 切换持仓 · Space 快览 · Enter 看图 · T 主题"
-			rightHint="点击组合待办或研究条目直达 · Esc 退回"
+			rightHint="点击研究条目直达 · Esc 退回"
 		/>
 	);
 

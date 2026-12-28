@@ -536,6 +536,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("shared-zero-row-focus-leg")).toHaveTextContent(/贵州茅台.*卖出.*300 股/);
 		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("预览暂不计入余 400 股");
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/当前范围 ¥122,885.*少 ¥24,000/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);

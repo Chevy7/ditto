@@ -12,7 +12,6 @@ import {
 	readRecentResearchSnapshot,
 } from "@/lib/recent-research";
 import type { WatchlistAlertResponse } from "../api/today-summary";
-import type { TodaySignalQueue } from "../model/today-signal-queue";
 import { formatAlertFlagLabel } from "../model/today-view-model";
 
 const SAFE_DECODED_RUN_ID = /^[A-Za-z0-9._:-]+$/;
@@ -72,7 +71,6 @@ export interface TodayContinueRailProps {
 	readonly snapshot?: RecentResearchSnapshot | null;
 	readonly studyDrafts?: readonly ResearchStudyDraftResponse[] | undefined;
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
-	readonly queue?: TodaySignalQueue | undefined;
 	readonly dataAvailable?: boolean | undefined;
 	readonly alertsVerified?: boolean | undefined;
 	readonly asOfDate?: string | null | undefined;
@@ -99,7 +97,6 @@ export function TodayContinueRail({
 	snapshot,
 	studyDrafts,
 	watchlistAlerts = [],
-	queue,
 	dataAvailable,
 	alertsVerified = false,
 	asOfDate = null,
@@ -134,28 +131,6 @@ export function TodayContinueRail({
 			data-info-unit="today-continue-research"
 			className="flex h-full min-h-0 flex-col bg-(--surface-canvas) text-xs"
 		>
-			{/* Section 1: Risk Reminders */}
-			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
-				<div className="flex items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">组合待办</h2>
-				</div>
-				{queue?.search ? (
-					<Link
-						to="/portfolio/signals"
-						search={queue.search}
-						data-testid="today-signals-body"
-						data-trail-selection-key="today-signal-queue"
-						onClick={() => pushTodayTrail("today-signal-queue", '[data-testid="today-signals-body"]')}
-						className="block text-sm text-(--text-link) hover:underline"
-					>
-						{queue.label}
-						<span className="block text-(--text-secondary)">{queue.description}</span>
-					</Link>
-				) : (
-					<p className="text-(--text-tertiary)">{queue?.label ?? "尚无可核对的信号"}</p>
-				)}
-			</section>
-
 			{/* Section 2: Pending Research Review */}
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">

@@ -387,14 +387,17 @@ export function useSignalsBatchBasket({
 	const removedLabels = removed.map((id) => rowsById.get(id)?.ticker).filter(Boolean);
 	const orderSummary =
 		(removedLabels.length ? `已移出 ${removedLabels.join("、")} · ` : "") +
-		(blocked ??
-			(factsFailed || check.isError
+		(blocked
+			? empty
+				? blocked
+				: `本地限制 · ${blocked} · 本次尚未核验`
+			: factsFailed || check.isError
 				? describeApiError(check.error, "账户或计划有变化，请重新核对")
 				: !receipt
 					? "正在核对申报条件…"
 					: receipt.reasons.length
-						? receipt.reasons.join(" · ")
-						: `预留待登记 ¥${Number(receipt.pending_buy_reserve).toFixed(2)} · 含费共需 ¥${Number(receipt.required_cash).toFixed(2)} · ${receipt.rows.map((row) => `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${formatTickPrice(Number(row.price), resolvePricePrecision({ priceIncrement: Number(row.price_increment) }))}`).join(" · ")}`));
+						? `本次核验未通过 · ${receipt.reasons.join(" · ")}`
+						: `预留待登记 ¥${Number(receipt.pending_buy_reserve).toFixed(2)} · 含费共需 ¥${Number(receipt.required_cash).toFixed(2)} · ${receipt.rows.map((row) => `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${formatTickPrice(Number(row.price), resolvePricePrecision({ priceIncrement: Number(row.price_increment) }))}`).join(" · ")}`);
 	// Invalidate in-flight actions on every change of selection, screen, quote or ledger, including A → B → A.
 	const identity = JSON.stringify([checkBody, ledgerHash, basketFormat, batchSelectedIds, eligibleForCheck, scope]);
 	const revision = useRef(0);

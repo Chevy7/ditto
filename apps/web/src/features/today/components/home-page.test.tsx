@@ -235,7 +235,7 @@ describe("Today v2 (HomePage)", () => {
 		},
 	);
 
-	it("separates alert count from strategy runs, links all three queue entries, and supports J/K/Space quick-chart navigation", async () => {
+	it("separates alert count from strategy runs, links the queue without duplicating the rail, and supports J/K/Space quick-chart navigation", async () => {
 		useQueryClockStore.setState({ mode: "live", liveDate: "2026-12-26", livePhase: "PRE_OPEN", phase: "PRE_OPEN" });
 		const onSelectQuickChart = vi.fn();
 		render(
@@ -272,7 +272,7 @@ describe("Today v2 (HomePage)", () => {
 		expect(href).toContain("signal_date=2026-10-15");
 		expect(href).toContain("as_of_date=2026-12-26");
 		expect(href).toContain("phase=PRE_OPEN");
-		expect(screen.getByTestId("today-signals-body")).toHaveAttribute("href", href);
+		expect(screen.queryByTestId("today-signals-body")).not.toBeInTheDocument();
 		expect(screen.getByTestId("today-primary-signals")).toHaveAttribute("href", href);
 		expect(screen.queryByText("ETF 斜率动量轮动")).not.toBeInTheDocument();
 

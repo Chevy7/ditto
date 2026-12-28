@@ -294,6 +294,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			if (state === "pending300") {
 				const orderCheck=page.getByTestId("signals-order-check");
 				await expect(orderCheck).toContainText("账户估值不完整");
+				await expect(orderCheck).toContainText("本次核验未通过");
+				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*少 ¥42,760.00/);
 				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
 				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
 				await expect(page.getByTestId("batch-headline")).toContainText("试算可用 ¥29,760");
@@ -362,6 +364,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				await expect(batch).toContainText("已暂不计入 400 股");
 				await expect(batch).toContainText("按当前范围执行后");
 				await expect(batch).not.toContainText("72,520.00");
+				await expect(batch).toContainText("当前试算");
+				await expect(page.getByTestId("signals-order-check")).toContainText(/本地限制.*暂不执行.*本次尚未核验/);
+				await expect(page.getByTestId("signals-order-check")).not.toContainText("账户估值不完整");
 				await expect(batch).toContainText("保留已确认 300 股");
 				await expect(batch).toContainText("可用 ¥29,760.00");
 				await expect(batch).toContainText("缺口 ¥2,310.00");
@@ -610,7 +615,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await page.clock.setFixedTime(new Date("2026-12-26T08:00:00Z"));
         await page.addInitScript(()=>localStorage.setItem("ditto-ui-prefs",JSON.stringify({state:{defaultHomeAccount:"manual-n3-primary"},version:3})));
         const traces:unknown[]=[];
-        for (const entry of ["today-signal-badge","today-signals-body","today-primary-signals"]) {
+        for (const entry of ["today-signal-badge","today-primary-signals"]) {
             // The simulated workstation date may differ from the server clock across midnight.
             const health=page.waitForResponse(r=>r.request().method()==="GET" && new URL(r.url()).pathname==="/api/v1/system/data-health");
             await page.goto(webOrigin,{waitUntil:"networkidle"});
@@ -620,6 +625,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             expect(await page.evaluate(()=>new Date().toISOString().slice(0,10))).toBe("2026-12-26");
             expect(as_of_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
             expect(["PRE_OPEN","POST_CLOSE"]).toContain(phase);
+            await expect(page.getByTestId("today-signals-body")).toHaveCount(0);
             const action=page.getByTestId(entry);
             await expect(action).toBeVisible();
             const href=await action.getAttribute("href");
@@ -1907,6 +1913,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(wfSlider).toHaveAttribute("aria-valuenow", "5");
 		const executions = rail.locator('[data-testid^="waterfall-evidence-case-"]');
 		await expect(executions).toHaveCount(2);
+		for (const execution of await executions.all()) {
+			await expect(execution).toContainText(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
+			await expect(execution).toBeInViewport({ ratio: 1 });
+		}
 		await recordDecisionState(page, "linked");
 		await page.keyboard.press("Tab");
 		await expect(executions.first()).toBeFocused();
