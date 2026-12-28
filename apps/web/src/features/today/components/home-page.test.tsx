@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertSignalPlan } from "@/entities/account";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
@@ -274,6 +275,18 @@ describe("Today v2 (HomePage)", () => {
 		expect(href).toContain("phase=PRE_OPEN");
 		expect(screen.queryByTestId("today-signals-body")).not.toBeInTheDocument();
 		expect(screen.getByTestId("today-primary-signals")).toHaveAttribute("href", href);
+		for (const entry of ["today-signal-badge", "today-primary-signals"]) {
+			const link = screen.getByTestId(entry);
+			link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+			fireEvent.click(link);
+			expect(useNavigationTrailStore.getState().frames.at(-1)).toMatchObject({
+				route: "/",
+				selectionKey: entry,
+				focusSelector: `[data-testid="${entry}"]`,
+			});
+			useNavigationTrailStore.getState().clearTrail();
+		}
+
 		expect(screen.queryByText("ETF 斜率动量轮动")).not.toBeInTheDocument();
 
 		// Click contribution row & open via row Spacebar
