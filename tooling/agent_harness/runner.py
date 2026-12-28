@@ -94,11 +94,20 @@ class AffectedPlan(NamedTuple):
 
 
 _Outcome = tuple[AffectedStep, int, str, float]
+# Only Git's hook owns an inherited repository and index. Explicit commands
+# resolve refs against the same worktree as policy.changed_paths.
+_IN_PRE_PUSH = contextvars.ContextVar("in_pre_push", default=False)
 
 
 def _git_run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=root,
+        env=None if _IN_PRE_PUSH.get() else pm.clean_git_env(),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
 
 
@@ -1481,16 +1490,25 @@ def _resolve_verify_push_paths(
 
 
 def _main_push(root: Path, args: argparse.Namespace) -> int:
-    if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
-        payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
-        _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
-        return 0
     if args.event == "pre-push":
-        return _run_pre_push(
-            root,
-            "" if sys.stdin.isatty() else sys.stdin.read(),
-            args.base,
-        )
+        if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
+            payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
+            _emit(
+                args.format,
+                payload,
+                "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1",
+                True,
+            )
+            return 0
+        token = _IN_PRE_PUSH.set(True)
+        try:
+            return _run_pre_push(
+                root,
+                "" if sys.stdin.isatty() else sys.stdin.read(),
+                args.base,
+            )
+        finally:
+            _IN_PRE_PUSH.reset(token)
     paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(
         root,
@@ -1511,6 +1529,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--format", choices=("text", "json"), default="text")
     args = p.parse_args(argv)
+    if args.dry_run and args.event != "verify-push":
+        p.error(
+            f"{args.event} does not support --dry-run. Use "
+            "'task verify-push -- --dry-run' to preview branch and worktree changes. "
+            "check-changed checks only the worktree. "
+            "pre-push checks push identity and scope."
+        )
     try:
         root = pm.git_root(Path.cwd())
         if args.event in {"pre-push", "verify-push"}:

@@ -1,5 +1,5 @@
 name: Verify macOS platform suite
-description: Checkout, setup toolchain, cache Playwright WebKit, and run task verify-macos
+description: Set up the toolchain, cache Playwright WebKit, and run task verify-macos on the caller’s checkout
 
 inputs:
   artifact-suffix:
@@ -13,9 +13,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
     - uses: ./.github/actions/setup-toolchain
     - name: Resolve Playwright version
       id: pw-ver

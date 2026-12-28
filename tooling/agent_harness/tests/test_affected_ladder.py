@@ -15,6 +15,8 @@ import pytest
 from tooling.agent_harness import impact_scope as isc
 from tooling.agent_harness import replay as rep
 from tooling.agent_harness import runner as rm
+from tooling.agent_harness.tests._git_helpers import git_output as _git
+from tooling.agent_harness.tests._git_helpers import init_repo, isolate_git_env
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _APP = "packages/app/src/ditto_app"
@@ -73,15 +75,9 @@ def _ws(tmp_path: Path, extra: dict[str, str] | None = None) -> Path:
     return tmp_path
 
 
-def _git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
-
-
 def _commit(root: Path, msg: str = "fx") -> str:
     if not (root / ".git").exists():
-        _git(root, "init", "-q", "-b", "main")
-        _git(root, "config", "user.name", "T")
-        _git(root, "config", "user.email", "t@e")
+        init_repo(root)
     _git(root, "add", ".")
     _git(root, "commit", "-qm", msg)
     return _git(root, "rev-parse", "HEAD")
@@ -780,6 +776,40 @@ def test_runner_json_contract_all_modes_escalation_and_large_payload(
     assert "boom" in str(err["error"])
 
 
+@pytest.mark.parametrize("event", ["check-changed", "pre-push"])
+def test_dry_run_rejects_non_preview_events_before_work_or_stdin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    event: str,
+) -> None:
+    isolate_git_env(monkeypatch)
+    root = _ws(tmp_path / "repo", {"apps/web/src/view.ts": ""})
+    _commit(root)
+    (root / _SVC).write_text("VALUE = 2\n", encoding="utf-8")
+    (root / "apps/web/src/view.ts").write_text(
+        "export const v = 2;\n", encoding="utf-8"
+    )
+    task = tmp_path / "task"
+    task.write_text('#!/bin/sh\necho "$@" >> tasks.log\n', encoding="utf-8")
+    task.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(root)
+    push = io.StringIO("refs/heads/feat source refs/heads/feat target\n")
+    monkeypatch.setattr(sys, "stdin", push)
+    with pytest.raises(SystemExit) as error:
+        rm.main(["--event", event, "--dry-run"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "task verify-push -- --dry-run" in output.err
+    assert "branch" in output.err
+    assert "worktree" in output.err
+    assert not output.out
+    assert push.tell() == 0
+    assert not (root / "tasks.log").exists()
+    assert not (root / ".cache/ditto-agent-harness").exists()
+
+
 def test_pre_push_verify_push_and_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -846,6 +876,12 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
     monkeypatch.setenv("PRE_COMMIT_TO_REF", head)
     check_pp(0, "task backend-static", "task verify-push")
+    # A hook must still honor its actual index, even if the default one is clean.
+    with monkeypatch.context() as hook:
+        hook.setenv("GIT_INDEX_FILE", str(root / ".git" / "empty-index"))
+        check_pp(1, "clean worktree")
+        assert rm._candidate_identity(root) == (head[:12], False)
+    check_pp(0, "task backend-static", "task verify-push")
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", "f" * 40)
     check_pp(0, "full gate required", "task check", "task verify-push")
     monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
@@ -875,6 +911,7 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
 def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    isolate_git_env(monkeypatch)
     root = _ws(tmp_path)
     base = _commit(root, "base")
     # Simulate a detached release checkout directly on main (zero diff against main).
@@ -897,6 +934,15 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
         "skipped",
         [],
     ]
+
+    # The Git hook's environment must never skip explicit plans or execution.
+    monkeypatch.setenv("DITTO_SKIP_PRE_PUSH", "1")
+    # An explicit invalid base must not turn into a successful empty/full preview.
+    assert (
+        rm.main(["--event", "verify-push", "--dry-run", "--full", "--base", "bad-ref"])
+        == 1
+    )
+    assert "cannot resolve git commit ref" in capsys.readouterr().out
 
     # 2. Detached checkout + empty range + --full --dry-run lists the complete ladder.
     assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
@@ -929,13 +975,15 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     assert rm.main(["--event", "verify-push", "--full"]) == 0
     assert executed == expected_full
 
+    monkeypatch.delenv("DITTO_SKIP_PRE_PUSH")
+
     # 4. Detached release checkout with NO local main/origin/main ref still runs --full.
     _git(root, "branch", "-D", "main")
     executed.clear()
     assert rm.main(["--event", "verify-push", "--full"]) == 0
     assert executed == expected_full
 
-    # 5. Docs-only diff + --full also escalates to the full 4-step ladder.
+    # 5. Docs-only diff + --full also escalates to the full ladder.
     _git(root, "checkout", "-q", "-b", "main", base)
     _git(root, "checkout", "-q", "-b", "docs-only")
     (root / "README.md").write_text("# updated\n", "utf-8")
@@ -1055,13 +1103,17 @@ def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> 
 
 def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root = _ws(tmp_path, {"docs/note.md": "# base\n"})
+    isolate_git_env(monkeypatch)
+    root = _ws(tmp_path / "repo", {"docs/note.md": "# base\n"})
     base = _commit(root, "base")
 
     # 1. Plain 100644 prose + backend edit stays "backend" (not "unknown" or "root")
     (root / _SVC).write_text("VALUE = 2\n", "utf-8")
-    (root / f"{_PT}/test_direct.py").write_text(
+    _git(root, "config", "core.quotePath", "true")
+    (root / f"{_PT}/test_行情.py").write_text(
         "import ditto_app.service\n# c1\n", "utf-8"
     )
     (root / "docs/note.md").write_text("# updated\n", "utf-8")
@@ -1081,9 +1133,22 @@ def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     # 4. Deleting prose alongside backend edit still classifies cleanly as "backend"
     (root / _SVC).write_text("VALUE = 4\n", "utf-8")
     (root / "docs/note.md").unlink()
+    (root / f"{_PT}/test_行情.py").unlink()
     _commit(root, "c4-del-prose")
 
+    other = tmp_path / "other"
+    init_repo(other, empty_commit=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.chdir(root)
+    assert isc.main(["report", "--base", base, "--head", "HEAD"]) == 0
+    assert "changed_paths: 2" in capsys.readouterr().out
+    assert rep.main(["--since", base, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["replayed"] == 3
     rows = rep.replay(root, base, limit=10)
+    assert rows[0].changed_tests == [f"{_PT}/test_行情.py"]
+    assert rows[0].unreached == []
+    assert rows[-1].changed_tests == []
     assert [(r.subject, r.level, r.category) for r in rows] == [
         ("c1-plain-prose", "backend", "affected_verified"),
         ("c2-exec-prose", "root", "full_complete"),

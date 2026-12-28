@@ -96,6 +96,9 @@ jobs:
       - name: Record macOS runner acquisition
         id: started
         run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/verify-macos-platform
         with:
           artifact-suffix: ${{ github.run_id }}-a${{ github.run_attempt }}
