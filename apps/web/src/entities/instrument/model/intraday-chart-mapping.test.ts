@@ -117,6 +117,12 @@ describe("intraday-chart-mapping", () => {
 
 		expect(mapped.bars).toHaveLength(2);
 		expect(mapped.bars[1]?.isComplete).toBe(false);
+		expect(mapped.overlays.filter((line) => line.isBand).map((line) => line.label)).toEqual([
+			"VWAP +1σ",
+			"VWAP -1σ",
+			"VWAP +2σ",
+			"VWAP -2σ",
+		]);
 		expect(mapped.overlays.map((o) => o.id)).toEqual(["vwap", "vwap-u1", "vwap-l1", "vwap-u2", "vwap-l2"]);
 		expect(mapped.referenceLines.map((l) => l.id)).toContain("pdh");
 		expect(mapped.referenceLines.find((l) => l.id === "orb15-h")?.confirmedTime).toBe(

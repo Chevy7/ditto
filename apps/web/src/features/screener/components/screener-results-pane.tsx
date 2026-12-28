@@ -153,11 +153,7 @@ export function ScreenerResultsPane({
 						{row.sources.map((src) => (
 							<span
 								key={`${src.screener_id}:${src.change_kind}`}
-								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-sm ${
-									src.change_kind === "added"
-										? "border-(--market-up-fg)/40 bg-(--market-up-stamp-bg) text-(--market-up-fg)"
-										: "border-(--market-down-fg)/40 bg-(--market-down-stamp-bg) text-(--market-down-fg)"
-								}`}
+								className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-sm border-(--border-default) bg-(--surface-canvas) text-(--text-primary)`}
 							>
 								{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
 							</span>

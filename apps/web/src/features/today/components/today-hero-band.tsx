@@ -9,6 +9,7 @@ export interface TodayHeroBandProps {
 	readonly accountAction: "create" | "check" | null;
 	readonly accountPnl: TodayAccountPnlViewModel | null;
 	readonly csi300ChangeRate: number | null;
+	readonly onOpenQueue: () => void;
 	readonly queue: TodaySignalQueue;
 	readonly onRetry: () => void;
 	readonly triggerCount: number | null;
@@ -29,6 +30,7 @@ export function TodayHeroBand({
 	accountPnl,
 	accountAction,
 	csi300ChangeRate,
+	onOpenQueue,
 	queue,
 	onRetry,
 	triggerCount,
@@ -181,6 +183,7 @@ export function TodayHeroBand({
 					<Link
 						to="/portfolio/signals"
 						data-testid="today-signal-badge"
+						onClick={onOpenQueue}
 						search={queue.search}
 						className="text-sm font-medium text-(--text-link) hover:underline"
 					>

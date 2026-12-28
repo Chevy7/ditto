@@ -54,6 +54,7 @@ export interface ReviewAttributionTabProps {
 		readonly label: string;
 		readonly delta_return: number;
 		readonly detail_note?: string | null;
+		readonly linked_trade_ids: readonly string[];
 		readonly linked_veto_ids?: readonly string[];
 	} | null;
 	readonly evidenceRailTrades: readonly TradeReplayMetricsResponse[];
@@ -350,6 +351,7 @@ export function ReviewAttributionTab({
 					</h2>
 					{deltaPoints !== null && (
 						<span className="font-tabular text-(--text-primary)">
+							{linkedVetoIds.length > 0 && "反事实 · "}
 							{deltaPoints > 0 ? "+" : ""}
 							{deltaPoints.toFixed(2)} 个百分点
 						</span>
@@ -375,8 +377,7 @@ export function ReviewAttributionTab({
 									>
 										{row ? (
 											<>
-												{row.instrument_name} {row.ticker || row.instrument_id} · {row.signal_date} ·{" "}
-												{row.note.trim() || "未记录理由"}
+												{row.instrument_name} · {row.signal_date} · {row.note.trim() || "未记录理由"}
 											</>
 										) : (
 											"缺少对应的否决记录"
@@ -384,7 +385,7 @@ export function ReviewAttributionTab({
 									</button>
 									{expandedVeto === id && (
 										<p className="pb-2 text-xs text-(--text-secondary)">
-											否决 {id}
+											否决 {id} · 标的 {row?.ticker || row?.instrument_id || "待核"}
 											{row && (
 												<>
 													{" "}
@@ -398,8 +399,14 @@ export function ReviewAttributionTab({
 						})}
 					</ul>
 				)}
+				{activeWaterfallLeg && activeWaterfallLeg.linked_trade_ids.length > evidenceRailTrades.length && (
+					<p role="status">
+						关联成交明细不全，已匹配 {evidenceRailTrades.length} / {activeWaterfallLeg.linked_trade_ids.length}
+						，请核对原始流水。
+					</p>
+				)}
 				{evidenceRailTrades.length === 0 ? (
-					linkedVetoIds.length > 0 ? null : (
+					!activeWaterfallLeg || activeWaterfallLeg.linked_trade_ids.length > 0 || linkedVetoIds.length > 0 ? null : (
 						<p className="text-(--text-tertiary)">该归因步骤暂无关联个案成交。</p>
 					)
 				) : (
@@ -414,8 +421,12 @@ export function ReviewAttributionTab({
 									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
 									className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 								>
-									<span className="min-w-0 truncate font-data font-medium text-(--text-primary)">
+									<span className="min-w-0 font-data font-medium text-(--text-primary)">
 										{tr.ticker} {tr.name}
+										<span className="block text-(--text-secondary)">
+											入场 {tr.entry_date} · <span className="whitespace-nowrap">{tr.quantity} 股</span> ·{" "}
+											{tr.is_closed ? "已平仓" : "持仓"}
+										</span>
 									</span>
 									<span className="inline-flex shrink-0 items-center gap-2">
 										<ZeroAxisContributionBar
@@ -423,7 +434,7 @@ export function ReviewAttributionTab({
 											maxAbs={maxEvidenceAbs}
 											label={fmtReviewSignedMoney(tr.net_pnl)}
 										/>
-										<DittoIcon name="arrow-right" size={11} className="text-(--text-tertiary)" />
+										<span className="text-(--text-link)">回放</span>
 									</span>
 								</button>
 							</li>
@@ -443,6 +454,32 @@ export function ReviewAttributionTab({
 				</div>
 			</aside>
 
+			{/* Per-trade MAE/MFE & 1R Table */}
+			<section aria-label="周期逐笔交易复盘表" className="space-y-2 px-4 py-3.5 text-sm">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
+					{selectedLegId && (
+						<button
+							type="button"
+							onClick={() => onSelectLeg(null)}
+							className="rounded-(--radius-2) border border-(--brand-accent) px-2 py-0.5 text-xs text-(--text-primary)"
+						>
+							当前按「{STEP_FALLBACK_LABELS[selectedLegId]}」筛选 · 清除
+						</button>
+					)}
+				</div>
+				<DittoTable
+					tableId="review-trades-table"
+					className="[--density-cell-padding-x:4px]"
+					caption="周期逐笔交易复盘表"
+					tableAriaLabel="周期逐笔交易复盘表"
+					rows={filteredTrades}
+					columns={tradeColumns}
+					getRowKey={(t) => t.trade_id}
+					showPresetBar={false}
+					emptyMessage="当前筛选条件下暂无已闭环或持仓交易明细。"
+				/>
+			</section>
 			{/* Top-10 Contributors */}
 			<section aria-label="Top-10 盈亏贡献榜" className="space-y-2 px-4 py-3.5 text-sm">
 				<h2 className="ditto-sec-title text-(--text-primary)">Top-10 盈亏贡献榜</h2>
@@ -544,33 +581,6 @@ export function ReviewAttributionTab({
 						})}
 					</div>
 				)}
-			</section>
-
-			{/* Per-trade MAE/MFE & 1R Table */}
-			<section aria-label="周期逐笔交易复盘表" className="space-y-2 px-4 py-3.5 text-sm">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
-					{selectedLegId && (
-						<button
-							type="button"
-							onClick={() => onSelectLeg(null)}
-							className="rounded-(--radius-2) border border-(--brand-accent) px-2 py-0.5 text-xs text-(--text-primary)"
-						>
-							当前按「{STEP_FALLBACK_LABELS[selectedLegId]}」筛选 · 清除
-						</button>
-					)}
-				</div>
-				<DittoTable
-					tableId="review-trades-table"
-					className="[--density-cell-padding-x:4px]"
-					caption="周期逐笔交易复盘表"
-					tableAriaLabel="周期逐笔交易复盘表"
-					rows={filteredTrades}
-					columns={tradeColumns}
-					getRowKey={(t) => t.trade_id}
-					showPresetBar={false}
-					emptyMessage="当前筛选条件下暂无已闭环或持仓交易明细。"
-				/>
 			</section>
 		</div>
 	);

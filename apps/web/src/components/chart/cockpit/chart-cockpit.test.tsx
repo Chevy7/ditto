@@ -729,6 +729,17 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 					],
 				},
 			],
+			overlays: [
+				{
+					id: "band",
+					isBand: true,
+					color: "var(--chart-run-1)",
+					points: [
+						{ time: t1, close: 105, volume: null },
+						{ time: t2, close: 111, volume: null },
+					],
+				},
+			],
 			onPinTimeChange,
 		});
 
@@ -750,6 +761,8 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 		expect(onPinTimeChange).toHaveBeenCalledWith(t1);
 		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("已钉住 2026-10-15");
 
+		const bands = screen.getByText(/2026-10-15 .*· 已钉住/).parentElement;
+		expect(bands).toHaveTextContent("105");
 		// Hover t2 previews t2, leaving crosshair reverts to pinned t1 (NOT latest bar!)
 		act(() => {
 			for (const handler of crosshairHandlers) {
@@ -758,6 +771,8 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 		});
 		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-16");
 
+		expect(bands).toHaveTextContent(/2026-10-16 .*· 悬停预览/);
+		expect(bands).toHaveTextContent("111");
 		act(() => {
 			for (const handler of crosshairHandlers) {
 				handler({ time: undefined, point: undefined } as unknown as MouseEventParams<Time>);
@@ -765,6 +780,8 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 		});
 		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-15");
 
+		expect(bands).toHaveTextContent(/2026-10-15 .*· 已钉住/);
+		expect(bands).toHaveTextContent("105");
 		// Unpin via inline data-window unpin button (covers inline CockpitCandleDataWindow onUnpin callback)
 		fireEvent.click(screen.getByTestId("chart-unpin-spec-close"));
 		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);

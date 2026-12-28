@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列**　4 张 `ready-for-human` 待验票为 [local-234](tickets/local-234.md)、[local-233](tickets/local-233.md)、[local-235](tickets/local-235.md)、[local-227](tickets/local-227.md)。[local-237](tickets/local-237.md) 已合入 [#182](https://github.com/Chevy7/ditto/pull/182)。
+- **当前队列**　1 张 `ready-for-agent` 实施中工程票 [local-236](tickets/local-236.md)，4 张 `ready-for-human` 待验票 [local-234](tickets/local-234.md)、[local-233](tickets/local-233.md)、[local-235](tickets/local-235.md)、[local-227](tickets/local-227.md)。[local-237](tickets/local-237.md) 已合入 [#182](https://github.com/Chevy7/ditto/pull/182)。`local-236` 保留 V15 决策与阅读改进，正式验收归 `local-227`。`local-235` 已切换个人规则，待补两端新会话实测。
 - **编号水位**　已使用至 `local-237`，新建票面从 **`local-238`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -10,7 +10,7 @@
 
 ## 一、当前活跃主线
 
-**交付顺序**　[local-234 同版复验](../runbooks/local-234/README.md) 作为 local-233 M9 的增量材料。正式跟跑、首见和签字继续归父票。
+**Frontier**　[local-236](tickets/local-236.md#执行顺序) 已进入首屏与证据定位实施，按原票交接逐项复核。正式跟跑、首见和签字继续归父票。
 
 **上一轮交付**　[local-233 执行清单](tickets/local-233.md#implementation-decisions) 已完成 M1 计划与账本核对（#171）、M3 研究复验（#172）、M2 风控与离线指令（#173）、M4 待办与返回（#174）、M5 单笔、批量与风险（#175）、M6 报价、图表与交易日（#176）、M7 冻结回测、分歧与归因（#177）、M8 工作区和业务日期（#178）。[M9 复验与交接](../runbooks/local-233/README.md)（#179）列出 76 项读数、独立复评、隔离恢复与未验项。两组复评分均未达原签收线。
 
@@ -21,6 +21,7 @@
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
 | [local-237](tickets/local-237.md) | **收敛交付返工，修正本地验证与 macOS 发行检查**。4 组、18 项。 | 已合入 [#182](https://github.com/Chevy7/ditto/pull/182) | [实施记录](tickets/local-237.md#证据与交接)列出反例与取舍。最终提交、双门、平台回执见关联 PR。 |
+| [local-236](tickets/local-236.md) | **V15 决策首屏、证据定位与打断后继续**。7 批、28 条故事与同号执行项。 | `ready-for-agent` · 实施中 | 无整票阻塞。先做[同额比较与两笔复盘](tickets/local-236.md#执行顺序)，复用原三处入口，不重做 234 的业务修复。 |
 | [local-233](tickets/local-233.md) | **V15 的 100 分计划与日用决策复验**。39 条故事，34 项复评与 5 项验收交接。 | `ready-for-human` · M1–M8 已合入，M9 已交接 | 查[独立复评](../runbooks/local-233/reassessment.md)及同版候选证据，正式验收归父票。 |
 | [local-234](tickets/local-234.md) | **工作站性能、异常恢复与结果可信度**。32 条故事与同号执行项。 | `ready-for-human` · E1–E8 已合入，E9 已交接 | [性能预算与限制](../runbooks/local-234/README.md)随 M9 核验，正式准入仍归 [local-227](tickets/local-227.md)。 |
 | [local-235](tickets/local-235.md) | **全局技能、性能判断与 Ditto 零自建宿主回调** | `ready-for-human` · 个人配置已切换 | [实测与交接](tickets/local-235.md#本批实测)记录 Git 和宿主结果。ZCode、Antigravity 新会话行为未验。 |

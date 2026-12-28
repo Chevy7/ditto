@@ -34,3 +34,4 @@ export {
 	useSystemRefetchMutation,
 	useSystemTradingCalendar,
 } from "./hooks/use-system-data-health";
+export { formatReadinessDetail, statusLabelZh } from "./lib/system-format";

@@ -45,3 +45,10 @@ export function studyContext(draft: ResearchStudyDraftResponse, month = draft.ac
 		" · ",
 	);
 }
+
+/** Never infer a single-month effect from an unpaired or excluded observation. */
+export function soleStudyPair(scope: ResearchStudyDraftResponse["scope_evaluation"]) {
+	if (scope?.paired_post_filter_month_count !== 1) return null;
+	const paired = scope.rows.filter((row) => row.included && row.raw_ic != null && row.post_filter_ic != null);
+	return paired.length === 1 ? paired[0] : null;
+}

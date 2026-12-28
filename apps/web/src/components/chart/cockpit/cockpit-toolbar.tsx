@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import { type CockpitBar, formatBarTimestamp, formatReadoutTime, type GapRange } from "./chart-data";
@@ -181,9 +181,25 @@ export function CockpitReadoutToolbar(props: {
 		pane.series.map((paneSeries) => ({ paneSeries, paneLabel: pane.label })),
 	);
 	const firstGap = gaps[0];
+	const bandId = useId();
+	const isBand = (overlay: CockpitOverlay) => overlay.isBand === true;
+	const renderOverlay = (overlay: CockpitOverlay, index: number, expanded = false) => (
+		<span key={overlay.id} className="inline-flex items-center gap-1.5">
+			<span
+				aria-hidden="true"
+				className="inline-block h-0.5 w-3 rounded-full"
+				style={{ background: theme.resolve(overlay.color) }}
+			/>
+			<span className="font-medium">{overlay.label ?? overlay.id}</span>
+			<span className="tabular-nums" data-testid={expanded ? undefined : `chart-readout-${chartId}-${overlay.id}`}>
+				{activeReadout ? formatValue(activeReadout.overlayValues[index], overlay.format) : "—"}
+			</span>
+		</span>
+	);
+	const bands = overlays.flatMap((overlay, index) => (isBand(overlay) ? [renderOverlay(overlay, index)] : []));
 
 	return (
-		<div className="mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
+		<div className="@container mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
 			{candleDataWindow}
 			{!candleDataWindow && pinnedTime !== null && (
 				<span
@@ -216,19 +232,36 @@ export function CockpitReadoutToolbar(props: {
 					</span>
 				),
 			)}
-			{overlays.map((overlay, index) => (
-				<span key={overlay.id} className="inline-flex items-center gap-1.5">
-					<span
-						aria-hidden="true"
-						className="inline-block h-0.5 w-3 rounded-full"
-						style={{ background: theme.resolve(overlay.color) }}
-					/>
-					<span className="font-medium">{overlay.label ?? overlay.id}</span>
-					<span className="tabular-nums" data-testid={`chart-readout-${chartId}-${overlay.id}`}>
-						{activeReadout ? formatValue(activeReadout.overlayValues[index], overlay.format) : "—"}
-					</span>
-				</span>
-			))}
+			{overlays.map((overlay, index) => (isBand(overlay) ? null : renderOverlay(overlay, index)))}
+			{bands.length > 0 && (
+				<>
+					<div className="hidden shrink-0 items-center gap-2 @min-[84rem]:flex">{bands}</div>
+					<button
+						type="button"
+						popoverTarget={bandId}
+						className="shrink-0 text-(--text-link) underline @min-[84rem]:hidden"
+					>
+						带线 {bands.length} 条
+					</button>
+					<div
+						popover="auto"
+						id={bandId}
+						className="m-auto rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) p-3 text-(--text-primary)"
+					>
+						<p>
+							{activeReadout ? formatReadoutTime(activeReadout.time) : "暂无读数"} ·{" "}
+							{pinnedTime === null
+								? "点击图中柱可固定时刻"
+								: activeReadout?.time === pinnedTime
+									? "已钉住"
+									: "悬停预览"}
+						</p>
+						<div className="grid gap-2">
+							{overlays.map((overlay, index) => (isBand(overlay) ? renderOverlay(overlay, index, true) : null))}
+						</div>
+					</div>
+				</>
+			)}
 			{subPaneChips.map(({ paneSeries }, index) => (
 				<span key={paneSeries.id} className="inline-flex items-center gap-1.5">
 					<span

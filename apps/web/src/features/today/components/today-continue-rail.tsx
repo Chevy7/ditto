@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, useMemo } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -12,7 +12,6 @@ import {
 	readRecentResearchSnapshot,
 } from "@/lib/recent-research";
 import type { WatchlistAlertResponse } from "../api/today-summary";
-import type { TodaySignalQueue } from "../model/today-signal-queue";
 import { formatAlertFlagLabel } from "../model/today-view-model";
 
 const SAFE_DECODED_RUN_ID = /^[A-Za-z0-9._:-]+$/;
@@ -72,7 +71,7 @@ export interface TodayContinueRailProps {
 	readonly snapshot?: RecentResearchSnapshot | null;
 	readonly studyDrafts?: readonly ResearchStudyDraftResponse[] | undefined;
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
-	readonly queue?: TodaySignalQueue | undefined;
+	readonly readiness?: ReactNode;
 	readonly dataAvailable?: boolean | undefined;
 	readonly alertsVerified?: boolean | undefined;
 	readonly asOfDate?: string | null | undefined;
@@ -88,18 +87,12 @@ export interface TodayContinueRailProps {
 	) => void;
 }
 
-/**
- * V15 `300px` Right Rail (`--surface-canvas`) structured into 3 hairline sections + bottom Wave status anchor:
- * 1. 风险提醒 (Risk & Signal alerts with direct `核对 →`)
- * 2. 待复查的研究 (Recent research snapshot + counterexample-month study jump)
- * 3. 近期持仓事件 / 活跃策略 (Watchlist triggers + calendar jump)
- * Bottom: Wave data-readiness bar (`运维`)
- */
+/** Research and watchlist evidence, followed by data readiness for the active clock. */
 export function TodayContinueRail({
 	snapshot,
 	studyDrafts,
 	watchlistAlerts = [],
-	queue,
+	readiness,
 	dataAvailable,
 	alertsVerified = false,
 	asOfDate = null,
@@ -134,28 +127,6 @@ export function TodayContinueRail({
 			data-info-unit="today-continue-research"
 			className="flex h-full min-h-0 flex-col bg-(--surface-canvas) text-xs"
 		>
-			{/* Section 1: Risk Reminders */}
-			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
-				<div className="flex items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">组合待办</h2>
-				</div>
-				{queue?.search ? (
-					<Link
-						to="/portfolio/signals"
-						search={queue.search}
-						data-testid="today-signals-body"
-						data-trail-selection-key="today-signal-queue"
-						onClick={() => pushTodayTrail("today-signal-queue", '[data-testid="today-signals-body"]')}
-						className="block text-sm text-(--text-link) hover:underline"
-					>
-						{queue.label}
-						<span className="block text-(--text-secondary)">{queue.description}</span>
-					</Link>
-				) : (
-					<p className="text-(--text-tertiary)">{queue?.label ?? "尚无可核对的信号"}</p>
-				)}
-			</section>
-
 			{/* Section 2: Pending Research Review */}
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">
@@ -328,6 +299,7 @@ export function TodayContinueRail({
 				)}
 			</section>
 
+			{readiness}
 			{/* Bottom-anchored Wave status bar */}
 			<div className="mt-auto flex items-center justify-between gap-2 border-t border-(--border-subtle) px-4 py-2.5 text-xs">
 				<span className="inline-flex items-center gap-1.5 text-(--text-secondary)">

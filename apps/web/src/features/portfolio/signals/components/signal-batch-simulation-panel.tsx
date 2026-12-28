@@ -197,8 +197,8 @@ export function SignalBatchSimulationPanel({
 					<div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-(--border-subtle) pt-1.5">
 						<span className="text-base font-semibold">
 							{main?.can_remove
-								? `${main.name} · 预览暂不计入余 ${main.removable_shares} 股`
-								: `勾选 ${selectedCount} 笔 · ${executionScope}`}
+								? `当前范围 ¥${fmtCny(simulation.full_batch_cash)} · ${main.name} · 预览暂不计入余 ${main.removable_shares} 股（${after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥${fmtCny(Math.abs(simulation.full_batch_cash - after))}）`
+								: `当前试算 · 勾选 ${selectedCount} 笔 · ${executionScope}`}
 						</span>
 						<strong
 							data-testid="batch-headline"
@@ -215,6 +215,12 @@ export function SignalBatchSimulationPanel({
 								{" "}
 								· 保留已确认 {main.fixed_confirmed_shares} 股，假设回笼 ¥{fmtCny(main.fixed_cash_delta)}
 							</>
+						)}
+						{buys > 0 && sales.length > 0 && simulation.buys_first_cash < 0 && (
+							<strong className="text-(--status-danger-fg)">
+								{" "}
+								· 先买缺口 ¥{fmtCny(Math.abs(simulation.buys_first_cash))}
+							</strong>
 						)}
 					</p>
 					<SharedZeroCashAxis

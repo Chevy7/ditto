@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
-import { studyContext, studyQuestion, studyTopic, toDisplayRegime } from "@/entities/query-clock";
+import { soleStudyPair, studyContext, studyQuestion, studyTopic, toDisplayRegime } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { factorLabQueries } from "../queries/factor-lab-queries";
 
@@ -24,6 +24,9 @@ export function StudyMonthTable({
 	const active = useRef<HTMLButtonElement>(null);
 	const pin = draft.origin_snapshot["pinned_month"];
 	const rows = scope?.rows ?? [];
+	const paired = soleStudyPair(scope);
+	const pairRow = useRef<HTMLTableRowElement>(null);
+	const missing = rows.filter((row) => row.included && (row.raw_ic == null || row.post_filter_ic == null));
 	const current = rows.findIndex((row) => row.month === month);
 	useEffect(() => {
 		if (month && current >= 0) active.current?.focus();
@@ -49,7 +52,17 @@ export function StudyMonthTable({
 						? "Q4 / Q5 倒挂"
 						: `${toDisplayRegime(scope.target_regime)} · ${scope.validation_scope === "failed_only" ? "仅失效月" : "全部目标月"}`}{" "}
 				· 环境覆盖 {scope.coverage_ratio_label} · 专项纳入 {scope.scope_ratio_label} · 配对 {scope.paired_ratio_label} ·
+				{paired ? (
+					<>
+						仅一个月，无法判断整体改善 ·{" "}
+						<button type="button" className="text-(--text-link) underline" onClick={() => pairRow.current?.focus()}>
+							定位配对月 {paired.month}
+						</button>{" "}
+						{signed(paired.raw_ic)} → {signed(paired.post_filter_ic)} ·{" "}
+					</>
+				) : null}
 				配对变化 {signed(scope.mean_ic_delta)}
+				{missing.length > 0 && <> · 缺同月对照 {missing.map((row) => row.month).join("、")}</>}
 			</p>
 			<p>
 				当前观察 {month ?? "—"} · 原固定 {typeof pin === "string" ? pin : "未固定"} · 高亮{" "}
@@ -80,9 +93,11 @@ export function StudyMonthTable({
 						{rows.map((row, index) => (
 							<tr
 								key={row.month}
+								ref={row === paired ? pairRow : undefined}
+								tabIndex={row === paired ? -1 : undefined}
 								data-testid={`saved-observation-${row.month}`}
 								aria-selected={index === current}
-								className={index === current ? "bg-(--interaction-selected-bg)" : ""}
+								className={index === current ? "scroll-mt-8 bg-(--interaction-selected-bg)" : "scroll-mt-8"}
 							>
 								<td>
 									<button

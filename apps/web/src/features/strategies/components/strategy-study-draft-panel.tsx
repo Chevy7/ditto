@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	createStudyDraft,
@@ -8,6 +8,7 @@ import {
 	researchWorkspaceKeys,
 	STUDY_SCOPE_LABELS,
 	type StudyValidationScopeLiteral,
+	soleStudyPair,
 	studyContext,
 	studyTopic,
 	toDisplayRegime,
@@ -111,6 +112,9 @@ export function StrategyStudyDraftPanel({
 			: null;
 	// Use the target (including its counterexamples), never the highlight or inclusion flag.
 	const months = scopeEval?.rows ?? [];
+	const pairedRow = useRef<HTMLTableRowElement>(null);
+	const onlyPair = soleStudyPair(scopeEval);
+	const savedMonth = activeDraft?.active_month;
 	const targeted = target ? months.filter((row) => toDisplayRegime(row.regime) === target) : [];
 	const byTarget = targeted.length > 0 && targeted.length < months.length;
 	const monthRows = byTarget
@@ -179,6 +183,20 @@ export function StrategyStudyDraftPanel({
 					</div>
 					{scopeEval && (
 						<p className="text-(--text-secondary)">
+							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
+								<>
+									仅一个月，无法判断整体改善 · 保存时 {typeof savedMonth === "string" ? savedMonth : "未固定"} ·
+									当前观察 {selectedMonth ?? "—"} ·{" "}
+									<button
+										className="text-(--text-link) underline"
+										type="button"
+										onClick={() => pairedRow.current?.focus()}
+									>
+										定位配对月 {onlyPair.month}
+									</button>{" "}
+									{formatSignedIc(onlyPair.raw_ic)} → {formatSignedIc(onlyPair.post_filter_ic)} ·{" "}
+								</>
+							)}
 							{scopeEval.paired_post_filter_month_count > 0 && scopeEval.mean_ic_delta != null
 								? `同月配对 IC 变化 ${formatSignedIc(scopeEval.mean_ic_delta)}`
 								: "缺同月有效对照，无法判断改善"}
@@ -352,6 +370,8 @@ export function StrategyStudyDraftPanel({
 									{monthRows.map((row) => (
 										<tr
 											key={row.month}
+											ref={row === onlyPair ? pairedRow : undefined}
+											tabIndex={row === onlyPair ? -1 : undefined}
 											data-testid={`study-scope-row-${row.month}`}
 											aria-selected={selectedMonth === row.month}
 											data-included={row.included ? "true" : "false"}
@@ -360,7 +380,7 @@ export function StrategyStudyDraftPanel({
 													? "bg-(--interaction-selected-bg)"
 													: row.included
 														? "bg-(--surface-panel-base)"
-														: "bg-(--surface-canvas) text-(--text-tertiary)"
+														: "bg-(--surface-canvas) text-(--text-primary)"
 											}
 										>
 											<td className="px-2.5 py-1.5 font-medium text-(--text-primary)">

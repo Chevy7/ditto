@@ -104,7 +104,7 @@ describe("SystemPage v2", () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 		const overview = await screen.findByTestId("system-affected-banner");
 		expect(overview).not.toHaveTextContent("2026-12-28");
-		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("可用至 2026-12-25");
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("可用至 2026-12-25 · 待复核 eq_bar_daily");
 		expect(screen.getByTestId("system-use-selection")).toHaveTextContent("可用至 2026-12-17");
 		expect(screen.getByTestId("system-use-factor_research")).toHaveTextContent("截止待核");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("看盘、选股、研究");
