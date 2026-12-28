@@ -47,7 +47,7 @@
 
 **建议** 用同一份事前计划并排显示实际执行。区分计划与实成，允许偏离但明示差额。账户、标的、信号日、计划版本变化时隔离草稿。实际日期、费用和账户在确认处可见，真实值覆盖估值。无信号时不出现建议股数。
 
-[录单入口和请求](../../../apps/web/src/features/portfolio/components/signals-page.tsx) · [1R 试算器](../../../apps/web/src/components/data/pre-trade-1r-calculator.tsx)
+[录单入口和请求](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/apps/web/src/features/portfolio/components/signals-page.tsx) · [1R 试算器](../../../apps/web/src/components/data/pre-trade-1r-calculator.tsx)
 
 ### 2. 历史模式必须约束人的视野
 
@@ -55,7 +55,7 @@
 
 **判断边界** 这是界面暴露未来信息的证据。没有据此认定回测引擎或所有 PIT 查询发生未来函数。已保存的历史报告可以固定研究区间，但必须明确独立于全局时钟，并在盲回放中隐藏未来结果。联动页应在切换瞬间先清空越界结果，再按新时点加载。日内阶段、发布日期和业务数据日按产品各自语义处理。
 
-[选股日期](../../../apps/web/src/features/selection/components/screener-v2-page.tsx) · [风险日期](../../../apps/web/src/features/portfolio/components/risk-page.tsx) · [复盘上下文](../../../apps/web/src/features/portfolio/components/review-cockpit-page.tsx)
+[选股日期](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/apps/web/src/features/selection/components/screener-v2-page.tsx) · [风险日期](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/apps/web/src/features/portfolio/components/risk-page.tsx) · [复盘上下文](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/apps/web/src/features/portfolio/components/review-cockpit-page.tsx)
 
 ### 3. 策略工作室的终验需要重新赢得这个名字
 
@@ -79,7 +79,7 @@
 
 **最小验收** 选一组确定触发权重上限、宽度不足、停牌、涨跌限制、T+1、费用与分红的短样本，对照逐笔持仓、现金、目标权重与未成交原因。断言正确约束被执行，允许不触发的规则保持相同曲线。完整终验未接通前清楚命名为“初筛与扩展诊断”。
 
-[策略服务](../../../packages/application/src/ditto_application/processes/strategy_v3/service.py) · [工作室](../../../apps/web/src/features/strategy/components/strategy-studio-v3-page.tsx) · [双速计算](../../../packages/application/src/ditto_application/processes/execution/dual_speed_backtest.py) · [收盘信号](../../../packages/application/src/ditto_application/processes/execution/wave2_signal_automation.py)
+[策略服务](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/packages/application/src/ditto_application/processes/strategy_v3/service.py) · [工作室](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/apps/web/src/features/strategy/components/strategy-studio-v3-page.tsx) · [双速计算](../../../packages/application/src/ditto_application/processes/execution/dual_speed_backtest.py) · [收盘信号](../../../packages/application/src/ditto_application/processes/execution/wave2_signal_automation.py)
 
 ### 4. 激活策略后，究竟谁在跟跑
 
@@ -114,7 +114,7 @@
 
 **性能。** 合成热图 5,000 单元的短采样曾录得约 3ms 渲染、24 段帧间隔的 p95 约 17.6ms。只作为局部可行性信号。下一轮在实际工作机区分冷启动、热启动、连续换标的、十年因子、终验和导出，量点击到正确结果可见的耗时，记录 p50、p95、超时、旧请求覆盖和恢复。固定“3 秒”“20 秒”的字样需有稳定的实测范围支撑。
 
-[用途健康](../../../packages/application/src/ditto_application/queries/system_data_health.py) · [现仓风险](../../../packages/application/src/ditto_application/queries/portfolio_risk_v2.py) · [尾险样本](../../../packages/risk/src/ditto_risk/portfolio_risk.py) · [健康窗口](../../../packages/analysis/src/ditto_analysis/review_cockpit/factor_health.py) · [因子上下文](../../../apps/web/src/features/research/factor-lab/factor-lab-page.tsx)
+[用途健康](../../../packages/application/src/ditto_application/queries/system_data_health.py) · [现仓风险](https://github.com/Chevy7/ditto/blob/4072d906cdd9b826f54f56d44650192d36b83cd0/packages/application/src/ditto_application/queries/portfolio_risk_v2.py) · [尾险样本](../../../packages/risk/src/ditto_risk/portfolio_risk.py) · [健康窗口](../../../packages/analysis/src/ditto_analysis/review_cockpit/factor_health.py) · [因子上下文](../../../apps/web/src/features/research/factor-lab/factor-lab-page.tsx)
 
 ## 五、设计总评
 

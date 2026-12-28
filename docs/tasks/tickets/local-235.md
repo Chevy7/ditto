@@ -1,12 +1,12 @@
 # local-235 · 全局技能命名与触发条件、代码性能判断及 Ditto 零自建宿主 hooks
 
 - 本地 ID　`local-235`
-- 状态　`ready-for-human` · 个人文件已切换，Ditto 工程结果见本批 PR，ZCode 与 Antigravity 新会话行为未验
-- 标签　`ready-for-human`
-- 负责人　Codex 负责本批实施和验证。个人规则维护者在可用新会话中补验
+- 状态　`ready-for-agent` · 仓内退役和静态配置已验。仅在 ZCode、Antigravity 自然使用时补证，独立于产品
+- 标签　`ready-for-agent`
+- 负责人　Codex 按宿主分别收证，无维护者签字项
 - 父票与子票　独立工程票，无子票。`local-234` 承接工作站具体性能缺陷，本票只定义如何写、如何审、如何证明
-- Blocked by　无整票阻塞。先留基线。全局与仓内可以分别落地，仓内退役依赖保留门禁先验证。维持 `local-233` 的主线顺序
-- 创建与更新　2026-12-26，登记于[任务台账](../README.md)，未同步 GitHub Issues
+- Blocked by　等待各宿主下次自然使用的可核新会话。无须为本票切换模型、重启或发起专项会话
+- 创建与更新　2026-12-26，登记于[任务台账](../README.md)，未同步 GitHub Issues。2026-12-29 维护者确认自然补验，不阻塞 Ditto。
 - 基线　`main@8da5c355c135b1e6a280c9810fc49a65b5f59ca1`。用户级配置独立于 Git，认领时重新取证
 - 依据　[技能归属 ADR 0012](../../adr/0012-development-skills-ownership.md) · [验证范围 ADR 0011](../../adr/0011-ci-verification-scope.md) · [可靠性交付 ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [宿主事件退役 ADR 0025](../../adr/0025-retire-agent-event-hooks.md) · [命名与契约规范](../../architecture/naming-schema-and-api-standards.md) · [安全说明](../../../SECURITY.md) · [Harness](../../engineering/agent-harness.md) · [测试](../../engineering/testing.md) · [交付](../../engineering/development-workflow.md)
 - 入口　[执行顺序](#执行顺序) · [技能选择](#技能选择) · [代码性能](#代码性能) · [保障变化](#保障变化) · [验收](#testing-decisions) · [交接](#further-notes) · [本批实测](#本批实测)
@@ -314,3 +314,12 @@ P3 的真实负载参考本机 `local-234` 的 Testing Decisions。约 8.51 MB �
 | 同文件 8、9、14 | 8 的空密钥环及 14 的受管文档路由进入 `test_policy.py`。9 的宿主取消及 14 的 Shell 拦截退出。验证子进程清理和推送范围分别由 `test_full_check.py`、`test_affected_ladder.py` 等覆盖 |
 
 本地危险命令及受保护写入失去本项写前拦截。单写者需事先核对身份和可恢复性，提交前重验。工作区核验无法证明历史写入，Git 和 CI 无法恢复被删原件。
+
+## 自然使用补验
+
+2026-12-29，维护者选定独立工具任务。Codex 在 `main@cce9e4870` 复核 [#170](https://github.com/Chevy7/ditto/pull/170) 已合入 `d1eafb24c`，双门通过。仓内清退、H7 合并后检查和下列可观察配置已签收。原始读数在本机 `.cache/accept-20261229/{hosts,hookread}.log`。
+
+- Codex CLI 0.180.0-alpha.5.1 的 `hooks/list` 在主检出、`apps/web`、`packages/data` 各列出两个用户目录下的第三方 Impeccable 事件，均为 `untrusted`。三处的 Ditto 项目注册为零。仓内 `.codex/hooks.json`、`.zcode/config.json` 及 `tooling/agent_harness/interactive.py` 均不存在。
+- 三端规则含现用名称，无旧名。ZCode `skills list --json` 在主目录、Ditto 根与 Web、Bureau、GoalX 各发现五项个人技能各一次，无旧名，诊断为零。Ditto 两处各有三项项目技能。ZCode 个人 events 为空。Antigravity 静态清单五项各一次，旧名零份，个人 hooks 文件只见第三方 Impeccable。
+- [ ] **ZCode**　自然开启新会话时，按[既有对照](#testing-decisions)核注入、实际选择和产出，记录版本、隐式 A1–A7、显式调用及 P1–P3，缺题据实留空。
+- [ ] **Antigravity**　独立做同一核对。发现结果不能代填实际执行。无需专门重启、选模型或中断其他项目，不影响产品验收。
