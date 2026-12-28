@@ -8,7 +8,6 @@ import { resolvePricePrecision, useLiveQuotes } from "@/entities/instrument";
 import { ErrorState } from "@/lib/error-boundary";
 import {
 	formatCnyCompact,
-	formatDisclosurePct,
 	formatPct,
 	formatSignedPct,
 	pctDirectionClass,
@@ -21,6 +20,7 @@ import {
 	formatHolderTradeStageLabel,
 	holderTradeEventKey,
 } from "../lib/holder-trade-format";
+import { instrumentUnlocks } from "../model/share-unlocks";
 
 const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
 
@@ -73,17 +73,12 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 	const instrument = query.data;
 	const risk = riskQuery.data;
 
-	const shareFloatEvents = risk?.share_float_events ?? [];
+	const { rows: shareFloatEvents, summary: unlockSummary } = instrumentUnlocks(risk?.share_float_events ?? []);
 	const holderTradeEvents = risk?.holder_trade_events ?? [];
 	const repurchaseEvents = risk?.repurchase_events ?? [];
 	const earningsEvents = risk?.earnings_events ?? [];
 	const openAnomalies = risk?.open_dq_anomalies ?? [];
 
-	const peakUnlock = shareFloatEvents.reduce(
-		(peak, event) => ((event.float_ratio ?? 0) > (peak?.float_ratio ?? 0) ? event : peak),
-		shareFloatEvents[0],
-	);
-	const incompleteUnlocks = shareFloatEvents.some((event) => event.float_ratio == null);
 	const holderAndBuybackCount = holderTradeEvents.length + repurchaseEvents.length;
 	const hasAnyMinefield = shareFloatEvents.length > 0 || holderAndBuybackCount > 0 || earningsEvents.length > 0;
 
@@ -227,15 +222,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 								className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1.5 py-0.5 text-xs text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
 							>
 								<span className="font-medium text-(--text-warning)">解禁 {shareFloatEvents.length}</span>
-								<span className="font-data text-(--color-foreground-secondary)">
-									{incompleteUnlocks ? (
-										"占比待核"
-									) : (
-										<>
-											单日最高 {formatDisclosurePct(peakUnlock?.float_ratio)} · 解禁日 {peakUnlock?.float_date}
-										</>
-									)}
-								</span>
+								<span className="font-data text-(--color-foreground-secondary)">{unlockSummary}</span>
 							</button>
 						)}
 
@@ -329,15 +316,15 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 						<div className="divide-y divide-(--color-border-subtle)">
 							{shareFloatEvents.map((ev) => (
 								<div
-									key={`${ev.ann_date}-${ev.float_date}-${ev.holder_name}`}
+									key={`${ev.announcement}-${ev.date}-${ev.holder}`}
 									className="flex flex-wrap justify-between gap-2 py-1.5"
 								>
 									<span>
-										<strong className="text-(--color-foreground)">{ev.holder_name}</strong> · {ev.share_type}
+										<strong className="text-(--color-foreground)">{ev.holder}</strong> · {ev.shareType}
 									</span>
 									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 解禁日 {ev.float_date} · {formatCnyCompact(ev.float_share)} 股（
-										{formatDisclosurePct(ev.float_ratio)}）
+										公告 {ev.announcement} · 解禁日 {ev.date} · {ev.shares} 股（
+										{ev.ratio}）
 									</span>
 								</div>
 							))}

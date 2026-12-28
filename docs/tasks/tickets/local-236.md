@@ -1,12 +1,12 @@
 # local-236 · V15 决策首屏、证据定位与打断后继续
 
 - 本地 ID　`local-236`
-- 状态　`ready-for-agent` · 实施中，工程与观察证据分列
+- 状态　`ready-for-agent` · [#185](https://github.com/Chevy7/ditto/pull/185) 已合入。继续 [D7 差异复验](#独立评审和停止条件)
 - 标签　`ready-for-agent`
-- 负责人　Codex。首批由信号与组合负责人牵头，各批接手条件见[执行顺序](#执行顺序)
+- 负责人　Codex 负责工程复核。D7 两位非实施观察者分别留原始记录，正式首见归父票
 - 父票与子票　[local-227](local-227.md) 持有正式签收。本票承接 [local-233](local-233.md) 工程交接以后的体验差距，D1–D7 是内部批次，无子票
 - 关联　[local-234](local-234.md) 独立负责性能、并发、数据覆盖及异常恢复。两票冲突时先保护账本与业务正确性
-- Blocked by　无整票阻塞。D1 可从已合入的五份隔离账本开始。依赖未定的运行状态按[分工](#与已有工作的分工)单独等候，不影响其余案例
+- Blocked by　可先核缺证场景。最终验收核对 [238](local-238.md) 与 [239](local-239.md) 对同一候选的影响
 - 创建与更新　2026-12-27 登记于[本地台账](../README.md)，未同步 GitHub Issues
 - 基线　主干 `54c739933ef9955af51eb829b20d7a06c49d0521`，最后一批为文档。工程送审提交 `119045df07a2af6a659cd2de599265eb775aad27` 与压合提交 `92e681aac` 的文件树相同。认领时重查实际起点、两端制品、契约和运行身份
 - 依据　[领域词汇](../../../CONTEXT.md) · [业务时点](../../adr/0020-point-in-time-by-business-time-only.md) · [V15 设计计划](../../design/2026-12-16-ditto-workstation-v15-design-plan.md) · [产品边界](../../../apps/web/PRODUCT.md) · [视觉规范](../../../apps/web/DESIGN.md) · [76 项记录](../../runbooks/local-233/verification.md) · [独立复评](../../runbooks/local-233/reassessment.md) · [验收与计分](local-233.md#testing-decisions)
