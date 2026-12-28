@@ -250,7 +250,11 @@ export function CockpitReadoutToolbar(props: {
 					>
 						<p>
 							{activeReadout ? formatReadoutTime(activeReadout.time) : "暂无读数"} ·{" "}
-							{pinnedTime === null ? "点击图中柱可固定时刻" : "已钉住"}
+							{pinnedTime === null
+								? "点击图中柱可固定时刻"
+								: activeReadout?.time === pinnedTime
+									? "已钉住"
+									: "悬停预览"}
 						</p>
 						<div className="grid gap-2">
 							{overlays.map((overlay, index) => (isBand(overlay) ? renderOverlay(overlay, index, true) : null))}
