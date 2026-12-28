@@ -47,7 +47,8 @@ _LOGGING_LOCK = threading.Lock()
 # 异常原文会进入可导出的留证。抹掉 URL 可能带出的敏感片段：
 # 查询串（FRED/企微/钉钉密钥）、代理用户信息、Telegram Bot 路径令牌与 Webhook 路径密钥。
 # 孤立的代理项会让 UTF-8 JSON 编码拒绝整条事件。
-_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
+# Apostrophes are legal URL characters. Discard the full query before truncation.
+_QUERY_STRING = re.compile(r"\?\S+")
 _URL_USERINFO = re.compile(r"//[^/\s]*@")
 _TELEGRAM_BOT_PATH = re.compile(r"/bot[^/\s'\"<>]+")
 _WEBHOOK_PATH_SECRET = re.compile(
@@ -445,8 +446,8 @@ def bind_request_id(request_id: str | None) -> Generator[None]:
 logger = _logger
 
 
-def failure_detail(error: BaseException, *, limit: int = 300) -> str:
-    """异常原文：抹掉查询串、用户信息与路径型密钥，最多保留 limit 个字符。"""
+def failure_detail(error: BaseException | str, *, limit: int = 300) -> str:
+    """异常和上游消息先脱敏，再保留至多 limit 个字符。"""
     try:
         text = str(error)
     except Exception:  # 留证不能盖住调用方正在处理的原异常

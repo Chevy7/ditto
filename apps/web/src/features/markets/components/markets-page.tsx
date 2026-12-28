@@ -4,6 +4,7 @@ import { ContextBar, ContextBarItem, ContextBarSep } from "@/components/indicato
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { MarketContext } from "../api/market-evidence";
+import { assessedRegime, regimeLabel } from "../model/market-observations";
 import type {
 	MarketCatalogInstrument,
 	MarketCatalogQuery,
@@ -12,7 +13,7 @@ import type {
 	MarketObservationDatesQuery,
 	MarketsViewMode,
 } from "./market-view-contracts";
-import { observationDatesLabel, regimeLabel } from "./market-view-contracts";
+import { observationDatesLabel } from "./market-view-contracts";
 import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView, type MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
@@ -49,14 +50,16 @@ function statusLabel(status?: MarketContext["status"]): string {
 }
 
 function contextSummary(context?: MarketContext): string {
-	if (!context) return "正在解析 exact source snapshots。";
+	if (!context) return "正在核对市场模型的输入。";
 	if (context.status === "blocked") {
+		if (context.missing_inputs.includes("source_snapshots")) return "当前观察窗口内没有可用的市场快照，暂停判断。";
 		return `缺少 ${context.missing_inputs.length} 项核心输入，暂不能判断跨资产环境。`;
 	}
 	if (context.status === "degraded") {
-		return "结论可用但存在缺失、冲突或不确定项；下游决策应降低置信度。";
+		return "部分输入缺失或有冲突，请核对可用数据。";
 	}
-	return "结论由版本化公式计算，并保留 driver、影响链与 immutable evidence。";
+	if (!assessedRegime(context)) return "市场模型的输入或来源不完整，暂不判断。";
+	return "市场模型已核对输入，可查看计算依据。";
 }
 
 export function MarketsPage({
@@ -166,7 +169,7 @@ export function MarketsPage({
 					<ContextBarSep />
 					<ContextBarItem
 						label="跨资产环境"
-						value={context?.status === "blocked" ? "暂不判断" : regimeLabel(context?.regime_label)}
+						value={context?.status === "blocked" ? "暂不判断" : regimeLabel(assessedRegime(context))}
 					/>
 					<ContextBarSep />
 					<ContextBarItem
@@ -256,7 +259,7 @@ export function MarketsPage({
 				<span className="font-medium text-(--text-secondary)">市场覆盖</span>
 				<span className="text-(--text-tertiary)">
 					{contextQuery.isError ? "市场上下文加载失败，当前用途不可用。" : contextSummary(context)}
-					{context ? ` · ${context.feature_version} · 快照 ${context.source_snapshot_ids.length}` : ""}
+					{context?.feature_version ? ` · ${context.feature_version} · 快照 ${context.source_snapshot_ids.length}` : ""}
 				</span>
 			</footer>
 		</div>

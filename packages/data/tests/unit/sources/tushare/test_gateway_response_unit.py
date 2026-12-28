@@ -3,7 +3,7 @@
 import httpx
 import polars as pl
 import pytest
-from ditto_data.sources.base import (
+from ditto_data.errors.network import (
     SourceAuthenticationError,
     SourceFetchError,
     SourceRateLimitError,
@@ -287,3 +287,111 @@ class TestResponseToDataFrame:
         assert result.height == 121
         assert result.schema["amount"] == pl.Float64
         assert result["amount"][-1] == pytest.approx(1.1891e8)
+
+
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("message", "failure", "is_permission"),
+    [
+        ("参数错误", "SOURCE_PARAMETER_ERROR", False),
+        ("参数错误: HTTP 403 权限不足", "SOURCE_PARAMETER_ERROR", False),
+        ("没有接口访问权限", "SOURCE_PERMISSION_DENIED", True),
+        ("请联系管理员添加此权限", "SOURCE_PERMISSION_DENIED", True),
+        ("接口权限不足", "SOURCE_PERMISSION_DENIED", True),
+        ("未分类的错误", "SOURCE_CONTRACT_ERROR", False),
+        ("Forbidden", "SOURCE_CONTRACT_ERROR", False),
+        ("Forbidden: upstream", "SOURCE_CONTRACT_ERROR", False),
+    ],
+)
+def test_gateway_business_classification_survives_decoding(
+    code: int, message: str, failure: str, is_permission: bool
+) -> None:
+    with pytest.raises(SourceFetchError) as error:
+        validate_tushare_response({"code": code, "msg": message, "data": None})
+    assert error.value.details["failure_code"] == failure
+    assert is_permission_denied_error(error.value) is is_permission
+    assert _should_retry_tushare_error(error.value) is (failure == "FETCH_ERROR")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "SOURCE_PARAMETER_ERROR",
+        "SOURCE_CONTRACT_ERROR",
+        "SOURCE_TIMEOUT",
+        "NETWORK_ERROR",
+        "FETCH_ERROR",
+        "UNKNOWN",
+    ],
+)
+def test_structured_failure_has_priority_over_numbers_and_permission_words(
+    failure: str,
+) -> None:
+    parsed = SourceFetchError(
+        "HTTP 403 没有权限",
+        source="tushare",
+        details={"code": 403, "failure_code": failure},
+    )
+    assert not is_permission_denied_error(parsed)
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (2002, "token不对"),
+        (2002, "token invalid"),
+        (403, "Forbidden: invalid token"),
+        (403, "Forbidden: token is invalid"),
+        (50101, "Forbidden: token has expired"),
+        (50101, "Permission denied. Your TOKEN is not valid."),
+        (2002, "没有权限: token 已失效"),
+        (50101, "Forbidden: expired token"),
+        (40101, "权限不足"),
+        (403, "您的 Token 已过期"),
+    ],
+)
+def test_explicit_auth_is_not_a_dataset_permission(code: int, message: str) -> None:
+    with pytest.raises(SourceAuthenticationError) as error:
+        validate_tushare_response(
+            {"code": code, "msg": message + " private-value", "data": None}
+        )
+    assert not is_permission_denied_error(error.value)
+    assert not _should_retry_tushare_error(error.value)
+    assert "private-value" not in str(error.value)
+    assert "private-value" not in str(error.value.details)
+
+
+@pytest.mark.parametrize("code", [2002, 403, 50101])
+def test_mixed_credentials_do_not_override_a_parameter_or_quota_error(
+    code: int,
+) -> None:
+    with pytest.raises(SourceRateLimitError) as quota:
+        validate_tushare_response(
+            {"code": code, "msg": "没有权限, 每分钟最多访问该接口10次"}
+        )
+    assert not is_permission_denied_error(quota.value)
+    for prefix in ("Forbidden: ", "权限不足" + " " * 350):
+        with pytest.raises(SourceFetchError) as invalid:
+            validate_tushare_response({"code": code, "msg": prefix + "参数错误"})
+        assert invalid.value.details["failure_code"] == "SOURCE_PARAMETER_ERROR"
+        assert not is_permission_denied_error(invalid.value)
+
+
+@pytest.mark.parametrize("message", ["参数错误", "每分钟最多访问该接口2次"])
+def test_gateway_failure_keeps_the_decision_without_credentials(message: str) -> None:
+    token = "fixture-token"
+    with pytest.raises((SourceRateLimitError, SourceFetchError)) as error:
+        validate_tushare_response(
+            {
+                "code": 50101,
+                "msg": message
+                + " https://name:password@example.invalid/data?token=fixture-token&key=other-secret",
+            },
+            token=token,
+        )
+    assert message in str(error.value)
+    assert _should_retry_tushare_error(error.value) is (message != "参数错误")
+    assert not is_permission_denied_error(error.value)
+    assert "other-secret" not in str(error.value)
+    assert "password" not in str(error.value)
+    assert token not in str(error.value)

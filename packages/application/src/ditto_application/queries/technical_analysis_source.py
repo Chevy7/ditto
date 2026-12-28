@@ -10,7 +10,11 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.models import InstrumentIdRange
 from ditto_data.query.contracts import PITQueryContext
-from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    clock_from_cutoff,
+    parse_lake_version_id,
+)
 from ditto_data.services.market_types import AdjType
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
@@ -21,6 +25,8 @@ __all__ = [
     "AdjustmentFactor",
     "PublishedTechnicalAnalysisSource",
     "SuspensionEvidence",
+    "technical_bar_source",
+    "technical_bar_version",
 ]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -52,6 +58,35 @@ def _finite_non_negative(value: object, default: float = 0.0) -> float | None:
     return parsed
 
 
+def technical_bar_source(
+    lake_market: LakeMarketReader,
+    instrument_id: int,
+) -> tuple[Literal["stock", "etf"], str]:
+    """Use the same instrument identity for the publication and the prices."""
+    master = lake_market.reference_store.get_instrument(instrument_id)
+    if master is not None:
+        asset_class = master.asset_class
+    else:
+        try:
+            asset_class = InstrumentIdRange.detect_asset_class([instrument_id])
+        except ValueError as exc:
+            raise AppQueryError("无法确认技术分析标的类别") from exc
+    if asset_class == "stock":
+        return "stock", "eq_bar_daily"
+    if asset_class == "etf":
+        return "etf", "etf_bar_daily"
+    raise AppQueryError("技术分析标的仅支持股票与 ETF")
+
+
+def technical_bar_version(lake_market: LakeMarketReader, dataset_key: str) -> str:
+    """The reader reports generation zero when the catalog has no publication."""
+    version = lake_market.version_id(dataset_key)
+    parsed = parse_lake_version_id(version)
+    if parsed is None or parsed[0] != dataset_key or parsed[1] <= 0:
+        raise AppQueryError("行情版本尚未发布。无法确认技术分析依据")
+    return version
+
+
 class PublishedTechnicalAnalysisSource:
     """Load PIT-visible equity/ETF daily bars via ``LakeMarketReader``."""
 
@@ -69,8 +104,8 @@ class PublishedTechnicalAnalysisSource:
         """Return PIT-visible OHLCV bars for ``instrument_id`` at ``context``."""
         del instrument_code
         iid = int(instrument_id)
-        asset_class = self._resolve_asset_class(iid)
-        dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
+        asset_class, dataset_key = technical_bar_source(self._lake_market, iid)
+        snapshot = context.snapshot_for(dataset_key)
         clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
         start_date = window[0] if window is not None else None
         end_date = (
@@ -89,14 +124,13 @@ class PublishedTechnicalAnalysisSource:
         except (OSError, ValueError, LookupError, pl.exceptions.PolarsError) as exc:
             raise AppQueryError(f"technical analysis lake query failed: {exc}") from exc
 
+        # An empty result must carry the same evidence as a populated one.
+        snapshot_id = technical_bar_version(self._lake_market, dataset_key)
+        if snapshot.source_snapshot_ids != (snapshot_id,):
+            raise AppQueryError("行情版本已变化。请按原业务时间重新读取")
         if frame.is_empty():
             return ()
 
-        snapshot_id = (
-            context.source_snapshot_ids[0]
-            if context.source_snapshot_ids
-            else self._lake_market.version_id(dataset_key)
-        )
         adj_col = "adj_factor"
         bars: list[TechnicalBar] = []
         for row in frame.iter_rows(named=True):
@@ -155,13 +189,3 @@ class PublishedTechnicalAnalysisSource:
                 )
             )
         return tuple(bars)
-
-    def _resolve_asset_class(self, instrument_id: int) -> Literal["stock", "etf"]:
-        master = self._lake_market.reference_store.get_instrument(instrument_id)
-        if master is not None:
-            return "etf" if master.asset_class == "etf" else "stock"
-        try:
-            detected = InstrumentIdRange.detect_asset_class([instrument_id])
-            return "etf" if detected == "etf" else "stock"
-        except ValueError:
-            return "stock"

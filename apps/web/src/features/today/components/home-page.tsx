@@ -689,7 +689,12 @@ export function HomePage({
 						</Link>
 					</div>
 
-					<TodayMacroStrip tradeDate={vm.asOfDate} phase={vm.phase} pulse={summary.macro_pulse} />
+					<TodayMacroStrip
+						tradeDate={vm.asOfDate}
+						phase={vm.phase}
+						pulse={summary.macro_pulse}
+						generation={summary.lake_generation_id ?? null}
+					/>
 
 					<LiveMarketPulseBar
 						pulse={livePulse.query.data ?? null}

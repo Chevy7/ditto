@@ -2,9 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 import { useState } from "react";
 
+// Domain factories can narrow the source map for their own response.
+// The cache passes stable evidence only; a pending or stale result is unknown.
+declare module "@tanstack/react-query" {
+	interface Register {
+		queryMeta: {
+			readonly observesDataset?: (dataset: string, evidence: unknown) => boolean;
+		};
+	}
+}
+
 /**
  * Tiered `staleTime` policy for Ditto Workstation:
- * - Historical `QueryClock` snapshots are immutable PIT facts (30 min cache).
+ * - Historical `QueryClock` fixes the business cutoff. Reopening can observe a correction.
  * - EOD / post-close PIT datasets refresh deterministically after wave completion (5 min).
  * - Live intraday quotes & microstructure stay short-lived (15 sec).
  */

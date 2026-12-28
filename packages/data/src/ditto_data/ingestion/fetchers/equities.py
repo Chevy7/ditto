@@ -26,7 +26,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _left_join_ts_date,
     _opt_float,
     _query_each,
-    _safe_query,
     assert_exchange_coverage,
     resolve_equity_instrument_ids,
 )
@@ -88,20 +87,18 @@ class _EquityAdjRefetcher:
 
     def _query_one(self, worker: TushareClient, ticker: str) -> pl.DataFrame:
         if self._start_date is not None and self._end_date is not None:
-            refetched = _safe_query(
-                worker,
-                "adj_factor",
-                "ts_code,trade_date,adj_factor",
-                extra_params=tushare_code_params(ticker),
+            refetched = worker.query(
+                api_name="adj_factor",
+                fields="ts_code,trade_date,adj_factor",
+                **tushare_code_params(ticker),
                 start_date=self._start_date.strftime("%Y%m%d"),
                 end_date=self._end_date.strftime("%Y%m%d"),
             )
         else:
-            refetched = _safe_query(
-                worker,
-                "adj_factor",
-                "ts_code,trade_date,adj_factor",
-                extra_params=tushare_code_params(ticker),
+            refetched = worker.query(
+                api_name="adj_factor",
+                fields="ts_code,trade_date,adj_factor",
+                **tushare_code_params(ticker),
             )
         if refetched.is_empty():
             return refetched

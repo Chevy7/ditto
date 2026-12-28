@@ -20,6 +20,7 @@ from ditto_apps.api.query_clock import SHANGHAI_TZ, clock_to_shanghai_cutoff
 from ditto_apps.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.account_ledger import PendingCorporateActionResponse
 from ditto_apps.models.envelope import APIResponse
+from ditto_apps.models.market_yields import YieldEvidenceResponse
 from ditto_apps.models.signals import DataLineageSummaryResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 from ditto_apps.models.today import (
@@ -103,6 +104,7 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
     m = view.macro_pulse
     return TodaySummaryResponse(
         clock=clock_resp,
+        lake_generation_id=view.lake_generation_id,
         data_available=view.data_available,
         market_breadth=MarketBreadthResponse(
             trade_date=_iso_opt(b.trade_date),
@@ -133,6 +135,9 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
         macro_pulse=MacroSentimentPulseResponse(
             cn_10y_yield=m.cn_10y_yield,
             cn_10y_date=_iso_opt(m.cn_10y_date),
+            erp_yield_date=_iso_opt(m.erp_yield_date),
+            cn_yield=YieldEvidenceResponse.from_view(m.cn_yield),
+            us_yield=YieldEvidenceResponse.from_view(m.us_yield),
             us_10y_yield=m.us_10y_yield,
             us_10y_date=_iso_opt(m.us_10y_date),
             cn_us_10y_spread=m.cn_us_10y_spread,

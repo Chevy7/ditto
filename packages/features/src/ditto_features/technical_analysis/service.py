@@ -123,7 +123,8 @@ def _frame(bars: tuple[TechnicalBar, ...]) -> pl.DataFrame:
             "benchmark_close": [item.benchmark_close for item in bars],
             "industry_close": [item.industry_close for item in bars],
             "suspended": [item.suspended for item in bars],
-        }
+        },
+        schema_overrides={"suspended": pl.Boolean},
     ).sort("occurred_at")
 
 
@@ -690,7 +691,7 @@ class TechnicalAnalysisService:
         required_readings = [
             item for item in readings if (item.timeframe, item.name) in required
         ]
-        if any(
+        if computed_frame.is_empty() or any(
             item.status is not TechnicalIndicatorStatus.READY
             for item in required_readings
         ):

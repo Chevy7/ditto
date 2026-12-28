@@ -1,8 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { instrumentQueries } from "@/features/instruments";
+import { marketsQueries } from "@/features/markets/queries/markets-queries";
 import { ReviewCockpitPage, RiskPage, SignalsPage } from "@/features/portfolio";
 import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
@@ -713,4 +715,516 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		await waitFor(() => expect(screen.getByTestId("today-regime-probe")).toHaveTextContent("snapshot-2026-06-05-g12"));
 		expect(screen.queryByTestId("query-clock-refresh-error")).not.toBeInTheDocument();
 	});
+});
+
+function setupRateHealth(datasetKey = "rate_cn_yield_daily", ...otherSources: string[]) {
+	const feed: { generation: number; status: string | null; clock: { as_of_date: string; phase: string } } = {
+		generation: 41,
+		status: "ready",
+		clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
+	};
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	server.use(
+		http.get("/api/v1/system/data-health", () =>
+			HttpResponse.json({
+				data: {
+					current_clock: feed.clock,
+					datasets: feed.status
+						? [datasetKey, ...otherSources].map((key) => ({
+								dataset_key: key,
+								family: "rates",
+								wave: "wave2",
+								status: feed.status,
+								latest_business_date: "2026-12-25",
+								row_count: 51,
+								lake_generation_id: feed.generation,
+								source: "test",
+							}))
+						: [],
+					service_alive: true,
+					overall_status: "healthy",
+					lake_initialized: true,
+					anomalies: [],
+					drift_logs: [],
+					waves: [],
+					affected_uses: [],
+					use_readiness: [],
+					upstream_sources: [],
+				},
+			}),
+		),
+	);
+
+	return { client, feed, refresh: () => act(() => client.refetchQueries({ queryKey: systemDataHealthKeys.all })) };
+}
+
+function pendingSnapshot() {
+	let release = () => {};
+	const pending = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return {
+		release,
+		read: async () => {
+			await pending;
+			return "prior snapshot";
+		},
+	};
+}
+
+it.each([false, true])(
+	"refreshes a dependent view at fixed generation even with an outstanding first request (%s)",
+	async (slowStart) => {
+		const { client, feed, refresh } = setupRateHealth();
+		const { release, read } = pendingSnapshot();
+		const loadMacro = vi.fn(async () => feed.status ?? "absent");
+		if (slowStart) loadMacro.mockImplementationOnce(read);
+		const loadHistory = vi.fn(async () => "pinned");
+		const loadIndustry = vi.fn(async () => "independent");
+		function Probe() {
+			const health = useSystemDataHealth();
+			const macro = useQuery({ queryKey: ["markets", "macro", { mode: "live" }], queryFn: loadMacro });
+			useQuery({ queryKey: ["markets", "macro", { mode: "historical" }], queryFn: loadHistory });
+			useQuery({ queryKey: ["markets", "industry", { mode: "live" }], queryFn: loadIndustry });
+			return (
+				<div>
+					{health.data?.current_clock.as_of_date} {macro.data}
+				</div>
+			);
+		}
+		render(
+			<QueryClientProvider client={client}>
+				<Probe />
+			</QueryClientProvider>,
+		);
+		await screen.findByText(slowStart ? "2026-12-26" : "2026-12-26 ready");
+		for (const next of ["empty_suspect", "failed", "ready", null, "ready"]) {
+			feed.status = next;
+			await refresh();
+			if (next === "empty_suspect") {
+				try {
+					await waitFor(() => expect(loadMacro).toHaveBeenCalledTimes(2));
+				} finally {
+					release();
+				}
+			}
+			await screen.findByText(`2026-12-26 ${next ?? "absent"}`);
+			expect(screen.queryByText(/prior snapshot/)).toBeNull();
+		}
+		await refresh();
+		expect(loadMacro).toHaveBeenCalledTimes(6);
+		expect(loadHistory).toHaveBeenCalledTimes(1);
+		expect(loadIndustry).toHaveBeenCalledTimes(1);
+	},
+);
+
+it.each(["failure", "reversal"])("discards a pending clock read after a health %s", async (change) => {
+	const { client, feed, refresh } = setupRateHealth();
+	const { release, read } = pendingSnapshot();
+	const loadMacro = vi.fn(async () => feed.status);
+	const loadIndustry = vi.fn(async () => "independent");
+	function Probe() {
+		useSystemDataHealth();
+		const phase = useQueryClockStore((s) => (s.liveDate ? s.livePhase : "PRE_OPEN"));
+		const macro = useQuery({ queryKey: ["markets", "macro", { mode: "live", phase }], queryFn: loadMacro });
+		useQuery({ queryKey: ["markets", "industry", { mode: "live", phase }], queryFn: loadIndustry });
+		return (
+			<div>
+				{phase} {macro.data}
+			</div>
+		);
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Probe />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("PRE_OPEN ready");
+	await waitFor(() => expect(useQueryClockStore.getState().liveDate).toBe("2026-12-26"));
+	loadMacro.mockImplementationOnce(read);
+	feed.clock.phase = "POST_CLOSE";
+	try {
+		await refresh();
+		await waitFor(() => expect(loadMacro).toHaveBeenCalledTimes(2));
+		await screen.findByText("POST_CLOSE");
+		if (change === "failure") feed.status = "failed";
+		else feed.clock.phase = "PRE_OPEN";
+		await refresh();
+		await screen.findByText(change === "failure" ? "POST_CLOSE failed" : "PRE_OPEN ready");
+	} finally {
+		release();
+	}
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.queryByText(/prior snapshot/)).toBeNull();
+	if (change === "failure") expect(loadIndustry).toHaveBeenCalledTimes(2);
+});
+
+it("discards a late inactive result before returning to a still-fresh cache key", async () => {
+	const { client, feed, refresh } = setupRateHealth();
+	function Probe() {
+		useSystemDataHealth();
+		return null;
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Probe />
+		</QueryClientProvider>,
+	);
+	await waitFor(() => expect(useQueryClockStore.getState().liveDate).toBe("2026-12-26"));
+	const { release, read } = pendingSnapshot();
+	const queryKey = ["markets", "macro", { mode: "live" }];
+	const late = client.fetchQuery({ queryKey, queryFn: read }).catch(() => undefined);
+	feed.status = "failed";
+	try {
+		await refresh();
+		await waitFor(() => expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true));
+	} finally {
+		release();
+	}
+	await late;
+	expect(await client.fetchQuery({ queryKey, queryFn: async () => feed.status })).toBe("failed");
+});
+
+it("leaves a historical calendar first read usable while retiring an inactive live read", async () => {
+	const { client, feed, refresh } = setupRateHealth("fin_earnings_events");
+	const current = useQueryClockStore.getState();
+	current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+	current.enterHistorical("2026-12-25", "POST_CLOSE");
+	const calendar = { startDate: "2026-12-01", endDate: "2026-12-31" };
+	const key = marketsQueries.calendar({ ...calendar, asOfDate: "2026-12-25", phase: "POST_CLOSE" }, null).queryKey;
+	const live = marketsQueries.calendar(calendar, "2026-12-26|PRE_OPEN").queryKey;
+	const { release, read } = pendingSnapshot();
+	const call = vi.fn(read);
+	function HistoricalCalendar() {
+		useSystemDataHealth();
+		const query = useQuery({ queryKey: key, queryFn: call });
+		return <p>{query.data ?? query.fetchStatus}</p>;
+	}
+	const late = client.fetchQuery({ queryKey: live, queryFn: read }).catch(() => undefined);
+	render(
+		<QueryClientProvider client={client}>
+			<HistoricalCalendar />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("fetching");
+	await waitFor(() => expect(client.getQueryState(systemDataHealthKeys.all)?.status).toBe("success"));
+	try {
+		feed.status = "failed";
+		await refresh();
+		await waitFor(() => expect(client.getQueryState(live)?.isInvalidated).toBe(true));
+		expect(client.getQueryState(key)?.fetchStatus).toBe("fetching");
+	} finally {
+		release();
+	}
+	await late;
+	await screen.findByText("prior snapshot");
+	expect(call).toHaveBeenCalledTimes(1);
+	expect(await client.fetchQuery({ queryKey: key, queryFn: async () => "updated calendar" })).toBe("updated calendar");
+	expect(await client.fetchQuery({ queryKey: live, queryFn: async () => feed.status })).toBe("failed");
+});
+
+it("refreshes overview ERP when only the China macro fallback is repaired", async () => {
+	const { client, feed, refresh } = setupRateHealth("macro_cn_indicator_vintages");
+	feed.status = "failed";
+	const queryKey = marketsQueries.macroOverview(10, {
+		mode: "live",
+		asOfDate: "2026-12-26",
+		phase: "PRE_OPEN",
+	}).queryKey;
+	const load = vi.fn(async () => (feed.status === "ready" ? "7.50%" : "unavailable"));
+	function Overview() {
+		const health = useSystemDataHealth();
+		const result = useQuery({ queryKey, queryFn: load });
+		return (
+			<p>
+				{health.data?.current_clock.as_of_date} {result.data}
+			</p>
+		);
+	}
+	render(
+		<QueryClientProvider client={client}>
+			<Overview />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("2026-12-26 unavailable");
+	feed.status = "ready";
+	await refresh();
+	await screen.findByText("2026-12-26 7.50%");
+	expect(load).toHaveBeenCalledTimes(2);
+});
+
+it.each(
+	(["live", "history-open", "history-away"] as const).flatMap((visit) => [
+		{ visit, observations: 0, dailyChanges: false, expected: 2 },
+		{ visit, observations: 2, dailyChanges: false, expected: 1 },
+		{ visit, observations: 2, dailyChanges: true, expected: 2 },
+	]),
+)(
+	"uses the original clock for $visit after a source repair ($observations, $dailyChanges)",
+	async ({ visit, observations, dailyChanges, expected }) => {
+		const { client, feed, refresh } = setupRateHealth(
+			"macro_cn_indicator_vintages",
+			...(dailyChanges ? ["rate_cn_yield_daily"] : []),
+		);
+		const current = useQueryClockStore.getState();
+		current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+		const clock =
+			visit === "live"
+				? ({ mode: "live", asOfDate: "2026-12-26", phase: "PRE_OPEN" } as const)
+				: ({ mode: "historical", asOfDate: "2026-12-25", phase: "POST_CLOSE" } as const);
+		if (visit !== "live") current.enterHistorical("2026-12-25", "POST_CLOSE");
+		const calls: URLSearchParams[] = [];
+		const getParams = (request: Request) => {
+			const params = new URL(request.url).searchParams;
+			calls.push(params);
+			return params;
+		};
+		server.use(
+			http.get("/api/v1/markets/macro-quadrants", ({ request }) => {
+				const projection = getParams(request).get("projection");
+				return HttpResponse.json({
+					data: {
+						projection,
+						lake_generation_id: feed.generation,
+						q1_erp_bands: { cn_yield: { source: "rate_cn_yield_daily", observation_count: observations } },
+						...(projection === "overview" ? { price_points: [] } : { q2_cn_us_spread: null }),
+					},
+				});
+			}),
+			http.get("/api/v1/markets/context", ({ request }) => {
+				getParams(request);
+				return HttpResponse.json({ data: { source_snapshot_ids: [`context-${feed.generation}`] } });
+			}),
+		);
+		function Views() {
+			const overview = useQuery(marketsQueries.macroOverview(10, clock));
+			const full = useQuery(marketsQueries.macro(10, clock));
+			const context = useQuery(marketsQueries.currentContext(undefined, clock));
+			return (
+				<p>
+					{overview.data?.lake_generation_id}/{full.data?.lake_generation_id}/{context.data?.source_snapshot_ids[0]}
+				</p>
+			);
+		}
+		function Page({ open }: { open: boolean }) {
+			const health = useSystemDataHealth();
+			return (
+				<>
+					<span>{health.data?.datasets[0]?.lake_generation_id}</span>
+					{open && <Views />}
+				</>
+			);
+		}
+		const page = (open: boolean) => (
+			<QueryClientProvider client={client}>
+				<Page open={open} />
+			</QueryClientProvider>
+		);
+		const view = render(page(true));
+		await screen.findByText("41/41/context-41");
+		await screen.findByText("41");
+		if (visit === "history-away") {
+			view.rerender(page(false));
+			act(() => current.returnToLive());
+		}
+		feed.generation = 42;
+		await refresh();
+		await screen.findByText("42");
+		if (visit !== "live") {
+			if (visit === "history-open") {
+				expect(screen.getByText("41/41/context-41")).toBeVisible();
+				view.rerender(page(false));
+			} else act(() => current.enterHistorical("2026-12-25", "POST_CLOSE"));
+			expect(calls).toHaveLength(3);
+			view.rerender(page(true));
+		}
+		await screen.findByText(expected === 2 ? "42/42/context-42" : "41/41/context-42");
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		expect(calls.filter((p) => p.get("projection") === "overview")).toHaveLength(expected);
+		expect(calls.filter((p) => p.get("projection") === "full")).toHaveLength(expected);
+		expect(calls.filter((p) => !p.has("projection"))).toHaveLength(2);
+		for (const params of calls) {
+			expect(params.get("as_of_date")).toBe(clock.asOfDate);
+			expect(params.get("phase")).toBe(clock.phase);
+		}
+	},
+);
+
+function historicalAnalysis(pinned: boolean) {
+	return instrumentQueries.technicalAnalysis({
+		mode: "historical",
+		assetClass: "stock",
+		id: "600519",
+		instrumentId: 600519,
+		effectiveDate: "2026-12-25",
+		effectivePhase: "POST_CLOSE",
+		body: {
+			ticker: "600519.SH",
+			instrument_name: "贵州茅台",
+			as_of_date: "2026-12-25",
+			phase: "POST_CLOSE",
+			source_snapshot_ids: pinned ? ["lake:eq_bar_daily:gen-41"] : [],
+			spec: {
+				algorithm_version: "technical-analysis.v1",
+				atr_window: 14,
+				donchian_window: 20,
+				macd_fast: 12,
+				macd_signal: 9,
+				macd_slow: 26,
+				return_window: 20,
+				rsi_window: 14,
+				slope_window: 5,
+				spec_id: "technical-analysis-core",
+				spec_version: "1",
+				support_resistance_window: 60,
+				timeframes: ["daily", "weekly"],
+				trend_window: 20,
+				volatility_window: 20,
+				volume_window: 20,
+			},
+		},
+	});
+}
+
+it.each(["pending", "cached", "pinned"])(
+	"keeps history open and resolves corrected bars on explicit re-entry (%s)",
+	async (scenario) => {
+		const { client, feed, refresh } = setupRateHealth("eq_bar_daily");
+		const current = useQueryClockStore.getState();
+		current.setLiveBoundary("2026-12-26", "PRE_OPEN");
+		current.enterHistorical("2026-12-25", "POST_CLOSE");
+		const options = historicalAnalysis(scenario === "pinned");
+		const { read, release } = pendingSnapshot();
+		const requests: unknown[] = [];
+		server.use(
+			http.post("/api/v1/instruments/:instrument_id/technical-analysis", async ({ request }) => {
+				const gen = feed.generation;
+				requests.push(await request.json());
+				if (scenario === "pending" && requests.length === 1) await read();
+				return HttpResponse.json({ data: { snapshot_id: `bars ${gen}` } });
+			}),
+		);
+		function Analysis() {
+			const result = useQuery(options);
+			return <p>{result.data?.snapshot_id ?? result.fetchStatus}</p>;
+		}
+		function Page({ open }: { open: boolean }) {
+			const health = useSystemDataHealth();
+			return (
+				<>
+					<span>{health.data?.datasets[0]?.lake_generation_id}</span>
+					{open && <Analysis />}
+				</>
+			);
+		}
+		const renderPage = (open: boolean) => (
+			<QueryClientProvider client={client}>
+				<Page open={open} />
+			</QueryClientProvider>
+		);
+		const view = render(renderPage(true));
+		await screen.findByText("41");
+		await waitFor(() => expect(requests).toHaveLength(1));
+		if (scenario !== "pending") {
+			await screen.findByText("bars 41");
+			view.rerender(renderPage(false));
+			act(() => current.returnToLive());
+		}
+		try {
+			feed.generation = 42;
+			await refresh();
+			await screen.findByText("42");
+			if (scenario === "pending")
+				await waitFor(() => expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(true));
+		} finally {
+			release();
+		}
+		if (scenario === "pending") {
+			await screen.findByText("bars 41");
+			view.rerender(renderPage(false));
+		}
+		expect(requests).toHaveLength(1);
+		act(() => current.enterHistorical("2026-12-25", "POST_CLOSE"));
+		view.rerender(renderPage(true));
+		await screen.findByText(scenario === "pinned" ? "bars 41" : "bars 42");
+		await waitFor(() => expect(client.isFetching({ queryKey: options.queryKey })).toBe(0));
+		expect(requests).toHaveLength(scenario === "pinned" ? 1 : 2);
+		for (const request of requests)
+			expect(request).toMatchObject({
+				as_of_date: "2026-12-25",
+				phase: "POST_CLOSE",
+				source_snapshot_ids: scenario === "pinned" ? ["lake:eq_bar_daily:gen-41"] : [],
+			});
+	},
+);
+
+it("does not join obsolete market reads when reopening the same historical clock mid-flight", async () => {
+	const { client, feed, refresh } = setupRateHealth("eq_bar_daily", "etf_bar_daily");
+	const clock = { mode: "historical", asOfDate: "2026-12-25", phase: "POST_CLOSE" } as const;
+	useQueryClockStore.getState().enterHistorical(clock.asOfDate, clock.phase);
+	const { read, release } = pendingSnapshot();
+	const calls: URL[] = [];
+	const paths = ["industry-heatmap", "etf-rotation", "context"];
+	server.use(
+		...paths.map((name) =>
+			http.get(`/api/v1/markets/${name}`, async ({ request }) => {
+				const generation = feed.generation;
+				const url = new URL(request.url);
+				calls.push(url);
+				if (generation === 41) await read();
+				return HttpResponse.json({
+					data: {
+						projection: url.searchParams.get("projection") ?? "full",
+						lake_generation_id: generation,
+						source_snapshot_ids: [`context-${generation}`],
+					},
+				});
+			}),
+		),
+	);
+	function Views() {
+		const industry = useQuery(marketsQueries.industry(clock));
+		const etf = useQuery(marketsQueries.etf(clock));
+		const context = useQuery(marketsQueries.currentContext(undefined, clock));
+		return (
+			<p>
+				{industry.data?.lake_generation_id}/{etf.data?.lake_generation_id}/{context.data?.source_snapshot_ids[0]}
+			</p>
+		);
+	}
+	function Page({ open }: { open: boolean }) {
+		const health = useSystemDataHealth();
+		return (
+			<>
+				<span>{health.data?.datasets[0]?.lake_generation_id}</span>
+				{open && <Views />}
+			</>
+		);
+	}
+	const page = (open: boolean) => (
+		<QueryClientProvider client={client}>
+			<Page open={open} />
+		</QueryClientProvider>
+	);
+	const view = render(page(true));
+	try {
+		await screen.findByText("41");
+		await waitFor(() => expect(calls).toHaveLength(3));
+		feed.generation = 42;
+		await refresh();
+		await screen.findByText("42");
+		expect(calls).toHaveLength(3);
+		view.rerender(page(false));
+		view.rerender(page(true));
+		await screen.findByText("42/42/context-42");
+	} finally {
+		release();
+	}
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.getByText("42/42/context-42")).toBeVisible();
+	for (const name of paths) expect(calls.filter((url) => url.pathname.endsWith(`/${name}`))).toHaveLength(2);
+	for (const { searchParams } of calls) {
+		expect(searchParams.get("as_of_date")).toBe(clock.asOfDate);
+		expect(searchParams.get("phase")).toBe(clock.phase);
+	}
 });

@@ -17,7 +17,7 @@ from typing import Final, Literal, Protocol, Self
 import polars as pl
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import ReferenceReaderPort
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
     WorkstationBackupService,
@@ -29,6 +29,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.ingestion._bar_context import (
+    all_bars_quarantined,
     incoming_instrument_ids,
     latest_prior_in_partition,
     load_companion_anchor_frame,
@@ -1046,7 +1047,7 @@ class DataLakeWaveScheduler:
         try:
             self._on_refresh_master(target_date)
         except Exception as exc:
-            detail = f"{type(exc).__name__}: {exc}"
+            detail = f"{type(exc).__name__}: {failure_detail(exc)}"
             logger.warning(
                 "Wave1 daily master & alias refresh failed",
                 event="wave1_master_refresh_failed",
@@ -1301,7 +1302,7 @@ class DataLakeWaveScheduler:
                     "Weekly eltdx dividend reconciliation failed (isolated)",
                     event="weekly_dividend_reconcile_error",
                     target_date=target_date.isoformat(),
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=f"{type(exc).__name__}: {failure_detail(exc)}",
                 )
         if self._on_weekly_dual_source_audit is not None:
             try:
@@ -1311,7 +1312,7 @@ class DataLakeWaveScheduler:
                     "Weekly eltdx dual-source audit failed (isolated)",
                     event="weekly_dual_source_audit_error",
                     target_date=target_date.isoformat(),
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=f"{type(exc).__name__}: {failure_detail(exc)}",
                 )
 
     def _maybe_run_monthly_calendar_refresh(
@@ -1334,7 +1335,7 @@ class DataLakeWaveScheduler:
                 "Monthly trading calendar refresh failed (isolated)",
                 event="monthly_calendar_refresh_error",
                 target_date=target_date.isoformat(),
-                error=f"{type(exc).__name__}: {exc}",
+                error=f"{type(exc).__name__}: {failure_detail(exc)}",
             )
 
     def _has_physical_date_for_dataset(
@@ -1924,6 +1925,15 @@ class DataLakeWaveScheduler:
                         companion_anchor_frame=companion_anchor,
                     ),
                 )
+                if all_bars_quarantined(dataset_key, gate_outcome.frame):
+                    raise EmptySuspectError(
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        row_count=payload.frame.height,
+                        baseline_row_count=None,
+                        reason="all_bars_quarantined",
+                        source=payload.source,
+                    )
                 wm_status: Literal["ready", "degraded"] = (
                     "degraded" if gate_outcome.status == "degraded" else "ready"
                 )
@@ -2002,7 +2012,7 @@ class DataLakeWaveScheduler:
             )
         except Exception as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
-            detail = f"{type(exc).__name__}: {exc}"
+            detail = f"{type(exc).__name__}: {failure_detail(exc)}"
             self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
                     wave=effective_wave,

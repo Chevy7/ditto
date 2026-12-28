@@ -26,7 +26,6 @@ from ditto_features.market_context.etf_rotation import (
 from ditto_features.market_context.macro_quadrants import (
     CSI300_CODE,
     FUTURES_PRODUCTS,
-    cn_yield_points,
     compute_alfred_vintage_revisions,
     compute_cn_us_spread_series,
     compute_erp_band_series,
@@ -34,7 +33,6 @@ from ditto_features.market_context.macro_quadrants import (
     compute_futures_basis_series,
     compute_limit_sentiment_series,
     compute_small_cap_turnover_share,
-    normalize_yield_decimal,
 )
 from ditto_kernel.etf_taxonomy import (
     CANONICAL_ETF_ASSET_CLASSES,
@@ -44,6 +42,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.scalars import finite_float as safe_float
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import (
     latest_visible_date,
@@ -53,6 +52,11 @@ from ditto_application.queries._lake_frames import (
     resolve_latest_watermark_clock,
     shift_date_clamped,
     subtract_years,
+)
+from ditto_application.queries.market_yields import (
+    MarketYieldReader,
+    YieldEvidence,
+    YieldSeries,
 )
 
 __all__ = [
@@ -74,6 +78,8 @@ __all__ = [
     "IndustryHeatmapGroupView",
     "IndustryHeatmapView",
     "LimitSentimentPointView",
+    "MacroOverviewView",
+    "MacroPricePointView",
     "MacroQuadrantsView",
     "MarketsQueryFacade",
 ]
@@ -134,6 +140,8 @@ class ErpBandQuadrantView:
     effective_obs_count: int = 0
     calendar_obs_count: int = 0
     coverage_ratio: float | None = None
+    cn_yield_date: date | None = None
+    cn_yield: YieldEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +166,8 @@ class CnUsSpreadQuadrantView:
     latest_usdcny: float | None
     fx_symbol: str | None
     points: tuple[CnUsSpreadPointView, ...]
+    cn_yield: YieldEvidence | None = None
+    us_yield: YieldEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +270,27 @@ class FuturesSentimentQuadrantView:
 
 
 @dataclass(frozen=True, slots=True)
+class MacroPricePointView:
+    obs_date: date
+    gold_close: float | None
+    nasdaq_close: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class MacroOverviewView:
+    """ERP computed over the full window and exact prices for the three-year chart."""
+
+    clock: QueryClock | None
+    lake_generation_id: int | None
+    data_available: bool
+    lookback_years: int
+    q1_erp_bands: ErpBandQuadrantView
+    gold_symbol: str | None
+    nasdaq_symbol: str | None
+    price_points: tuple[MacroPricePointView, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class MacroQuadrantsView:
     """Complete read model powering ``GET /api/v1/markets/macro-quadrants``."""
 
@@ -270,6 +301,7 @@ class MacroQuadrantsView:
     q2_cn_us_spread: CnUsSpreadQuadrantView
     q3_fed_liquidity: FedLiquidityQuadrantView
     q4_futures_sentiment: FuturesSentimentQuadrantView
+    lake_generation_id: int | None = None
 
 
 # ----------------------------------------------------------------------
@@ -342,6 +374,7 @@ class IndustryHeatmapView:
     top_formal_industry_name: str | None = None
     top_formal_pct_change: float | None = None
     unclassified_summary: IndustryUnclassifiedSummaryView | None = None
+    lake_generation_id: int | None = None
 
 
 # ----------------------------------------------------------------------
@@ -396,6 +429,8 @@ class ETFRotationView:
     data_available: bool
     trade_date: date | None
     groups: tuple[ETFRotationGroupView, ...]
+    current_quote_count: int = 0
+    lake_generation_id: int | None = None
 
 
 def _empty_macro_quadrants(lookback_years: int) -> MacroQuadrantsView:
@@ -492,6 +527,7 @@ class MarketsQueryFacade:
         self._lake = lake_query
         self._reference_store = reference_store
         self._catalog_store = catalog_store
+        self._yields = MarketYieldReader(lake_query, reference_store, catalog_store)
         self._exchange = exchange
 
     # ------------------------------------------------------------------
@@ -513,75 +549,44 @@ class MarketsQueryFacade:
             .alias(alias)
         )
 
-    def _rate_yield_points(
-        self,
-        dataset_key: str,
-        codes: Sequence[str],
-        *,
-        clock: QueryClock,
-    ) -> list[tuple[date, float]]:
-        for code in codes:
-            iid = self._reference_store.resolve_instrument_id(code)
-            if iid is None:
-                continue
-            df = self._lake.query(dataset_key, clock=clock, instrument_ids=[iid])
-            if df.is_empty() or "yield_rate" not in df.columns:
-                continue
-            valid = df.filter(
-                pl.col("trade_date").is_not_null() & pl.col("yield_rate").is_not_null()
-            ).sort("trade_date")
-            pts: list[tuple[date, float]] = []
-            for td, raw_v in valid.select(["trade_date", "yield_rate"]).iter_rows():
-                val = safe_float(raw_v)
-                if isinstance(td, date) and val is not None:
-                    pts.append((td, normalize_yield_decimal(val)))
-            if pts:
-                return pts
-        return []
-
-    def get_macro_quadrants(
-        self,
-        *,
-        clock: QueryClock | None = None,
-        lookback_years: int = 10,
-    ) -> MacroQuadrantsView:
-        """Assemble Q1 ERP, Q2 CN-US spread, Q3 Fed liquidity, Q4 basis/vintages."""
+    def _macro_clock(
+        self, clock: QueryClock | None, lookback_years: int
+    ) -> QueryClock | None:
         if lookback_years < 1:
             raise AppQueryError(
                 "lookback_years must be >= 1",
                 code="MARKETS_INVALID_LOOKBACK",
                 lookback_years=lookback_years,
             )
-        resolved_clock = resolve_latest_watermark_clock(
-            self._catalog_store,
-            _MACRO_CLOCK_DATASETS,
-            clock=clock,
+        return resolve_latest_watermark_clock(
+            self._catalog_store, _MACRO_CLOCK_DATASETS, clock=clock
         )
-        if resolved_clock is None:
-            return _empty_macro_quadrants(lookback_years)
 
-        lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
-        cn_points = self._rate_yield_points(
-            "rate_cn_yield_daily",
-            ("CN10Y", "CN_BOND_YIELD_10Y"),
-            clock=resolved_clock,
-        )
-        if not cn_points:
-            cn_df = self._lake.query(
-                "macro_cn_indicator_vintages", clock=resolved_clock
-            )
-            cn_points = cn_yield_points(cn_df)
-        us_rate_points = self._rate_yield_points(
-            "rate_us_yield_daily",
-            ("US10Y", "DGS10", "US_BOND_YIELD_10Y"),
-            clock=resolved_clock,
-        )
-        fred_df = self._lake.query("macro_us_indicator_vintages", clock=resolved_clock)
+    def _macro_prices(
+        self,
+        resolved_clock: QueryClock,
+        lookback_start: date,
+        *,
+        fx_start: date | None = None,
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+        price_columns = ("instrument_id", "trade_date", "close")
+        index_columns = (*price_columns, "amount")
         fx_part = self._attach_vendor_code_col(
-            self._lake.query("fx_bar_daily", clock=resolved_clock), alias="symbol"
+            self._lake.query(
+                "fx_bar_daily",
+                clock=resolved_clock,
+                start_date=fx_start,
+                columns=price_columns,
+            ),
+            alias="symbol",
         )
         comm_part = self._attach_vendor_code_col(
-            self._lake.query("commodity_spot_bar_daily", clock=resolved_clock),
+            self._lake.query(
+                "commodity_spot_bar_daily",
+                clock=resolved_clock,
+                start_date=fx_start,
+                columns=price_columns,
+            ),
             alias="symbol",
         )
         fx_parts = [p for p in (fx_part, comm_part) if not p.is_empty()]
@@ -592,13 +597,19 @@ class MarketsQueryFacade:
         )
         cn_idx_part = self._attach_vendor_code_col(
             self._lake.query(
-                "idx_bar_daily", clock=resolved_clock, start_date=lookback_start
+                "idx_bar_daily",
+                clock=resolved_clock,
+                start_date=lookback_start,
+                columns=index_columns,
             ),
             alias="index_code",
         )
         global_idx_part = self._attach_vendor_code_col(
             self._lake.query(
-                "idx_global_bar_daily", clock=resolved_clock, start_date=lookback_start
+                "idx_global_bar_daily",
+                clock=resolved_clock,
+                start_date=lookback_start,
+                columns=index_columns,
             ),
             alias="index_code",
         )
@@ -609,20 +620,97 @@ class MarketsQueryFacade:
             else (idx_parts[0] if idx_parts else pl.DataFrame())
         )
 
+        return fx_df, idx_df
+
+    def get_macro_overview(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        lookback_years: int = 10,
+    ) -> MacroOverviewView:
+        """Read only the overview inputs without truncating the ERP distribution."""
+        generation = self._lake.latest_generation_id()
+        resolved_clock = self._macro_clock(clock, lookback_years)
+        if resolved_clock is None:
+            return MacroOverviewView(
+                clock=None,
+                lake_generation_id=None,
+                data_available=False,
+                lookback_years=lookback_years,
+                q1_erp_bands=_empty_macro_quadrants(lookback_years).q1_erp_bands,
+                gold_symbol=None,
+                nasdaq_symbol=None,
+                price_points=(),
+            )
+        lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
+        cn = self._yields.china(resolved_clock)
         q1 = self._build_q1_erp_bands(
             resolved_clock,
             lookback_start=lookback_start,
-            cn_points=cn_points,
+            cn=cn,
+            include_points=False,
+        )
+        price_start = max(lookback_start, subtract_years(resolved_clock.as_of_date, 3))
+        fx_df, idx_df = self._macro_prices(
+            resolved_clock, price_start, fx_start=price_start
+        )
+        prices = compute_fed_liquidity_series(
+            lookback_start=price_start,
+            fred_df=pl.DataFrame(),
+            fx_df=fx_df,
+            idx_df=idx_df,
+        )
+        points = tuple(
+            MacroPricePointView(p.obs_date, p.gold_close, p.nasdaq_close)
+            for p in prices.points
+            if p.gold_close is not None or p.nasdaq_close is not None
+        )
+        return MacroOverviewView(
+            lake_generation_id=require_lake_generation(
+                self._lake.latest_generation_id(), generation
+            ),
+            clock=resolved_clock,
+            data_available=bool(q1.effective_obs_count or points),
+            lookback_years=lookback_years,
+            q1_erp_bands=q1,
+            gold_symbol=prices.gold_symbol,
+            nasdaq_symbol=prices.nasdaq_symbol,
+            price_points=points,
+        )
+
+    def get_macro_quadrants(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        lookback_years: int = 10,
+    ) -> MacroQuadrantsView:
+        """Assemble Q1 ERP, Q2 CN-US spread, Q3 Fed liquidity, Q4 basis/vintages."""
+        generation = self._lake.latest_generation_id()
+        resolved_clock = self._macro_clock(clock, lookback_years)
+        if resolved_clock is None:
+            return _empty_macro_quadrants(lookback_years)
+
+        lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
+        cn = self._yields.china(resolved_clock)
+        fred_df = self._lake.query("macro_us_indicator_vintages", clock=resolved_clock)
+        us = self._yields.us(resolved_clock, fred_df)
+        fx_df, idx_df = self._macro_prices(resolved_clock, lookback_start)
+        q1 = self._build_q1_erp_bands(
+            resolved_clock,
+            lookback_start=lookback_start,
+            cn=cn,
         )
         q2_res = compute_cn_us_spread_series(
             lookback_start=lookback_start,
-            cn_points=cn_points,
-            us_rate_points=us_rate_points,
+            cn_points=cn.points,
+            us_rate_points=us.points,
             fred_df=fred_df,
             fx_df=fx_df,
         )
         q2 = CnUsSpreadQuadrantView(
             latest_date=q2_res.latest_date,
+            cn_yield=cn.evidence,
+            us_yield=us.evidence,
             latest_cn_10y=q2_res.latest_cn_10y,
             latest_us_10y=q2_res.latest_us_10y,
             latest_spread=q2_res.latest_spread,
@@ -685,6 +773,9 @@ class MarketsQueryFacade:
             or q4.alfred_vintages
         )
         return MacroQuadrantsView(
+            lake_generation_id=require_lake_generation(
+                self._lake.latest_generation_id(), generation
+            ),
             clock=resolved_clock,
             data_available=data_available,
             lookback_years=lookback_years,
@@ -699,7 +790,8 @@ class MarketsQueryFacade:
         clock: QueryClock,
         *,
         lookback_start: date,
-        cn_points: Sequence[tuple[date, float]],
+        cn: YieldSeries,
+        include_points: bool = True,
     ) -> ErpBandQuadrantView:
         csi_iid = self._reference_store.resolve_instrument_id(CSI300_CODE)
         val_df = (
@@ -708,11 +800,12 @@ class MarketsQueryFacade:
                 clock=clock,
                 start_date=lookback_start,
                 instrument_ids=[csi_iid],
+                columns=("trade_date", "pe_ttm"),
             )
             if csi_iid is not None
             else pl.DataFrame()
         )
-        res = compute_erp_band_series(val_df, cn_points, index_code=CSI300_CODE)
+        res = compute_erp_band_series(val_df, cn.points, index_code=CSI300_CODE)
         effective_obs = len(res.points)
         cal_obs = 0
         if res.latest_date is not None and lookback_start <= res.latest_date:
@@ -726,6 +819,8 @@ class MarketsQueryFacade:
                 cal_obs = effective_obs
         cov_ratio = round(effective_obs / cal_obs, 6) if cal_obs > 0 else None
         return ErpBandQuadrantView(
+            cn_yield_date=res.points[-1].yield_date if res.points else None,
+            cn_yield=cn.evidence,
             index_code=res.index_code,
             latest_date=res.latest_date,
             latest_pe_ttm=res.latest_pe_ttm,
@@ -745,7 +840,9 @@ class MarketsQueryFacade:
                     erp=p.erp,
                 )
                 for p in res.points
-            ),
+            )
+            if include_points
+            else (),
             effective_obs_count=effective_obs,
             calendar_obs_count=cal_obs,
             coverage_ratio=cov_ratio,
@@ -912,6 +1009,7 @@ class MarketsQueryFacade:
         clock: QueryClock | None = None,
     ) -> IndustryHeatmapView:
         """Assemble SW L1 industry treemap with explicit missing/suspended statuses."""
+        generation = self._lake.latest_generation_id()
         resolved_clock = resolve_default_clock(
             self._catalog_store,
             ("eq_bar_daily",),
@@ -936,6 +1034,9 @@ class MarketsQueryFacade:
         trade_date = latest_visible_date(eq_df, "trade_date")
         if trade_date is None:
             return IndustryHeatmapView(
+                lake_generation_id=require_lake_generation(
+                    self._lake.latest_generation_id(), generation
+                ),
                 clock=resolved_clock,
                 data_available=False,
                 trade_date=None,
@@ -1034,6 +1135,9 @@ class MarketsQueryFacade:
         total_amount = sum(g.total_amount for g in all_groups)
         total_circ_mv = sum(g.total_circ_mv for g in all_groups)
         return IndustryHeatmapView(
+            lake_generation_id=require_lake_generation(
+                self._lake.latest_generation_id(), generation
+            ),
             clock=resolved_clock,
             data_available=bool(all_groups),
             trade_date=trade_date,
@@ -1303,6 +1407,7 @@ class MarketsQueryFacade:
         clock: QueryClock | None = None,
     ) -> ETFRotationView:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
+        generation = self._lake.latest_generation_id()
         resolved_clock = resolve_default_clock(
             self._catalog_store,
             ("etf_bar_daily", "eq_bar_daily"),
@@ -1364,6 +1469,7 @@ class MarketsQueryFacade:
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
+        current_quote_count = 0
         for iid in all_etf_ids:
             m = compute_etf_rotation_item_metrics(
                 instrument_id=iid,
@@ -1372,6 +1478,13 @@ class MarketsQueryFacade:
                 nav_history=nav_rows_by_id.get(iid, []),
                 clock=resolved_clock,
             )
+            if (
+                latest_trade_date is not None
+                and m.trade_date == latest_trade_date
+                and m.close is not None
+                and m.close > 0
+            ):
+                current_quote_count += 1
             bucketed[m.asset_class_group].append(
                 ETFRotationItemView(
                     instrument_id=m.instrument_id,
@@ -1426,8 +1539,12 @@ class MarketsQueryFacade:
             )
 
         return ETFRotationView(
+            lake_generation_id=require_lake_generation(
+                self._lake.latest_generation_id(), generation
+            ),
             clock=resolved_clock,
             data_available=bool(all_etf_ids and not etf_df.is_empty()),
+            current_quote_count=current_quote_count,
             trade_date=latest_trade_date,
             groups=tuple(groups),
         )

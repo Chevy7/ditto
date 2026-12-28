@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 from ditto_application.queries.market_context import (
     MarketContextFacade,
@@ -16,6 +16,7 @@ from ditto_application.queries.market_context import (
     MarketContextMetric,
     MarketContextQueryService,
     MarketContextRequest,
+    MarketSnapshotsUnavailableError,
     UnavailableMarketContextSource,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
@@ -204,23 +205,36 @@ def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
         knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
         source_snapshot_ids=(
+            "lake:eq_bar_daily:gen-1",
+            "lake:idx_bar_daily:gen-2",
+        ),
+    )
+
+    for ids in (
+        (
             "lake:equity_daily:gen-a",
             "lake:equity_daily:gen-b",
             "lake:macro_us_fred:gen-c",
         ),
-    )
+        ("lake:eq_bar_daily:gen-1", "lake:eq_bar_daily:gen-2"),
+    ):
+        with pytest.raises(AppQueryError) as error:
+            facade.get_context(replace(request, source_snapshot_ids=ids))
+        assert error.value.field_errors[0].pointer == "/source_snapshot_id"
+        query.get_context.assert_not_called()
 
     assert facade.get_context(request) == "market-context-view"
-
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == request.source_snapshot_ids
     assert [item.dataset_id for item in context.source_snapshots] == [
-        "equity_daily",
-        "macro_us_fred",
+        "eq_bar_daily",
+        "idx_bar_daily",
     ]
     assert context.source_snapshots[0].source_snapshot_ids == (
-        "lake:equity_daily:gen-a",
-        "lake:equity_daily:gen-b",
+        "lake:eq_bar_daily:gen-1",
+    )
+    assert context.source_snapshots[1].source_snapshot_ids == (
+        "lake:idx_bar_daily:gen-2",
     )
     assert context.source_snapshots[0].dataset_version == "lake"
 
@@ -230,9 +244,12 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
     lake_market.catalog_store = MagicMock()
     lake_market.catalog_store.get_watermark.side_effect = lambda key: (
-        object() if key in {"eq_bar_daily", "idx_bar_daily"} else None
+        SimpleNamespace(
+            status="ready", lake_generation_id=1, latest_business_date=date(2026, 8, 31)
+        )
+        if key in {"eq_bar_daily", "idx_bar_daily"}
+        else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -246,6 +263,8 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     )
 
     assert result == "market-context-view"
+    # A second lookup can label the selected frame with a newer publication.
+    lake_market.version_id.assert_not_called()
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == (
         "lake:eq_bar_daily:gen-1",
@@ -307,8 +326,8 @@ def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> 
     facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
 
     with pytest.raises(
-        AppQueryError,
-        match="market context requires unique explicit source snapshot IDs",
+        MarketSnapshotsUnavailableError,
+        match="no market snapshots in observation window",
     ):
         facade.get_context(
             MarketContextRequest(
@@ -332,7 +351,6 @@ def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
         if key in {"eq_bar_daily", "idx_bar_daily"}
         else None
     )
-    lake_market.version_id.side_effect = lambda key: f"lake:{key}:gen-1"
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -360,3 +378,57 @@ def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
                     publication_cutoff=out_of_range,
                 )
             )
+
+
+def test_partial_inputs_do_not_produce_a_balanced_conclusion_or_guidance() -> None:
+    context = _context()
+    facts = _facts(context)
+    balanced = replace(
+        facts.regime_input,
+        advancing_count=500,
+        declining_count=500,
+        benchmark_return_20d=0.0,
+        small_cap_return_20d=0.0,
+        large_cap_return_20d=0.0,
+        realized_volatility_20d=0.20,
+        global_return_1d=0.0,
+        macro_surprise_score=0.0,
+        macro_trend_score=0.0,
+    )
+
+    def read(inputs: MarketRegimeInput):
+        return MarketContextQueryService(
+            _Source(replace(facts, regime_input=inputs), []), MarketRegimeService()
+        ).get_context(context)
+
+    full = read(balanced)
+    assert full.status == "ready"
+    assert full.regime_label == "balanced"
+    partial = read(replace(balanced, macro_surprise_score=None))
+    assert partial.status == "degraded"
+    assert partial.regime_label is None
+    assert partial.impacts == ()
+    assert "macro_surprise_score" in partial.missing_inputs
+
+
+def test_drift_during_read_cannot_certify_a_market_context() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.lake_query.latest_generation_id.side_effect = [41, 42]
+    lake_market.catalog_store.get_watermark.side_effect = lambda key: (
+        SimpleNamespace(
+            status="ready",
+            lake_generation_id=41,
+            latest_business_date=date(2026, 12, 25),
+        )
+        if key == "eq_bar_daily"
+        else None
+    )
+    query = MagicMock()
+    query.get_context.return_value = MarketContextQueryService(
+        _Source(_facts(_context()), []), MarketRegimeService()
+    ).get_context(_context())
+    at = datetime(2026, 12, 26, 1, tzinfo=UTC)
+    with pytest.raises(AppConflictError):
+        MarketContextFacade(lake_market=lake_market, query=query).get_context(
+            MarketContextRequest(as_of=at, knowledge_cutoff=at, publication_cutoff=at)
+        )

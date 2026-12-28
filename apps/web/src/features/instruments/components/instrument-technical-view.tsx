@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useLayoutEffect, useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
@@ -7,6 +7,8 @@ import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import type { TechnicalAnalysisDirection, TechnicalAnalysisIndicator } from "../api/technical-analysis";
 import { useInstrumentTechnicalAnalysis } from "../hooks/use-instrument-technical-analysis";
+
+import { type TechnicalResearchEvidence, technicalResearchEvidence } from "../model/technical-evidence";
 
 type Direction = TechnicalAnalysisDirection;
 type Reading = TechnicalAnalysisIndicator;
@@ -57,13 +59,25 @@ export function InstrumentTechnicalView({
 }: {
 	readonly id: string;
 	readonly observeDate?: string | undefined;
-	readonly onSnapshotIdentity?: (snapshotId: string | null) => void;
+	readonly onSnapshotIdentity?: (evidence: TechnicalResearchEvidence | null) => void;
 }) {
 	const { analysis, effectiveDate, effectivePhase, identity } = useInstrumentTechnicalAnalysis(id, observeDate);
 
-	useEffect(() => {
-		onSnapshotIdentity?.(analysis.data?.snapshot_id ?? null);
-	}, [analysis.data?.snapshot_id, onSnapshotIdentity]);
+	const evidence = useMemo(
+		() =>
+			technicalResearchEvidence({
+				instrumentId: id,
+				observeDate: effectiveDate,
+				identityReady: identity.isSuccess,
+				settled: analysis.isSuccess && analysis.fetchStatus === "idle",
+				reading: analysis.data,
+			}),
+		[id, effectiveDate, identity.isSuccess, analysis.isSuccess, analysis.fetchStatus, analysis.data],
+	);
+	useLayoutEffect(() => {
+		onSnapshotIdentity?.(evidence);
+		return () => onSnapshotIdentity?.(null);
+	}, [evidence, onSnapshotIdentity]);
 
 	if (!effectiveDate) {
 		return (

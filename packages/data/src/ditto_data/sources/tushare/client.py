@@ -8,12 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace
-from queue import SimpleQueue
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 
 import httpx
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError
@@ -25,6 +24,7 @@ from ditto_data.sources.base import (
 )
 from ditto_data.sources.circuit_breaker import CircuitBreaker
 from ditto_data.sources.http_evidence import observe_provider_request
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.transport.aimd_limiter import (
     AIMDCongestionController,
     CriticalityTier,
@@ -33,6 +33,7 @@ from ditto_data.sources.tushare.transport.aimd_limiter import (
     current_tushare_lane_cap,
     get_shared_aimd_controller,
     get_shared_circuit_breaker,
+    is_fatal_source_error,
     is_transient_rate_limit_error,
     max_retry_attempts,
 )
@@ -243,6 +244,13 @@ class TushareResilienceControls:
     criticality_tier: CriticalityTier | None = None
 
 
+def _failure_priority(error: Exception) -> int:
+    """A batch can skip a denied endpoint only when every failure allows it."""
+    if is_permission_denied_error(error):
+        return 2
+    return 0 if is_fatal_source_error(error) else 1
+
+
 class TushareClient:
     """
     Tushare Pro API client.
@@ -415,7 +423,7 @@ class TushareClient:
                     max_attempts=attempts,
                     wait_seconds=round(wait_seconds, 2),
                     effective_lanes=self._aimd.effective_limit,
-                    error=str(error)[:200],
+                    error=failure_detail(error, limit=200),
                 )
                 time.sleep(wait_seconds)
         raise RuntimeError("unreachable retry termination")  # pragma: no cover
@@ -522,9 +530,10 @@ class TushareClient:
 
         except DataSourceError as exc:
             if _should_retry_tushare_error(exc):
-                self._aimd.on_congestion(reason=str(exc))
+                reason = failure_detail(exc)
+                self._aimd.on_congestion(reason=reason)
                 self._circuit_breaker.record_transient_failure(
-                    is_probe=is_probe, reason=str(exc)
+                    is_probe=is_probe, reason=reason
                 )
             else:
                 self._circuit_breaker.record_non_transient_outcome(is_probe=is_probe)
@@ -1051,19 +1060,43 @@ class TushareClient:
             return [query_one(self, item) for item in items]
         caller_context = copy_context()
         with ExitStack() as stack:
-            idle: SimpleQueue[TushareClient] = SimpleQueue()
-            for _ in range(lanes):
-                idle.put(stack.enter_context(self._lane()))
+            workers = [stack.enter_context(self._lane()) for _ in range(lanes)]
+            # Reserve one item per lane. Pool.map over the full input hides a
+            # later error behind a slow first response and eagerly drains the queue.
+            next_index = lanes
+            stopped = False
+            dispatch = Lock()
+            results: dict[int, pl.DataFrame] = {}
+            failures: dict[int, Exception] = {}
 
-            def run(item: T) -> pl.DataFrame:
-                worker = idle.get()
-                try:
-                    return caller_context.copy().run(query_one, worker, item)
-                finally:
-                    idle.put(worker)
+            def run(lane: int) -> None:
+                nonlocal next_index, stopped
+                index = lane
+                while True:
+                    try:
+                        frame = caller_context.copy().run(
+                            query_one, workers[lane], items[index]
+                        )
+                    except BaseException as error:
+                        with dispatch:
+                            stopped = True
+                            if isinstance(error, Exception):
+                                failures[index] = error
+                                return
+                        raise
+                    with dispatch:
+                        results[index] = frame
+                        if stopped or next_index >= len(items):
+                            return
+                        index = next_index
+                        next_index += 1
 
             with ThreadPoolExecutor(max_workers=lanes) as pool:
-                return list(pool.map(run, items))
+                list(pool.map(run, range(lanes)))
+            if failures:
+                index = min(failures, key=lambda i: (_failure_priority(failures[i]), i))
+                raise failures[index]
+            return [results[i] for i in range(len(items))]
 
     @contextmanager
     def _lane(self) -> Generator[TushareClient]:

@@ -17,13 +17,15 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion._bar_context import (
+    all_bars_quarantined,
     load_dividend_ex_dates,
     load_prior_bar_frame,
 )
+from ditto_data.ingestion.descriptors.types import clamped_dataset_range
 from ditto_data.ingestion.doctor import (
     DataLakeDoctor,
     DoctorReport,
@@ -115,6 +117,14 @@ class BootstrapSources:
     exchange: str = "SSE"
     alias_syncer: Callable[[], int] | None = None
     quarterly_dataset_fetcher: Callable[[str, int, int], pl.DataFrame] | None = None
+    full_end: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PartitionResult:
+    written_row_count: int = 0
+    is_degraded: bool = False
+    missing: BootstrapFailedPartition | None = None
 
 
 @dataclass(slots=True)
@@ -128,6 +138,7 @@ class _BackfillRunState:
     on_progress: Callable[[BootstrapProgressEvent], None] | None
     cancel_event: threading.Event | None
     failed_pass1: list[BootstrapFailedPartition] = field(default_factory=list)
+    unpublished: list[BootstrapFailedPartition] = field(default_factory=list)
     degraded_datasets: set[str] = field(default_factory=set)
 
     def is_cancelled(self) -> bool:
@@ -240,6 +251,7 @@ class DataLakeBootstrap:
         self._quarterly_fetcher = sources.quarterly_dataset_fetcher
         self._dataset_keys = tuple(sources.dataset_keys)
         self._exchange = sources.exchange
+        self._full_end = sources.full_end or datetime.now(_SHANGHAI_TZ).date()
         if staging_dir is not None:
             self._staging_dir: Path | None = staging_dir.expanduser()
         elif catalog_store.db_path.name != ":memory:":
@@ -284,7 +296,7 @@ class DataLakeBootstrap:
                 year=year,
                 quarter=quarter,
                 path=str(stage_file),
-                error=str(exc)[:160],
+                error=failure_detail(exc, limit=160),
             )
             stage_file.unlink(missing_ok=True)
             return None
@@ -295,8 +307,7 @@ class DataLakeBootstrap:
             return None
 
         q_start, q_end = _quarter_bounds(year, quarter)
-        today = datetime.now(_SHANGHAI_TZ).date()
-        effective_end = min(q_end, today)
+        effective_end = min(q_end, self._full_end)
         if effective_end >= q_start:
             expected_days = self._reference_store.list_trading_days(
                 q_start, effective_end, exchange=self._exchange
@@ -402,6 +413,10 @@ class DataLakeBootstrap:
                 dividend_ex_dates=div_ex_dates,
             )
             target_frame = gate_outcome.frame
+            if target_frame.is_empty() or all_bars_quarantined(
+                dataset_key, target_frame
+            ):
+                return [], False
             degraded = gate_outcome.status == "degraded"
             wm_status: Literal["ready", "degraded"] = (
                 "degraded" if degraded else "ready"
@@ -444,8 +459,47 @@ class DataLakeBootstrap:
             logger.warning(
                 "Bootstrap progress callback raised an error",
                 event="bootstrap_progress_callback_error",
-                error=str(exc),
+                error=failure_detail(exc),
             )
+
+    def _empty_partition(
+        self, dataset_key: str, year: int | None, state: _BackfillRunState
+    ) -> _PartitionResult:
+        """Require positive evidence for a closed window when rows are mandatory."""
+        if (
+            state.is_cancelled()
+            or not LAKE_DATASET_SPECS[dataset_key].require_non_empty_on_open_day
+        ):
+            return _PartitionResult()
+        window = clamped_dataset_range(
+            dataset_key,
+            date(year if year is not None else state.start_year, 1, 1),
+            min(
+                date(year if year is not None else state.end_year, 12, 31),
+                self._full_end,
+            ),
+        )
+        if window is None:
+            return _PartitionResult()
+        start, end = window
+        if self._reference_store.list_trading_days(start, end, exchange=self._exchange):
+            error = "no published rows for open trading days"
+        else:
+            calendar_rows = self._reference_store.list_calendar_range(
+                start, end, exchange=self._exchange
+            )
+            if len(calendar_rows) == (end - start).days + 1 and not any(
+                row["is_open"] for row in calendar_rows
+            ):
+                return _PartitionResult()
+            error = "trading calendar cannot confirm a closed window"
+        return _PartitionResult(
+            missing=BootstrapFailedPartition(
+                dataset_key=dataset_key,
+                year=year,
+                error=error,
+            )
+        )
 
     def _execute_single_partition(
         self,
@@ -453,7 +507,7 @@ class DataLakeBootstrap:
         *,
         year: int | None,
         state: _BackfillRunState,
-    ) -> tuple[int, bool]:
+    ) -> _PartitionResult:
         spec = LAKE_DATASET_SPECS[dataset_key]
         is_yearly = spec.partitioned_by_year and year is not None
         if is_yearly and year is not None:
@@ -466,16 +520,20 @@ class DataLakeBootstrap:
             frame = self._yearly_fetcher(dataset_key, state.end_year)
 
         if state.is_cancelled() or frame.is_empty():
-            return 0, False
+            return self._empty_partition(dataset_key, year, state)
 
         receipts, degraded = self._commit_frame(dataset_key, frame, yearly=is_yearly)
-        if not receipts:
-            return 0, degraded
+        rows = sum(r.row_count for r in receipts)
+        if not rows:
+            # A staged quarter with no usable output must be fetched again.
+            if year is not None and dataset_key in _QUARTERLY_STAGED_DATASETS:
+                self._clear_year_staging(dataset_key, year)
+            return self._empty_partition(dataset_key, year, state)
         state.completed.add(token)
         self._catalog_store.save_bootstrap_checkpoint(state.completed)
         if is_yearly and year is not None and dataset_key in _QUARTERLY_STAGED_DATASETS:
             self._clear_year_staging(dataset_key, year)
-        return sum(r.row_count for r in receipts), degraded
+        return _PartitionResult(written_row_count=rows, is_degraded=degraded)
 
     def _handle_partition_error(
         self,
@@ -488,7 +546,7 @@ class DataLakeBootstrap:
     ) -> tuple[Literal["degraded", "deferred"], str]:
         spec = LAKE_DATASET_SPECS[dataset_key]
         if spec.auxiliary_permission_degradable and is_permission_denied_error(exc):
-            detail = f"permission_denied: {exc}"
+            detail = f"permission_denied: {failure_detail(exc)}"
             state.degraded_datasets.add(dataset_key)
             self._emit_progress(
                 state.on_progress,
@@ -513,7 +571,7 @@ class DataLakeBootstrap:
                     year=year,
                     status="failed",
                     rows_written=rows_so_far,
-                    detail=str(exc),
+                    detail=failure_detail(exc),
                 ),
             )
             raise exc
@@ -522,7 +580,7 @@ class DataLakeBootstrap:
             BootstrapFailedPartition(
                 dataset_key=dataset_key,
                 year=year,
-                error=str(exc),
+                error=failure_detail(exc),
             )
         )
         logger.warning(
@@ -531,9 +589,9 @@ class DataLakeBootstrap:
             dataset_key=dataset_key,
             year=year,
             tier=spec.criticality_tier,
-            error=str(exc)[:200],
+            error=failure_detail(exc, limit=200),
         )
-        return "deferred", f"deferred_to_heal_pass: {exc}"
+        return "deferred", f"deferred_to_heal_pass: {failure_detail(exc)}"
 
     def _backfill_single_file_dataset(
         self,
@@ -554,9 +612,7 @@ class DataLakeBootstrap:
             )
             return 1
         try:
-            rows_written, degraded = self._execute_single_partition(
-                dataset_key, year=None, state=state
-            )
+            result = self._execute_single_partition(dataset_key, year=None, state=state)
         except Exception as exc:
             outcome, detail = self._handle_partition_error(
                 dataset_key, year=None, exc=exc, rows_so_far=0, state=state
@@ -572,27 +628,26 @@ class DataLakeBootstrap:
                     ),
                 )
             return 0
+        detail = None
+        status: Literal["failed", "degraded", "succeeded"]
         if state.is_cancelled():
-            self._emit_progress(
-                state.on_progress,
-                BootstrapProgressEvent(
-                    phase="dataset",
-                    dataset_key=dataset_key,
-                    status="failed",
-                    rows_written=rows_written,
-                    detail="cancelled",
-                ),
-            )
-            return 0
-        if degraded:
+            status, detail = "failed", "cancelled"
+        elif result.missing is not None:
+            state.unpublished.append(result.missing)
+            status, detail = "failed", result.missing.error
+        elif result.is_degraded:
             state.degraded_datasets.add(dataset_key)
+            status = "degraded"
+        else:
+            status = "succeeded"
         self._emit_progress(
             state.on_progress,
             BootstrapProgressEvent(
                 phase="dataset",
                 dataset_key=dataset_key,
-                status="degraded" if degraded else "succeeded",
-                rows_written=rows_written,
+                status=status,
+                rows_written=result.written_row_count,
+                detail=detail,
             ),
         )
         return 0
@@ -608,7 +663,7 @@ class DataLakeBootstrap:
         total_rows = 0
         any_failed = False
         any_degraded = False
-        degraded_detail: str | None = None
+        progress_detail: str | None = None
         eff_start_year = (
             max(2007, state.start_year - 2)
             if dataset_key == "fin_statement_vintages"
@@ -633,13 +688,19 @@ class DataLakeBootstrap:
                 ),
             )
             try:
-                rows_written, degraded = self._execute_single_partition(
+                result = self._execute_single_partition(
                     dataset_key, year=year, state=state
                 )
                 if state.is_cancelled():
                     break
-                total_rows += rows_written
-                any_degraded = any_degraded or degraded
+                # Empty reads remain resumable, without an extra request or a
+                # checkpoint. Record gaps separately from retryable exceptions.
+                if result.missing is not None:
+                    state.unpublished.append(result.missing)
+                    any_failed = True
+                    progress_detail = result.missing.error
+                total_rows += result.written_row_count
+                any_degraded = any_degraded or result.is_degraded
             except Exception as exc:
                 outcome, detail = self._handle_partition_error(
                     dataset_key,
@@ -650,7 +711,7 @@ class DataLakeBootstrap:
                 )
                 if outcome == "degraded":
                     any_degraded = True
-                    degraded_detail = detail
+                    progress_detail = detail
                     break
                 any_failed = True
 
@@ -685,7 +746,7 @@ class DataLakeBootstrap:
                 dataset_key=dataset_key,
                 status=status,
                 rows_written=total_rows,
-                detail=degraded_detail,
+                detail=progress_detail,
             ),
         )
         return skipped
@@ -733,7 +794,7 @@ class DataLakeBootstrap:
                     ),
                 )
                 try:
-                    rows_written, degraded = self._execute_single_partition(
+                    result = self._execute_single_partition(
                         dataset_key, year=year, state=state
                     )
                     if state.is_cancelled():
@@ -755,8 +816,10 @@ class DataLakeBootstrap:
                             ),
                         )
                         continue
+                    if result.missing is not None:
+                        raise DataError(result.missing.error)
                     healed += 1
-                    if degraded:
+                    if result.is_degraded:
                         state.degraded_datasets.add(dataset_key)
                     self._emit_progress(
                         state.on_progress,
@@ -764,8 +827,8 @@ class DataLakeBootstrap:
                             phase="heal_pass",
                             dataset_key=dataset_key,
                             year=year,
-                            status="degraded" if degraded else "succeeded",
-                            rows_written=rows_written,
+                            status="degraded" if result.is_degraded else "succeeded",
+                            rows_written=result.written_row_count,
                             detail="healed_on_pass2",
                         ),
                     )
@@ -774,7 +837,7 @@ class DataLakeBootstrap:
                         BootstrapFailedPartition(
                             dataset_key=dataset_key,
                             year=year,
-                            error=str(exc),
+                            error=failure_detail(exc),
                         )
                     )
                     self._emit_progress(
@@ -784,7 +847,7 @@ class DataLakeBootstrap:
                             dataset_key=dataset_key,
                             year=year,
                             status="failed",
-                            detail=str(exc),
+                            detail=failure_detail(exc),
                         ),
                     )
         return healed, unresolved
@@ -875,7 +938,11 @@ class DataLakeBootstrap:
             healed_partitions, unresolved_failures = self._run_heal_pass(state)
         is_cancelled = state.is_cancelled()
 
-        if unresolved_failures and raise_on_unresolved and not is_cancelled:
+        # A first-pass empty read alone remains resumable. If healing failed,
+        # the exception needs to identify every gap, including initial empties.
+        heal_failed = bool(unresolved_failures)
+        unresolved_failures.extend(state.unpublished)
+        if heal_failed and raise_on_unresolved and not is_cancelled:
             summary = ", ".join(
                 f"{item.dataset_key}:{item.year or 'all'} ({item.error})"
                 for item in unresolved_failures

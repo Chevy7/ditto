@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ditto_apps.models.market_yields import YieldEvidenceResponse
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 from ditto_apps.models.today import OptionalQueryClockParams
 
@@ -38,6 +39,8 @@ __all__ = [
     "LiveMarketQuoteItemResponse",
     "LivePairedSpreadUnit",
     "LiveQuoteFreshnessState",
+    "MacroOverviewResponse",
+    "MacroPricePointResponse",
     "MacroQuadrantsQueryParams",
     "MacroQuadrantsResponse",
     "MarketsClockQueryParams",
@@ -60,6 +63,7 @@ class MarketsClockQueryParams(OptionalQueryClockParams):
 class MacroQuadrantsQueryParams(OptionalQueryClockParams):
     """HTTP query parameters for ``GET /api/v1/markets/macro-quadrants``."""
 
+    projection: Literal["full", "overview"] = "full"
     lookback_years: int = Field(
         default=10,
         ge=1,
@@ -114,6 +118,8 @@ class ErpBandQuadrantResponse(BaseModel):
     effective_obs_count: int = 0
     calendar_obs_count: int = 0
     coverage_ratio: float | None = None
+    cn_yield_date: str | None = None
+    cn_yield: YieldEvidenceResponse | None = None
     points: list[ErpBandPointResponse] = Field(default_factory=list)
 
 
@@ -135,6 +141,8 @@ class CnUsSpreadQuadrantResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     latest_date: str | None = None
+    cn_yield: YieldEvidenceResponse | None = None
+    us_yield: YieldEvidenceResponse | None = None
     latest_cn_10y: float | None = None
     latest_us_10y: float | None = None
     latest_spread: float | None = None
@@ -249,12 +257,39 @@ class FuturesSentimentQuadrantResponse(BaseModel):
     alfred_vintages: list[AlfredVintageAnnotationResponse] = Field(default_factory=list)
 
 
+class MacroPricePointResponse(BaseModel):
+    """Exact observations on one day, without carrying prices across markets."""
+
+    model_config = _RESPONSE_CONFIG
+
+    obs_date: str
+    gold_close: float | None
+    nasdaq_close: float | None
+
+
+class MacroOverviewResponse(BaseModel):
+    """Ten-year (by default) ERP metrics and up to three years of prices."""
+
+    model_config = _RESPONSE_CONFIG
+
+    projection: Literal["overview"]
+    clock: QueryClockBoundaryResponse | None
+    lake_generation_id: int | None = Field(ge=0)
+    data_available: bool
+    lookback_years: int
+    q1_erp_bands: ErpBandQuadrantResponse
+    gold_symbol: str | None
+    nasdaq_symbol: str | None
+    price_points: list[MacroPricePointResponse]
+
+
 class MacroQuadrantsResponse(BaseModel):
     """Full response payload for ``GET /api/v1/markets/macro-quadrants``."""
 
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     lookback_years: int
     q1_erp_bands: ErpBandQuadrantResponse
@@ -325,6 +360,7 @@ class IndustryHeatmapResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
     trade_date: str | None = None
     total_amount: float
@@ -405,7 +441,9 @@ class ETFRotationResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     clock: QueryClockBoundaryResponse | None = None
+    lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
+    current_quote_count: int = Field(ge=0)
     trade_date: str | None = None
     groups: list[ETFRotationGroupResponse] = Field(default_factory=list)
 

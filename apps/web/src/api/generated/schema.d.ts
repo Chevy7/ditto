@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 360a0b0f5bd65c176225079082092a2b51ee758c6e36ab17a96b34f5e8cc965c
+ * Schema SHA-256: 30c8f79d67465af503231cc4bd3942fa5e510a29e60d97a77812582ad24577db
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -4994,18 +4994,6 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[MacroQuadrantsResponse] */
-        APIResponse_MacroQuadrantsResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["MacroQuadrantsResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
         /** APIResponse[ManualAccountCatalogResponse] */
         APIResponse_ManualAccountCatalogResponse_: {
             /** @description 响应数据 */
@@ -5934,6 +5922,21 @@ export interface components {
         APIResponse_UndoLastSignalPlanLegResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["UndoLastSignalPlanLegResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[Union[MacroQuadrantsResponse, MacroOverviewResponse]] */
+        APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["MacroQuadrantsResponse"] | components["schemas"]["MacroOverviewResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -9339,6 +9342,7 @@ export interface components {
          * @description Q2: CN-US 10Y spread vs USDCNY.
          */
         CnUsSpreadQuadrantResponse: {
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
             /** Fx Symbol */
             fx_symbol?: string | null;
             /** Latest Cn 10Y */
@@ -9353,6 +9357,7 @@ export interface components {
             latest_usdcny?: number | null;
             /** Points */
             points?: components["schemas"]["CnUsSpreadPointResponse"][];
+            us_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
         };
         /** @enum {string} */
         CombineMethodParam: "equal_weight" | "icir_weighted" | "sequential_orthogonalize" | "rolling_ridge";
@@ -11355,10 +11360,14 @@ export interface components {
          */
         ETFRotationResponse: {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Current Quote Count */
+            current_quote_count: number;
             /** Data Available */
             data_available: boolean;
             /** Groups */
             groups?: components["schemas"]["ETFRotationGroupResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Trade Date */
             trade_date?: string | null;
         };
@@ -11444,6 +11453,9 @@ export interface components {
              * @default 0
              */
             calendar_obs_count: number;
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
+            /** Cn Yield Date */
+            cn_yield_date?: string | null;
             /** Coverage Ratio */
             coverage_ratio?: number | null;
             /** Current Percentile Rank */
@@ -13529,6 +13541,8 @@ export interface components {
             expected_formal_count: number;
             /** Industries */
             industries?: components["schemas"]["IndustryHeatmapGroupResponse"][];
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Top Formal Change Rate */
             top_formal_change_rate?: number | null;
             /** Top Formal Industry Code */
@@ -14858,6 +14872,43 @@ export interface components {
          */
         MacroFrequency: "daily" | "weekly" | "monthly" | "quarterly";
         /**
+         * MacroOverviewResponse
+         * @description Ten-year (by default) ERP metrics and up to three years of prices.
+         */
+        MacroOverviewResponse: {
+            clock: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Gold Symbol */
+            gold_symbol: string | null;
+            /** Lake Generation Id */
+            lake_generation_id: number | null;
+            /** Lookback Years */
+            lookback_years: number;
+            /** Nasdaq Symbol */
+            nasdaq_symbol: string | null;
+            /** Price Points */
+            price_points: components["schemas"]["MacroPricePointResponse"][];
+            /**
+             * Projection
+             * @constant
+             */
+            projection: "overview";
+            q1_erp_bands: components["schemas"]["ErpBandQuadrantResponse"];
+        };
+        /**
+         * MacroPricePointResponse
+         * @description Exact observations on one day, without carrying prices across markets.
+         */
+        MacroPricePointResponse: {
+            /** Gold Close */
+            gold_close: number | null;
+            /** Nasdaq Close */
+            nasdaq_close: number | null;
+            /** Obs Date */
+            obs_date: string;
+        };
+        /**
          * MacroQuadrantsResponse
          * @description Full response payload for ``GET /api/v1/markets/macro-quadrants``.
          */
@@ -14865,6 +14916,8 @@ export interface components {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Data Available */
             data_available: boolean;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             /** Lookback Years */
             lookback_years: number;
             q1_erp_bands: components["schemas"]["ErpBandQuadrantResponse"];
@@ -14887,12 +14940,15 @@ export interface components {
             cn_10y_yield?: number | null;
             /** Cn Us 10Y Spread */
             cn_us_10y_spread?: number | null;
+            cn_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
             /** Csi300 Erp */
             csi300_erp?: number | null;
             /** Csi300 Pe Ttm */
             csi300_pe_ttm?: number | null;
             /** Csi300 Valuation Date */
             csi300_valuation_date?: string | null;
+            /** Erp Yield Date */
+            erp_yield_date?: string | null;
             /** Fed Liquidity Date */
             fed_liquidity_date?: string | null;
             /** Fed Net Liquidity Bn Usd */
@@ -14905,6 +14961,7 @@ export interface components {
             us_10y_date?: string | null;
             /** Us 10Y Yield */
             us_10y_yield?: number | null;
+            us_yield?: components["schemas"]["YieldEvidenceResponse"] | null;
         };
         /**
          * MacroStressShockTierResponse
@@ -15409,6 +15466,10 @@ export interface components {
             freshness: "fresh" | "stale" | "missing";
             /** Name */
             name: string;
+            /** Observation Count */
+            observation_count?: number | null;
+            /** Observed On */
+            observed_on?: string | null;
             /**
              * Trend
              * @enum {string}
@@ -15436,9 +15497,9 @@ export interface components {
             /** Evidence Refs */
             evidence_refs: string[];
             /** Feature Set Id */
-            feature_set_id: string;
+            feature_set_id: string | null;
             /** Feature Version */
-            feature_version: string;
+            feature_version: string | null;
             /** Impacts */
             impacts: components["schemas"]["MarketContextImpactResponse"][];
             /**
@@ -15462,7 +15523,7 @@ export interface components {
             /** Source Snapshot Ids */
             source_snapshot_ids: string[];
             /** Source Snapshot Set Id */
-            source_snapshot_set_id: string;
+            source_snapshot_set_id: string | null;
             /**
              * Status
              * @enum {string}
@@ -22241,6 +22302,8 @@ export interface components {
             /** Data Available */
             data_available: boolean;
             data_lineage_summary?: components["schemas"]["DataLineageSummaryResponse"] | null;
+            /** Lake Generation Id */
+            lake_generation_id?: number | null;
             macro_pulse: components["schemas"]["MacroSentimentPulseResponse"];
             market_breadth: components["schemas"]["MarketBreadthResponse"];
             /** Pending Corporate Actions */
@@ -23879,6 +23942,27 @@ export interface components {
             trade_count: number;
             /** Year */
             year: number;
+        };
+        /**
+         * YieldEvidenceResponse
+         * @description PIT sample bounds with current source health.
+         */
+        YieldEvidenceResponse: {
+            /** First Date */
+            first_date: string | null;
+            /** Generation Id */
+            generation_id: number | null;
+            /** Last Date */
+            last_date: string | null;
+            /** Observation Count */
+            observation_count: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "rate_cn_yield_daily" | "rate_us_yield_daily" | "macro_cn_indicator_vintages" | "macro_us_indicator_vintages";
+            /** Status */
+            status: ("ready" | "degraded" | "empty_suspect" | "failed" | "optional_skip" | "pending") | null;
         };
         ditto_platform__foundation__json_types__JsonValue: components["schemas"]["JsonPrimitive"] | components["schemas"]["ditto_platform__foundation__json_types__JsonValue"][] | {
             [key: string]: components["schemas"]["ditto_platform__foundation__json_types__JsonValue"];
@@ -29100,6 +29184,7 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
                 phase?: components["schemas"]["QueryPhase"] | null;
+                projection?: "full" | "overview";
                 /** @description Historical lookback window in years (1-30, default 10) */
                 lookback_years?: number;
             };
@@ -29120,7 +29205,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_MacroQuadrantsResponse_"];
+                    "application/json": components["schemas"]["APIResponse_Union_MacroQuadrantsResponse__MacroOverviewResponse__"];
                 };
             };
             /** @description Bad request */

@@ -68,10 +68,3 @@ export type MarketCatalogQuery = MarketQueryResult<MarketCatalog>;
 export type MarketCatalogSummaryQuery = MarketQueryResult<MarketCatalogSummary>;
 export type MarketObservationDatesQuery = MarketQueryResult<MarketAssetLatestDates>;
 export type MarketContextQuery = MarketQueryResult<MarketContext>;
-
-export function regimeLabel(label?: MarketContext["regime_label"]): string {
-	if (label === "risk_on") return "风险偏好";
-	if (label === "risk_off") return "风险规避";
-	if (label === "balanced") return "均衡";
-	return "暂无结论";
-}

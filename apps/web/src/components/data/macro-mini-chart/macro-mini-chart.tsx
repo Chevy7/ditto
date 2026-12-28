@@ -94,6 +94,7 @@ function buildPath(
 	[min, max]: [number, number],
 ): {
 	readonly path: string;
+	readonly isolated: string;
 	readonly lastX: number;
 	readonly lastY: number;
 	readonly lastValue: number;
@@ -103,6 +104,7 @@ function buildPath(
 	const { width: plotW, height: plotH } = plotSize;
 	const span = max - min || 1;
 	const parts: string[] = [];
+	const isolated: string[] = [];
 	let drawing = false;
 	let lastX = PAD_LEFT;
 	let lastY = PAD_TOP + plotH / 2;
@@ -118,7 +120,13 @@ function buildPath(
 		}
 		const x = PAD_LEFT + (count <= 1 ? plotW / 2 : (i / (count - 1)) * plotW);
 		const y = PAD_TOP + ((max - val) / span) * plotH;
-		parts.push(`${drawing ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`);
+		const point = `${x.toFixed(1)},${y.toFixed(1)}`;
+		if (!drawing && (i + 1 === count || !Number.isFinite(values[i + 1]))) {
+			// A zero-length stroke with round caps draws a dot. Batch all dots into one SVG path.
+			isolated.push(`M${point}h0`);
+		} else {
+			parts.push(`${drawing ? "L" : "M"}${point}`);
+		}
 		drawing = true;
 		lastX = x;
 		lastY = y;
@@ -127,8 +135,8 @@ function buildPath(
 		lastIndex = i;
 	}
 
-	if (parts.length === 0 || !Number.isFinite(lastValue)) return null;
-	return { path: parts.join(" "), lastX, lastY, lastValue, finiteCount, lastIndex };
+	if (finiteCount === 0 || !Number.isFinite(lastValue)) return null;
+	return { path: parts.join(" "), isolated: isolated.join(" "), lastX, lastY, lastValue, finiteCount, lastIndex };
 }
 
 export function MacroMiniChart({
@@ -320,17 +328,30 @@ export function MacroMiniChart({
 							</text>
 						</g>
 					) : (
-						<path
-							key={item.spec.id}
-							data-series-id={item.spec.id}
-							d={item.path}
-							fill="none"
-							stroke={item.spec.color}
-							strokeWidth={1.75}
-							strokeDasharray={strokeDashArray(item.spec.lineStyle)}
-							strokeLinejoin="round"
-							strokeLinecap="round"
-						/>
+						<g key={item.spec.id}>
+							{item.isolated && (
+								<path
+									data-isolated={item.spec.id}
+									d={item.isolated}
+									fill="none"
+									stroke={item.spec.color}
+									strokeWidth={5}
+									strokeLinecap="round"
+								/>
+							)}
+							{item.path && (
+								<path
+									data-series-id={item.spec.id}
+									d={item.path}
+									fill="none"
+									stroke={item.spec.color}
+									strokeWidth={1.75}
+									strokeDasharray={strokeDashArray(item.spec.lineStyle)}
+									strokeLinejoin="round"
+									strokeLinecap="round"
+								/>
+							)}
+						</g>
 					),
 				)}
 
@@ -347,7 +368,7 @@ export function MacroMiniChart({
 							fontSize={12}
 							className="font-data"
 						>
-							{item.spec.label} {formatted}
+							{item.spec.label} {item.lastIndex === dates.length - 1 ? formatted : "—"}
 						</text>
 					);
 				})}

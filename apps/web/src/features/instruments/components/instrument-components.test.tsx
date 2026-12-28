@@ -488,7 +488,11 @@ describe("InstrumentHubPage overlays", () => {
 				observeDate="2026-06-05"
 				onAddWatchlist={() => undefined}
 				onClose={() => undefined}
-				technicalSnapshotId="technical-analysis:sha256:technical"
+				technicalEvidence={{
+					instrumentId: "2001724",
+					observeDate: "2026-06-05",
+					snapshotId: "technical-analysis:sha256:technical",
+				}}
 			/>,
 		);
 

@@ -231,6 +231,21 @@ def test_tushare_client_crosses_20s_fault_window_and_halves_aimd_on_429_and_disc
         (200, {"code": 50101, "msg": "daily quota exceeded"}, SourceRateLimitError),
         (
             200,
+            {"code": 403, "msg": "权限不足" + " " * 350 + "每天最多访问该接口10000次"},
+            SourceRateLimitError,
+        ),
+        (
+            200,
+            {"code": 50101, "msg": "权限不足" + " " * 350 + "IP超限"},
+            SourceRateLimitError,
+        ),
+        (
+            200,
+            {"code": 50101, "msg": "x" * 301 + "Daily Quota exceeded"},
+            SourceRateLimitError,
+        ),
+        (
+            200,
             {"code": 50101, "msg": "IP超限\uff0c请勿多IP调用"},
             SourceRateLimitError,
         ),
@@ -299,3 +314,19 @@ def test_shared_telemetry_and_lane_cap_context(respx_mock) -> None:
         assert snap.circuit_breaker_state == "closed"
     finally:
         reset_shared_tushare_telemetry(max_limit=8)
+
+
+def test_minute_limit_after_public_message_cut_still_uses_retry_budget(
+    respx_mock, fake_time
+) -> None:
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200,
+        json={
+            "code": 50101,
+            "msg": "权限不足" + " " * 350 + "每分钟最多访问该接口120次",
+        },
+    )
+    client = TushareClient(settings=_settings(fetch_lanes=4))
+    with tushare_criticality_tier("C3"), pytest.raises(SourceRateLimitError):
+        client.query("daily", "ts_code", limit=1, offset=0)
+    assert route.call_count == 3

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -503,3 +503,68 @@ def test_pre_open_use_and_waves_do_not_consume_same_day_close(tmp_path: Path) ->
     assert sum(w.ready_datasets for w in am.waves) == 0
     assert pm.latest_available_date == pm.use_readiness[0].latest_available_date == day
     assert sum(w.ready_datasets for w in pm.waves) > 0
+
+
+def test_weekend_pre_open_health_does_not_adopt_the_future_financial_date(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import patch
+
+    from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+    from ditto_data.reference.store import ReferenceStore
+
+    fri = date(2026, 12, 25)
+    sat = date(2026, 12, 26)
+    mon = date(2026, 12, 28)
+    ref = ReferenceStore(tmp_path)
+    ref.upsert_trading_calendar("SSE", [(fri, True), (sat, False), (mon, True)])
+    cat = LakeCatalogStore(tmp_path)
+
+    def row(
+        dataset: str, day: date, status: Literal["ready", "degraded"] = "ready"
+    ) -> DatasetWatermarkRow:
+        return DatasetWatermarkRow(
+            dataset,
+            "wave1",
+            day,
+            9,
+            1,
+            status,
+            "test",
+            "zero valid rows" if status == "degraded" else None,
+            False,
+            "2026-12-25T12:00:00Z",
+        )
+
+    rows = [
+        row("eq_bar_daily", fri),
+        row("fin_metric_vintages", mon),
+        row("rate_cn_yield_daily", fri, "degraded"),
+        row("eq_valuation_daily", date(2026, 12, 17)),
+        row("fin_statement_vintages", fri),
+        row("idx_bar_daily", fri),
+    ]
+    with patch.object(cat, "list_watermarks", return_value=rows):
+        health = SystemDataHealthQueryService(
+            reference_store=ref,
+            catalog_store=cat,
+            fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+            cst_clock=lambda: datetime(
+                2026, 12, 26, 9, tzinfo=ZoneInfo("Asia/Shanghai")
+            ),
+        ).get_data_health()
+    assert health.current_clock == QueryClock.pre_open(sat)
+    assert health.latest_available_date == fri
+    datasets = {item.dataset_key: item for item in health.datasets}
+    assert datasets["fin_metric_vintages"].latest_business_date == mon
+    assert datasets["rate_cn_yield_daily"].degraded_reason == "zero valid rows"
+    assert datasets["eq_valuation_daily"].latest_business_date == date(2026, 12, 17)
+    factor = next(
+        use for use in health.use_readiness if use.use_key == "factor_research"
+    )
+    assert factor.status == "blocked"
+    assert factor.latest_available_date is None
+    assert all(
+        use.latest_available_date is None or use.latest_available_date <= fri
+        for use in health.use_readiness
+    )

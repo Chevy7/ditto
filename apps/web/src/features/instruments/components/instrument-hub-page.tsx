@@ -21,6 +21,7 @@ import {
 	useInstrumentDetail,
 } from "../hooks/use-instrument-workspace";
 import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
+import type { TechnicalResearchEvidence } from "../model/technical-evidence";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
@@ -63,7 +64,7 @@ export function InstrumentHubPage({
 	const [localTab, setLocalTab] = useState<InstrumentHubTab>(() => normalizeTab(search.tab));
 	const [activeOverlay, setActiveOverlay] = useState<InstrumentOverlayId | null>(null);
 	const [feedback, setFeedback] = useState<string | null>(null);
-	const [technicalSnapshotId, setTechnicalSnapshotId] = useState<string | null>(null);
+	const [technicalEvidence, setTechnicalEvidence] = useState<TechnicalResearchEvidence | null>(null);
 
 	// Bidirectional sync when search.tab changes via URL navigation or back/forward.
 	const resolvedSearchTab = normalizeTab(search.tab);
@@ -72,6 +73,9 @@ export function InstrumentHubPage({
 	}, [resolvedSearchTab]);
 
 	const activeTab: InstrumentHubTab = onTabChange ? resolvedSearchTab : localTab;
+
+	const research =
+		activeTab === "technical" && technicalEvidence?.instrumentId === instrumentId ? technicalEvidence : null;
 
 	const handleTabChange = (nextValue: string) => {
 		const nextTab = normalizeTab(nextValue as InstrumentHubSearch["tab"]);
@@ -317,7 +321,7 @@ export function InstrumentHubPage({
 										<InstrumentTechnicalView
 											id={instrumentId}
 											observeDate={search.observeDate}
-											onSnapshotIdentity={setTechnicalSnapshotId}
+											onSnapshotIdentity={setTechnicalEvidence}
 										/>
 									</div>
 								</TabsContent>
@@ -342,7 +346,7 @@ export function InstrumentHubPage({
 				observeDate={search.observeDate}
 				onAddWatchlist={addWatchlist}
 				onClose={() => setActiveOverlay(null)}
-				technicalSnapshotId={technicalSnapshotId}
+				technicalEvidence={research}
 			/>
 		</>
 	);

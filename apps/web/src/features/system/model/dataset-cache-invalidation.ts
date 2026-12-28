@@ -2,10 +2,15 @@ import type { Query, QueryClient } from "@tanstack/react-query";
 import { type QueryClockPhase, useQueryClockStore } from "@/features/shell";
 import type { DatasetHealthEntry } from "../api/system";
 
-export type QueryKeyPrefix = readonly string[];
+export type QueryKeyPrefix = readonly [string, ...string[]];
 
 const TODAY_PREFIX: QueryKeyPrefix = ["today", "summary"];
 const MARKETS_PREFIX: QueryKeyPrefix = ["markets"];
+const MARKETS_MACRO_PREFIX: QueryKeyPrefix = ["markets", "macro"];
+const MACRO_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets", "macro-overview"];
+const MARKETS_INDUSTRY_PREFIX: QueryKeyPrefix = ["markets", "industry"];
+const MARKETS_ETF_PREFIX: QueryKeyPrefix = ["markets", "etf"];
+const CONTEXT_PREFIX: QueryKeyPrefix = ["market-evidence", "context"];
 const MARKETS_LIVE_OVERVIEW_PREFIX: QueryKeyPrefix = ["markets", "live-overview"];
 const MARKETS_CALENDAR_PREFIX: QueryKeyPrefix = ["markets-calendar"];
 const MARKET_EVIDENCE_PREFIX: QueryKeyPrefix = ["market-evidence"];
@@ -33,7 +38,6 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	// --- Equities (7 tables) ---
 	eq_bar_daily: [
 		TODAY_PREFIX,
-		MARKETS_PREFIX,
 		INSTRUMENTS_PREFIX,
 		INSTRUMENT_DUAL_CONTEXT_PREFIX,
 		WATCHLIST_PREFIX,
@@ -43,17 +47,19 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 		REVIEW_PREFIX,
 		TRADING_PREFIX,
 		FACTOR_LAB_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		MARKETS_INDUSTRY_PREFIX,
+		CONTEXT_PREFIX,
 	],
-	eq_valuation_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	eq_moneyflow_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
+	eq_valuation_daily: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX, MARKETS_INDUSTRY_PREFIX],
+	eq_moneyflow_daily: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	eq_chip_distribution_daily: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	eq_limit_hit_daily: [TODAY_PREFIX, MARKETS_PREFIX, SIGNALS_PREFIX],
-	eq_dragon_tiger_seat_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX],
-	eq_margin_daily: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
+	eq_limit_hit_daily: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_MACRO_PREFIX],
+	eq_dragon_tiger_seat_daily: [INSTRUMENTS_PREFIX],
+	eq_margin_daily: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	// --- ETFs (3 tables) ---
 	etf_bar_daily: [
 		TODAY_PREFIX,
-		MARKETS_PREFIX,
 		INSTRUMENTS_PREFIX,
 		WATCHLIST_PREFIX,
 		SCREENER_PREFIX,
@@ -61,28 +67,38 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 		RISK_PREFIX,
 		REVIEW_PREFIX,
 		TRADING_PREFIX,
+		MARKETS_ETF_PREFIX,
 	],
-	etf_nav_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX],
+	etf_nav_daily: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX, MARKETS_ETF_PREFIX],
 	etf_dividend_events: [TODAY_PREFIX, INSTRUMENTS_PREFIX, TRADING_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	// --- Indices (5 tables) ---
-	idx_bar_daily: [TODAY_PREFIX, MARKETS_PREFIX, INSTRUMENTS_PREFIX, SIGNALS_PREFIX, RISK_PREFIX, REVIEW_PREFIX],
-	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	idx_valuation_daily: [TODAY_PREFIX, MARKETS_PREFIX, REVIEW_PREFIX],
-	idx_constituent_weight_monthly: [MARKETS_PREFIX, REVIEW_PREFIX],
-	idx_sector_moneyflow_daily: [MARKETS_PREFIX, FACTOR_LAB_PREFIX],
+	idx_bar_daily: [
+		TODAY_PREFIX,
+		INSTRUMENTS_PREFIX,
+		SIGNALS_PREFIX,
+		RISK_PREFIX,
+		REVIEW_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		MACRO_OVERVIEW_PREFIX,
+		CONTEXT_PREFIX,
+	],
+	idx_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX, CONTEXT_PREFIX],
+	idx_valuation_daily: [TODAY_PREFIX, REVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
+	idx_constituent_weight_monthly: [REVIEW_PREFIX],
+	idx_sector_moneyflow_daily: [FACTOR_LAB_PREFIX, MARKETS_INDUSTRY_PREFIX],
 	// --- Futures, Crypto, Rates, FX & Commodities (8 tables) ---
 	fut_cn_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
 	fut_global_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	fut_index_basis_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
+	fut_index_basis_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX],
 	crypto_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	rate_cn_yield_daily: [TODAY_PREFIX, MARKETS_PREFIX, H10_RATES_PREFIX],
-	rate_us_yield_daily: [TODAY_PREFIX, MARKETS_PREFIX, H10_RATES_PREFIX],
-	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
-	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX],
+	rate_cn_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
+	rate_us_yield_daily: [TODAY_PREFIX, H10_RATES_PREFIX, MARKETS_MACRO_PREFIX],
+	fx_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
+	commodity_spot_bar_daily: [MARKETS_LIVE_OVERVIEW_PREFIX, MARKETS_MACRO_PREFIX, MACRO_OVERVIEW_PREFIX],
 	// --- Financials (3 tables) ---
 	fin_statement_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	fin_metric_vintages: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
-	fin_earnings_events: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX, MARKET_EVIDENCE_PREFIX],
+	fin_earnings_events: [TODAY_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	// --- Corporate Events & Pledge (6 tables) ---
 	corp_dividend_events: [TODAY_PREFIX, INSTRUMENTS_PREFIX, TRADING_PREFIX, SIGNALS_PREFIX, MARKETS_CALENDAR_PREFIX],
 	corp_repurchase_events: [INSTRUMENTS_PREFIX, MARKETS_CALENDAR_PREFIX, FACTOR_LAB_PREFIX],
@@ -91,12 +107,24 @@ export const DATASET_QUERY_PREFIX_MAP: Readonly<Record<string, readonly QueryKey
 	corp_holder_count_events: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	corp_equity_pledge_weekly: [INSTRUMENTS_PREFIX, FACTOR_LAB_PREFIX],
 	// --- Reference Intervals (3 tables) ---
-	ref_industry_intervals: [MARKETS_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX, RISK_PREFIX],
+	ref_industry_intervals: [
+		INSTRUMENTS_PREFIX,
+		SCREENER_PREFIX,
+		FACTOR_LAB_PREFIX,
+		RISK_PREFIX,
+		MARKETS_INDUSTRY_PREFIX,
+	],
 	ref_security_status_intervals: [TODAY_PREFIX, INSTRUMENTS_PREFIX, SCREENER_PREFIX, SIGNALS_PREFIX],
 	ref_margin_eligibility_intervals: [INSTRUMENTS_PREFIX, SCREENER_PREFIX, FACTOR_LAB_PREFIX],
 	// --- Macro Vintages (2 tables) ---
-	macro_us_indicator_vintages: [TODAY_PREFIX, MARKETS_PREFIX],
-	macro_cn_indicator_vintages: [TODAY_PREFIX, MARKETS_PREFIX, REVIEW_PREFIX],
+	macro_us_indicator_vintages: [TODAY_PREFIX, MARKETS_MACRO_PREFIX, CONTEXT_PREFIX],
+	macro_cn_indicator_vintages: [
+		TODAY_PREFIX,
+		REVIEW_PREFIX,
+		MARKETS_MACRO_PREFIX,
+		MACRO_OVERVIEW_PREFIX,
+		CONTEXT_PREFIX,
+	],
 	// --- Convertible Bonds & Exchange Repo (2 tables) ---
 	cb_bar_daily: [INSTRUMENTS_PREFIX],
 	rate_exchange_repo_daily: [TRADING_PREFIX],
@@ -118,31 +146,6 @@ export const ALL_LIVE_DOMAIN_QUERY_PREFIXES: readonly QueryKeyPrefix[] = [
 	FACTOR_LAB_PREFIX,
 	H10_RATES_PREFIX,
 ];
-
-export function buildDatasetGenerationMap(
-	datasets: readonly Pick<DatasetHealthEntry, "dataset_key" | "lake_generation_id">[],
-): Record<string, number> {
-	const map: Record<string, number> = {};
-	for (const entry of datasets) {
-		map[entry.dataset_key] = entry.lake_generation_id;
-	}
-	return map;
-}
-
-/** Return dataset keys whose `lake_generation_id` strictly increased vs `prev`. */
-export function diffDatasetGenerations(
-	prev: Readonly<Record<string, number>>,
-	next: Readonly<Record<string, number>>,
-): readonly string[] {
-	const changed: string[] = [];
-	for (const [datasetKey, nextGen] of Object.entries(next)) {
-		const prevGen = prev[datasetKey];
-		if (prevGen !== undefined && nextGen > prevGen) {
-			changed.push(datasetKey);
-		}
-	}
-	return changed;
-}
 
 /** Resolve deduplicated TanStack Query key prefixes affected by `changedDatasets`. */
 export function resolveAffectedQueryPrefixes(changedDatasets: readonly string[]): readonly QueryKeyPrefix[] {
@@ -172,66 +175,74 @@ export function queryKeyMatchesPrefix(queryKey: readonly unknown[], prefix: Quer
 
 export interface DataHealthSyncState {
 	committedClock: { readonly date: string; readonly phase: QueryClockPhase } | null;
-	committedGenerations: Record<string, number> | null;
-	readonly pendingFailedDatasets: Set<string>;
+	observedSources: ReadonlyMap<string, DatasetHealthEntry> | null;
+	refreshingClock: { readonly date: string; readonly phase: QueryClockPhase } | null;
+	readonly pendingDatasets: Set<string>;
 	lastProcessedUpdatedAt: number;
 	syncToken: number;
 }
 
-function isLiveDomainQuery(query: Query, prefixes: readonly QueryKeyPrefix[]): boolean {
-	const key = query.queryKey;
-	if (!prefixes.some((prefix) => queryKeyMatchesPrefix(key, prefix))) {
-		return false;
-	}
-	for (const segment of key) {
-		if (
-			typeof segment === "object" &&
-			segment !== null &&
-			"mode" in segment &&
-			(segment as { readonly mode?: unknown }).mode === "historical"
-		) {
-			return false;
-		}
-	}
-	return true;
-}
-
-function markInactiveLiveQueriesStale(queryClient: QueryClient, prefixes: readonly QueryKeyPrefix[]): void {
-	if (prefixes.length === 0) return;
-	void queryClient.invalidateQueries({
-		predicate: (query) => isLiveDomainQuery(query, prefixes),
-		refetchType: "none",
-	});
-}
-
-async function refetchActivePrefixesAndCountErrors(
-	queryClient: QueryClient,
-	prefixes: readonly QueryKeyPrefix[],
-): Promise<number> {
-	if (prefixes.length === 0) return 0;
-	const activeQueries = queryClient
-		.getQueryCache()
-		.findAll({ type: "active" })
-		.filter((query) => isLiveDomainQuery(query, prefixes));
-	if (activeQueries.length === 0) return 0;
-
-	await Promise.allSettled(
-		activeQueries.map((query) =>
-			queryClient.refetchQueries({
-				queryKey: query.queryKey,
-				exact: true,
-				type: "active",
-			}),
-		),
+function isHistorical(query: Query): boolean {
+	return query.queryKey.some(
+		(segment) => typeof segment === "object" && segment !== null && "mode" in segment && segment.mode === "historical",
 	);
-	let failed = 0;
-	for (const query of activeQueries) {
-		const latest = queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true });
-		if (latest?.state.status === "error") {
-			failed += 1;
+}
+
+function usesChangedSource(query: Query, changedDatasets: readonly string[], historical: boolean): boolean {
+	const observes = query.meta?.observesDataset;
+	if (!observes) return !historical;
+	const { status, fetchStatus, isInvalidated, data } = query.state;
+	const evidence = status === "success" && fetchStatus === "idle" && !isInvalidated ? data : undefined;
+	return changedDatasets.some(
+		(dataset) =>
+			DATASET_QUERY_PREFIX_MAP[dataset]?.some((prefix) => queryKeyMatchesPrefix(query.queryKey, prefix)) &&
+			observes(dataset, evidence),
+	);
+}
+
+// A paused request may outlive several health polls. Retire it once.
+const retiringReads = new WeakSet<Promise<unknown>>();
+
+function retireHistoricalRead(query: Query) {
+	const pending = query.promise;
+	if (!pending || query.state.fetchStatus === "idle" || retiringReads.has(pending)) return;
+	retiringReads.add(pending);
+	// Success would otherwise erase the invalidation. Never move the reader's clock.
+	void pending.then(
+		() => query.invalidate(),
+		() => undefined,
+	);
+}
+
+function invalidateChangedSources(
+	queryClient: QueryClient,
+	changedDatasets: readonly string[],
+	historical: boolean,
+): Query[] {
+	const prefixes = resolveAffectedQueryPrefixes(changedDatasets);
+	if (prefixes.length === 0) return [];
+	const refresh: Query[] = [];
+	for (const query of queryClient.getQueryCache().getAll()) {
+		if (!prefixes.some((prefix) => queryKeyMatchesPrefix(query.queryKey, prefix))) continue;
+		const historyKey = isHistorical(query);
+		if (!usesChangedSource(query, changedDatasets, historyKey)) continue;
+		const active = query.isActive();
+		if (active && (historical || historyKey)) {
+			retireHistoricalRead(query);
+		} else {
+			void query.cancel({ revert: true });
+			if (active) refresh.push(query);
 		}
+		query.invalidate();
 	}
-	return failed;
+	return refresh;
+}
+
+async function refetchAndCountErrors(queryClient: QueryClient, activeQueries: readonly Query[]): Promise<number> {
+	await Promise.allSettled(
+		activeQueries.map((query) => queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" })),
+	);
+	return activeQueries.filter((query) => query.state.status === "error").length;
 }
 
 export interface LiveHealthTransitionInput {
@@ -243,8 +254,8 @@ export interface LiveHealthTransitionInput {
 	readonly previousDate: string;
 	readonly previousPhase: QueryClockPhase;
 	readonly clockChanged: boolean;
+	readonly sameTarget: boolean;
 	readonly changedDatasets: readonly string[];
-	readonly nextGenerations: Record<string, number>;
 	readonly calendarQueryKey: readonly unknown[];
 }
 
@@ -258,34 +269,29 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		previousDate,
 		previousPhase,
 		clockChanged,
+		sameTarget,
 		changedDatasets,
-		nextGenerations,
 		calendarQueryKey,
 	} = input;
 	if (sync.syncToken !== token) return;
 
 	const store = useQueryClockStore.getState();
+	const toRefresh = invalidateChangedSources(queryClient, changedDatasets, store.mode === "historical");
 	if (store.mode === "historical") {
-		if (changedDatasets.length > 0) {
-			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
-		}
 		sync.committedClock = { date: asOfDate, phase };
-		sync.committedGenerations = nextGenerations;
-		sync.pendingFailedDatasets.clear();
+
+		sync.pendingDatasets.clear();
 		store.setLiveBoundary(asOfDate, phase);
 		store.setLiveRefreshError(null);
-		if (previousDate !== asOfDate) {
+		if (previousDate !== asOfDate && !sameTarget) {
 			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
 		}
 		return;
 	}
 
 	if (clockChanged) {
-		if (previousDate !== asOfDate) {
+		if (previousDate !== asOfDate && !sameTarget) {
 			void queryClient.invalidateQueries({ queryKey: calendarQueryKey });
-		}
-		if (changedDatasets.length > 0) {
-			markInactiveLiveQueriesStale(queryClient, resolveAffectedQueryPrefixes(changedDatasets));
 		}
 		store.setLiveBoundary(asOfDate, phase);
 		await Promise.resolve();
@@ -294,12 +300,17 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 		const activeNewQueries = queryClient
 			.getQueryCache()
 			.findAll({ type: "active" })
-			.filter((q) => isLiveDomainQuery(q, ALL_LIVE_DOMAIN_QUERY_PREFIXES));
+			.filter(
+				(q) =>
+					!isHistorical(q) &&
+					ALL_LIVE_DOMAIN_QUERY_PREFIXES.some((prefix) => queryKeyMatchesPrefix(q.queryKey, prefix)),
+			);
 		await Promise.allSettled(
 			activeNewQueries.map((q) => {
 				if (q.state.fetchStatus === "fetching" && q.promise) {
 					return q.promise;
 				}
+				if (sameTarget && !q.state.isInvalidated) return Promise.resolve();
 				return queryClient.refetchQueries({ queryKey: q.queryKey, exact: true, type: "active" });
 			}),
 		);
@@ -324,38 +335,29 @@ export async function syncLiveHealthTransition(input: LiveHealthTransitionInput)
 			return;
 		}
 		sync.committedClock = { date: asOfDate, phase };
-		sync.committedGenerations = nextGenerations;
-		sync.pendingFailedDatasets.clear();
+
+		sync.pendingDatasets.clear();
 		currentState.setLiveRefreshError(null);
 		return;
 	}
 
 	if (changedDatasets.length > 0) {
-		const affectedPrefixes = resolveAffectedQueryPrefixes(changedDatasets);
-		if (affectedPrefixes.length === 0) {
-			sync.committedGenerations = nextGenerations;
-			sync.pendingFailedDatasets.clear();
-			return;
-		}
-		markInactiveLiveQueriesStale(queryClient, affectedPrefixes);
-
-		const failedCount = await refetchActivePrefixesAndCountErrors(queryClient, affectedPrefixes);
+		const failedCount = await refetchAndCountErrors(queryClient, toRefresh);
 		if (sync.syncToken !== token) return;
 		const currentState = useQueryClockStore.getState();
 		if (currentState.mode !== "live") return;
 		if (failedCount > 0) {
 			for (const ds of changedDatasets) {
-				sync.pendingFailedDatasets.add(ds);
+				sync.pendingDatasets.add(ds);
 			}
 			currentState.setLiveRefreshError({
 				targetDate: asOfDate,
 				targetPhase: phase,
 				failedCount,
-				message: `数据湖新代际刷新失败（${changedDatasets.join(", ")}），当前仍显示旧快照`,
+				message: `数据源刷新失败（${changedDatasets.join(", ")}），当前仍显示旧快照`,
 			});
 		} else {
-			sync.committedGenerations = nextGenerations;
-			sync.pendingFailedDatasets.clear();
+			sync.pendingDatasets.clear();
 			currentState.setLiveRefreshError(null);
 		}
 	}

@@ -27,7 +27,6 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _opt_int,
     _opt_str,
     _query_range_with_bisection,
-    _safe_query,
     resolve_equity_instrument_ids,
 )
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
@@ -91,7 +90,12 @@ def _statement_frame(
     statement_type: str,
     *,
     value_map: dict[str, str],
+    report_type: str,
 ) -> pl.DataFrame:
+    if "report_type" not in raw.columns:
+        raw = raw.with_columns(
+            pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+        )
     exprs: list[pl.Expr] = [
         pl.col("ts_code").cast(pl.String),
         _date_expr("end_date").alias("period_end_date"),
@@ -172,10 +176,9 @@ def fetch_equity_fina_indicator_year(
     quarters = (f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231")
     fina_parts: list[pl.DataFrame] = []
     for period in quarters:
-        fi = _safe_query(
-            client,
-            "fina_indicator_vip",
-            _FINA_INDICATOR_VIP_FIELDS,
+        fi = client.query(
+            api_name="fina_indicator_vip",
+            fields=_FINA_INDICATOR_VIP_FIELDS,
             period=period,
         )
         if not fi.is_empty():
@@ -214,30 +217,35 @@ _CASHFLOW_VALUE_MAP: Final[dict[str, str]] = {
 }
 
 
-def _fetch_vip_statement_for_period(
+_VIP_STATEMENTS: Final = (
+    ("income_vip", _INCOME_VIP_FIELDS, "income", _INCOME_VALUE_MAP),
+    ("balancesheet_vip", _BALANCESHEET_VIP_FIELDS, "balance", _BALANCESHEET_VALUE_MAP),
+    ("cashflow_vip", _CASHFLOW_VIP_FIELDS, "cashflow", _CASHFLOW_VALUE_MAP),
+)
+
+
+def _fetch_vip_statements_for_period(
     client: TushareClient,
     *,
-    api_name: str,
-    fields: str,
-    stmt_type: str,
-    value_map: dict[str, str],
     period: str,
-    report_type: str,
-) -> pl.DataFrame | None:
-    raw = _safe_query(
-        client,
-        api_name,
-        fields,
-        period=period,
-        report_type=report_type,
-    )
-    if raw.is_empty():
-        return None
-    if "report_type" not in raw.columns:
-        raw = raw.with_columns(
-            pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
-        )
-    return _statement_frame(raw, stmt_type, value_map=value_map)
+    report_types: Sequence[str],
+) -> list[pl.DataFrame]:
+    parts: list[pl.DataFrame] = []
+    for report_type in report_types:
+        for api_name, fields, statement_type, value_map in _VIP_STATEMENTS:
+            raw = client.query(
+                api_name=api_name, fields=fields, period=period, report_type=report_type
+            )
+            if not raw.is_empty():
+                parts.append(
+                    _statement_frame(
+                        raw,
+                        statement_type,
+                        value_map=value_map,
+                        report_type=report_type,
+                    )
+                )
+    return parts
 
 
 def fetch_equity_financial_raw_year(
@@ -256,37 +264,18 @@ def fetch_equity_financial_raw_year(
         return empty_lake_frame("fin_statement_vintages"), pl.DataFrame()
 
     quarters = (f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231")
-    stmt_specs = (
-        ("income_vip", _INCOME_VIP_FIELDS, "income", _INCOME_VALUE_MAP),
-        (
-            "balancesheet_vip",
-            _BALANCESHEET_VIP_FIELDS,
-            "balance",
-            _BALANCESHEET_VALUE_MAP,
-        ),
-        ("cashflow_vip", _CASHFLOW_VIP_FIELDS, "cashflow", _CASHFLOW_VALUE_MAP),
-    )
     raw_parts: list[pl.DataFrame] = []
     fina_parts: list[pl.DataFrame] = []
 
     for period in quarters:
-        for report_type in report_types:
-            for api_name, fields, stmt_type, value_map in stmt_specs:
-                part = _fetch_vip_statement_for_period(
-                    client,
-                    api_name=api_name,
-                    fields=fields,
-                    stmt_type=stmt_type,
-                    value_map=value_map,
-                    period=period,
-                    report_type=report_type,
-                )
-                if part is not None:
-                    raw_parts.append(part)
-        fi = _safe_query(
-            client,
-            "fina_indicator_vip",
-            _FINA_INDICATOR_VIP_FIELDS,
+        raw_parts.extend(
+            _fetch_vip_statements_for_period(
+                client, period=period, report_types=report_types
+            )
+        )
+        fi = client.query(
+            api_name="fina_indicator_vip",
+            fields=_FINA_INDICATOR_VIP_FIELDS,
             period=period,
         )
         if not fi.is_empty():
@@ -427,10 +416,10 @@ def _fetch_disclosure_date_events(
 ) -> pl.DataFrame | None:
     disc_parts: list[pl.DataFrame] = []
     for q_end_str in _disclosure_quarter_ends_for_window(start_date, end_date):
-        disc_q = _safe_query(
-            client,
-            "disclosure_date",
-            "ts_code,ann_date,end_date,pre_date,actual_date,modify_date",
+        # Preserve source failures for the dataset's wave/permission policy.
+        disc_q = client.query(
+            api_name="disclosure_date",
+            fields="ts_code,ann_date,end_date,pre_date,actual_date,modify_date",
             end_date=q_end_str,
         )
         if not disc_q.is_empty():

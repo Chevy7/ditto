@@ -88,6 +88,18 @@ def test_permission_classifier_separates_endpoint_denial_from_auth_and_rate_limi
         RuntimeError("upstream request timed out after 4030ms")
     )
     assert not is_permission_denied_error(RuntimeError("connection reset by peer"))
+    assert not is_permission_denied_error(
+        PermissionError(13, "Permission denied", "snapshot.parquet")
+    )
+    assert not is_permission_denied_error(ValueError("permission denied"))
+    assert not is_permission_denied_error(RuntimeError("本地目录权限不足"))
+    assert not is_permission_denied_error(
+        RuntimeError("write failed at ./HTTP 403.json")
+    )
+    assert is_permission_denied_error(RuntimeError("没有接口访问权限"))
+    assert not is_permission_denied_error(
+        RuntimeError("permission denied: local writer")
+    )
 
 
 @pytest.mark.unit

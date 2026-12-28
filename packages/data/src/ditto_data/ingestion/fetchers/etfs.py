@@ -292,7 +292,6 @@ def _collect_etf_nav_and_shares(
         "etf_share_size",
         "trade_date,ts_code,total_share,nav",
         trade_dates,
-        options=_DailyCollectOptions(fail_closed=False),
     )
     zone_nav, zone_share = _shape_etf_zone_rows(zone)
     published = _published_days(zone)
@@ -344,7 +343,6 @@ def _collect_etf_nav_and_shares(
                     pending,
                     options=_DailyCollectOptions(
                         date_param="nav_date",
-                        fail_closed=False,
                         check_single_date=False,
                     ),
                 )
@@ -360,7 +358,6 @@ def _collect_etf_nav_and_shares(
                     _FUND_SHARE_FIELDS,
                     pending,
                     options=_DailyCollectOptions(
-                        fail_closed=False,
                         check_single_date=False,
                     ),
                 )

@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
 from datetime import date, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx
 import polars as pl
 import pytest
+import respx
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import NetworkError, SourceFetchError
 from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _collect_sparse_daily_range,
-    _DailyCollectOptions,
     _query_range_with_bisection,
 )
 from ditto_data.ingestion.fetchers.equities_pit import _fetch_stock_st_keys
@@ -24,8 +27,12 @@ from ditto_data.ingestion.fetchers.equities_smart import (
 )
 from ditto_data.ingestion.fetchers.etfs import fetch_etf_bar_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.transport.gateway_response import (
+    validate_tushare_response,
+)
 from ditto_data.sources.tushare.transport.pagination import resolve_page_size
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import logger
 
 
 class _RecordingClient:
@@ -43,14 +50,6 @@ class _RecordingClient:
     def query_each(self, items: list[Any], query_one: Any) -> list[pl.DataFrame]:
         self.query_each_calls += 1
         return [query_one(self, item) for item in items]
-
-
-class _FakeCatalogStore:
-    def __init__(self) -> None:
-        self.anomalies: list[Any] = []
-
-    def record_dq_anomaly(self, anomaly: Any) -> None:
-        self.anomalies.append(anomaly)
 
 
 class _FakeReferenceStore:
@@ -206,29 +205,144 @@ def test_collect_sparse_daily_range_thresholds_filter_and_permission_degrade() -
     assert sorted(long_df["trade_date"].to_list()) == ["20241008", "20241016"]
     assert len(long_client.calls) == 1
 
-    # Permission denial with auxiliary_permission_degradable=True degrades to L3.
-    def _perm_handler(_api: str, _fields: str, _params: dict[str, Any]) -> pl.DataFrame:
-        raise SourceFetchError(
-            "没有接口访问权限", source="tushare", details={"code": 40203}
-        )
 
-    catalog = _FakeCatalogStore()
-    perm_client = _RecordingClient(_perm_handler)
-    degraded = _collect_sparse_daily_range(
-        cast(TushareClient, perm_client),
-        "stock_st",
-        "ts_code,trade_date,name",
-        long_days,
-        max_window_days=7,
-        options=_DailyCollectOptions(
-            auxiliary_permission_degradable=True,
-            catalog_store=cast(LakeCatalogStore, catalog),
-            dataset_key="eq_bar_daily",
+@pytest.fixture
+def denial_log() -> Iterator[list[dict[str, object]]]:
+    events: list[dict[str, object]] = []
+    sink = logger.add(
+        lambda message: events.append(dict(message.record["extra"])),
+        filter=lambda record: (
+            record["extra"].get("event") == "ingestion_auxiliary_permission_denied"
         ),
     )
-    assert degraded.is_empty()
-    assert len(catalog.anomalies) == 1
-    assert catalog.anomalies[0].rule_code == "AUXILIARY_PERMISSION_DEGRADED"
+    try:
+        yield events
+    finally:
+        logger.remove(sink)
+
+
+def _collect_auxiliary(
+    client: _RecordingClient, days: int, catalog: LakeCatalogStore | None
+) -> pl.DataFrame:
+    dates = [date(2024, 10, 8) + timedelta(days=i) for i in range(days)]
+    flags, covered = _fetch_stock_st_keys(
+        cast(TushareClient, client), dates, catalog_store=catalog
+    )
+    assert not covered
+    return flags
+
+
+def _denied_client(code: int = 403) -> _RecordingClient:
+    def deny(_api: str, _fields: str, _params: dict[str, Any]) -> pl.DataFrame:
+        validate_tushare_response(
+            {
+                "code": code,
+                "msg": "没有接口访问权限 https://example.invalid/data?key=fixture-only-value",
+            }
+        )
+        raise AssertionError("denial was not recognized")
+
+    return _RecordingClient(deny)
+
+
+@pytest.mark.parametrize("days", [1, 6])
+@pytest.mark.parametrize("code", [403, 50101])
+def test_permission_anomaly_keeps_actionable_reason_without_remote_query(
+    tmp_path: Path,
+    days: int,
+    code: int,
+    denial_log: list[dict[str, object]],
+) -> None:
+    client = _denied_client(code)
+    assert _collect_auxiliary(client, days, LakeCatalogStore(tmp_path)).is_empty()
+    assert len(client.calls) == 1
+    (anomaly,) = LakeCatalogStore(tmp_path).list_dq_anomalies(
+        dataset_key="eq_bar_daily"
+    )
+    assert anomaly.rule_code == "AUXILIARY_PERMISSION_DEGRADED"
+    assert anomaly.trade_date == date(2024, 10, 7 + days)
+    assert "permission denied" in anomaly.reason
+    (event,) = denial_log
+    assert "fixture-only-value" not in anomaly.reason + str(event)
+    assert event["dataset_key"] == anomaly.dataset_key
+    assert event["api_name"] == "stock_st"
+    assert event["is_anomaly_recorded"] is True
+    assert event["error"]
+    assert str(event["error"]) in anomaly.reason
+    if days == 1:
+        assert event["trade_date"] == "2024-10-08"
+    else:
+        assert (event["start_date"], event["end_date"]) == ("2024-10-08", "2024-10-13")
+
+
+@pytest.mark.parametrize("days", [1, 6])
+@pytest.mark.parametrize("failure", ["proxy", "transport", "parameter", "unknown"])
+def test_no_auxiliary_degradation_for_failed_transport_or_business_rejection(
+    tmp_path: Path,
+    days: int,
+    failure: str,
+    denial_log: list[dict[str, object]],
+) -> None:
+    def fail(_api: str, _fields: str, _params: dict[str, Any]) -> pl.DataFrame:
+        if failure == "proxy":
+            raise httpx.ProxyError("403 Forbidden")
+        if failure == "transport":
+            raise httpx.ReadError("HTTP 403 Forbidden")
+        if failure == "parameter":
+            validate_tushare_response({"code": 403, "msg": "参数错误 没有接口访问权限"})
+        validate_tushare_response({"code": 40203, "msg": "没有接口访问权限"})
+        raise AssertionError("gateway failure not recognized")
+
+    client = _RecordingClient(fail)
+    with pytest.raises(
+        httpx.TransportError if failure in ("proxy", "transport") else SourceFetchError
+    ):
+        _collect_auxiliary(client, days, LakeCatalogStore(tmp_path))
+    assert len(client.calls) == 1
+    assert not denial_log
+    assert not LakeCatalogStore(tmp_path).list_dq_anomalies()
+
+
+def test_denial_with_no_catalog_or_write_failure_never_claims_recorded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    denial_log: list[dict[str, object]],
+) -> None:
+    assert _collect_auxiliary(_denied_client(), 1, None).is_empty()
+    assert denial_log[0]["is_anomaly_recorded"] is False
+    catalog = LakeCatalogStore(tmp_path)
+
+    def fail(_record: object) -> None:
+        raise OSError("catalog unavailable")
+
+    monkeypatch.setattr(catalog, "record_dq_anomaly", fail)
+    with pytest.raises(OSError, match="catalog unavailable"):
+        _collect_auxiliary(_denied_client(), 6, catalog)
+    assert len(denial_log) == 1
+    assert not catalog.list_dq_anomalies()
+
+
+@pytest.mark.parametrize("days", [1, 6])
+def test_forbidden_proxy_tunnel_is_not_an_endpoint_permission(
+    days: int,
+    tmp_path: Path,
+    denial_log: list[dict[str, object]],
+) -> None:
+    settings = DataSourceSettings(
+        http_base_url="https://example.invalid", tushare_token="fixture"
+    )
+    dates = [date(2024, 10, 8) + timedelta(days=i) for i in range(days)]
+    with respx.mock() as http, TushareClient(settings=settings) as client:
+        route = http.post("https://example.invalid/").mock(
+            side_effect=httpx.ProxyError("403 Forbidden")
+        )
+        with pytest.raises(httpx.ProxyError):
+            _fetch_stock_st_keys(
+                client, dates, catalog_store=LakeCatalogStore(tmp_path)
+            )
+        assert route.call_count == 1
+    assert not denial_log
+    assert not LakeCatalogStore(tmp_path).list_dq_anomalies()
 
 
 def test_sparse_daily_fetchers_use_range_windows_on_multi_day_backfill() -> None:

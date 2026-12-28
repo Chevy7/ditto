@@ -2,151 +2,38 @@
 
 from __future__ import annotations
 
-import math
+from dataclasses import replace
 from typing import Literal
 
 import polars as pl
-from ditto_data.models import FRED_INDICATOR_CODES
+from ditto_data.models.source_codes import FRED_INDICATOR_CODES
 from ditto_data.query.contracts import PITQueryContext
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_features.market_context.contracts import MarketRegimeInput
+from ditto_features.market_context.observations import (
+    RETURN_WINDOW_OBSERVATIONS,
+    domestic_macro_trend,
+    global_return_1d,
+    index_window,
+    market_breadth,
+)
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_frames import shift_date_clamped
+from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries.market_context import (
     MarketContextFacts,
     MarketContextMetric,
+    market_observation_start,
+    verified_market_sources,
 )
 
 __all__ = ["PublishedMarketContextSource"]
 
 _CN_INDEX_MARKETS = frozenset({"CN", "SSE", "SZSE", "BSE", "CSI", "SW"})
 _BENCHMARK_PREFERENCE = ("000300.SH", "000001.SH", "000985.CSI")
-_GLOBAL_BENCHMARK_PREFERENCE = ("SPX", "NDX", "DJI", "IXIC", "HSI")
 _SMALL_CAP_PREFERENCE = ("000852.SH", "000905.SH", "399006.SZ")
 _LARGE_CAP_PREFERENCE = ("000300.SH", "000016.SH")
-_RETURN_WINDOW_OBSERVATIONS = 21
-_PAIR_SIZE = 2
-
-
-def _breadth(frame: pl.DataFrame) -> tuple[int, int, int] | None:
-    if frame.is_empty() or not {"trade_date", "close", "pre_close"}.issubset(
-        frame.columns
-    ):
-        return None
-    latest = frame.get_column("trade_date").max()
-    cross_section = frame.filter(pl.col("trade_date") == latest).filter(
-        pl.col("close").is_not_null()
-        & pl.col("pre_close").is_not_null()
-        & (pl.col("pre_close") > 0)
-    )
-    if cross_section.is_empty():
-        return None
-    if "instrument_id" in cross_section.columns:
-        cross_section = cross_section.unique(subset=["instrument_id"], keep="last")
-    ret_expr = (
-        pl.col("close").cast(pl.Float64) / pl.col("pre_close").cast(pl.Float64) - 1.0
-    ).alias("_ret")
-    returns = cross_section.select(ret_expr).get_column("_ret").drop_nulls()
-    return (
-        int((returns > 0).sum()),
-        int((returns < 0).sum()),
-        len(returns),
-    )
-
-
-def _close_series(frame: pl.DataFrame, index_code: str) -> pl.Series:
-    return (
-        frame.filter(pl.col("index_code") == index_code)
-        .sort("trade_date")
-        .unique(subset=["trade_date"], keep="last")
-        .get_column("close")
-        .cast(pl.Float64)
-        .drop_nulls()
-    )
-
-
-def _return_and_volatility(
-    frame: pl.DataFrame,
-    preference: tuple[str, ...],
-) -> tuple[float | None, float | None]:
-    if frame.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
-        frame.columns
-    ):
-        return None, None
-    available = set(frame["index_code"].drop_nulls().unique().to_list())
-    chosen = next((code for code in preference if code in available), None)
-    if chosen is None:
-        return None, None
-    closes = _close_series(frame, chosen)
-    if len(closes) < _RETURN_WINDOW_OBSERVATIONS:
-        return None, None
-    window = closes.tail(_RETURN_WINDOW_OBSERVATIONS)
-    start = float(window[0])
-    end = float(window[-1])
-    if start == 0.0:
-        return None, None
-    returns = window.pct_change().drop_nulls()
-    volatility = returns.std(ddof=1)
-    volatility_value = (
-        float(volatility) * math.sqrt(252.0)
-        if isinstance(volatility, (int, float))
-        else None
-    )
-    return end / start - 1.0, volatility_value
-
-
-def _cn_macro_trend(frame: pl.DataFrame) -> float | None:
-    """Compute domestic CN macro trend score (filtering out US FRED indicator codes)."""
-    if frame.is_empty() or not {"indicator_code", "obs_date", "value"}.issubset(
-        frame.columns
-    ):
-        return None
-    domestic = frame.filter(~pl.col("indicator_code").is_in(FRED_INDICATOR_CODES))
-    if domestic.is_empty():
-        return None
-    trend_values: list[float] = []
-    for group in domestic.partition_by("indicator_code"):
-        values = (
-            group.sort("obs_date")
-            .get_column("value")
-            .cast(pl.Float64, strict=False)
-            .drop_nulls()
-            .tail(_PAIR_SIZE)
-        )
-        if len(values) == _PAIR_SIZE:
-            scale = max(abs(float(values[0])), 1.0)
-            trend_values.append(
-                max(-1.0, min(1.0, (float(values[1]) - float(values[0])) / scale))
-            )
-    return sum(trend_values) / len(trend_values) if trend_values else None
-
-
-def _global_return_1d(frame: pl.DataFrame) -> float | None:
-    """Compute PIT-visible 1d global benchmark return from ``idx_global_bar_daily``."""
-    if frame.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
-        frame.columns
-    ):
-        return None
-    available = set(frame["index_code"].drop_nulls().unique().to_list())
-    chosen = next(
-        (code for code in _GLOBAL_BENCHMARK_PREFERENCE if code in available), None
-    )
-    if chosen is None:
-        return None
-    latest = frame.filter(pl.col("index_code") == chosen).sort("trade_date").tail(1)
-    if latest.is_empty():
-        return None
-    row = latest.to_dicts()[0]
-    pct = row.get("change_rate")
-    if pct is not None:
-        return float(pct)
-    close = row.get("close")
-    pre_close = row.get("pre_close")
-    if close is not None and pre_close is not None and float(pre_close) > 0.0:
-        return float(close) / float(pre_close) - 1.0
-    return None
 
 
 def _global_index_display_metrics(
@@ -183,6 +70,8 @@ def _global_index_display_metrics(
                 trend=trend,
                 freshness="fresh",
                 evidence_ref=evidence_ref,
+                observed_on=row.get("trade_date"),
+                observation_count=1,
             )
         )
     return tuple(sorted(metrics, key=lambda m: m.name))
@@ -212,6 +101,8 @@ def _fred_display_metrics(
                 trend="unknown",
                 freshness="fresh",
                 evidence_ref=evidence_ref,
+                observed_on=row.get("obs_date"),
+                observation_count=1,
             )
         )
     return tuple(sorted(metrics, key=lambda m: m.name))
@@ -236,61 +127,47 @@ class PublishedMarketContextSource:
             .alias("index_code")
         )
 
+    def _read_frame(self, key: str, clock: QueryClock) -> pl.DataFrame:
+        day = clock.as_of_date
+        start = market_observation_start(key, day)
+        if key == "eq_bar_daily":
+            return self._lake_market.bars(
+                asset_class="stock", clock=clock, start=start, end=day, adj=AdjType.NONE
+            )
+        frame = self._lake_market.query_dataset(key, clock=clock, start=start, end=day)
+        if key in {"idx_bar_daily", "idx_global_bar_daily"}:
+            return self._attach_index_code(frame)
+        return frame
+
     def load(self, context: PITQueryContext) -> MarketContextFacts:
         """Load PIT-visible market & macro facts bounded by ``QueryClock``."""
         try:
-            clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
-            day = clock.as_of_date
-            equity_df = self._lake_market.bars(
-                asset_class="stock",
-                clock=clock,
-                start=shift_date_clamped(day, -14),
-                end=day,
-                adj=AdjType.NONE,
+            clock = clock_from_cutoff(
+                min(context.as_of, context.knowledge_cutoff, context.publication_cutoff)
             )
-            index_df = self._attach_index_code(
-                self._lake_market.query_dataset(
-                    "idx_bar_daily",
-                    clock=clock,
-                    start=shift_date_clamped(day, -60),
-                    end=day,
+            sources = verified_market_sources(self._lake_market, context)
+            refs = {
+                s.dataset_id: s.source_snapshot_ids[0] for s in context.source_snapshots
+            }
+            frames = {key: self._read_frame(key, clock) for key in sources}
+            if sources != verified_market_sources(self._lake_market, context):
+                raise AppConflictError(
+                    "市场来源状态已变化。请重新读取", code="MARKET_SNAPSHOT_CHANGED"
                 )
-            )
-            global_index_df = self._attach_index_code(
-                self._lake_market.query_dataset(
-                    "idx_global_bar_daily",
-                    clock=clock,
-                    start=shift_date_clamped(day, -60),
-                    end=day,
-                )
-            )
-            cn_macro_df = self._lake_market.query_dataset(
-                "macro_cn_indicator_vintages",
-                clock=clock,
-                end=day,
-            )
-            fred_df = self._lake_market.query_dataset(
-                "macro_us_indicator_vintages",
-                clock=clock,
-                end=day,
-            )
         except (OSError, ValueError, LookupError, pl.exceptions.PolarsError) as exc:
-            raise AppQueryError(
-                f"market context lake query failed closed: {exc}"
-            ) from exc
+            raise AppQueryError("market context lake query failed closed") from exc
 
-        equity_ref = self._lake_market.version_id("eq_bar_daily")
-        index_ref = self._lake_market.version_id("idx_bar_daily")
-        global_index_ref = self._lake_market.version_id("idx_global_bar_daily")
-        fred_ref = self._lake_market.version_id("macro_us_indicator_vintages")
-
-        breadth = _breadth(equity_df)
+        empty = pl.DataFrame()
+        equity_df = frames.get("eq_bar_daily", empty)
+        index_df = frames.get("idx_bar_daily", empty)
+        global_index_df = frames.get("idx_global_bar_daily", empty)
+        breadth = market_breadth(equity_df)
         advancing: int | None = None
         declining: int | None = None
         universe: int | None = None
         metrics: list[MarketContextMetric] = []
-        if breadth is not None and breadth[2] > 0:
-            advancing, declining, universe = breadth
+        if breadth is not None:
+            advancing, declining, universe, observed_on = breadth
             metrics.append(
                 MarketContextMetric(
                     name="a_share_breadth",
@@ -305,7 +182,9 @@ class PublishedMarketContextSource:
                         else "flat"
                     ),
                     freshness="fresh",
-                    evidence_ref=equity_ref,
+                    evidence_ref=refs["eq_bar_daily"],
+                    observed_on=observed_on,
+                    observation_count=universe,
                 )
             )
 
@@ -319,24 +198,40 @@ class PublishedMarketContextSource:
             if not index_df.is_empty() and "market" in index_df.columns
             else index_df
         )
-        benchmark, volatility = _return_and_volatility(
-            cn_index_df, _BENCHMARK_PREFERENCE
-        )
-        small_cap, _ = _return_and_volatility(cn_index_df, _SMALL_CAP_PREFERENCE)
-        large_cap, _ = _return_and_volatility(cn_index_df, _LARGE_CAP_PREFERENCE)
-        if benchmark is not None:
-            metrics.append(
-                MarketContextMetric(
-                    name="benchmark_return_20d",
-                    category="a_share",
-                    value=benchmark,
-                    unit="decimal_return",
-                    trend="rising" if benchmark > 0 else "falling",
-                    freshness="fresh",
-                    evidence_ref=index_ref,
+        broad = index_window(cn_index_df, _BENCHMARK_PREFERENCE)
+        small = index_window(cn_index_df, _SMALL_CAP_PREFERENCE)
+        large = index_window(cn_index_df, _LARGE_CAP_PREFERENCE)
+        for name, sample in (
+            ("benchmark_return_20d", broad),
+            ("small_cap_return_20d", small),
+            ("large_cap_return_20d", large),
+        ):
+            if sample is not None:
+                value = sample.change
+                metrics.append(
+                    MarketContextMetric(
+                        name=name,
+                        category="a_share"
+                        if name == "benchmark_return_20d"
+                        else "style",
+                        value=value,
+                        unit="decimal_return",
+                        trend="rising"
+                        if value > 0
+                        else "falling"
+                        if value < 0
+                        else "flat",
+                        freshness="fresh",
+                        evidence_ref=refs["idx_bar_daily"],
+                        observed_on=sample.observed_on,
+                        observation_count=RETURN_WINDOW_OBSERVATIONS,
+                    )
                 )
-            )
-        if volatility is not None:
+        benchmark = broad.change if broad else None
+        small_cap = small.change if small else None
+        large_cap = large.change if large else None
+        volatility = broad.volatility if broad else None
+        if broad is not None and volatility is not None:
             metrics.append(
                 MarketContextMetric(
                     name="realized_volatility_20d",
@@ -345,15 +240,50 @@ class PublishedMarketContextSource:
                     unit="annualized_decimal",
                     trend="unknown",
                     freshness="fresh",
-                    evidence_ref=index_ref,
+                    evidence_ref=refs["idx_bar_daily"],
+                    observed_on=broad.observed_on,
+                    observation_count=RETURN_WINDOW_OBSERVATIONS,
                 )
             )
 
-        macro_trend = _cn_macro_trend(cn_macro_df)
+        cn_key = "macro_cn_indicator_vintages"
+        trend = (
+            domestic_macro_trend(frames[cn_key], exclude_codes=FRED_INDICATOR_CODES)
+            if cn_key in frames
+            else None
+        )
+        macro_trend = trend.score if trend else None
+        if trend:
+            metrics.append(
+                MarketContextMetric(
+                    name="macro_trend_score",
+                    category="macro",
+                    value=trend.score,
+                    unit="score",
+                    trend="unknown",
+                    freshness="fresh",
+                    evidence_ref=refs[cn_key],
+                    observed_on=trend.observed_on,
+                    observation_count=trend.count,
+                )
+            )
         macro_surprise: float | None = None
-        global_return_1d = _global_return_1d(global_index_df)
-        metrics.extend(_global_index_display_metrics(global_index_df, global_index_ref))
-        metrics.extend(_fred_display_metrics(fred_df, fred_ref))
+        global_return = global_return_1d(global_index_df)
+        if "idx_global_bar_daily" in frames:
+            metrics.extend(
+                _global_index_display_metrics(
+                    global_index_df, refs["idx_global_bar_daily"]
+                )
+            )
+        us_key = "macro_us_indicator_vintages"
+        if us_key in frames:
+            metrics.extend(_fred_display_metrics(frames[us_key], refs[us_key]))
+        degraded = tuple(k for k, wm in sources.items() if wm.status == "degraded")
+        stale_refs = {refs[k] for k in degraded}
+        metrics = [
+            replace(m, freshness="stale") if m.evidence_ref in stale_refs else m
+            for m in metrics
+        ]
 
         values: dict[str, object] = {
             "advancing_count": advancing,
@@ -363,7 +293,7 @@ class PublishedMarketContextSource:
             "small_cap_return_20d": small_cap,
             "large_cap_return_20d": large_cap,
             "realized_volatility_20d": volatility,
-            "global_return_1d": global_return_1d,
+            "global_return_1d": global_return,
             "macro_surprise_score": macro_surprise,
             "macro_trend_score": macro_trend,
         }
@@ -382,12 +312,13 @@ class PublishedMarketContextSource:
                 small_cap_return_20d=small_cap,
                 large_cap_return_20d=large_cap,
                 realized_volatility_20d=volatility,
-                global_return_1d=global_return_1d,
+                global_return_1d=global_return,
                 macro_surprise_score=macro_surprise,
                 macro_trend_score=macro_trend,
                 declared_missing_inputs=missing,
             ),
             metrics=tuple(metrics),
             data_conflicts=(),
-            uncertainties=uncertainties,
+            uncertainties=uncertainties
+            + tuple(f"{key}_source_degraded" for key in degraded),
         )

@@ -10,7 +10,7 @@ from dishka import Provider, Scope, provide
 from ditto_analysis.workspace import ResearchWorkspaceStorePort
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings, DataStoreSettings
-from ditto_data.ingestion.bootstrap import BootstrapSources, DataLakeBootstrap
+from ditto_data.ingestion.bootstrap import DataLakeBootstrap
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.ingestion.signal_gate import (
@@ -832,14 +832,7 @@ class AppLakeProvider(Provider):
                         wave_sources.source_settings
                     ),
                 ),
-                sources=BootstrapSources(
-                    calendar_fetcher=fetchers.calendar_fetcher,
-                    instrument_fetcher=fetchers.instrument_fetcher,
-                    yearly_dataset_fetcher=fetchers.yearly_dataset_fetcher,
-                    dataset_keys=fetchers.dataset_keys,
-                    alias_syncer=fetchers.alias_syncer,
-                    quarterly_dataset_fetcher=fetchers.quarterly_dataset_fetcher,
-                ),
+                sources=fetchers.as_sources(),
             )
 
         return BootstrapExecutionConfig(

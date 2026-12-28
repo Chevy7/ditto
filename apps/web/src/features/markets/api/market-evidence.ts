@@ -1,6 +1,7 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import type { QueryClockPhase } from "@/features/shell";
+import { sessionDateTime } from "@/lib/iso-calendar-date";
 
 export type MacroIndicator = components["schemas"]["Indicator"];
 export type MarketContext = components["schemas"]["MarketContextResponse"];
@@ -22,16 +23,25 @@ function assertMarketContextScope(scope: MarketContextScope): void {
 	}
 }
 
-export function fetchMarketContext(scope: MarketContextScope): Promise<MarketContext> {
+function marketBoundary(scope: MarketContextScope) {
+	if (scope.asOfDate && scope.phase) return { as_of_date: scope.asOfDate, phase: scope.phase };
+	// A standalone timestamp follows the same 15:00 Shanghai close as clock_from_cutoff.
+	const instant = scope.asOf;
+	const local = instant && /(?:Z|[+-]\d{2}:\d{2})$/.test(instant) ? sessionDateTime(instant) : null;
+	if (!local) throw new Error("缺少业务钟或带时区的市场观察时间");
+	const phase: QueryClockPhase = local.slice(11) >= "15:00" ? "POST_CLOSE" : "PRE_OPEN";
+	return { as_of_date: local.slice(0, 10), phase };
+}
+
+export function fetchMarketContext(scope: MarketContextScope, signal?: AbortSignal): Promise<MarketContext> {
 	assertMarketContextScope(scope);
-	const resolvedAsOfDate = scope.asOfDate ?? scope.asOf?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
-	const resolvedPhase = scope.phase ?? "POST_CLOSE";
+	const boundary = marketBoundary(scope);
 	// openapi-fetch 跳过空数组参数，因此空快照集不会发出 source_snapshot_id 查询参数。
 	return apiClient.get("/api/v1/markets/context", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
-				as_of_date: resolvedAsOfDate,
-				phase: resolvedPhase,
+				...boundary,
 				source_snapshot_id: [...scope.sourceSnapshotIds],
 			},
 		},

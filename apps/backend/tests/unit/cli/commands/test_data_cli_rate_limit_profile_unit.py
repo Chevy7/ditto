@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -18,11 +19,22 @@ from typer.testing import CliRunner
 
 @dataclass(frozen=True)
 class _FakeDoctorReport:
+    ok: bool = True
     duration_ms: float = 12.5
 
 
 @dataclass(frozen=True)
+class _FakeGap:
+    dataset_key: str = "eq_bar_daily"
+    year: int = 2024
+    error: str = "no published rows for open trading days"
+
+
+@dataclass(frozen=True)
 class _FakeBootstrapReport:
+    healed_partitions: int = 0
+    degraded_datasets: tuple[str, ...] = ()
+    failed_partitions: tuple[_FakeGap, ...] = ()
     ok: bool = True
     calendar_days_synced: int = 10
     instruments_synced: int = 5
@@ -73,6 +85,40 @@ def test_build_source_settings_defaults_free_and_respects_profile() -> None:
     assert paid_settings.fetch_lanes == 5
     assert paid_settings.http_base_url == "https://t.xiaodefa.top/"
     assert default_settings.fetch_lanes == 2
+
+
+def test_bootstrap_cli_keeps_doctor_result_separate_from_missing_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_secrets(monkeypatch)
+    report = _FakeBootstrapReport(ok=False, failed_partitions=(_FakeGap(),))
+    monkeypatch.setattr(
+        data_cli,
+        "run_cli_bootstrap",
+        lambda **kwargs: (tmp_path / "ref.sqlite", report),
+    )
+    res = CliRunner().invoke(
+        data_cli.app,
+        [
+            "bootstrap",
+            "--start-year",
+            "2024",
+            "--end-year",
+            "2024",
+            "--data-root",
+            str(tmp_path),
+            "--state-root",
+            str(tmp_path),
+        ],
+    )
+    assert res.exit_code == 1, res.output
+    body = json.loads(res.stdout)
+    assert body["doctor_ok"] is True
+    assert body["ok"] is False
+    assert body["failed_partitions"] == [
+        {"dataset_key": "eq_bar_daily", "year": 2024, "error": _FakeGap.error}
+    ]
 
 
 def test_bootstrap_cli_fetch_lanes_precedence_and_validation(

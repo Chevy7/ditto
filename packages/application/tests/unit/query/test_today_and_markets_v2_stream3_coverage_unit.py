@@ -691,10 +691,16 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
     )
     s = svc.get_summary(clock=QueryClock.post_close(d2), watchlist_ids=[1_000_001])
     assert s.macro_pulse.fed_net_liquidity_bn_usd == pytest.approx(6200.0)
-    assert s.macro_pulse.csi300_erp == pytest.approx(0.06)
+    # The only rate follows the valuation date. Keep both visible without backdating it.
+    assert s.macro_pulse.cn_10y_date == d2
+    assert s.macro_pulse.cn_10y_yield == pytest.approx(0.02)
+    assert s.macro_pulse.csi300_valuation_date == d1
+    assert s.macro_pulse.csi300_pe_ttm == pytest.approx(12.5)
+    assert s.macro_pulse.csi300_erp is None
+    assert s.macro_pulse.erp_yield_date is None
     assert "LARGE_MOVE_UP" in s.watchlist_alerts[0].alert_flags
 
-    # NaN CN yield exercises raw_cn is None branch
+    # A non-finite rate cannot support either reading.
     fx.writer.write_partition(
         "rate_cn_yield_daily",
         pl.DataFrame(

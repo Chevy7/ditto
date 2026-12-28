@@ -309,6 +309,58 @@ def seeded_contract_env(
     yield from open_seeded_contract_env(root)
 
 
+def test_market_context_distinguishes_unavailable_window_from_invalid_ids(
+    seeded_contract_env: SeededContractEnv,
+) -> None:
+    client = seeded_contract_env.client
+    # A verified live clock may be later than every visible quote.
+    request_clock = {"as_of_date": "2026-12-27", "phase": "PRE_OPEN"}
+    stale = client.get("/api/v1/markets/context", params=request_clock)
+    assert stale.status_code == 200
+    unavailable = stale.json()["data"]
+    assert unavailable["status"] == "blocked"
+    assert unavailable["missing_inputs"] == ["source_snapshots"]
+    assert not unavailable["impacts"]
+    assert not unavailable["drivers"]
+    assert unavailable["source_snapshot_ids"] == []
+    for field in (
+        "regime_label",
+        "regime_score",
+        "feature_version",
+        "feature_set_id",
+        "source_snapshot_set_id",
+    ):
+        assert unavailable[field] is None
+
+    invalid_scope = client.get(
+        "/api/v1/markets/context",
+        params={**request_clock, "source_snapshot_id": ["a", "a"]},
+    )
+    assert invalid_scope.status_code == 422
+    assert invalid_scope.json()["error_code"] == "MARKET_CONTEXT_INVALID"
+    assert invalid_scope.json()["errors"][0]["pointer"] == "/source_snapshot_id"
+    for value, status, code in (
+        ("unpublished", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-001", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-1 ", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake: eq_bar_daily:gen-1", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-²", 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-" + "9" * 64, 422, "MARKET_CONTEXT_INVALID"),
+        ("lake:eq_bar_daily:gen-999999", 409, "MARKET_SNAPSHOT_CHANGED"),
+    ):
+        reply = client.get(
+            "/api/v1/markets/context",
+            params={**request_clock, "source_snapshot_id": value},
+        )
+        assert reply.status_code == status, reply.text[:200]
+        assert reply.json()["error_code"] == code
+        if status == 422:
+            error = reply.json()["errors"][0]
+            assert error["pointer"] == "/source_snapshot_id"
+            assert error["code"] == code
+            assert error["detail"]
+
+
 def test_conformance_covers_every_openapi_operation() -> None:
     """Fail closed if any GET/POST/PUT/PATCH/DELETE route drops out of coverage."""
     schemathesis_get_ops: set[tuple[str, str]] = set()
@@ -549,7 +601,7 @@ _EXTREME_DATE_GET_PROBES: tuple[
             "as_of_date": "9999-12-31",
             "phase": "POST_CLOSE",
         },
-        {422},
+        {200},
     ),
     (
         "/api/v1/markets/context",

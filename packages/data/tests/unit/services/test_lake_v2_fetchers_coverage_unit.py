@@ -7,13 +7,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _opt_float,
     _opt_str,
-    _safe_query,
 )
 from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_corp_equity_pledge_weekly_dates,
@@ -48,6 +48,7 @@ from ditto_data.ingestion.fetchers.indices_futures import (
     fetch_index_futures_basis_range,
     fetch_index_valuation_range,
     fetch_ref_industry_member,
+    fetch_sw_daily_and_valuation_range,
 )
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
@@ -117,9 +118,36 @@ def _seed_store(tmp_path: Path, *, with_instruments: bool = True) -> ReferenceSt
 
 
 class TestHelperEdgeCases:
-    """Tests for _opt_float, _opt_str, _safe_query, and _attach_pit_names."""
+    """Fetch failures, optional fields and PIT names."""
 
-    def test_opt_float_opt_str_safe_query_and_unparseable_namechange(self) -> None:
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("tushare 502"), httpx.StreamClosed()]
+    )
+    def test_sw_daily_distinguishes_transport_failure_from_empty_result(
+        self, error: RuntimeError
+    ) -> None:
+        def _raising(_api: str, _params: dict[str, Any]) -> pl.DataFrame:
+            raise error
+
+        day = date(2026, 6, 5)
+        with pytest.raises(type(error)) as caught:
+            fetch_sw_daily_and_valuation_range(
+                client=_as_client(_DispatchTushareClient(_raising)),
+                start_date=day,
+                end_date=day,
+            )
+        assert caught.value is error
+        bars, valuation = fetch_sw_daily_and_valuation_range(
+            client=_as_client(
+                _DispatchTushareClient(lambda _api, _params: pl.DataFrame())
+            ),
+            start_date=day,
+            end_date=day,
+        )
+        assert bars.is_empty()
+        assert valuation.is_empty()
+
+    def test_opt_float_opt_str_and_unparseable_namechange(self) -> None:
         df = pl.DataFrame({"a": [1]})
         out = df.select(
             _opt_float(df, "missing_num").alias("n"),
@@ -127,13 +155,6 @@ class TestHelperEdgeCases:
         )
         assert out["n"][0] is None
         assert out["s"][0] == "fallback"
-
-        def _raising(_api: str, _params: dict[str, Any]) -> pl.DataFrame:
-            raise RuntimeError("tushare 502")
-
-        assert _safe_query(
-            _as_client(_DispatchTushareClient(_raising)), "daily", "ts_code"
-        ).is_empty()
 
         # namechange with required cols but invalid start_date -> fallback
         joined = pl.DataFrame(

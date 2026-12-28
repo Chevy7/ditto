@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -1280,21 +1281,23 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
 
 
 @pytest.mark.unit
-def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
-    """A failing etf_share_size degrades to the by-date fund path, like other calls."""
+def test_fetch_etf_daily_keeps_bars_and_reads_fund_rows_for_empty_zone(
+    tmp_path: Path,
+) -> None:
+    """An unpublished etf_share_size day can be completed through the fund feeds."""
     from ditto_data.ingestion.fetchers.etfs import (
         fetch_etf_bar_daily_dates,
         fetch_etf_nav_daily_dates,
     )
     from ditto_data.sources.tushare.client import TushareClient
 
-    class _BrokenZoneClient(_EtfZoneClient):
+    class _UnpublishedZoneClient(_EtfZoneClient):
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             if api_name == "etf_share_size":
-                raise RuntimeError("zone down")
+                return pl.DataFrame()
             return super().query(api_name, fields, **params)
 
-    client = _BrokenZoneClient()
+    client = _UnpublishedZoneClient()
     ref_store = _etf_zone_store(tmp_path)
     bars = fetch_etf_bar_daily_dates(
         client=cast(TushareClient, client),
@@ -1316,6 +1319,39 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
     assert row["accum_nav"] is None
     assert row["fund_shares"] == pytest.approx(1010 * 10_000.0)
     assert not any("ts_code" in p for _, p in client.calls)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.StreamClosed(),
+        RuntimeError("zone down"),
+        RuntimeError("Cannot send a request, as the client has been closed."),
+    ],
+)
+@pytest.mark.parametrize("source", ["etf_share_size", "fund_nav", "fund_share"])
+def test_fetch_etf_daily_propagates_interrupted_response(
+    tmp_path: Path, source: str, error: RuntimeError
+) -> None:
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_nav_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _InterruptedClient(_EtfZoneClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == source:
+                raise error
+            if api_name == "etf_share_size":
+                return pl.DataFrame()
+            return super().query(api_name, fields, **params)
+
+    with pytest.raises(type(error)) as caught:
+        fetch_etf_nav_daily_dates(
+            client=cast(TushareClient, _InterruptedClient()),
+            reference_store=_etf_zone_store(tmp_path),
+            trade_dates=(date(2026, 6, 15),),
+        )
+    assert caught.value is error
 
 
 @pytest.mark.unit
@@ -1531,7 +1567,6 @@ def test_fred_singleton_survives_multi_day_waves_and_bootstrap_until_registry_cl
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correctness #1: FRED singleton from SourceRegistry is never closed mid-run."""
-    import httpx
     from ditto_data.di.sources import build_lake_source_registry
     from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
     from ditto_data.sources.protocols import FredMacroSyncPort, SourceId

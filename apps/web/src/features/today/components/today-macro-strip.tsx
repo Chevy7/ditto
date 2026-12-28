@@ -1,29 +1,18 @@
 import { Link } from "@tanstack/react-router";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { formatCnyCompact, formatPct } from "@/lib/format-market";
 import type { MacroSentimentPulseResponse } from "../api/today-summary";
+import { macroReadings } from "../model/macro-readings";
 
 export interface TodayMacroStripProps {
 	readonly tradeDate: string | null;
 	readonly phase: "PRE_OPEN" | "POST_CLOSE";
 	readonly pulse: MacroSentimentPulseResponse;
+	readonly generation?: number | null;
 }
 
-function formatLiquidityTrillion(bnUsd: number | null | undefined): string {
-	if (bnUsd === null || bnUsd === undefined || !Number.isFinite(bnUsd)) return "—";
-	return `$${(bnUsd / 1000).toFixed(2)}T`;
-}
-
-export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProps) {
+export function TodayMacroStrip({ tradeDate, phase, pulse, generation }: TodayMacroStripProps) {
 	const phaseText = phase === "PRE_OPEN" ? "盘前 · 较前收" : "盘后 · 收盘口径";
-	const metrics = [
-		{ label: "中债10Y", value: formatPct(pulse.cn_10y_yield) },
-		{ label: "美债10Y", value: formatPct(pulse.us_10y_yield) },
-		{ label: "CSI300 ERP", value: formatPct(pulse.csi300_erp) },
-		{ label: "美联储净流动性", value: formatLiquidityTrillion(pulse.fed_net_liquidity_bn_usd) },
-		{ label: "A股成交额", value: formatCnyCompact(pulse.a_share_turnover_cny) },
-		{ label: "涨跌停比", value: `${pulse.limit_up_count} / ${pulse.limit_down_count}` },
-	] as const;
+	const { metrics, dates, china, us } = macroReadings(pulse);
 
 	return (
 		<div
@@ -67,6 +56,16 @@ export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProp
 					</span>
 				))}
 			</Link>
+			<details data-testid="today-macro-evidence" className="text-xs text-(--text-secondary)">
+				<summary className="w-fit cursor-pointer">核对宏观观察日</summary>
+				<div className="space-y-1 py-1">
+					<p>
+						{dates} · 读取代际 {generation ?? "待核"}
+					</p>
+					<p>{china}</p>
+					<p>{us}</p>
+				</div>
+			</details>
 		</div>
 	);
 }

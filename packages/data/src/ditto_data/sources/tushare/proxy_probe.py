@@ -24,10 +24,12 @@ from ditto_platform.foundation import logger
 
 from ditto_data.errors.network import (
     DataSourceError,
+    NetworkError,
     SourceAuthenticationError,
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.tushare.transport.gateway_response import has_endpoint_denial
 
 __all__ = [
     "CFFEX_INDEX_FUTURES_PREFIXES",
@@ -106,19 +108,6 @@ _HTTP_403_PATTERN = re.compile(
     r"\bhttp\s*403\b|\b403\s+forbidden\b|\bstatus[=:\s]+403\b",
     re.IGNORECASE,
 )
-_PERMISSION_DENIED_MARKERS = (
-    "forbidden",
-    "没有接口访问权限",
-    "没有权限",
-    "权限不足",
-    "积分不足",
-    "添加此权限",
-    "permission denied",
-    "source_permission_denied",
-    "source_unsupported",
-    "不支持该接口",
-)
-_FORBIDDEN_MARKERS = (*_PERMISSION_DENIED_MARKERS, "403", "unauthorized", "token")
 
 
 class ProxyProbeClientProtocol(Protocol):
@@ -299,8 +288,18 @@ def is_permission_denied_error(exc: Exception) -> bool:
     authentication failures (HTTP 401, ``code=40101``, expired/invalid tokens)
     return ``False`` so they fail closed instead of degrading to ``optional_skip``.
     """
-    if isinstance(exc, SourceRateLimitError):
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == _HTTP_FORBIDDEN
+    # A failed proxy tunnel or socket has no endpoint response. In particular
+    # a CONNECT rejection can contain the text "403 Forbidden".
+    if isinstance(exc, httpx.HTTPError | NetworkError | SourceRateLimitError):
         return False
+    if isinstance(exc, DataSourceError) and "failure_code" in exc.details:
+        failure_code = exc.details["failure_code"]
+        return isinstance(failure_code, str) and failure_code.upper() in (
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_UNSUPPORTED",
+        )
     if isinstance(exc, SourceAuthenticationError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
         return status_code == _HTTP_FORBIDDEN or exc.details.get("code") in (
@@ -309,25 +308,33 @@ def is_permission_denied_error(exc: Exception) -> bool:
         )
     if isinstance(exc, DataSourceError):
         status_code = exc.details.get("status_code") or exc.details.get("http_status")
-        failure_code = str(exc.details.get("failure_code") or "").upper()
-        if (
-            status_code == _HTTP_FORBIDDEN
-            or failure_code in ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED")
-            or exc.details.get("code") in (_TUSHARE_NO_PERMISSION_CODE, _HTTP_FORBIDDEN)
-        ):
+        if status_code is not None:
+            return status_code == _HTTP_FORBIDDEN
+        if exc.details.get("code") == _TUSHARE_NO_PERMISSION_CODE:
             return True
-    text = str(exc)
-    folded = text.casefold()
-    return bool(_HTTP_403_PATTERN.search(text)) or any(
-        marker in folded for marker in _PERMISSION_DENIED_MARKERS
-    )
+    # Some legacy adapters signal an HTTP status or a provider-specific
+    # refusal via RuntimeError. Filesystem and storage failures may also say
+    # "permission denied", but are never evidence about endpoint access.
+    if isinstance(exc, SourceFetchError):
+        text = str(exc)
+        return bool(_HTTP_403_PATTERN.search(text)) or has_endpoint_denial(text)
+    if isinstance(exc, RuntimeError):
+        return str(exc).strip().casefold() in (
+            "http 403 forbidden",
+            "http 403",
+            "403 forbidden",
+            "没有接口访问权限",
+        )
+    return False
 
 
 def _is_forbidden_error(exc: Exception) -> bool:
     if isinstance(exc, SourceAuthenticationError) or is_permission_denied_error(exc):
         return True
+    if isinstance(exc, DataSourceError):
+        return False
     text = str(exc).casefold()
-    return any(marker in text for marker in _FORBIDDEN_MARKERS)
+    return any(marker in text for marker in ("unauthorized", "token"))
 
 
 def _redact(text: str, secrets: Sequence[str]) -> str:

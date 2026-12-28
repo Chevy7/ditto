@@ -32,6 +32,7 @@ import {
 	fetchInstrumentBars,
 	fetchInstrumentIdentity,
 	type InstrumentBarRange,
+	type InstrumentIdentity,
 	parseInstrumentId,
 } from "../api/instrument-workspace";
 import { queryTechnicalAnalysis, type TechnicalAnalysisRequest } from "../api/technical-analysis";
@@ -185,6 +186,8 @@ export const instrumentQueries = {
 			select: (data) => adaptFinancialIndicators(data.rows, params.filterClock),
 		}),
 	technicalAnalysis: (params: {
+		readonly mode: QueryClockKey["mode"];
+		readonly assetClass: InstrumentIdentity["asset_class"] | undefined;
 		readonly id: string;
 		readonly instrumentId: number | null;
 		readonly effectiveDate: string | null;
@@ -196,15 +199,23 @@ export const instrumentQueries = {
 				...instrumentKeys.all,
 				params.id,
 				"technical-analysis",
+				{ mode: params.mode },
 				params.effectiveDate ?? "none",
 				params.effectivePhase,
 				params.body,
 			] as const,
-			queryFn: () => {
+			// Unpinned evidence is resolved against the current bar publication at read time.
+			meta: {
+				observesDataset: (dataset) =>
+					!params.body?.source_snapshot_ids?.length &&
+					dataset === (params.assetClass === "etf" ? "etf_bar_daily" : "eq_bar_daily"),
+			},
+			refetchOnReconnect: params.mode !== "historical",
+			queryFn: ({ signal }) => {
 				if (!params.body || params.instrumentId === null) {
 					throw new Error("technical analysis requires an explicit observation date context");
 				}
-				return queryTechnicalAnalysis(params.instrumentId, params.body);
+				return queryTechnicalAnalysis(params.instrumentId, params.body, signal);
 			},
 			enabled: params.body !== null,
 			staleTime: Number.POSITIVE_INFINITY,

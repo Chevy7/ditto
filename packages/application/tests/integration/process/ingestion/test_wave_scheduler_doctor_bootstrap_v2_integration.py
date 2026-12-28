@@ -43,6 +43,7 @@ from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import InstrumentMasterRow
@@ -436,6 +437,11 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     # First run writes 2024, gets empty frame for 2025 -> 2025 MUST NOT be checkpointed!
     first_report = bootstrap.run(start_year=2024, end_year=2025)
     assert first_report.completed_partitions == 1
+    assert not first_report.ok
+    assert [
+        (item.dataset_key, item.year) for item in first_report.failed_partitions
+    ] == [("eq_bar_daily", 2025)]
+    assert first_report.healed_partitions == 0
     assert cat_store.load_bootstrap_checkpoint() == {"eq_bar_daily:2024"}
 
     # Second run skips 2024 and retries 2025 once upstream recovers!
@@ -1708,3 +1714,126 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
     assert report.skipped_datasets == ()
     assert report.triggered_downstream_signal is False
     assert signals == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("use_wave", [True, False])
+@pytest.mark.parametrize("mixed", [True, False])
+@pytest.mark.parametrize("key", ["eq_bar_daily", "etf_bar_daily"])
+def test_cross_year_quarantine_requires_at_least_one_visible_bar(
+    tmp_path: Path,
+    key: str,
+    *,
+    use_wave: bool,
+    mixed: bool,
+) -> None:
+    etf = key == "etf_bar_daily"
+    first, second = date(2024, 12, 31), date(2025, 1, 2)
+    ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    calendar = [(first, True), (second, True)]
+    ref.upsert_trading_calendar("SSE", calendar)
+    ref.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=idx,
+                vendor_code=code,
+                ticker=code.split(".")[0],
+                name=name,
+                asset_class="etf" if etf else "stock",
+                exchange=venue,
+                board="MAIN",
+            )
+            for idx, code, name, venue in (
+                [
+                    (1, "159919.SZ", "沪深300ETF", "SZSE"),
+                    (2, "510050.SH", "上证50ETF", "SSE"),
+                ]
+                if etf
+                else [
+                    (1, "000001.SZ", "平安银行", "SZSE"),
+                    (2, "600519.SH", "贵州茅台", "SSE"),
+                ]
+            )
+        ]
+    )
+    root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=root, catalog_store=cat)
+    reader = LakePartitionReader(lake_root=root)
+    prior = _sample_equity_daily(first).with_columns(
+        pl.Series("adj_factor", [2.5, 1.0]), pl.Series("close", [10.0, 1500.0])
+    )
+    incoming = _sample_equity_daily(second).head(2 if mixed else 1)
+    if etf:
+        prior = prior.drop("is_suspended").with_columns(
+            pl.lit("etf_10pct").alias("limit_rule")
+        )
+        incoming = incoming.drop("is_suspended").with_columns(
+            pl.lit("etf_10pct").alias("limit_rule")
+        )
+    writer.write_partition(key, prior, partition_key="2024")
+    requests: list[int] = []
+
+    def fetch(_key: str, _year: int, quarter: int) -> pl.DataFrame:
+        if quarter != 1:
+            return pl.DataFrame()
+        requests.append(quarter)
+        return incoming
+
+    if use_wave:
+        wave = DataLakeWaveScheduler(
+            reference_store=ref,
+            catalog_store=cat,
+            lake_writer=writer,
+            lake_reader=reader,
+            task_handlers={
+                key: lambda _day: WaveTaskPayload(frame=incoming, partition_key="2025")
+            },
+        )
+        result = wave.run_single_dataset(key, target_date=second)
+        if not mixed:
+            assert result.status == "empty_suspect"
+            assert result.rows_written == 0
+        else:
+            assert result.status in {"success", "degraded"}
+    else:
+        engine = DataLakeBootstrap(
+            reference_store=ref,
+            catalog_store=cat,
+            lake_writer=writer,
+            doctor=DataLakeDoctor(
+                lake_reader=reader, reference_store=ref, catalog_store=cat
+            ),
+            dq_gate=LakeDQGateService(catalog_store=cat),
+            sources=BootstrapSources(
+                calendar_fetcher=lambda: calendar,
+                instrument_fetcher=lambda: [],
+                yearly_dataset_fetcher=lambda _key, _year: incoming,
+                quarterly_dataset_fetcher=fetch,
+                dataset_keys=(key,),
+            ),
+            staging_dir=tmp_path / "staging",
+        )
+        report = engine.run(start_year=2025, end_year=2025)
+        assert bool(report.failed_partitions) is not mixed
+        if not mixed:
+            assert not report.ok
+        assert (f"{key}:2025" in cat.load_bootstrap_checkpoint()) is mixed
+    assert any(
+        row["rule_code"] == "ADJ_SUSPECT_JUMP"
+        for row in cat.list_instrument_dq_anomalies(1, disposition="quarantined")
+    )
+    watermark = cat.get_watermark(key)
+    assert watermark is not None
+    assert watermark.latest_business_date == (second if mixed else first)
+    if mixed:
+        assert reader.read_partition(key, "2025").sort("instrument_id")[
+            "adj_status"
+        ].to_list() == ["SUSPECT_JUMP", "OK"]
+    else:
+        assert "2025" not in reader.list_partitions(key)
+        if not use_wave:
+            incoming = incoming.with_columns(pl.lit(2.5).alias("adj_factor"))
+            recovered = engine.run(start_year=2025, end_year=2025)
+            assert not recovered.failed_partitions
+            assert requests == [1, 1]
+            assert f"{key}:2025" in cat.load_bootstrap_checkpoint()

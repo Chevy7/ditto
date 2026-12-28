@@ -19,6 +19,7 @@ from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.reference import InstrumentMasterRow
@@ -1235,3 +1236,63 @@ def test_legal_backfill_preserves_journal_order_in_consolidated_review(
         assert review.status_code == 200, review.text
         assert review.json()["data"]["cash_identity"]["ending_equity"] == 200
         assert review.json()["read_semantics"] == "latest_available"
+
+
+@pytest.mark.pit
+def test_technical_analysis_rejects_replaced_publication_on_a_fresh_http_read(
+    phase3_client: tuple[TestClient, list[date]],
+    tmp_path: Path,
+) -> None:
+    client, days = phase3_client
+    endpoint = "/api/v1/instruments/1/technical-analysis"
+    body = {
+        "instrument_name": "Stock1",
+        "ticker": "600001.SH",
+        "as_of_date": days[-1].isoformat(),
+        "phase": "PRE_OPEN",
+        "spec": {
+            "spec_id": "technical-core",
+            "spec_version": "1",
+            "timeframes": ["daily"],
+        },
+    }
+
+    first = client.post(endpoint, json=body)
+    assert first.status_code == 200, first.text
+    old = first.json()["data"]
+    previous = old["source_snapshot_ids"]
+    assert len(previous) == 1
+    assert previous[0].startswith("lake:eq_bar_daily:gen-")
+    pinned = {**body, "source_snapshot_ids": previous}
+    assert client.post(endpoint, json=pinned).json()["data"] == old
+
+    state = tmp_path / "state_root"
+    root = state / "lake"
+    bars = LakePartitionReader(root).read_partition("eq_bar_daily", "2025")
+    affected = (pl.col("instrument_id") == 1) & (pl.col("trade_date") == days[-2])
+    corrected = bars.with_columns(
+        pl.when(affected)
+        .then(pl.col("close") * 1.1)
+        .otherwise(pl.col("close"))
+        .alias("close"),
+        pl.when(affected)
+        .then(pl.col("high") * 1.1)
+        .otherwise(pl.col("high"))
+        .alias("high"),
+    )
+    writer = LakePartitionWriter(lake_root=root, catalog_store=LakeCatalogStore(state))
+    receipt = writer.write_partition("eq_bar_daily", corrected, partition_key="2025")
+    stale = client.post(endpoint, json=pinned)
+    assert stale.status_code == 422, stale.text
+    assert "TECHNICAL_ANALYSIS_INVALID" in stale.text
+    assert "readings" not in stale.text
+    current = client.post(endpoint, json={**body, "source_snapshot_ids": []})
+    assert current.status_code == 200, current.text
+    new = current.json()["data"]
+    assert new["source_snapshot_ids"] == [
+        f"lake:eq_bar_daily:gen-{receipt.lake_generation_id}"
+    ]
+    assert new["readings"] != old["readings"]
+    assert new["as_of"] == old["as_of"]
+    assert new["last_visible_bar_at"] == old["last_visible_bar_at"]
+    assert new["last_visible_bar_at"].startswith(days[-2].isoformat())

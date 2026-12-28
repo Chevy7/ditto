@@ -4,6 +4,26 @@ import { MacroMiniChart } from "./index";
 import { spreadEndLabels } from "./macro-mini-chart";
 
 describe("MacroMiniChart", () => {
+	it("marks isolated observations, breaks gaps and never shows an earlier close as today's value", () => {
+		render(
+			<MacroMiniChart
+				title="跨资产"
+				ariaLabel="跨资产图"
+				dates={["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"]}
+				series={[
+					{ id: "gold", label: "黄金", values: [100, null, 110, null, 90, null], color: "gold" },
+					{ id: "ndx", label: "纳指", values: [100, 102, null, 106, null, 109], color: "blue" },
+				]}
+			/>,
+		);
+		const chart = screen.getByRole("img", { name: "跨资产图" });
+		expect(chart.querySelector('[data-isolated="gold"]')?.getAttribute("d")?.match(/M/g)).toHaveLength(3);
+		expect(chart.querySelector('[data-isolated="ndx"]')?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+		expect(chart.querySelector('path[data-series-id="ndx"]')?.getAttribute("d")?.match(/L/g)).toHaveLength(1);
+		expect(screen.getByTestId("macro-mini-chart-end-label-gold")).toHaveTextContent("黄金 —");
+		expect(screen.getByTestId("macro-mini-chart-end-label-ndx")).toHaveTextContent("纳指 109.00");
+	});
+
 	it("keeps the right-end labels at least 13px apart inside the plot when the line ends bunch up", () => {
 		render(
 			<MacroMiniChart

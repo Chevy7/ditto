@@ -22,6 +22,7 @@ from ditto_data.sources.circuit_breaker import (
     CircuitBreaker,
     CircuitState,
 )
+from ditto_data.sources.tushare.transport.gateway_response import is_hard_quota_message
 
 __all__ = [
     "RETRY_BACKOFF_SCHEDULE",
@@ -363,13 +364,13 @@ def get_tushare_transport_telemetry() -> TushareTransportTelemetrySnapshot:
     )
 
 
-_NON_RETRYABLE_QUOTA_MARKERS: Final[tuple[str, ...]] = (
-    "daily quota",
-    "每天最多访问",
-    "ip超限",
-)
 _FATAL_FETCH_FAILURE_CODES: Final[frozenset[str]] = frozenset(
-    {"SOURCE_PARAMETER_ERROR", "SOURCE_CONTRACT_ERROR", "SOURCE_UNSUPPORTED"}
+    {
+        "SOURCE_PARAMETER_ERROR",
+        "SOURCE_CONTRACT_ERROR",
+        "SOURCE_UNSUPPORTED",
+        "SOURCE_PERMISSION_DENIED",
+    }
 )
 
 
@@ -377,10 +378,10 @@ def is_transient_rate_limit_error(error: BaseException) -> bool:
     """Return True for minute-frequency/concurrency limits (not daily quota/IP)."""
     if not isinstance(error, SourceRateLimitError):
         return False
-    if error.details.get("retryable") is False:
-        return False
-    lowered = str(error).lower()
-    return not any(marker in lowered for marker in _NON_RETRYABLE_QUOTA_MARKERS)
+    retryable = error.details.get("retryable")
+    if isinstance(retryable, bool):
+        return retryable
+    return not is_hard_quota_message(str(error))
 
 
 def is_fatal_source_error(exc: BaseException) -> bool:

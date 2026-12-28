@@ -52,6 +52,146 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		window.localStorage.clear();
 		window.sessionStorage.clear();
 		useQueryClockStore.getState().reset();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
+	});
+	it("waits for an authoritative clock, issues one request per surface and switches to historical mode together", async () => {
+		useQueryClockStore.getState().reset();
+		const calls: string[] = [];
+		const endpoints = ["macro-quadrants", "industry-heatmap", "etf-rotation", "context"];
+		const record = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			const api = url.pathname.split("/").at(-1) ?? "";
+			if (endpoints.includes(api))
+				calls.push([api, url.searchParams.get("as_of_date"), url.searchParams.get("phase")].join("/"));
+		};
+		server.events.on("request:start", record);
+		try {
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await screen.findByText("5 个标的");
+			expect(calls).toEqual([]);
+			expect(screen.queryByText(/均衡/)).toBeNull();
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-26", "PRE_OPEN"));
+			const live = endpoints.map((k) => `${k}/2026-12-26/PRE_OPEN`);
+			await waitFor(() => expect(calls.toSorted()).toEqual(live.toSorted()));
+			await screen.findByTestId("markets-overview-hero");
+			act(() => useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE"));
+			await waitFor(() =>
+				expect(calls.toSorted()).toEqual([...live, ...endpoints.map((k) => `${k}/2026-05-20/POST_CLOSE`)].toSorted()),
+			);
+		} finally {
+			server.events.removeListener("request:start", record);
+		}
+	});
+
+	it("reports an empty observation window without inventing a snapshot or model version", async () => {
+		server.use(
+			http.get("/api/v1/markets/context", () =>
+				HttpResponse.json({
+					data: {
+						as_of: "2026-12-27",
+						status: "blocked",
+						missing_inputs: ["source_snapshots"],
+						source_snapshot_ids: [],
+						source_snapshot_set_id: null,
+						feature_version: null,
+						feature_set_id: null,
+						regime_label: null,
+						regime_score: null,
+						impacts: [],
+						drivers: [],
+					},
+				}),
+			),
+		);
+		render(<MarketsPage />, { wrapper: wrapper() });
+		await screen.findByText(/当前观察窗口内没有可用的市场快照/);
+		expect(screen.getByTestId("markets-overview-hero")).toHaveTextContent("输入不全，暂停判断");
+		expect(screen.queryByText(/null|均衡|快照 0/)).toBeNull();
+	});
+
+	it.each(["missing", "degraded", "unresolved", "failed"])(
+		"never infers balance when the model is %s",
+		async (state) => {
+			server.use(
+				http.get("/api/v1/markets/context", () =>
+					state === "failed"
+						? HttpResponse.json({ detail: "unavailable" }, { status: 503 })
+						: HttpResponse.json({
+								data: {
+									as_of: "2026-12-25",
+									status: state === "degraded" ? "degraded" : "ready",
+									regime_label: "balanced",
+									regime_score: 0,
+									feature_version: "v2",
+									source_snapshot_ids: state === "unresolved" ? [] : ["snapshot"],
+									missing_inputs: state === "missing" ? ["benchmark_return_20d"] : [],
+								},
+							}),
+				),
+				http.get("/api/v1/markets/industry-heatmap", () =>
+					HttpResponse.json({
+						data: {
+							trade_date: "2026-12-25",
+							advancing_formal_count: 5,
+							effective_formal_count: 31,
+							expected_formal_count: 31,
+							data_available: true,
+							industries: [],
+						},
+					}),
+				),
+			);
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await screen.findByText(state === "failed" ? "市场上下文加载失败" : state === "degraded" ? "降级" : "就绪");
+			await waitFor(() => expect(screen.getByTestId("markets-overview-hero")).toHaveTextContent("5/31 行业上涨"));
+			expect(screen.queryAllByText(/均衡/)).toHaveLength(0);
+		},
+	);
+	it.each([null, 0])("only ranks a current ETF with a known 20D return (%s)", async (rate) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
+		const current = {
+			instrument_id: 1,
+			name: "新上市",
+			ticker: "515000",
+			asset_class_group: "broad_index",
+			trade_date: "2026-12-25",
+			close: 1,
+			return_20d: rate,
+			change_rate: 0,
+			ols_r2: null,
+		};
+		const stale = {
+			...current,
+			instrument_id: 2,
+			name: "上日领先",
+			ticker: "513000",
+			trade_date: "2026-12-24",
+			return_20d: 0.99,
+		};
+		server.use(
+			http.get("/api/v1/markets/etf-rotation", () =>
+				HttpResponse.json({
+					data: {
+						projection: "overview",
+						data_available: true,
+						current_quote_count: 1,
+						trade_date: current.trade_date,
+						groups: [{ asset_class_group: "broad_index", count: 2, items: [stale, current] }],
+					},
+				}),
+			),
+		);
+		render(<MarketsPage />, { wrapper: wrapper() });
+		await screen.findByRole("link", { name: "新上市" });
+		expect(screen.queryByText(/上日领先/)).toBeNull();
+		expect(screen.getByText(/当日报价 1\/2/)).toBeInTheDocument();
+		if (rate === null) {
+			expect(screen.queryByText(/动量领跑/)).toBeNull();
+			expect(screen.getByText("暂无可比较的 20 日收益")).toBeVisible();
+		} else {
+			expect(screen.getByText("新上市 (515000)")).toBeVisible();
+			expect(screen.getByText(/动量领跑/)).toBeVisible();
+		}
 	});
 	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-12-25", "POST_CLOSE");
@@ -156,7 +296,16 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 							status: "ready",
 							regime_label: "balanced",
 							feature_version: "v2",
-							source_snapshot_ids: [],
+							source_snapshot_ids: ["lake:eq_bar_daily:gen-1"],
+							metrics: [
+								{
+									name: "a_share_breadth",
+									observed_on: "2026-12-16",
+									observation_count: 5104,
+									evidence_ref: "lake:eq_bar_daily:gen-1",
+								},
+							],
+							regime_score: 0,
 							missing_inputs: [],
 						},
 					}),
@@ -180,6 +329,12 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			await waitFor(() => expect(hero).toHaveTextContent(`申万一级 · 12-25 · ${advancing}/31 行业上涨`));
 			expect(hero).toHaveTextContent("跨资产环境 · 12-17 · 均衡");
 			expect(hero).not.toHaveTextContent(`${advancing}/32`);
+			fireEvent.click(screen.getByText("核对市场数据"));
+			const breadth = screen.getByText(/A 股涨跌.*2026-12-16.*5,104 只/);
+			expect(breadth).toBeVisible();
+			expect(await screen.findByText(/当日报价 2\/2 只/)).toBeVisible();
+			expect(breadth).toHaveTextContent("lake:eq_bar_daily:gen-1");
+			expect(await screen.findByText(/权益风险溢价.*中债源降级/)).toBeVisible();
 			expect(hero).toHaveTextContent("未分类单列");
 		},
 	);

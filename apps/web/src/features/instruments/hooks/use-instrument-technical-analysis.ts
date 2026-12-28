@@ -81,6 +81,8 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 
 	const analysis = useQuery(
 		instrumentQueries.technicalAnalysis({
+			mode: clockMode,
+			assetClass: identity.data?.asset_class,
 			id,
 			instrumentId,
 			effectiveDate,

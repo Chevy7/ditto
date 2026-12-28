@@ -7,6 +7,7 @@ import { splitContiguousLineRuns } from "@/components/chart/cockpit/chart-data";
 import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { CommandPalette } from "@/components/shell/command-palette";
 import { ShortcutCheatsheetDialog } from "@/components/shell/shortcut-cheatsheet-dialog";
+import { useQueryClockStore } from "@/entities/query-clock/model/query-clock-store";
 import { MarketsMacroView } from "@/features/markets/components/markets-macro-view";
 import { AccountIdentityStrip } from "@/features/portfolio";
 import { FactorLabPage } from "@/features/research/factor-lab/factor-lab-page";
@@ -51,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	useQueryClockStore.getState().reset();
 	vi.restoreAllMocks();
 });
 
@@ -82,6 +84,7 @@ describe("Stage N1C Cross-Cutting Trust & UX Fixes (Macro, Account Colors, Domai
 	});
 
 	it("MarketsMacroView formats normalized gold/nasdaq Y-axis using actual rebased values and prints raw spot separately", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-23", "POST_CLOSE");
 		render(<MarketsMacroView />, { wrapper: createWrapper() });
 
 		const normSvg = await screen.findByRole("img", { name: "黄金与纳指归一化相对走势图" });

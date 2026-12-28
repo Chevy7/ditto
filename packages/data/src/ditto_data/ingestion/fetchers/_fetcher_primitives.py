@@ -360,26 +360,6 @@ def assert_exchange_coverage(
                 )
 
 
-def _safe_query(
-    client: TushareClient,
-    api_name: str,
-    fields: str,
-    *,
-    propagate_permission: bool = False,
-    extra_params: Mapping[str, str] | None = None,
-    **params: str,
-) -> pl.DataFrame:
-    merged_params = {**extra_params, **params} if extra_params is not None else params
-    try:
-        return client.query(api_name=api_name, fields=fields, **merged_params)
-    except (SourceAuthenticationError, SourceRateLimitError):
-        raise
-    except Exception as exc:
-        if propagate_permission and is_permission_denied_error(exc):
-            raise
-        return pl.DataFrame()
-
-
 _OFFSET_ECHO_LOCK: Final[threading.Lock] = threading.Lock()
 
 _OFFSET_ECHO_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, bool]] = (
@@ -436,11 +416,8 @@ def _is_offset_validation_error(exc: Exception) -> bool:
     if "offset" not in msg_lower:
         return False
     details = getattr(exc, "details", None)
-    if (
-        isinstance(details, Mapping)
-        and details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
-    ):
-        return True
+    if isinstance(details, Mapping) and "failure_code" in details:
+        return details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
     return (
         "参数校验失败" in msg
         or "invalid" in msg_lower
@@ -458,8 +435,8 @@ def _is_timeout_range_error(exc: Exception) -> bool:
     if not isinstance(exc, SourceFetchError) or is_permission_denied_error(exc):
         return False
     details = getattr(exc, "details", None)
-    if isinstance(details, Mapping) and details.get("failure_code") == "SOURCE_TIMEOUT":
-        return True
+    if isinstance(details, Mapping) and "failure_code" in details:
+        return details.get("failure_code") == "SOURCE_TIMEOUT"
     msg = str(exc)
     return "超时" in msg or "timeout" in msg.casefold()
 
@@ -730,12 +707,53 @@ class _DailyCollectOptions:
     """Policy options for ``_collect_daily_parts``."""
 
     date_param: str = "trade_date"
-    propagate_permission: bool = True
-    fail_closed: bool = True
     auxiliary_permission_degradable: bool = False
     catalog_store: LakeCatalogStore | None = None
     dataset_key: str | None = None
     check_single_date: bool = True
+
+
+def _record_auxiliary_denial(
+    options: _DailyCollectOptions,
+    api_name: str,
+    error: Exception,
+    *,
+    last_day: date,
+    first_day: date | None = None,
+) -> bool:
+    """Only an explicitly permitted denial may produce an empty result."""
+    if not options.auxiliary_permission_degradable or not is_permission_denied_error(
+        error
+    ):
+        return False
+    detail = failure_detail(error)
+    window = (
+        {"trade_date": last_day.isoformat()}
+        if first_day is None
+        else {"start_date": first_day.isoformat(), "end_date": last_day.isoformat()}
+    )
+    dataset = options.dataset_key or api_name
+    if options.catalog_store is not None:
+        options.catalog_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key=dataset,
+                trade_date=last_day,
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="AUXILIARY_PERMISSION_DEGRADED",
+                reason=f"{api_name} permission denied: {detail}",
+                disposition="open",
+            )
+        )
+    logger.warning(
+        "Auxiliary endpoint permission denied",
+        event="ingestion_auxiliary_permission_denied",
+        dataset_key=dataset,
+        api_name=api_name,
+        is_anomaly_recorded=options.catalog_store is not None,
+        error=detail,
+        **window,
+    )
+    return True
 
 
 def _collect_daily_parts(
@@ -750,7 +768,7 @@ def _collect_daily_parts(
     Fetch one Tushare daily endpoint across ``trade_dates`` (fail-closed by default).
 
     Per ``local-214`` D2.1:
-    - Defaults to ``fail_closed=True`` so network timeouts, HTTP 5xx, JSON errors,
+    - Network timeouts, HTTP 5xx, JSON errors,
       and pagination corruption propagate instead of silently dropping dates.
     - When ``auxiliary_permission_degradable=True``, explicit permission denials
       degrade to an empty frame with an L3 DQ anomaly while all other failures
@@ -764,41 +782,12 @@ def _collect_daily_parts(
     def query_one(worker: TushareClient, day: date) -> pl.DataFrame:
         expected_compact = day.strftime("%Y%m%d")
         params = {opts.date_param: expected_compact}
-        if opts.fail_closed:
-            try:
-                part = worker.query(api_name=api_name, fields=fields, **params)
-            except Exception as exc:
-                if opts.auxiliary_permission_degradable and is_permission_denied_error(
-                    exc
-                ):
-                    logger.warning(
-                        "Auxiliary endpoint permission denied; L3 degradation recorded",
-                        event="ingestion_auxiliary_permission_denied",
-                        api_name=api_name,
-                        trade_date=day.isoformat(),
-                        error=failure_detail(exc),
-                    )
-                    if opts.catalog_store is not None:
-                        opts.catalog_store.record_dq_anomaly(
-                            DQAnomalyInput(
-                                dataset_key=ds_label,
-                                trade_date=day,
-                                severity="L3_DEGRADE_WITH_BADGE",
-                                rule_code="AUXILIARY_PERMISSION_DEGRADED",
-                                reason=f"{api_name} permission denied: {exc}",
-                                disposition="open",
-                            )
-                        )
-                    return pl.DataFrame()
-                raise
-        else:
-            part = _safe_query(
-                worker,
-                api_name,
-                fields,
-                propagate_permission=opts.propagate_permission,
-                extra_params=params,
-            )
+        try:
+            part = worker.query(api_name=api_name, fields=fields, **params)
+        except Exception as exc:
+            if _record_auxiliary_denial(opts, api_name, exc, last_day=day):
+                return pl.DataFrame()
+            raise
 
         if opts.check_single_date and not part.is_empty():
             normalized = (
@@ -857,7 +846,6 @@ def _collect_sparse_daily_range(
             client, api_name, fields, trade_dates, options=options
         )
     opts = options or _DailyCollectOptions()
-    ds_label = opts.dataset_key or api_name
     min_day = min(trade_dates)
     max_day = max(trade_dates)
     try:
@@ -870,26 +858,9 @@ def _collect_sparse_daily_range(
             max_window_days=max_window_days,
         )
     except Exception as exc:
-        if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
-            logger.warning(
-                "Auxiliary endpoint permission denied on range; L3 degradation",
-                event="ingestion_auxiliary_permission_denied",
-                api_name=api_name,
-                start_date=min_day.isoformat(),
-                end_date=max_day.isoformat(),
-                error=failure_detail(exc),
-            )
-            if opts.catalog_store is not None:
-                opts.catalog_store.record_dq_anomaly(
-                    DQAnomalyInput(
-                        dataset_key=ds_label,
-                        trade_date=max_day,
-                        severity="L3_DEGRADE_WITH_BADGE",
-                        rule_code="AUXILIARY_PERMISSION_DEGRADED",
-                        reason=f"{api_name} permission denied: {exc}",
-                        disposition="open",
-                    )
-                )
+        if _record_auxiliary_denial(
+            opts, api_name, exc, first_day=min_day, last_day=max_day
+        ):
             return pl.DataFrame()
         raise
     if raw.is_empty() or opts.date_param not in raw.columns:

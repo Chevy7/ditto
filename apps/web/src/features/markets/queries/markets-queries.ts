@@ -2,15 +2,29 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { type QueryClockKey, type QueryClockPhase, toQueryClockParams } from "@/features/shell";
 import { type FetchMarketsCalendarParams, fetchMarketsCalendar, marketsCalendarKeys } from "../api/calendar";
 import { fetchMarketContext, type MarketContext } from "../api/market-evidence";
-import { fetchEtfRotation, fetchIndustryHeatmap, fetchMacroQuadrants } from "../api/markets";
+import {
+	fetchEtfRotation,
+	fetchIndustryHeatmap,
+	fetchMacroOverview,
+	fetchMacroQuadrants,
+	type MarketProjection,
+} from "../api/markets";
 import { fetchNextDayPlan, listNextDayPlans } from "../api/next-day-plans";
 import { fetchWatchlistQuotes, type WatchlistQuotesMode } from "../api/watchlist-quotes";
 import type { WatchlistEntryFn, WatchlistSearchFn } from "../components/market-view-contracts";
+import { observesMacroDataset } from "../model/market-observations";
 import { liveOverviewKeys } from "./live-overview";
 
 export const marketsKeys = {
 	all: ["markets"] as const,
-	macro: (lookbackYears: number, clock: QueryClockKey) => [...marketsKeys.all, "macro", lookbackYears, clock] as const,
+	macro: (lookbackYears: number, clock: QueryClockKey, projection: MarketProjection = "full") =>
+		[
+			...marketsKeys.all,
+			projection === "overview" ? "macro-overview" : "macro",
+			lookbackYears,
+			clock,
+			projection,
+		] as const,
 	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
 	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
 	liveOverview: () => liveOverviewKeys.all,
@@ -27,62 +41,75 @@ export const currentMarketContextKeys = {
 export const NEXT_DAY_PLANS_KEY = ["next-day-plans"] as const;
 
 export async function fetchCurrentMarketContext(
-	asOf = new Date().toISOString(),
+	asOf?: string,
 	clock?: { readonly asOfDate: string; readonly phase: QueryClockPhase },
+	signal?: AbortSignal,
 ): Promise<MarketContext> {
-	return fetchMarketContext({
-		asOf,
-		sourceSnapshotIds: [],
-		...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
-	});
+	return fetchMarketContext(
+		{
+			...(asOf ? { asOf } : {}),
+			sourceSnapshotIds: [],
+			...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
+		},
+		signal,
+	);
+}
+
+function selectedBoundary(clock: QueryClockKey) {
+	if (!clock.asOfDate) throw new Error("等待当前业务钟");
+	return { asOfDate: clock.asOfDate, phase: clock.phase };
+}
+
+function publicationPolicy(
+	clock: QueryClockKey,
+	observesDataset: (dataset: string, evidence: unknown) => boolean = () => true,
+) {
+	return { meta: { observesDataset }, refetchOnReconnect: clock.mode !== "historical" };
 }
 
 export const marketsQueries = {
+	macroOverview: (lookbackYears: number, clock: QueryClockKey) =>
+		queryOptions({
+			queryKey: marketsKeys.macro(lookbackYears, clock, "overview"),
+			queryFn: ({ signal }) => fetchMacroOverview({ lookbackYears, ...selectedBoundary(clock) }, signal),
+			...publicationPolicy(clock, observesMacroDataset),
+			enabled: !!clock.asOfDate,
+			staleTime: 60_000,
+		}),
 	macro: (lookbackYears: number, clock: QueryClockKey, enabled = true) => {
-		const clockParams = toQueryClockParams(clock);
 		return queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock),
-			queryFn: () =>
-				fetchMacroQuadrants({
-					lookbackYears,
-					...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-				}),
-			enabled,
-			staleTime: 60_000,
-		});
-	},
-	industry: (clock: QueryClockKey, enabled = true) => {
-		const clockParams = toQueryClockParams(clock);
-		return queryOptions({
-			queryKey: marketsKeys.industry(clock),
-			queryFn: () =>
-				fetchIndustryHeatmap(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
-			enabled,
-			staleTime: 60_000,
-		});
-	},
-	etf: (clock: QueryClockKey, enabled = true) => {
-		return queryOptions({
-			queryKey: marketsKeys.etf(clock),
-			queryFn: () => fetchEtfRotation(clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
+			queryFn: ({ signal }) => fetchMacroQuadrants({ lookbackYears, ...selectedBoundary(clock) }, signal),
+			...publicationPolicy(clock, observesMacroDataset),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		});
 	},
-	currentContext: (asOf: string | undefined, clock: QueryClockKey) => {
-		const clockParams = toQueryClockParams(clock);
-		const historicalClock = clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : undefined;
-		const effectiveAsOf =
-			asOf ??
-			(historicalClock
-				? `${historicalClock.asOfDate}T${historicalClock.phase === "PRE_OPEN" ? "01:00:00Z" : "12:30:00Z"}`
-				: undefined);
-		return queryOptions({
-			queryKey: currentMarketContextKeys.current(asOf, clock),
-			queryFn: () => fetchCurrentMarketContext(effectiveAsOf, historicalClock),
+	industry: (clock: QueryClockKey, enabled = true) =>
+		queryOptions({
+			queryKey: marketsKeys.industry(clock),
+			queryFn: ({ signal }) => fetchIndustryHeatmap(selectedBoundary(clock), signal),
+			...publicationPolicy(clock),
+			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
-		});
-	},
+		}),
+	etf: (clock: QueryClockKey, enabled = true) =>
+		queryOptions({
+			queryKey: marketsKeys.etf(clock),
+			queryFn: ({ signal }) => fetchEtfRotation(selectedBoundary(clock), signal),
+			...publicationPolicy(clock),
+			enabled: enabled && !!clock.asOfDate,
+			staleTime: 60_000,
+		}),
+	currentContext: (asOf: string | undefined, clock: QueryClockKey) =>
+		queryOptions({
+			queryKey: currentMarketContextKeys.current(asOf, clock),
+			queryFn: ({ signal }) =>
+				fetchCurrentMarketContext(asOf, clock.asOfDate ? selectedBoundary(clock) : undefined, signal),
+			...publicationPolicy(clock),
+			enabled: !!clock.asOfDate || !!asOf,
+			staleTime: 60_000,
+		}),
 	calendar: (calendarParams: FetchMarketsCalendarParams, liveBoundaryKey: string | null) =>
 		queryOptions({
 			queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey] as const,

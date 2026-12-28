@@ -421,8 +421,11 @@ def test_companion_join_coverage_gate_rejects_partial_batch_and_retries(
     assert ok_etf.status == "ready"
 
 
+@pytest.mark.parametrize("has_healthy_peer", [False, True])
 def test_bootstrap_cross_year_adj_factor_continuity_quarantines_unexplained_jump(
     tmp_path: Path,
+    *,
+    has_healthy_peer: bool,
 ) -> None:
     """Writing 2025 eq_bar_daily loads 2024-12-31 prior bar to detect adj jump."""
     ref_store = ReferenceStore(tmp_path)
@@ -444,7 +447,10 @@ def test_bootstrap_cross_year_adj_factor_continuity_quarantines_unexplained_jump
         if year == 2024:
             return _eq_bar_frame(date(2024, 12, 31), [1], close=10.0, adj_factor=1.0)
         # Unexplained 2x adj_factor jump across New Year without dividend ex-date
-        return _eq_bar_frame(date(2025, 1, 2), [1], close=10.0, adj_factor=2.0)
+        suspect = _eq_bar_frame(date(2025, 1, 2), [1], close=10.0, adj_factor=2.0)
+        if has_healthy_peer:
+            return pl.concat([suspect, _eq_bar_frame(date(2025, 1, 2), [2])])
+        return suspect
 
     bs = DataLakeBootstrap(
         reference_store=ref_store,
@@ -459,23 +465,37 @@ def test_bootstrap_cross_year_adj_factor_continuity_quarantines_unexplained_jump
             ],
             instrument_fetcher=lambda: [
                 InstrumentMasterRow(
-                    instrument_id=1,
-                    vendor_code="000001.SZ",
-                    ticker="000001",
-                    name="Stock-1",
+                    instrument_id=idx,
+                    vendor_code=f"{idx:06d}.SZ",
+                    ticker=f"{idx:06d}",
+                    name=f"Stock-{idx}",
                     asset_class="stock",
                     exchange="SZSE",
                     list_date=date(2010, 1, 1),
                 )
+                for idx in ([1, 2] if has_healthy_peer else [1])
             ],
             yearly_dataset_fetcher=_yearly_fetch,
             dataset_keys=("eq_bar_daily",),
         ),
     )
     report = bs.run(start_year=2024, end_year=2025)
+    # L2 evidence survives even when it is the only incoming row. A normal
+    # query would see no 2025 bars, so this year must remain resumable.
+    anomalies = cat_store.list_instrument_dq_anomalies(1, disposition="quarantined")
+    assert any(row["rule_code"] == "ADJ_SUSPECT_JUMP" for row in anomalies)
+    if not has_healthy_peer:
+        assert not report.ok
+        assert report.completed_partitions == 1
+        assert cat_store.load_bootstrap_checkpoint() == {"eq_bar_daily:2024"}
+        assert [(fp.dataset_key, fp.year) for fp in report.failed_partitions] == [
+            ("eq_bar_daily", 2025)
+        ]
+        assert reader.list_partitions("eq_bar_daily") == ("2024",)
+        return
     assert report.completed_partitions == 2
-    part_2025 = reader.read_partition("eq_bar_daily", "2025")
-    assert part_2025.get_column("adj_status").to_list() == ["SUSPECT_JUMP"]
+    part_2025 = reader.read_partition("eq_bar_daily", "2025").sort("instrument_id")
+    assert part_2025.get_column("adj_status").to_list() == ["SUSPECT_JUMP", "OK"]
 
 
 def test_historical_mass_rewrite_breaker_protects_sealed_rows(tmp_path: Path) -> None:

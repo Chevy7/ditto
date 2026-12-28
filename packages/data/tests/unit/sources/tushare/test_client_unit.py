@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import httpx
+import polars as pl
 import pytest
 import pytest_mock
 from ditto_data.config import DataSourceSettings
@@ -25,6 +26,7 @@ from ditto_data.sources.tushare.client import (
     _MAX_INFLIGHT_REQUESTS,
     TushareClient,
 )
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.transport import pagination
 from ditto_data.sources.tushare.transport.pagination import (
     TUSHARE_MAX_OFFSET,
@@ -240,6 +242,94 @@ def test_query_each_runs_items_under_the_callers_context(respx_mock) -> None:
         out = client.query_each(["20261214", "20261215", "20261216"], query_one)
     assert seen == ["set-by-caller"] * 3
     assert len(out) == 3
+
+
+@pytest.mark.parametrize("lanes", [1, 2, 8])
+def test_query_each_preserves_order_and_repeated_items_at_lane_limits(
+    lanes: int,
+) -> None:
+    days = [n % 37 for n in range(6028)]
+    frames = [pl.DataFrame({"day": [i]}) for i in range(37)]
+    settings = _settings().model_copy(update={"fetch_lanes": lanes})
+    with TushareClient(settings=settings) as client:
+        received = client.query_each(days, lambda _, day: frames[day])
+    assert [frame.item() for frame in received] == days
+
+
+def test_query_each_later_failure_stops_dispatch_while_first_item_is_busy() -> None:
+    """An ordered reader must not keep issuing upstream calls after item 2 fails."""
+    first = threading.Event()
+    failed = threading.Event()
+    extra_call = threading.Event()
+    ran: list[int] = []
+
+    def query_one(client: TushareClient, index: int):
+        ran.append(index)
+        if index == 0:
+            first.set()
+            assert failed.wait(timeout=5)
+            # Keep the first result unavailable until the other worker has exited
+            # its failed call or started an unexpected third item.
+            extra_call.wait(timeout=0.25)
+        elif index == 1:
+            assert first.wait(timeout=5)
+            failed.set()
+            raise SourceFetchError("quota exhausted", source="tushare")
+        else:
+            extra_call.set()
+        return pl.DataFrame({"index": [index]})
+
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError, match="quota exhausted"),
+    ):
+        client.query_each(range(64), query_one)
+    assert sorted(ran) == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("first_code", "second_code", "expected"),
+    [
+        (
+            "SOURCE_PARAMETER_ERROR",
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_PARAMETER_ERROR",
+        ),
+        (
+            "SOURCE_PERMISSION_DENIED",
+            "SOURCE_PARAMETER_ERROR",
+            "SOURCE_PARAMETER_ERROR",
+        ),
+        ("SOURCE_CONTRACT_ERROR", "SOURCE_PARAMETER_ERROR", "SOURCE_CONTRACT_ERROR"),
+        ("SOURCE_PERMISSION_DENIED", "SOURCE_UNSUPPORTED", "SOURCE_PERMISSION_DENIED"),
+        ("SOURCE_PERMISSION_DENIED", "NETWORK_ERROR", "NETWORK_ERROR"),
+        ("SOURCE_PARAMETER_ERROR", "NETWORK_ERROR", "SOURCE_PARAMETER_ERROR"),
+    ],
+)
+def test_query_each_preserves_non_degradable_failures_across_lanes(
+    first_code: str, second_code: str, expected: str
+) -> None:
+    # Lane 0 takes item 2 before lane 1 finishes item 1. Both are in flight.
+    rendezvous = threading.Barrier(2, timeout=5)
+
+    def query_one(client: TushareClient, index: int) -> pl.DataFrame:
+        if index == 0:
+            return pl.DataFrame()
+        rendezvous.wait()
+        code = first_code if index == 1 else second_code
+        raise SourceFetchError(
+            str(index), source="tushare", details={"failure_code": code}
+        )
+
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError) as exc,
+    ):
+        client.query_each(range(3), query_one)
+    assert exc.value.details["failure_code"] == expected
+    assert is_permission_denied_error(exc.value) == (
+        expected == "SOURCE_PERMISSION_DENIED"
+    )
 
 
 def test_query_each_cancels_queued_items_after_a_failure(respx_mock) -> None:
@@ -1545,3 +1635,60 @@ class TestPaginationDedupMerge:
         with pytest.raises(OffsetLimitExceededError, match="offset"):
             client.query("share_float", "ts_code")
         assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("code", [403, 50101])
+@pytest.mark.parametrize(
+    ("message", "failure", "count"),
+    [
+        ("参数错误", "SOURCE_PARAMETER_ERROR", 1),
+        ("接口权限不足", "SOURCE_PERMISSION_DENIED", 1),
+        ("未知错误", "SOURCE_CONTRACT_ERROR", 1),
+    ],
+)
+def test_parsed_error_retains_http_retry_budget(
+    respx_mock, fake_time, code, message, failure, count
+):
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200, json={"code": code, "msg": message, "data": None}
+    )
+    with pytest.raises(SourceFetchError) as error:
+        TushareClient(settings=_settings()).query(
+            "top_list", "ts_code", start_date="20261104"
+        )
+    assert error.value.details["failure_code"] == failure
+    assert is_permission_denied_error(error.value) is (
+        failure == "SOURCE_PERMISSION_DENIED"
+    )
+    assert route.call_count == count
+
+
+def test_transient_diagnostics_protect_urls_before_retry(respx_mock, fake_time, mocker):
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200,
+        json={
+            "code": 50101,
+            "msg": "每分钟最多访问该接口2次 https://example.invalid/data?name=O'Reilly&key=fixture-only-value",
+        },
+    )
+    client = TushareClient(settings=_settings())
+    warnings = mocker.spy(tushare_client_mod.logger, "warning")
+    limiter = mocker.spy(client.aimd_controller, "on_congestion")
+    breaker = mocker.spy(client.circuit_breaker, "record_transient_failure")
+    with pytest.raises(SourceRateLimitError) as error:
+        client.query("fund_nav", "ts_code")
+    assert "fixture-only-value" not in str(error.value)
+    assert route.call_count == limiter.call_count == breaker.call_count == 5
+    messages = [
+        c.kwargs["error"]
+        for c in warnings.call_args_list
+        if c.kwargs.get("event") == "tushare_transient_retry"
+    ]
+    assert len(messages) == 4
+    messages.extend(
+        c.kwargs["reason"] for spy in (limiter, breaker) for c in spy.call_args_list
+    )
+    assert all(
+        "每分钟" in message and "fixture-only-value" not in message
+        for message in messages
+    )
