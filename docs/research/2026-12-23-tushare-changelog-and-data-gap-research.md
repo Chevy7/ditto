@@ -14,7 +14,7 @@
    - `2026-11-23` 股票 `adj_factor` 由 3 位小数升至 4 位小数（Ditto 本机 16 年湖已于 `2026-12-22` 完成重刷，已是 4 位精度；未来上游若再调整小数位，重刷封账分区需显式传 `--allow-historical-rewrite` 以通过 `L1_HISTORICAL_TAMPER_SUSPECT` 精确浮点比对）；
    - `daily_basic` 新增非默认列 `limit_status`（`0..6` 含一字涨跌停）与 `daily` 新增非默认列 `ah_vol/ah_amount`（双创盘后固定成交），可作为免费校验参考。
 3. **排期与预算红线**：
-   - **Pre-`v0.1.0` 严守 39 表冻结**：不打断 [local-216](../tasks/tickets/local-216.md)（Stage S5）与 `local-225` 收官节奏；
+   - **Pre-`v0.1.0` 严守 39 表冻结**：不打断 [local-216](https://github.com/Chevy7/ditto/blob/603d420a2524b6d9cb963d5eec2f8a3d6939b167/docs/tasks/tickets/local-216.md)（Stage S5）与 `local-225` 收官节奏；
    - **`v0.2` 研究期优先挖透 15,000 积分内零额外付费的高 ROI 数据**：首推 **Tier S 四项**（`margin_mkt_d` 全市场维持担保比例、`opt_mkt_d` 宽基 ETF 期权 PCR、`report_rc` 卖方盈利预测一致预期、`stk_shock/stk_high_shock/stk_alert` 交易所异动与重点监控排雷）；
    - **坚决不花冤枉钱**：不购买 Tushare 301 因子库（2000 元/年）、各类实时 RT/分钟线（200–1000 元/月）、美股日线（2000 元/年）、可转债调价（500 元/年，可由免费 `cb_daily.cb_value` + `cb_share.convert_price` 覆盖）及新闻研报语料库。
 
@@ -87,7 +87,7 @@
 
 ## 4. 后续执行与探针计划（`v0.1.0` 之后启动）
 
-1. **当下（Pre-`v0.1.0`）**：严格冻结 39 表，集中收官 [local-216](../tasks/tickets/local-216.md)（Stage S5）与 `local-225`（工程封板硬化）。
+1. **当下（Pre-`v0.1.0`）**：严格冻结 39 表，集中收官 [local-216](https://github.com/Chevy7/ditto/blob/603d420a2524b6d9cb963d5eec2f8a3d6939b167/docs/tasks/tickets/local-216.md)（Stage S5）与 `local-225`（工程封板硬化）。
 2. **`v0.2` 准入前只读探针清单**：在 `t.xiaodefa.top` 15,000 积分代理下逐项实测：
    - **Tier S**：`margin_mkt_d`、`opt_mkt_d`、`report_rc`、`stk_shock` / `stk_high_shock` / `stk_alert` 的可达性、实测页宽、最早日期与是否存在代理静默吞列；
    - **Tier A 关键核验**：`cb_share` / `cb_rating`、`ths_member(trade_date=...)` 的真实历史快照起点，以及 `margin_coll` vs `mrg_guar_stk` 真实接口名与全市场按日拉取能力；

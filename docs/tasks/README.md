@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列**　[local-239](tickets/local-239.md) 与 [local-238](tickets/local-238.md) 程序和隔离复验已交 [local-236](tickets/local-236.md#独立评审和停止条件)，正式签收归 [local-227](tickets/local-227.md#统一签收)。其他票沿用各自验收边界。
+- **当前队列**　2026-12-29 复核。维护者只看 [local-227 统一签收](tickets/local-227.md#统一签收)，现在无需签字。Codex 跟进 4 张产品票和 1 张独立工具票。历史工程证据按原版保留。
 - **编号水位**　已使用至 `local-239`，下一张从 **`local-240`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -12,27 +12,31 @@
 
 **Frontier**　[local-236 D7](tickets/local-236.md#独立评审和停止条件) 按同版候选核对差异。正式解禁存量待逐批补证。未授权更正、改旧报告、切版或开始跟跑。
 
-**上一轮交付**　[local-233 执行清单](tickets/local-233.md#implementation-decisions) 已完成 M1 计划与账本核对（#171）、M3 研究复验（#172）、M2 风控与离线指令（#173）、M4 待办与返回（#174）、M5 单笔、批量与风险（#175）、M6 报价、图表与交易日（#176）、M7 冻结回测、分歧与归因（#177）、M8 工作区和业务日期（#178）。[M9 复验与交接](../runbooks/local-233/README.md)（#179）列出 76 项读数、独立复评、隔离恢复与未验项。两组复评分均未达原签收线。
+**已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
 
-**增量交付**　[local-234](tickets/local-234.md#交接记录) 的 E1、E3 及 E2 与 E4–E8 分别经 #180、#181、#183 合入。E9 留下[32 项复核](../runbooks/local-234/matrix.md)、[逐组测量](../runbooks/local-234/measurements.md)和未达项。沿用 M9 原版结论，按差异复验。
+**本次交接基线**　[#186](https://github.com/Chevy7/ditto/pull/186) 已将 [238](tickets/local-238.md) 和 [239](tickets/local-239.md) 合入 `fe8d6d52d`。送审提交 `0cb55605c` 和合入提交的文件树相同，主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52398584085) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52398584128) 通过。两项均完成程序修复及隔离验证，正式解禁存量处置和 D7 差异复验仍待完成。
 
-上一轮工程在 `78caa5f52` 完成首次切版，`local-231`、`local-232` 合入后于 `040062d10` 完成热切版。两次历史结果均保留。本轮按候选身份另验，父票承接正式切版核对、连续 5 + 20 个交易日、跟跑期恢复及 5 人首见。`v0.1.0` Tag 继续暂缓，留待维护者裁决。
+**#185 合入时的核对**　`main` 与 `origin/main` 当时同为 `cce9e4870`，对应 [#185](https://github.com/Chevy7/ditto/pull/185)。#170–185 均已合入，逐一核过候选与合入文件树及双门。主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52333265577) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52333265842) 通过。复核时远端开放 PR 和 Issues 各 0。`:8100` 仍为 `040062d10`，无 `v0.1.0` Tag。
 
-| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
+**234 工作树核对**　8 个关联工作树中 6 个保留了合入前的分层原稿和预演。逐一核对 [#183](https://github.com/Chevy7/ditto/pull/183) 的整合范围、[#184](https://github.com/Chevy7/ditto/pull/184) 的交付记录和原始交接清单，验证暂存、未暂存与未跟踪内容可恢复后，已清理这 8 个工作树。
+
+| 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
+| [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
 | [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 程序与隔离复验通过 | [逐批核对、可信试修和恢复演练](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
 | [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | 工作室两段共用单次登记结果。交 236 D7 复验。 |
-| [local-237](tickets/local-237.md) | **收敛交付返工，修正本地验证与 macOS 发行检查**。4 组、18 项。 | 已合入 [#182](https://github.com/Chevy7/ditto/pull/182) | [实施记录](tickets/local-237.md#证据与交接)列出反例与取舍。最终提交、双门、平台回执见关联 PR。 |
-| [local-236](tickets/local-236.md) | **V15 决策首屏、证据定位与打断后继续** | `ready-for-agent` · [#185](https://github.com/Chevy7/ditto/pull/185) 已合入 | 补独立复评，按本批候选核对差异。 |
-| [local-233](tickets/local-233.md) | **V15 的 100 分计划与日用决策复验**。39 条故事，34 项复评与 5 项验收交接。 | `ready-for-human` · M1–M8 已合入，M9 已交接 | 查[独立复评](../runbooks/local-233/reassessment.md)及同版候选证据，正式验收归父票。 |
-| [local-234](tickets/local-234.md) | **工作站性能、异常恢复与结果可信度**。32 条故事与同号执行项。 | `ready-for-human` · E1–E8 已合入，E9 已交接 | [性能预算与限制](../runbooks/local-234/README.md)随 M9 核验，正式准入仍归 [local-227](tickets/local-227.md)。 |
-| [local-235](tickets/local-235.md) | **全局技能、性能判断与 Ditto 零自建宿主回调** | `ready-for-human` · 个人配置已切换 | [实测与交接](tickets/local-235.md#本批实测)记录 Git 和宿主结果。ZCode、Antigravity 新会话行为未验。 |
-| [local-227](tickets/local-227.md) | **Pre-`v0.1.0` 产品可信度与 V15 视觉工艺收口**。保留原 42 条故事、27 步、5 个 PR 及 R/T/F 原题。 | `ready-for-human` · C1–C5 工程已完成，真人待验 | 已接收 `local-233` 材料。待授权切版与验活、5 + 20 个交易日、跟跑期恢复和真人首见。 |
+| [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | 本轮 4 条系统路径与原题补跑已验。补缺证场景和独立复评，按修复后候选核差异。 |
+| [local-234](tickets/local-234.md#并行复验) | **性能、异常恢复与来源** | `ready-for-agent` · 不单独阻塞跟跑 | #180、#181、#183、#184 合入，已复核 [32 项交接](../runbooks/local-234/matrix.md)。补足量市场样本、短回测分段、输入响应与来源核对。 |
+| [local-235](tickets/local-235.md#自然使用补验) | **独立工具任务** | `ready-for-agent` · 等自然使用 | #170 已合入，仓内清退和配置已验。仅余两个宿主的实际新会话证据。 |
+| [local-233](tickets/local-233.md#工程交接签收) | V15 百分计划与 M9 | 工程交接已签收 | #171–179 合入。保留[原题和计分依据](../runbooks/local-233/verification.md)，正式目标归 227，未达项归增量票。 |
+| `local-237` | 收敛交付返工，修正本地验证与 macOS 发行检查 | `done` · 已签收 [#182](https://github.com/Chevy7/ditto/pull/182) | [实施记录](https://github.com/Chevy7/ditto/blob/b20368077ae4aa68a50c9f32d7c830319ff5e968/docs/tasks/tickets/local-237.md#证据与交接)与 PR 留证。 |
 | `local-232` | **Pre-`v0.1.0` 跟跑前终审闭环与深水区包袱清零**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-232.md`） | `F1`（PR #166 `8641f4811`）、`F2`（PR #167 `b120ea5ab`）、`F3`（PR #168 `040062d10`）完成并核销。 |
 | `local-231` | **Post-`Z6` 终审余项全量清零与 PIT 隔离闭合**。 | `done` · 已退出工作树（`git show b120ea5ab:docs/tasks/tickets/local-231.md`） | `S1`（PR #157 `539480de1`）、模糊辅助模块正名（PR #159 `9508c5967`）与剩余 `S2` 4 文件（随 `local-232` `F3` PR #168 `040062d10`）全部完成核销。 |
 | `local-228` | **Pre-`v0.1.0` 零兼容历史包袱全量清剿与全栈深模块接缝纯化**。 | `done` · 已退出工作树（`git show 0c0ab13f9:docs/tasks/tickets/local-228.md`） | `Z1 → Z6`（PR #139/#140/#150/#153/#155/#156）已于 2026-12-25 合入并切版。 |
 | `local-229` | **全栈本地验证与远端双层 CI/CD 提效及主干可发布性加固**。 | `done` · 已退出工作树（`git show 5d7eb1120:docs/tasks/tickets/local-229.md`） | `V0 → V5`（PR #141–#146）已于 2026-12-25 合入，`EXECUTION_SKIP_ENABLED = False`。 |
 | `local-230` | **验证完整性闭环、远端防重跑与跨 Attempt 制品隔离、统一 Mac 专项与发行平台硬证明、主干日常 Mac 降频及影子收据净收益校准**。 | `done` · 已退出工作树（`git show b05fcc908:docs/tasks/tickets/local-230.md`） | `B1 → B4` 及文档同步（PR #148/#149/#151/#152/#154）已于 2026-12-25 合入。 |
+
+**237 补验（04、05、09、17）**　[#182](https://github.com/Chevy7/ditto/pull/182) 留有审查、验证与等待记录。`70029881d` 与合入 `b20368077` 同树，稳定候选全检 1 次、516,524 ms、替代 0 次，双门通过。首次 [Mac 独立运行](https://github.com/Chevy7/ditto/actions/runs/52249770079) 和[合入后的定时运行](https://github.com/Chevy7/ditto/actions/runs/52252399636) 的平台作业均有 4/4 通过回执。定时流程整体失败，周检指向已退役的 203 票。本轮[本地改链](../design/README.md)至原 PR，待下次周检确认。以上不证明总耗时下降，不替代发布 SHA 的证明。原票可用 `git show b20368077:docs/tasks/tickets/local-237.md` 恢复。
 
 ### 1.1 `local-228` 六批次串行执行队列（`Z1 → Z6` · 全部完成并完成 `:8100` 切版）
 
