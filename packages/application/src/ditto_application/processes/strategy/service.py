@@ -1180,9 +1180,9 @@ class StrategyService:
         )
         cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
 
-        wf_out: WalkForwardOutput | None = None
+        score_walk_forward: Callable[[], WalkForwardOutput] | None = None
         if request.include_walk_forward:
-            wf_out = self._dual_speed.run_walk_forward(
+            score_walk_forward = self._dual_speed.prepare_studio_walk_forward(
                 WalkForwardRequest(
                     expression_template=spec.alpha.composite_expression,
                     clock=clock,
@@ -1281,7 +1281,9 @@ class StrategyService:
                 cash=request.initial_cash,
                 generation=generation,
             ),
-            walk_forward=wf_out,
+            walk_forward=score_walk_forward()
+            if score_walk_forward is not None
+            else None,
             capacity=cap_out,
             run_id=run_id,
             engine_track=engine_track,

@@ -391,7 +391,7 @@ def _assert_only_three_sqlites(state: Path) -> None:
     ]
 
 
-def _assert_single_run_and_dedup(state: Path, strategy_id: str) -> None:
+def _assert_runs_and_trials(state: Path, strategy_id: str, expected: int = 1) -> None:
     pool = SQLitePool(str(state / "workstation" / "workstation.sqlite"), read_only=True)
     try:
         conn = pool.get_connection()
@@ -403,8 +403,8 @@ def _assert_single_run_and_dedup(state: Path, strategy_id: str) -> None:
             "SELECT COUNT(*) FROM strategy_trial_dedup WHERE strategy_family = ?",
             (strategy_id,),
         ).fetchone()[0]
-        assert run_cnt == 1
-        assert dedup_cnt == 1
+        assert run_cnt == expected
+        assert dedup_cnt == expected
     finally:
         pool.close_all()
 
@@ -980,13 +980,25 @@ async def _studio_evidence(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("day_count", [65, 355])
+@pytest.mark.parametrize(
+    ("day_count", "prior"), [(65, False), (355, False), (355, True)]
+)
 async def test_studio_validation_matches_the_original_report_and_counts_trials_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, day_count: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, day_count: int, prior: bool
 ) -> None:
     """Compare the real worker with the studio API using isolated stores."""
     strategy_id = "studio_momentum"
     payload = _etf_strategy_payload(strategy_id, name="工作室终验")
+    endpoint = f"/api/v1/strategies/{strategy_id}/full-backtest"
+
+    async def previous_trial(client: httpx.AsyncClient) -> None:
+        if prior:
+            previous = await client.post(
+                endpoint, json={**request, "start_date": days[16].isoformat()}
+            )
+            assert previous.status_code == 200, previous.text
+            assert previous.json()["data"]["screen"]["trial_count"] == 1
+
     async with _open_z3_env(tmp_path / "sync", monkeypatch, day_count=day_count) as (
         client,
         days,
@@ -1005,9 +1017,8 @@ async def test_studio_validation_matches_the_original_report_and_counts_trials_o
             "phase": "PRE_OPEN",
             "initial_cash": 500_000.0,
         }
-        original = await client.post(
-            f"/api/v1/strategies/{strategy_id}/full-backtest", json=request
-        )
+        await previous_trial(client)
+        original = await client.post(endpoint, json=request)
         assert original.status_code == 200, original.text
         expected = original.json()["data"]
         assert expected["engine_track"] == "track2"
@@ -1024,6 +1035,7 @@ async def test_studio_validation_matches_the_original_report_and_counts_trials_o
     ):
         other = await client.post("/api/v1/strategies", json=payload)
         assert other.json()["data"]["spec_hash"] == spec["spec_hash"]
+        await previous_trial(client)
         body = {**request, "strategy_id": strategy_id, "studio_validation": True}
         headers = {"Idempotency-Key": "studio-validated-once"}
         path = "/api/v1/backtests/runs"
@@ -1052,9 +1064,11 @@ async def test_studio_validation_matches_the_original_report_and_counts_trials_o
             del result["run_id"]
             for stage in ("screen", "walk_forward", "capacity"):
                 del result[stage]["elapsed_ms"]
+        count = 2 if prior else 1
+        assert actual["screen"]["trial_count"] == count
+        assert actual["walk_forward"]["dsr"]["n_trials"] == count
         assert actual == expected
-        assert actual["screen"]["trial_count"] == 1
-        _assert_single_run_and_dedup(state, strategy_id)
+        _assert_runs_and_trials(state, strategy_id, expected=count)
 
 
 @pytest.mark.asyncio
@@ -1111,7 +1125,7 @@ async def test_z3_async_backtest_runs_parity_idempotency_and_zero_legacy_sqlite(
             await asyncio.gather(*pending)
             pending.clear()
 
-        _assert_single_run_and_dedup(state, "etf_mom_z3")
+        _assert_runs_and_trials(state, "etf_mom_z3")
 
         run_detail = await client.get(f"/api/v1/backtests/runs/{run_id}")
         assert run_detail.status_code == 200, run_detail.text
@@ -2668,7 +2682,7 @@ async def test_real_worker_exit_is_reconciled_and_same_request_can_be_retried(
             assert retry.status_code == 202, retry.text
             assert retry.json()["data"]["run_id"] == run_id
             assert (await terminal(run_id))["status"] == "completed"
-            _assert_single_run_and_dedup(state, strategy)
+            _assert_runs_and_trials(state, strategy)
         finally:
             pool.shutdown(wait=True, timeout=10.0)
 
@@ -3350,10 +3364,14 @@ async def test_z3_ordinary_cancellation_still_retries_twice_without_a_difference
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["external", "partition"])
+@pytest.mark.parametrize("before_capacity", [False, True])
 async def test_z3_studio_rechecks_inputs_after_additional_panel_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, before_capacity: bool
 ) -> None:
-    """A same-generation replacement between Track 2 and WF cannot earn a trial."""
+    """Change the source before rolling validation or just before the capacity read."""
+    from ditto_application.processes.execution.dual_speed_backtest import (
+        DualSpeedBacktestService,
+    )
     from ditto_application.processes.strategy.service import StrategyService
 
     async with _open_z3_env(tmp_path, monkeypatch) as (client, days, state, pending):
@@ -3371,7 +3389,11 @@ async def test_z3_studio_rechecks_inputs_after_additional_panel_reads(
         assert created.status_code == 201, created.text
         spec = created.json()["data"]
         generation = LakeCatalogStore(state).latest_generation_id()
-        complete = StrategyService.complete_validation
+        complete = (
+            DualSpeedBacktestService.run_capacity_curve
+            if before_capacity
+            else StrategyService.complete_validation
+        )
         replaced: list[int] = []
 
         def replace_inputs(*args: Any, **kwargs: Any) -> Any:
@@ -3382,7 +3404,12 @@ async def test_z3_studio_rechecks_inputs_after_additional_panel_reads(
             replaced.append(LakeCatalogStore(state).latest_generation_id())
             return complete(*args, **kwargs)
 
-        monkeypatch.setattr(StrategyService, "complete_validation", replace_inputs)
+        if before_capacity:
+            monkeypatch.setattr(
+                DualSpeedBacktestService, "run_capacity_curve", replace_inputs
+            )
+        else:
+            monkeypatch.setattr(StrategyService, "complete_validation", replace_inputs)
         path = "/api/v1/backtests/runs"
         response = await client.post(
             path,

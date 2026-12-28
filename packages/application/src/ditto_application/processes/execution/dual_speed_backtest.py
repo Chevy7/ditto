@@ -1139,6 +1139,17 @@ def _fast_screen_inputs(request: FastScreenRequest) -> str:
     )
 
 
+def _walk_forward_key(
+    request: WalkForwardRequest, fingerprint: str, generation: int
+) -> str:
+    return (
+        f"wf:{request.strategy_family.strip()}:{fingerprint}:"
+        f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
+        f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
+        f"{request.record_trials}:lake:{generation}"
+    )
+
+
 def _canonical_walk_forward_fingerprint(request: WalkForwardRequest) -> str:
     return canonical_walk_forward_fingerprint(
         WalkForwardFingerprintSpec(
@@ -2036,38 +2047,49 @@ class DualSpeedBacktestService:
         *,
         cancel_event: threading.Event | None = None,
     ) -> WalkForwardOutput:
-        """Execute flexible Walk-Forward validation with Purge & Embargo."""
+        """Share the calculation and the trial receipt for standalone requests."""
         check_cancel(cancel_event)
         generation = self._generation()
         wf_fp = _canonical_walk_forward_fingerprint(request)
-        sf_key = (
-            f"wf:{request.strategy_family.strip()}:{wf_fp}:"
-            f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
-            f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
-            f"{request.record_trials}"
-        )
+
+        def run(token: CancelToken) -> WalkForwardOutput:
+            score = self._measure_walk_forward(request, wf_fp, token, generation)
+            return score()
+
         try:
             return self._compute_gate.run(
-                f"{sf_key}:lake:{generation}",
-                lambda token: self._run_walk_forward_impl(
-                    request,
-                    wf_fingerprint=wf_fp,
-                    cancel_token=token,
-                    generation=generation,
-                ),
+                _walk_forward_key(request, wf_fp, generation),
+                run,
                 cancel_event=cancel_event,
             )
         except ValueError as exc:
             raise AppValidationError(str(exc)) from exc
 
-    def _run_walk_forward_impl(
+    def prepare_studio_walk_forward(
+        self, request: WalkForwardRequest
+    ) -> Callable[[], WalkForwardOutput]:
+        """Read panels now and score returns after recording the verified trial."""
+        if request.record_trials:
+            raise AppValidationError("工作室滚动验证不能额外登记试验。")
+        generation = self._generation()
+        wf_fp = _canonical_walk_forward_fingerprint(request)
+        try:
+            return self._compute_gate.run(
+                "studio:" + _walk_forward_key(request, wf_fp, generation),
+                lambda token: self._measure_walk_forward(
+                    request, wf_fp, token, generation
+                ),
+            )
+        except ValueError as exc:
+            raise AppValidationError(str(exc)) from exc
+
+    def _measure_walk_forward(
         self,
         request: WalkForwardRequest,
-        *,
         wf_fingerprint: str,
         cancel_token: CancelToken | None,
         generation: int,
-    ) -> WalkForwardOutput:
+    ) -> Callable[[], WalkForwardOutput]:
         t0 = time.perf_counter()
         check_cancel(cancel_token)
         rendered_exprs = list(
@@ -2207,31 +2229,37 @@ class DualSpeedBacktestService:
         )
         check_cancel(cancel_token)
         self._generation(generation)
-        trial_count, trial_samples, trial_incremented, trial_note = (
-            self._record_walk_forward_trials(
-                request=request,
-                wf_fingerprint=wf_fingerprint,
-                fold_count=len(fold_metrics),
-                combined_oos_sharpe=summary.combined_oos_sharpe,
-                observed_days=observed_days,
-                required_min_days=required_min_days,
+        measured = time.perf_counter() - t0
+
+        def score() -> WalkForwardOutput:
+            started = time.perf_counter()
+            trial_count, trial_samples, trial_incremented, trial_note = (
+                self._record_walk_forward_trials(
+                    request=request,
+                    wf_fingerprint=wf_fingerprint,
+                    fold_count=len(summary.folds),
+                    combined_oos_sharpe=summary.combined_oos_sharpe,
+                    observed_days=observed_days,
+                    required_min_days=required_min_days,
+                )
             )
-        )
-        dsr = compute_deflated_sharpe(
-            stitched_oos_rets,
-            n_trials=trial_count,
-            trial_sharpes=trial_samples,
-        )
-        return WalkForwardOutput(
-            summary=summary,
-            dsr=dsr,
-            elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-            verification_status=summary.verification_status,
-            required_min_days=required_min_days,
-            observed_days=observed_days,
-            trial_incremented=trial_incremented,
-            trial_note=trial_note,
-        )
+            dsr = compute_deflated_sharpe(
+                stitched_oos_rets,
+                n_trials=trial_count,
+                trial_sharpes=trial_samples,
+            )
+            return WalkForwardOutput(
+                summary=summary,
+                dsr=dsr,
+                elapsed_ms=(measured + time.perf_counter() - started) * 1000.0,
+                verification_status=summary.verification_status,
+                required_min_days=required_min_days,
+                observed_days=observed_days,
+                trial_incremented=trial_incremented,
+                trial_note=trial_note,
+            )
+
+        return score
 
     def _record_walk_forward_trials(
         self,
