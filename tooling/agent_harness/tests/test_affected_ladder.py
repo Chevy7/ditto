@@ -15,6 +15,8 @@ import pytest
 from tooling.agent_harness import impact_scope as isc
 from tooling.agent_harness import replay as rep
 from tooling.agent_harness import runner as rm
+from tooling.agent_harness.tests._git_helpers import git_output as _git
+from tooling.agent_harness.tests._git_helpers import init_repo, isolate_git_env
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _APP = "packages/app/src/ditto_app"
@@ -73,15 +75,9 @@ def _ws(tmp_path: Path, extra: dict[str, str] | None = None) -> Path:
     return tmp_path
 
 
-def _git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
-
-
 def _commit(root: Path, msg: str = "fx") -> str:
     if not (root / ".git").exists():
-        _git(root, "init", "-q", "-b", "main")
-        _git(root, "config", "user.name", "T")
-        _git(root, "config", "user.email", "t@e")
+        init_repo(root)
     _git(root, "add", ".")
     _git(root, "commit", "-qm", msg)
     return _git(root, "rev-parse", "HEAD")
@@ -787,6 +783,7 @@ def test_dry_run_rejects_non_preview_events_before_work_or_stdin(
     capsys: pytest.CaptureFixture[str],
     event: str,
 ) -> None:
+    isolate_git_env(monkeypatch)
     root = _ws(tmp_path / "repo", {"apps/web/src/view.ts": ""})
     _commit(root)
     (root / _SVC).write_text("VALUE = 2\n", encoding="utf-8")
@@ -908,6 +905,7 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
 def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    isolate_git_env(monkeypatch)
     root = _ws(tmp_path)
     base = _commit(root, "base")
     # Simulate a detached release checkout directly on main (zero diff against main).
@@ -931,6 +929,8 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
         [],
     ]
 
+    # The Git hook's environment must never skip explicit plans or execution.
+    monkeypatch.setenv("DITTO_SKIP_PRE_PUSH", "1")
     # An explicit invalid base must not turn into a successful empty/full preview.
     assert (
         rm.main(["--event", "verify-push", "--dry-run", "--full", "--base", "bad-ref"])
@@ -968,6 +968,8 @@ def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
     ]
     assert rm.main(["--event", "verify-push", "--full"]) == 0
     assert executed == expected_full
+
+    monkeypatch.delenv("DITTO_SKIP_PRE_PUSH")
 
     # 4. Detached release checkout with NO local main/origin/main ref still runs --full.
     _git(root, "branch", "-D", "main")
@@ -1095,13 +1097,16 @@ def test_routes_check_is_read_only_and_content_deterministic(tmp_path: Path) -> 
 
 def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    isolate_git_env(monkeypatch)
     root = _ws(tmp_path, {"docs/note.md": "# base\n"})
     base = _commit(root, "base")
 
     # 1. Plain 100644 prose + backend edit stays "backend" (not "unknown" or "root")
     (root / _SVC).write_text("VALUE = 2\n", "utf-8")
-    (root / f"{_PT}/test_direct.py").write_text(
+    _git(root, "config", "core.quotePath", "true")
+    (root / f"{_PT}/test_行情.py").write_text(
         "import ditto_app.service\n# c1\n", "utf-8"
     )
     (root / "docs/note.md").write_text("# updated\n", "utf-8")
@@ -1121,9 +1126,13 @@ def test_replay_uses_historical_tree_for_classify_diff_and_prose_modes(
     # 4. Deleting prose alongside backend edit still classifies cleanly as "backend"
     (root / _SVC).write_text("VALUE = 4\n", "utf-8")
     (root / "docs/note.md").unlink()
+    (root / f"{_PT}/test_行情.py").unlink()
     _commit(root, "c4-del-prose")
 
     rows = rep.replay(root, base, limit=10)
+    assert rows[0].changed_tests == [f"{_PT}/test_行情.py"]
+    assert rows[0].unreached == []
+    assert rows[-1].changed_tests == []
     assert [(r.subject, r.level, r.category) for r in rows] == [
         ("c1-plain-prose", "backend", "affected_verified"),
         ("c2-exec-prose", "root", "full_complete"),

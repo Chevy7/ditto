@@ -53,7 +53,7 @@ validator 按 [Agent Skills 开放规范](https://agentskills.io/specification)�
 只有 `task verify-push -- --dry-run --base <基线SHA>` 提供[计划预览](../../tooling/agent_harness/runner.py)，
 加 `--format json` 可读步骤、触发路径和升级原因。与实跑一样，取基线和 HEAD 的共同祖先至 HEAD
 的差异与当前工作区并集，按[整体分类](../../tooling/agent_harness/policy.py)选路。末次提交仅补文档也须保留
-之前的跨栈责任。显式非法基线会失败。预览不会启动验证、签发成功收据或追认写入。
+之前的跨栈责任。钩子的跳过设置不影响显式推送验证。显式非法基线会失败。预览不会启动验证、签发成功收据或追认写入。
 送审实跑按[交付约定](development-workflow.md#提交审查与交付)在干净工作树执行。
 
 - 所选范围无差异时默认零步骤。显式 `--full` 仍执行完整阶梯，预览时列出全部步骤。

@@ -122,9 +122,7 @@ def _replay_commit(root: Path, sha: str, paths: list[str], scratch: Path) -> Rep
     sel = impact_scope.select_affected_tests(graph, src)
     reached = set(sel.selected) | set(sel.tooling_selected)
     shutil.rmtree(tree)
-    kept = _git_out(
-        root, "diff", "--name-only", "--no-renames", "--diff-filter=d", f"{sha}^", sha
-    )
+    kept = impact_scope.diff_paths(root, f"{sha}^", sha, include_deleted=False)
     tests = [
         p
         for p in kept

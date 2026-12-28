@@ -6,10 +6,18 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def clean_git_env() -> dict[str, str]:
     """Return a copy of the process environment without ``GIT_*`` overrides."""
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def isolate_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate in-process CLI and replay calls just like fixture git commands."""
+    for name in os.environ.keys() - clean_git_env().keys():
+        monkeypatch.delenv(name)
 
 
 def git(root: Path, *arguments: str) -> None:

@@ -1481,11 +1481,16 @@ def _resolve_verify_push_paths(
 
 
 def _main_push(root: Path, args: argparse.Namespace) -> int:
-    if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
-        payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
-        _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
-        return 0
     if args.event == "pre-push":
+        if os.environ.get("DITTO_SKIP_PRE_PUSH") == "1":
+            payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
+            _emit(
+                args.format,
+                payload,
+                "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1",
+                True,
+            )
+            return 0
         return _run_pre_push(
             root,
             "" if sys.stdin.isatty() else sys.stdin.read(),

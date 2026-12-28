@@ -14,7 +14,7 @@ from tooling.agent_harness import impact_scope as isc
 from tooling.agent_harness import policy as pm
 from tooling.agent_harness import runner as rm
 from tooling.agent_harness.tests._git_helpers import git as _git
-from tooling.agent_harness.tests._git_helpers import git_output
+from tooling.agent_harness.tests._git_helpers import git_output, isolate_git_env
 from tooling.agent_harness.tests._git_helpers import init_repo as _init
 
 _TACH = (
@@ -230,6 +230,7 @@ def test_obligations_frontend_gates_cumulative_merge_base_and_dry_run(
 def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    isolate_git_env(monkeypatch)
     repo = tmp_path / "repo"
     _init(repo)
     old, new = "apps/web/src/old.ts", "apps/web/src/new.ts"
@@ -240,7 +241,8 @@ def test_verify_push_dry_run_and_execution_cover_branch_and_pending_changes(
     base = git_output(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-qb", "feature")
     service = "packages/app/src/ditto_app/service.py"
-    view = "apps/web/src/view.ts"
+    _git(repo, "config", "core.quotePath", "true")
+    view = "apps/web/src/行情.ts"
     _write_files(repo, {service: "X = 1", view: "export const x = 1;"})
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "cross-stack")

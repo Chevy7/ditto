@@ -146,16 +146,19 @@ def is_production_source(path: str) -> bool:
     )
 
 
-def diff_paths(root: Path, base: str, head: str) -> list[str]:
+def diff_paths(
+    root: Path, base: str, head: str, *, include_deleted: bool = True
+) -> list[str]:
     for ref in (base, head):
         if not ref.strip() or ref.strip().startswith("-"):
             raise ValueError(f"invalid git ref for diff_paths: {ref!r}")
-    cmd = ["git", "diff", "--name-only", "--no-renames", "--end-of-options", base, head]
-    return [
-        ln
-        for ln in subprocess.check_output(cmd, cwd=root, text=True).splitlines()
-        if ln
-    ]
+    # Line-oriented diff output quotes non-ASCII and control characters.
+    cmd = ["git", "diff", "--name-only", "-z", "--no-renames"]
+    if not include_deleted:
+        cmd.append("--diff-filter=d")
+    cmd.extend(["--end-of-options", base, head, "--"])
+    raw = subprocess.check_output(cmd, cwd=root, timeout=30)
+    return [os.fsdecode(path) for path in raw.split(b"\0") if path]
 
 
 def _owner(val: str, *, is_mod: bool = False) -> str | None:
