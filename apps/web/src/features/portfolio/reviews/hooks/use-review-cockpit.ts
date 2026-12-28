@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ExecutionAlphaLegId, ExecutionAlphaStepId } from "@/components/data";
+import { useInstrumentLabels } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -310,20 +311,35 @@ export function useReviewCockpit({
 		return tradesQuery.data.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
 	}, [activeTrade, tradesQuery.data, isHistoricalReadOnly, selectedTradeInitialPeriod]);
 
-	const instrumentLabelMap = useMemo(() => {
+	const localLabels = useMemo(() => {
 		const map = new Map<number, ReviewInstrumentLabel>();
 		for (const [idStr, info] of Object.entries(instrumentLabelsById)) {
 			const id = Number(idStr);
 			if (Number.isFinite(id)) map.set(id, info);
 		}
 		for (const item of cockpitQuery.data?.top_contributors ?? []) {
-			if (item.ticker || item.name) map.set(item.instrument_id, { tsCode: item.ticker, name: item.name });
+			if (item.ticker?.trim() && item.name?.trim())
+				map.set(item.instrument_id, { tsCode: item.ticker, name: item.name });
 		}
 		for (const trade of allTrades) {
-			if (trade.ticker || trade.name) map.set(trade.instrument_id, { tsCode: trade.ticker, name: trade.name });
+			if (trade.ticker?.trim() && trade.name?.trim())
+				map.set(trade.instrument_id, { tsCode: trade.ticker, name: trade.name });
 		}
 		return map;
 	}, [allTrades, cockpitQuery.data?.top_contributors, instrumentLabelsById]);
+
+	// Only the plan list needs a lookup. Dates/account ids do not change the master label.
+	const catalogLabels = useInstrumentLabels(
+		planDeviations
+			.filter((plan) => (!plan.instrument_name?.trim() || !plan.ticker?.trim()) && !localLabels.has(plan.instrument_id))
+			.map((plan) => plan.instrument_id),
+	);
+	const instrumentLabelMap = useMemo(() => {
+		if (!catalogLabels.size) return localLabels;
+		const labels = new Map(localLabels);
+		for (const [id, label] of catalogLabels) labels.set(id, { tsCode: label.ticker, name: label.name });
+		return labels;
+	}, [localLabels, catalogLabels]);
 
 	const selectedDayCell = useMemo(
 		() =>

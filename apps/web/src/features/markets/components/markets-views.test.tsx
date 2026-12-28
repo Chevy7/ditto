@@ -304,6 +304,8 @@ describe("Markets v2 three views", () => {
 				return HttpResponse.json({
 					success: true,
 					data: {
+						projection: "full",
+						formal_industry_count: 0,
 						trade_date: "2026-12-10",
 						data_available: true,
 						industries: [
@@ -461,6 +463,7 @@ describe("Markets v2 three views", () => {
 				HttpResponse.json({
 					success: true,
 					data: {
+						projection: "full",
 						clock: { as_of_date: "2026-12-25", phase: "close" },
 						trade_date: "2026-12-25",
 						data_available: true,
@@ -502,7 +505,13 @@ describe("Markets v2 three views", () => {
 				}
 				return HttpResponse.json({
 					success: true,
-					data: { trade_date: "2026-12-10", data_available: false, current_quote_count: 0, groups: [] },
+					data: {
+						projection: "full",
+						trade_date: "2026-12-10",
+						data_available: false,
+						current_quote_count: 0,
+						groups: [],
+					},
 				});
 			}),
 		);

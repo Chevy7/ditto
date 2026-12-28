@@ -1,17 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { isRejectedWrite } from "@/api/errors";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { paperBindingKeys, usePaperBindingWriter } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { isConsolidatedManualAccountId } from "../../api/manual-accounts";
-import { configurePaperAutoFollow, runPaperAutoFollow } from "../../api/paper-accounts";
+import {
+	configurePaperAutoFollow,
+	paperSlippageLimit,
+	portfolioTarget,
+	runPaperAutoFollow,
+	validPaperSlippage,
+} from "../../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../../api/portfolio-comparison";
 import { tradingKeys } from "../../api/query-keys";
+import {
+	bindingMatches,
+	bindingReference,
+	bindingView,
+	type StrategyDirectory,
+	targetView,
+} from "../model/paper-binding-view";
 import {
 	accountPerformanceSummaryQueryOptions,
 	activeStrategyPortfoliosForPaperQueryOptions,
@@ -24,6 +39,7 @@ import {
 	pendingCorporateActionsQueryOptions,
 } from "../queries/accounts-queries";
 import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
+import { AccountDirectoryProblem } from "./account-directory-problem";
 import { AccountPerformanceStrip } from "./account-performance-strip";
 import { PendingCorporateActionsCard } from "./pending-corporate-actions-card";
 
@@ -57,12 +73,15 @@ export interface UnifiedAccountsPageProps {
 	readonly initialSessionId?: string | undefined;
 	readonly initialOnboarding?: boolean | undefined;
 	readonly returnToReview?: ReturnToReviewContext | undefined;
+	readonly strategyDirectory?: StrategyDirectory | undefined;
+	readonly followOptions?: UnifiedAccountsPageProps["strategyOptions"];
 	readonly strategyOptions?:
 		| readonly { readonly strategyId: string; readonly name: string; readonly version?: number | undefined }[]
 		| undefined;
 	readonly availableDataVersionIds?: readonly string[] | undefined;
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onRetryInstrumentSearch?: (() => void) | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
@@ -91,13 +110,20 @@ function formatCnyFigure(raw: string | undefined): string {
 function PaperAutoFollowStrip({
 	accountId,
 	strategyOptions,
+	strategyDirectory,
 	asOfDate,
 }: {
 	readonly accountId: string;
-	readonly strategyOptions: readonly { readonly strategyId: string; readonly name: string }[];
+	readonly strategyDirectory: StrategyDirectory;
+	readonly strategyOptions: readonly {
+		readonly strategyId: string;
+		readonly name: string;
+		readonly version?: number | undefined;
+	}[];
 	readonly asOfDate: string;
 }) {
 	const queryClient = useQueryClient();
+	const bindingWriter = usePaperBindingWriter(accountId);
 	const autoFollowQuery = useQuery(paperAutoFollowQueryOptions(accountId));
 	const portfoliosQuery = useQuery(activeStrategyPortfoliosForPaperQueryOptions());
 	const portfolioOptions = portfoliosQuery.data ?? [];
@@ -107,42 +133,59 @@ function PaperAutoFollowStrip({
 	const [priceMode, setPriceMode] = useState<"next_open" | "next_vwap">("next_open");
 	const [slippageBps, setSlippageBps] = useState("2");
 	const [dirty, setDirty] = useState(false);
-	const [lastSavedAutoFollow, setLastSavedAutoFollow] = useState<boolean | null>(null);
 	const [statusNote, setStatusNote] = useState<string | null>(null);
 
 	const fallbackStrategyId = strategyOptions[0]?.strategyId ?? "";
-	useEffect(() => {
-		if (!autoFollowQuery.data || dirty) return;
-		setStrategyId(autoFollowQuery.data.strategy_id ?? fallbackStrategyId);
-		setEnabled(autoFollowQuery.data.auto_follow);
-		setPriceMode(autoFollowQuery.data.price_mode);
-		setSlippageBps(String(autoFollowQuery.data.slippage_bps));
-	}, [autoFollowQuery.data, dirty, fallbackStrategyId]);
+	const savedBinding = useMemo(
+		() => (autoFollowQuery.data ? bindingView(autoFollowQuery.data) : null),
+		[autoFollowQuery.data],
+	);
+	const selection = targetView(strategyId, strategyOptions, strategyDirectory, {
+		items: portfolioOptions,
+		ready: portfoliosQuery.isSuccess && !portfoliosQuery.isFetching,
+	});
 
+	useEffect(() => {
+		if (!savedBinding || dirty) return;
+		setStrategyId(savedBinding.target ?? fallbackStrategyId);
+		setEnabled(savedBinding.enabled);
+		setPriceMode(savedBinding.priceMode);
+		setSlippageBps(String(savedBinding.slippage));
+	}, [savedBinding, dirty, fallbackStrategyId]);
+
+	const parsedSlippage = Number(slippageBps);
+	const validSlippage = slippageBps.trim() !== "" && validPaperSlippage(parsedSlippage);
 	const saveMutation = useMutation({
+		...bindingWriter.writes,
+		onMutate: bindingWriter.overlaps,
 		mutationFn: () => {
-			const parsedSlippage = Number(slippageBps);
-			const validSlippage =
-				slippageBps.trim() !== "" && Number.isFinite(parsedSlippage) && parsedSlippage >= 0 ? parsedSlippage : 2;
-			const isPortfolioBinding = strategyId.startsWith("portfolio:");
+			if (!validSlippage) throw new Error(`滑点应为 0 至 ${paperSlippageLimit} bps`);
+			if (!selection.available) throw new Error("请核对绑定目标");
 			return configurePaperAutoFollow(accountId, {
-				strategy_id: isPortfolioBinding ? null : strategyId,
-				strategy_portfolio_id: isPortfolioBinding ? strategyId.slice("portfolio:".length) : null,
+				...selection.target,
 				auto_follow: enabled,
 				price_mode: priceMode,
-				slippage_bps: validSlippage,
+				slippage_bps: parsedSlippage,
 			});
 		},
-		onSuccess: (saved) => {
+		onSuccess: (saved, _, alreadyWriting) => {
+			const key = paperBindingKeys.settings(accountId);
+			// A prior write may commit last, yet reply first. Only a fresh read
+			// can confirm the persisted value when saves overlapped.
+			const concurrent = alreadyWriting || bindingWriter.overlaps();
+			if (!bindingWriter.refresh(concurrent ? undefined : key)) return;
 			setDirty(false);
-			setLastSavedAutoFollow(saved.auto_follow);
-			queryClient.setQueryData(["paper-auto-follow", accountId], saved);
-			setStatusNote(
-				`已保存 Paper 自动跟跑配置：${saved.auto_follow ? "已启用" : "已暂停"} · ${saved.strategy_id} · ${saved.price_mode}`,
-			);
-			void queryClient.invalidateQueries({ queryKey: ["paper-auto-follow", accountId] });
+			if (!concurrent) queryClient.setQueryData(key, saved);
+			setStatusNote(null);
 		},
-		onError: (err) => setStatusNote(`配置失败：${describeApiError(err)}`),
+		onError: (err) => {
+			if (!bindingWriter.refresh()) return;
+			setStatusNote(
+				isRejectedWrite(err)
+					? `配置未保存：${describeApiError(err)}。请先核对当前绑定。`
+					: `Paper 自动跟跑配置回执待核，已请求重读。保留本次输入，未自动重发。${bindingReference(err)}`,
+			);
+		},
 	});
 
 	const runMutation = useMutation({
@@ -160,7 +203,16 @@ function PaperAutoFollowStrip({
 
 	if (!accountId) return null;
 
-	const savedAutoFollowEnabled = lastSavedAutoFollow ?? Boolean(autoFollowQuery.data?.auto_follow);
+	const bindingReady = autoFollowQuery.isSuccess && !autoFollowQuery.isFetching;
+	const savedAutoFollowEnabled =
+		bindingReady && selection.available && savedBinding?.enabled && savedBinding.target === strategyId;
+	const busy = saveMutation.isPending || runMutation.isPending;
+	const savedNote =
+		saveMutation.isSuccess && bindingReady && savedBinding && !dirty
+			? bindingMatches(saveMutation.data, savedBinding)
+				? `已保存 Paper 自动跟跑配置 · ${savedBinding.label}`
+				: `跟跑设置已变化，当前绑定 · ${savedBinding.label}`
+			: null;
 
 	return (
 		<section
@@ -176,6 +228,7 @@ function PaperAutoFollowStrip({
 				<div className="flex flex-wrap items-center gap-2">
 					<select
 						aria-label="绑定策略"
+						disabled={busy}
 						data-testid="paper-auto-follow-target-select"
 						value={strategyId}
 						onChange={(e) => {
@@ -185,11 +238,17 @@ function PaperAutoFollowStrip({
 						className={INPUT_CLASS}
 					>
 						<option value="">选择 Active 策略或策略组合</option>
+						{selection.unlisted && (
+							<option value={strategyId} disabled>
+								{selection.unlisted}
+							</option>
+						)}
 						{strategyOptions.length > 0 && (
 							<optgroup label="单策略">
 								{strategyOptions.map((opt) => (
 									<option key={opt.strategyId} value={opt.strategyId}>
-										{opt.name} ({opt.strategyId})
+										{opt.name}
+										{opt.version !== undefined ? ` · v${opt.version}` : ""} ({opt.strategyId})
 									</option>
 								))}
 							</optgroup>
@@ -197,7 +256,7 @@ function PaperAutoFollowStrip({
 						{portfolioOptions.length > 0 && (
 							<optgroup label="多策略组合（净头寸）">
 								{portfolioOptions.map((p) => (
-									<option key={`portfolio:${p.portfolioId}`} value={`portfolio:${p.portfolioId}`}>
+									<option key={`portfolio:${p.portfolioId}`} value={portfolioTarget(p.portfolioId)}>
 										组合 · {p.name} ({p.portfolioId})
 									</option>
 								))}
@@ -206,9 +265,12 @@ function PaperAutoFollowStrip({
 					</select>
 					<select
 						aria-label="模拟成交价口径"
+						disabled={busy}
 						value={priceMode}
 						onChange={(e) => {
-							setPriceMode(e.currentTarget.value as "next_open" | "next_vwap");
+							const value = e.currentTarget.value;
+							if (value !== "next_open" && value !== "next_vwap") return;
+							setPriceMode(value);
 							setDirty(true);
 						}}
 						className={INPUT_CLASS}
@@ -220,6 +282,10 @@ function PaperAutoFollowStrip({
 						滑点(bps)
 						<input
 							aria-label="自动跟跑滑点"
+							aria-invalid={!validSlippage}
+							min={0}
+							max={paperSlippageLimit}
+							disabled={busy}
 							type="number"
 							step="0.5"
 							value={slippageBps}
@@ -232,6 +298,7 @@ function PaperAutoFollowStrip({
 					</label>
 					<DittoCheckbox
 						checked={enabled}
+						disabled={busy}
 						onCheckedChange={(next) => {
 							setEnabled(next);
 							setDirty(true);
@@ -242,7 +309,8 @@ function PaperAutoFollowStrip({
 					<Button
 						size="xs"
 						variant="secondary"
-						disabled={!strategyId || saveMutation.isPending || autoFollowQuery.isLoading}
+						disabled={!selection.available || !validSlippage || busy || !bindingReady || bindingWriter.targetsPending}
+						title={bindingWriter.targetsPending ? "跟跑目标正在更新，请稍候" : undefined}
 						onClick={() => saveMutation.mutate()}
 					>
 						保存绑定
@@ -250,16 +318,55 @@ function PaperAutoFollowStrip({
 					<Button
 						size="xs"
 						variant="default"
-						disabled={!savedAutoFollowEnabled || dirty || runMutation.isPending}
+						disabled={!savedAutoFollowEnabled || dirty || busy || bindingWriter.pending}
 						onClick={() => runMutation.mutate()}
 					>
 						立即按日跟跑
 					</Button>
 				</div>
 			</div>
-			{statusNote && (
+			{!validSlippage && <p role="alert">请输入 0 至 {paperSlippageLimit} bps 的滑点，0 表示无滑点。</p>}
+			{saveMutation.isError && bindingReady && savedBinding && (
+				<p className="mt-1.5 text-xs text-(--text-secondary)">当前绑定 · {savedBinding.label}</p>
+			)}
+			{strategyDirectory === "loading" && <p role="status">正在核对策略目录</p>}
+			{typeof strategyDirectory === "object" && (
+				<div role="alert">
+					策略目录未核实。{bindingReference(strategyDirectory.error)}
+					<Button size="xs" variant="outline" onClick={strategyDirectory.retry}>
+						重读策略目录
+					</Button>
+				</div>
+			)}
+			{portfoliosQuery.isError && (
+				<div role="alert">
+					组合目录未核实。{bindingReference(portfoliosQuery.error)}
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={portfoliosQuery.isFetching}
+						onClick={() => void portfoliosQuery.refetch()}
+					>
+						重读组合目录
+					</Button>
+				</div>
+			)}
+			{autoFollowQuery.isError && (
+				<div role="alert" className="mt-1.5 text-xs">
+					跟跑绑定未核实，暂缓保存和跟跑。{bindingReference(autoFollowQuery.error)}
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={autoFollowQuery.isFetching}
+						onClick={() => void autoFollowQuery.refetch()}
+					>
+						重读绑定
+					</Button>
+				</div>
+			)}
+			{(statusNote || savedNote) && (
 				<p role="status" className="mt-1.5 text-xs text-(--text-secondary)">
-					{statusNote}
+					{statusNote ?? savedNote}
 				</p>
 			)}
 		</section>
@@ -312,9 +419,12 @@ export function UnifiedAccountsPage({
 	initialOnboarding,
 	returnToReview,
 	strategyOptions = [],
+	followOptions = strategyOptions,
+	strategyDirectory = "ready",
 	availableDataVersionIds = [],
 	instrumentOptions = [],
 	isSearchingInstruments = false,
+	onRetryInstrumentSearch,
 	onInstrumentSearchChange,
 	incomingPlanDraft,
 	onConsumeIncomingDraft,
@@ -369,7 +479,11 @@ export function UnifiedAccountsPage({
 	// Auto-land on first non-empty account when URL didn't explicitly pin ?tab=
 	useEffect(() => {
 		if (autoLandedRef.current || activeTab !== undefined || userSelectedTab) return;
-		if (manualAccountsQuery.isLoading || paperAccountsQuery.isLoading) return;
+		if (manualAccountsQuery.isError || paperAccountsQuery.isError) {
+			autoLandedRef.current = true;
+			return;
+		}
+		if (!manualAccountsQuery.isSuccess || !paperAccountsQuery.isSuccess) return;
 		autoLandedRef.current = true;
 		const firstManual = realManualAccounts[0];
 		const firstPaper = paperAccounts[0];
@@ -382,9 +496,11 @@ export function UnifiedAccountsPage({
 		}
 	}, [
 		activeTab,
-		manualAccountsQuery.isLoading,
+		manualAccountsQuery.isSuccess,
+		manualAccountsQuery.isError,
 		paperAccounts,
-		paperAccountsQuery.isLoading,
+		paperAccountsQuery.isSuccess,
+		paperAccountsQuery.isError,
 		realManualAccounts,
 		selectedManualAccountId,
 		selectedPaperAccountId,
@@ -392,12 +508,14 @@ export function UnifiedAccountsPage({
 	]);
 
 	const currentTab = activeTab ?? internalTab;
-	const activePaperId = selectedPaperAccountId || paperAccounts[0]?.account_id || "";
+	const activePaperId =
+		selectedPaperAccountId || (paperAccountsQuery.isSuccess ? paperAccounts[0]?.account_id : undefined) || "";
 	const paperSessionsQuery = useQuery(paperSessionsQueryOptions(currentTab === "paper" ? activePaperId : ""));
 
 	// Auto-select latest session (and account) when landing on a paper account without explicit selection
 	useEffect(() => {
-		if (currentTab !== "paper" || !activePaperId) return;
+		if (currentTab !== "paper" || !activePaperId || !paperAccountsQuery.isSuccess || !paperSessionsQuery.isSuccess)
+			return;
 		if (!selectedPaperAccountId) {
 			setSelectedPaperAccountId(activePaperId);
 		}
@@ -405,7 +523,15 @@ export function UnifiedAccountsPage({
 			const firstSession = paperSessionsQuery.data?.[0];
 			if (firstSession) setSelectedPaperSessionId(firstSession.session_id);
 		}
-	}, [activePaperId, currentTab, paperSessionsQuery.data, selectedPaperAccountId, selectedPaperSessionId]);
+	}, [
+		activePaperId,
+		currentTab,
+		paperAccountsQuery.isSuccess,
+		paperSessionsQuery.isSuccess,
+		paperSessionsQuery.data,
+		selectedPaperAccountId,
+		selectedPaperSessionId,
+	]);
 
 	const activeManualId = selectedManualAccountId ?? "";
 	const ledgerView = clockMode === "historical" ? "historical" : "working";
@@ -465,17 +591,23 @@ export function UnifiedAccountsPage({
 			? formatCnyFigure(!manualReady ? undefined : manualSummaryLedger.data?.snapshot.total_value)
 			: currentTab === "paper"
 				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
-				: `${realManualAccounts.length + paperAccounts.length} 账户`;
+				: manualAccountsQuery.isSuccess && paperAccountsQuery.isSuccess
+					? `${realManualAccounts.length + paperAccounts.length} 账户`
+					: "总户数待核实";
 
 	const headerSubtext =
 		currentTab === "manual"
 			? manualReady && manualSummaryLedger.data
 				? `${manualSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(manualSummaryLedger.data.snapshot.cash.available)}`
-				: `已建 ${realManualAccounts.length} 个实盘账本`
+				: manualAccountsQuery.isSuccess
+					? `已建 ${realManualAccounts.length} 个实盘账本`
+					: "实盘户数待核实"
 			: currentTab === "paper"
 				? paperSummaryLedger.data
 					? `${paperSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(paperSummaryLedger.data.snapshot.cash.available)}`
-					: `已建 ${paperAccounts.length} 个模拟账户`
+					: paperAccountsQuery.isSuccess
+						? `已建 ${paperAccounts.length} 个模拟账户`
+						: "模拟户数待核实"
 				: "三账户 TWR 归一与目标权重漂移对比";
 
 	const handleTabSelect = (next: UnifiedAccountTab) => {
@@ -554,6 +686,30 @@ export function UnifiedAccountsPage({
 					})}
 				</div>
 			</header>
+			{manualAccountsQuery.isError && (currentTab !== "manual" || selectedManualAccountId) && (
+				<AccountDirectoryProblem
+					name="实盘"
+					error={manualAccountsQuery.error}
+					pending={manualAccountsQuery.isFetching}
+					retry={() => void manualAccountsQuery.refetch()}
+				/>
+			)}
+			{paperAccountsQuery.isError && (currentTab !== "paper" || (activePaperId && selectedPaperSessionId)) && (
+				<AccountDirectoryProblem
+					name="模拟"
+					error={paperAccountsQuery.error}
+					pending={paperAccountsQuery.isFetching}
+					retry={() => void paperAccountsQuery.refetch()}
+				/>
+			)}
+			{currentTab === "paper" && paperSessionsQuery.isError && (
+				<AccountDirectoryProblem
+					name="会话"
+					error={paperSessionsQuery.error}
+					pending={paperSessionsQuery.isFetching}
+					retry={() => void paperSessionsQuery.refetch()}
+				/>
+			)}
 
 			{performanceSummaryQuery.isError || mismatch ? (
 				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
@@ -591,7 +747,8 @@ export function UnifiedAccountsPage({
 							<PaperAutoFollowStrip
 								key={activePaperId || "paper-none"}
 								accountId={activePaperId}
-								strategyOptions={strategyOptions}
+								strategyOptions={followOptions}
+								strategyDirectory={strategyDirectory}
 								asOfDate={effectiveAsOf}
 							/>
 							<LazyPaperAccountWorkspace
@@ -650,6 +807,7 @@ export function UnifiedAccountsPage({
 								onSwitchAccount={() => setSelectedManualAccountId(undefined)}
 								instrumentOptions={instrumentOptions}
 								isSearchingInstruments={isSearchingInstruments}
+								onRetryInstrumentSearch={onRetryInstrumentSearch}
 								onInstrumentSearchChange={onInstrumentSearchChange}
 								availableDataVersionIds={availableDataVersionIds}
 								incomingPlanDraft={incomingPlanDraft}

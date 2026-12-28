@@ -835,6 +835,47 @@
         "title": "APIResponse[CalendarCustomEventResponse]",
         "type": "object"
       },
+      "APIResponse_CalendarDetailResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CalendarDetailResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CalendarDetailResponse]",
+        "type": "object"
+      },
       "APIResponse_CancelRunResponse_": {
         "properties": {
           "data": {
@@ -7871,6 +7912,31 @@
             "title": "Confirm Rebind",
             "type": "boolean"
           },
+          "expected_bound_strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 138,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Bound Strategy Id"
+          },
+          "expected_spec_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec Hash"
+          },
           "initial_cash": {
             "default": 1000000.0,
             "exclusiveMinimum": 0.0,
@@ -7908,10 +7974,22 @@
             ],
             "title": "Paper Price Mode"
           },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
+          },
           "target_paper_account_id": {
             "anyOf": [
               {
-                "maxLength": 128,
+                "maxLength": 134,
                 "minLength": 1,
                 "type": "string"
               },
@@ -9690,6 +9768,16 @@
             "description": "原报告中的策略版本、来源身份及成本证据。不代表批准",
             "title": "Strategy Promotion"
           },
+          "studio_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrategyFullBacktestResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tearsheet_analytics": {
             "anyOf": [
               {
@@ -9747,6 +9835,54 @@
         "additionalProperties": false,
         "description": "Saved request remains readable even when no report can be produced.",
         "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "available_rerun_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reproduce",
+                  "modified_rerun"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Rerun Mode"
+          },
+          "current_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Generation"
+          },
+          "data_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Generation"
+          },
           "data_version_id": {
             "anyOf": [
               {
@@ -9835,6 +9971,18 @@
             ],
             "title": "Initial Cash"
           },
+          "input_diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Diff"
+          },
           "input_status": {
             "enum": [
               "pending",
@@ -9877,6 +10025,21 @@
               }
             ]
           },
+          "phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PRE_OPEN",
+                  "POST_CLOSE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
           "purpose": {
             "enum": [
               "ordinary_backtest",
@@ -9907,6 +10070,23 @@
             "default": false,
             "title": "Rerun Available",
             "type": "boolean"
+          },
+          "rerun_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerun Fingerprint"
+          },
+          "rerun_reason": {
+            "default": "",
+            "title": "Rerun Reason",
+            "type": "string"
           },
           "run_id": {
             "title": "Run Id",
@@ -12570,6 +12750,38 @@
         "title": "CalendarDayCellResponse",
         "type": "object"
       },
+      "CalendarDetailResponse": {
+        "description": "Full text for the selected publication.",
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "lake_generation_id": {
+            "title": "Lake Generation Id",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "unlock_batches": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarUnlockBatchResponse"
+            },
+            "title": "Unlock Batches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "event_id",
+          "summary",
+          "lake_generation_id",
+          "unlock_batches"
+        ],
+        "title": "CalendarDetailResponse",
+        "type": "object"
+      },
       "CalendarEventItemResponse": {
         "description": "Unified 3-source event row returned by ``GET /api/v1/markets/calendar``.",
         "properties": {
@@ -12612,13 +12824,24 @@
             "title": "Country"
           },
           "current_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "title": "Current Shares",
-            "type": "integer"
+            "title": "Current Shares"
           },
           "days_remaining": {
             "title": "Days Remaining",
             "type": "integer"
+          },
+          "disclosure_status": {
+            "$ref": "#/components/schemas/DisclosureStatus",
+            "default": "disclosure"
           },
           "editable": {
             "default": false,
@@ -12678,10 +12901,22 @@
             ],
             "title": "Float Share"
           },
-          "holding_alert_active": {
+          "has_full_summary": {
             "default": false,
-            "title": "Holding Alert Active",
+            "title": "Has Full Summary",
             "type": "boolean"
+          },
+          "holding_alert_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": false,
+            "title": "Holding Alert Active"
           },
           "holding_alert_status": {
             "default": "none",
@@ -12689,7 +12924,8 @@
               "holding",
               "exiting",
               "exited",
-              "none"
+              "none",
+              "unknown"
             ],
             "title": "Holding Alert Status",
             "type": "string"
@@ -12750,6 +12986,17 @@
             "title": "Source",
             "type": "string"
           },
+          "source_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Group"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -12781,6 +13028,22 @@
         ],
         "title": "CalendarEventItemResponse",
         "type": "object"
+      },
+      "CalendarGap": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CorporateCategory"
+          },
+          {
+            "enum": [
+              "holdings",
+              "prices",
+              "personal",
+              "instruments"
+            ],
+            "type": "string"
+          }
+        ]
       },
       "CalendarPlanProgressResponse": {
         "description": "Live multi-fill execution progress attached to a calendar holding event.",
@@ -12833,6 +13096,62 @@
           "progress_label"
         ],
         "title": "CalendarPlanProgressResponse",
+        "type": "object"
+      },
+      "CalendarUnlockBatchResponse": {
+        "description": "Source records grouped by announcement and share type.",
+        "properties": {
+          "ann_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ann Date"
+          },
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "float_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Ratio"
+          },
+          "record_count": {
+            "title": "Record Count",
+            "type": "integer"
+          },
+          "share_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Type"
+          }
+        },
+        "required": [
+          "batch_id",
+          "ann_date",
+          "share_type",
+          "record_count",
+          "float_ratio"
+        ],
+        "title": "CalendarUnlockBatchResponse",
         "type": "object"
       },
       "CancelRunResponse": {
@@ -15320,6 +15639,16 @@
         "title": "CoreIndexQuoteResponse",
         "type": "object"
       },
+      "CorporateCategory": {
+        "enum": [
+          "dividend",
+          "share_unlock",
+          "earnings",
+          "repurchase",
+          "holder_trade"
+        ],
+        "type": "string"
+      },
       "CorrectManualEventRequest": {
         "additionalProperties": false,
         "description": "Append a correction that replaces one prior business event.",
@@ -15902,6 +16231,18 @@
             "title": "End Date",
             "type": "string"
           },
+          "expected_spec_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec Hash"
+          },
           "initial_cash": {
             "default": 1000000.0,
             "description": "初始资金",
@@ -15919,7 +16260,7 @@
                 "type": "null"
               }
             ],
-            "description": "相对父运行的参数/区间/成本差异摘要",
+            "description": "修正重算时必填。reason 须说明相对父运行的参数、区间或成本差异",
             "title": "Input Diff"
           },
           "parent_run_id": {
@@ -15932,7 +16273,7 @@
                 "type": "null"
               }
             ],
-            "description": "来源父运行 ID (复现或改参重跑时传入)",
+            "description": "修正重算所依据的已完成父运行 ID",
             "title": "Parent Run Id"
           },
           "phase": {
@@ -15948,17 +16289,14 @@
           "rerun_mode": {
             "anyOf": [
               {
-                "enum": [
-                  "reproduce",
-                  "modified_rerun"
-                ],
+                "const": "modified_rerun",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "重跑模式 (严格复现或改参重跑)",
+            "description": "修改输入时显式选择修正重算。原样复现请从原报告调用 retry",
             "title": "Rerun Mode"
           },
           "start_date": {
@@ -15985,6 +16323,12 @@
             ],
             "description": "精确策略版本; 省略时优先取 Active 版本, 无 Active 时取最新版本",
             "title": "Strategy Version"
+          },
+          "studio_validation": {
+            "default": false,
+            "description": "按策略工作室终验口径计算滚动验证和容量曲线",
+            "title": "Studio Validation",
+            "type": "boolean"
           }
         },
         "required": [
@@ -18452,6 +18796,15 @@
         "title": "DisclosureRowsResponse",
         "type": "object"
       },
+      "DisclosureStatus": {
+        "enum": [
+          "disclosure",
+          "revision",
+          "superseded",
+          "unresolved"
+        ],
+        "type": "string"
+      },
       "DivergencePointSeriesItemResponse": {
         "description": "Aligned daily comparison series point.",
         "properties": {
@@ -20185,7 +20538,7 @@
         "type": "object"
       },
       "ETFRotationResponse": {
-        "description": "Full response payload for ``GET /api/v1/markets/etf-rotation``.",
+        "description": "Full bucket counts, with only the six leading ETFs in the overview.",
         "properties": {
           "clock": {
             "anyOf": [
@@ -20225,6 +20578,14 @@
             ],
             "title": "Lake Generation Id"
           },
+          "projection": {
+            "enum": [
+              "full",
+              "overview"
+            ],
+            "title": "Projection",
+            "type": "string"
+          },
           "trade_date": {
             "anyOf": [
               {
@@ -20238,6 +20599,7 @@
           }
         },
         "required": [
+          "projection",
           "data_available",
           "current_quote_count"
         ],
@@ -22886,6 +23248,16 @@
           "elapsed_ms": {
             "title": "Elapsed Ms",
             "type": "number"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenInputsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "max_drawdown_rate": {
             "title": "Max Drawdown Rate",
@@ -25583,7 +25955,7 @@
         "type": "object"
       },
       "IndustryHeatmapResponse": {
-        "description": "Full response payload for ``GET /api/v1/markets/industry-heatmap``.",
+        "description": "Full population totals, with constituents omitted in the overview.",
         "properties": {
           "advancing_formal_count": {
             "default": 0,
@@ -25614,6 +25986,11 @@
             "title": "Expected Formal Count",
             "type": "integer"
           },
+          "formal_industry_count": {
+            "minimum": 0.0,
+            "title": "Formal Industry Count",
+            "type": "integer"
+          },
           "industries": {
             "items": {
               "$ref": "#/components/schemas/IndustryHeatmapGroupResponse"
@@ -25632,6 +26009,14 @@
               }
             ],
             "title": "Lake Generation Id"
+          },
+          "projection": {
+            "enum": [
+              "full",
+              "overview"
+            ],
+            "title": "Projection",
+            "type": "string"
           },
           "top_formal_change_rate": {
             "anyOf": [
@@ -25697,6 +26082,8 @@
           }
         },
         "required": [
+          "projection",
+          "formal_industry_count",
           "data_available",
           "total_amount",
           "total_circ_mv"
@@ -31159,8 +31546,15 @@
         "description": "Aggregated 3-source Markets Event Calendar response.",
         "properties": {
           "active_holding_alert_count": {
-            "title": "Active Holding Alert Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Holding Alert Count"
           },
           "clock": {
             "$ref": "#/components/schemas/QueryClockBoundaryResponse"
@@ -31178,13 +31572,31 @@
             "type": "array"
           },
           "exited_holding_event_count": {
-            "title": "Exited Holding Event Count",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exited Holding Event Count"
+          },
+          "lake_generation_id": {
+            "title": "Lake Generation Id",
             "type": "integer"
           },
           "start_date": {
             "format": "date",
             "title": "Start Date",
             "type": "string"
+          },
+          "unavailable_sources": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarGap"
+            },
+            "title": "Unavailable Sources",
+            "type": "array"
           }
         },
         "required": [
@@ -31193,7 +31605,9 @@
           "clock",
           "events",
           "active_holding_alert_count",
-          "exited_holding_event_count"
+          "exited_holding_event_count",
+          "unavailable_sources",
+          "lake_generation_id"
         ],
         "title": "MarketsCalendarResponse",
         "type": "object"
@@ -42346,11 +42760,32 @@
             "title": "End Date",
             "type": "string"
           },
+          "expected_spec_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec Hash"
+          },
           "initial_cash": {
             "default": 1000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Initial Cash",
             "type": "number"
+          },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
           },
           "record_trial": {
             "default": true,
@@ -42361,6 +42796,18 @@
             "format": "date",
             "title": "Start Date",
             "type": "string"
+          },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
           }
         },
         "required": [
@@ -42400,6 +42847,18 @@
             "title": "End Date",
             "type": "string"
           },
+          "expected_spec_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec Hash"
+          },
           "include_capacity_curve": {
             "default": true,
             "title": "Include Capacity Curve",
@@ -42416,10 +42875,31 @@
             "title": "Initial Cash",
             "type": "number"
           },
+          "phase": {
+            "default": "POST_CLOSE",
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
           "start_date": {
             "format": "date",
             "title": "Start Date",
             "type": "string"
+          },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
           }
         },
         "required": [
@@ -43005,6 +43485,111 @@
           "pit_rule"
         ],
         "title": "SchemaFieldDocResponse",
+        "type": "object"
+      },
+      "ScreenInputsResponse": {
+        "additionalProperties": false,
+        "description": "Exact calculation identity for a strategy screen or verification.",
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "cost_hash": {
+            "title": "Cost Hash",
+            "type": "string"
+          },
+          "data_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Generation"
+          },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "initial_cash": {
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "phase": {
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "price_mode": {
+            "title": "Price Mode",
+            "type": "string"
+          },
+          "spec_hash": {
+            "title": "Spec Hash",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_version",
+          "spec_hash",
+          "start_date",
+          "end_date",
+          "as_of_date",
+          "phase",
+          "effective_start_date",
+          "effective_end_date",
+          "initial_cash",
+          "data_generation",
+          "cost_hash",
+          "price_mode"
+        ],
+        "title": "ScreenInputsResponse",
         "type": "object"
       },
       "ScreenerCandidateResponse": {
@@ -46453,7 +47038,7 @@
         "type": "object"
       },
       "StrategySpecListResponse": {
-        "description": "List of latest StrategySpecV3 records.",
+        "description": "Versions matching the requested strategy directory.",
         "properties": {
           "strategies": {
             "items": {
@@ -50745,6 +51330,18 @@
               }
             ]
           },
+          "expected_spec_hash": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spec Hash"
+          },
           "name": {
             "anyOf": [
               {
@@ -50782,6 +51379,18 @@
                 "type": "null"
               }
             ]
+          },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
           },
           "universe": {
             "anyOf": [
@@ -57296,6 +57905,60 @@
             }
           },
           {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "reproduce",
+                    "modified_rerun"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mode"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Generation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_rerun_fingerprint",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Rerun Fingerprint"
+            }
+          },
+          {
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -61382,6 +62045,234 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/markets/calendar/detail": {
+      "get": {
+        "description": "Read one disclosure under its original clock and lake generation.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "markets_get_calendar_detail",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "as_of_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "As Of Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/QueryPhase"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Event Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CorporateCategory"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "maxLength": 56,
+              "minLength": 1,
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lake_generation_id",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Lake Generation Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CalendarDetailResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Trace-ID": {
+                "$ref": "#/components/headers/X-Trace-ID"
+              }
+            }
+          }
+        },
+        "summary": "Get Calendar Detail",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/markets/calendar/events": {
       "post": {
         "description": "Create a user-authored personal calendar event in workstation.sqlite.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -62644,6 +63535,20 @@
             }
           },
           {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "overview"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
+          },
+          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -62849,6 +63754,20 @@
               ],
               "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
               "title": "Phase"
+            }
+          },
+          {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "overview"
+              ],
+              "title": "Projection",
+              "type": "string"
             }
           },
           {
@@ -89658,7 +90577,7 @@
     },
     "/api/v1/strategies": {
       "get": {
-        "description": "List latest StrategySpec records optionally filtered by lifecycle state.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "List latest versions by state, or opt into actual active signal producers.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "strategies_list",
         "parameters": [
           {
@@ -89680,6 +90599,18 @@
                 }
               ],
               "title": "State"
+            }
+          },
+          {
+            "description": "Include active versions behind drafts. Requires state=active.",
+            "in": "query",
+            "name": "include_prior_active",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include active versions behind drafts. Requires state=active.",
+              "title": "Include Prior Active",
+              "type": "boolean"
             }
           },
           {

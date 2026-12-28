@@ -1,15 +1,10 @@
 import { createRouter, RouterProvider } from "@tanstack/react-router";
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { verifyBackendCompatibility } from "@/api/bootstrap";
 import { initializeRuntimeConfig } from "@/api/runtime-config";
 import { QueryProvider } from "@/providers";
-import {
-	type BootstrapStage,
-	BootstrapStageFailure,
-	diagnosticFromBootstrapFailure,
-	renderBootstrapFailure,
-} from "./bootstrap-failure";
+import { runBootstrap } from "./bootstrap-failure";
 import { routeTree } from "./routeTree.gen";
 
 import "@/styles/core-fonts.css";
@@ -23,38 +18,36 @@ declare module "@tanstack/react-router" {
 	}
 }
 
-async function bootstrap(): Promise<void> {
-	let stage: BootstrapStage = "runtime_config";
-	try {
+function Workstation({ ready }: { readonly ready: () => void }) {
+	useEffect(ready, [ready]);
+	return (
+		<QueryProvider>
+			<RouterProvider router={router} />
+		</QueryProvider>
+	);
+}
+
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing #root mount element");
+void runBootstrap(
+	root,
+	async (progress, action) => {
 		const runtime = await initializeRuntimeConfig({ production: import.meta.env.PROD });
 		if (runtime.runtime === "mock") {
-			stage = "mock_runtime";
+			progress("mock_runtime");
 			if (!import.meta.env.DEV) throw new Error("mock runtime is unavailable outside development builds");
 			const { worker } = await import("@/mocks/browser");
 			await worker.start({ onUnhandledRequest: "error" });
+			return { versionMismatch: false };
 		} else {
-			stage = "backend_compatibility";
-			await verifyBackendCompatibility();
+			progress("backend_compatibility");
+			return verifyBackendCompatibility({ action });
 		}
-		stage = "application_render";
-		const rootElement = document.getElementById("root");
-		if (!rootElement) {
-			throw new Error("Missing #root mount element");
-		}
-		createRoot(rootElement).render(
+	},
+	(ready, onUncaughtError) =>
+		createRoot(root, { onUncaughtError }).render(
 			<StrictMode>
-				<QueryProvider>
-					<RouterProvider router={router} />
-				</QueryProvider>
+				<Workstation ready={ready} />
 			</StrictMode>,
-		);
-	} catch (error) {
-		throw new BootstrapStageFailure(stage, error);
-	}
-}
-
-function failClosed(error: unknown): void {
-	renderBootstrapFailure(document.getElementById("root"), diagnosticFromBootstrapFailure(error));
-}
-
-void bootstrap().catch(failClosed);
+		),
+);

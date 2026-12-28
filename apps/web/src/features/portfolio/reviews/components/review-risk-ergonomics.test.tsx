@@ -216,10 +216,29 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 		);
 	});
 
-	it.each(["equal", "cash", "mixed", "empty", "flat"] as const)(
+	it.each(["equal", "cash", "mixed", "twoReasons", "empty", "emptyNoCode", "flat"] as const)(
 		"ReviewCockpitPage benchmark %s hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names",
 		async (source) => {
 			const cashProxy = source === "cash";
+			const empty = source === "empty" || source === "emptyNoCode";
+			const zero = empty || source === "flat";
+			const reasons = {
+				equal: "missing_index_weights_for_window",
+				cash: "cash_proxy_missing_prices(1/3 periods)+equal_weight_fallback(2/3 periods)",
+				mixed:
+					"equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)+no_pit_visible_index_weights(1/3 periods)",
+				twoReasons:
+					"equal_weight_fallback(2/3 periods)+index_weights(1/3 periods)+index_constituent_prices_missing(1/3 periods)+no_pit_visible_index_weights(1/3 periods)",
+				empty: "no_active_portfolio_periods",
+				emptyNoCode: null,
+				flat: "no_pit_visible_index_weights(3/3 periods)",
+			};
+			const mixed =
+				source === "twoReasons"
+					? /行业等权.*2\/3.*指数权重.*1\/3.*指数成分股价格缺失.*1\/3.*没有当时可见的指数成分权重.*1\/3/
+					: source === "mixed"
+						? /行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/
+						: null;
 			const requestedParams: URLSearchParams[] = [];
 			server.use(
 				http.get("/api/v1/portfolio/paper/accounts", () =>
@@ -297,21 +316,14 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 							brinson: {
 								benchmark_code: "000300.SH",
 								benchmark_caliber: "equal_weight_fallback",
-								periods_count: source === "empty" ? 0 : 3,
-								benchmark_fallback_reason:
-									source === "empty"
-										? "no_active_portfolio_periods"
-										: cashProxy
-											? "cash_proxy_missing_prices(1/3 periods)+equal_weight_fallback(2/3 periods)"
-											: source === "mixed"
-												? "equal_weight_fallback(1/3 periods)+index_weights(2/3 periods)+no_pit_visible_index_weights(1/3 periods)"
-												: "missing_index_weights_for_window",
-								portfolio_return: source === "empty" ? 0 : source === "flat" ? 0.01 : 0.02,
-								benchmark_return: source === "empty" ? 0 : 0.01,
-								excess_return: source === "empty" || source === "flat" ? 0 : 0.01,
-								total_allocation: source === "empty" || source === "flat" ? 0 : 0.004,
-								total_selection: source === "empty" || source === "flat" ? 0 : 0.005,
-								total_interaction: source === "empty" || source === "flat" ? 0 : 0.001,
+								periods_count: empty ? 0 : 3,
+								benchmark_fallback_reason: reasons[source],
+								portfolio_return: empty ? 0 : zero ? 0.01 : 0.02,
+								benchmark_return: empty ? 0 : 0.01,
+								excess_return: zero ? 0 : 0.01,
+								total_allocation: zero ? 0 : 0.004,
+								total_selection: zero ? 0 : 0.005,
+								total_interaction: zero ? 0 : 0.001,
 								residual_error: 0,
 								buckets: [],
 							},
@@ -361,13 +373,13 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("周复盘 B");
 			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("资金栏 A");
 
-			// Brinson fallback caliber disclosure visible
-			if (source === "empty") {
+			const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
+			const cockpit = await fetchReviewCockpit(window);
+			const md = buildReviewMarkdown({ ...window, cockpit, tagRows: [] });
+			if (source === "flat") expect(md).toContain("超额 0.00%");
+			if (empty) {
 				expect(screen.getByText(/没有可供比较的归因时段/)).toBeVisible();
 				expect(screen.queryByTestId("brinson-benchmark-caliber")).toBeNull();
-				const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
-				const cockpit = await fetchReviewCockpit(window);
-				const md = buildReviewMarkdown({ ...window, cockpit, tagRows: [] });
 				expect(md).toContain("没有可供比较的归因时段");
 				expect(md).not.toMatch(/没有持仓|超额 0\.00%/);
 			} else
@@ -375,13 +387,10 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 					cashProxy ? "含现金代理" : "等权降级",
 				);
 			if (cashProxy) expect(screen.getByText(/缺少可用市场行情.*1\/3.*行业等权.*2\/3/)).toBeVisible();
-			if (source === "mixed") {
+			if (mixed) {
 				expect(screen.getByTestId("brinson-benchmark-caliber")).not.toHaveTextContent("非真实宽基权重");
-				const mixed = /行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/;
 				expect(screen.getByText(mixed)).toBeVisible();
-				const window = { accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" };
-				const cockpit = await fetchReviewCockpit(window);
-				expect(buildReviewMarkdown({ ...window, cockpit, tagRows: [] })).toMatch(mixed);
+				expect(md).toMatch(mixed);
 			}
 
 			// Plan row displays security name + ticker + observation_date (NO bare #100002!)
@@ -395,13 +404,12 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
 			expect(await screen.findByTestId("execution-alpha-waterfall")).toBeInTheDocument();
 			const summary = screen.getByTestId("review-secondary-diagnostics").querySelector("summary");
-			if (source === "empty") {
+			if (empty) {
 				expect(summary).toHaveTextContent("没有可供比较的归因时段");
 				expect(summary).not.toHaveTextContent(/没有持仓|超额/);
 			}
 			if (source === "flat") expect(summary).toHaveTextContent("超额 0.00%");
-			if (source === "mixed")
-				expect(summary).toHaveTextContent(/行业等权.*1\/3.*指数权重.*2\/3.*没有当时可见的指数成分权重/);
+			if (mixed) expect(summary).toHaveTextContent(mixed);
 			expect(requestedParams.at(-1)?.get("paper_account_id")).toBe("paper-1");
 			expect(requestedParams.at(-1)?.get("strategy_id")).toBe("strat-v3-1");
 		},

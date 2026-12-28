@@ -1,4 +1,5 @@
 import type { components } from "@/api/generated/schema";
+import type { PageAction } from "@/api/operation-result";
 import { apiClient } from "@/api/transport";
 
 export type WatchlistItemResponse = components["schemas"]["WatchlistItemResponse"];
@@ -14,6 +15,7 @@ export const watchlistItemsKeys = {
 export async function listWatchlistItems(
 	accountId?: string | undefined,
 	signal?: AbortSignal | undefined,
+	action?: PageAction | undefined,
 ): Promise<readonly WatchlistItemResponse[]> {
 	const data = await apiClient.get("/api/v1/markets/watchlist/items", {
 		params: {
@@ -22,6 +24,7 @@ export async function listWatchlistItems(
 			},
 		},
 		...(signal ? { signal } : {}),
+		...(action ? { action } : {}),
 	});
 	return data.items;
 }

@@ -25,7 +25,7 @@ export interface BacktestRunsTableProps {
 	readonly search: string;
 	readonly onSelectRun: (runId: string) => void;
 	readonly onToggleCompare: (runId: string, checked: boolean) => void;
-	readonly onDeleteRun: (runId: string) => void;
+	readonly onDeleteRun: ((runId: string) => void) | undefined;
 }
 
 export function BacktestRunsTable({
@@ -176,10 +176,11 @@ export function BacktestRunsTable({
 							type="button"
 							size="xs"
 							variant="destructive"
+							disabled={!onDeleteRun}
 							data-testid={`backtest-delete-run-${run.runId}`}
 							onClick={(e) => {
 								e.stopPropagation();
-								onDeleteRun(run.runId);
+								onDeleteRun?.(run.runId);
 							}}
 						>
 							删除

@@ -49,6 +49,17 @@ const INSTRUMENTS = [
 	},
 ] as const;
 
+// Keep the server-side search examples available in both list and count responses.
+const initials: Readonly<Record<number, string>> = { 1000001: "gzmt", 1000002: "ndsd" };
+function matchesCatalogSearch(item: (typeof INSTRUMENTS)[number], search: string | null) {
+	if (!search) return true;
+	const term = search.toLowerCase();
+	return (
+		`${item.ticker} ${item.name}`.toLowerCase().includes(term) ||
+		(initials[item.instrument_id]?.includes(term) ?? false)
+	);
+}
+
 export const instrumentsHandlers: RequestHandler[] = [
 	http.get("/api/v1/markets/etf-reference-snapshots", () => HttpResponse.json({ data: [] })),
 	http.get("/api/v1/markets/etf-candidates", () => HttpResponse.json({ data: [] })),
@@ -63,7 +74,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 				(assetClass == null || item.asset_class === assetClass) &&
 				(exchange == null || item.exchange === exchange) &&
 				(isActive == null || item.is_active === (isActive === "true")) &&
-				(search == null || `${item.ticker} ${item.name}`.toLowerCase().includes(search.toLowerCase())),
+				matchesCatalogSearch(item, search),
 		);
 		const exchangeCounts: Record<string, number> = {};
 		for (const item of filtered) {
@@ -92,7 +103,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 				(assetClass == null || item.asset_class === assetClass) &&
 				(exchange == null || item.exchange === exchange) &&
 				(isActive == null || item.is_active === (isActive === "true")) &&
-				(search == null || `${item.ticker} ${item.name}`.toLowerCase().includes(search.toLowerCase())),
+				matchesCatalogSearch(item, search),
 		);
 		return HttpResponse.json({
 			data: filtered.slice(offset, offset + limit),

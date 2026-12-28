@@ -242,6 +242,33 @@ class InstrumentFacade:
         row = self._store.get_instrument(int(instrument_id))
         return _instrument_row_to_dict(row) if row is not None else None
 
+    def search_catalog(
+        self,
+        *,
+        term: str,
+        clock: QueryClock,
+        asset_class: str | None,
+        exchange: str | None,
+        is_active: bool | None,
+        instrument_ids: Sequence[int] | None,
+    ) -> pl.DataFrame:
+        """Display lookup only. Trading uses the current instrument identity."""
+        former = (
+            self._lake_query.visible_instrument_names(clock=clock)
+            if self._lake_query is not None
+            else []
+        )
+        rows = self._store.search_catalog(
+            term=term,
+            former_names=former,
+            through=clock.as_of_date,
+            asset_class=asset_class,
+            exchange=exchange,
+            is_active=is_active,
+            instrument_ids=None if instrument_ids is None else set(instrument_ids),
+        )
+        return _instruments_to_frame(rows)
+
     def find_securities(
         self,
         *,
@@ -303,9 +330,11 @@ class InstrumentFacade:
         asset_class: str | None = None,
         is_active: bool | None = None,
         search: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         """Return server-side aggregated instrument counts by exchange."""
         return self._store.exchange_counts(
+            excluded_asset_classes=excluded_asset_classes,
             asset_class=asset_class,
             is_active=is_active,
             search=search,

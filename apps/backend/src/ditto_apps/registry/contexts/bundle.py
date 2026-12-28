@@ -13,6 +13,8 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.processes.strategy.rerun import Track2RerunEvidence
+from ditto_application.processes.strategy.service import StrategyService
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_strategy.contracts import (
     BacktestAttemptStore,
@@ -38,3 +40,5 @@ class StrategyBundle:
     recover_report: BacktestReportRecovery | None = None
     backtest_attempts: BacktestAttemptStore | None = None
     workbench_lock_root: Path | None = None
+    reruns: Track2RerunEvidence | None = None
+    strategy_service: StrategyService | None = None

@@ -24,9 +24,6 @@ from ditto_data.quality.protocols import (
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
@@ -45,6 +42,7 @@ from ditto_application.commands.universe import (
     UpdateCustomUniverseHandler,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.processes.strategy.rerun import Track2RerunEvidence
 
 __all__ = ["AppCommandProvider"]
 
@@ -270,10 +268,10 @@ class AppCommandProvider(Provider):
     def retry_run_handler(
         self,
         run_service: StrategyRunLifecycleStore,
-        artifacts: StrategyArtifactService,
+        reruns: Track2RerunEvidence,
     ) -> RetryRunHandler:
         """回测运行重试 Handler."""
-        return RetryRunHandler(run_service=run_service, artifacts=artifacts)
+        return RetryRunHandler(run_service=run_service, reruns=reruns)
 
     @provide
     def run_lifecycle_service(

@@ -44,12 +44,12 @@ export interface SignalsHeaderProps {
 	readonly clockAsOfDate: string | null;
 	readonly liveQuotesActive: boolean;
 	readonly liveQuotesFetching: boolean;
-	readonly isSignalsError: boolean;
+	readonly countsUnknown: boolean;
 	readonly hasSignals: boolean;
 	readonly activeStrategyCount: number;
 	readonly totalSignalsCount: number;
-	readonly pendingReviewCount: number;
-	readonly bookedCount: number;
+	readonly pendingReviewCount: number | null;
+	readonly bookedCount: number | null;
 	readonly minefieldCount: number;
 	readonly vetoCount: number;
 	readonly preOpenPending: boolean;
@@ -102,7 +102,7 @@ export function SignalsHeader({
 	clockAsOfDate,
 	liveQuotesActive,
 	liveQuotesFetching,
-	isSignalsError,
+	countsUnknown,
 	hasSignals,
 	activeStrategyCount,
 	totalSignalsCount,
@@ -137,13 +137,13 @@ export function SignalsHeader({
 					<h1 className="ditto-page-title font-semibold text-(--text-primary)">次日信号</h1>
 					<div className="flex flex-wrap items-center gap-2 font-tabular text-xs text-(--text-secondary)">
 						<span>
-							待复核 <strong className="text-(--text-primary)">{isSignalsError ? "—" : pendingReviewCount}</strong>
+							待复核 <strong className="text-(--text-primary)">{pendingReviewCount ?? "—"}</strong>
 						</span>
 						<span aria-hidden="true" className="text-(--border-default)">
 							·
 						</span>
 						<span>
-							已录 <strong className="text-(--text-primary)">{isSignalsError ? "—" : bookedCount}</strong>
+							已录 <strong className="text-(--text-primary)">{bookedCount ?? "—"}</strong>
 						</span>
 						<span aria-hidden="true" className="text-(--border-default)">
 							·
@@ -151,7 +151,7 @@ export function SignalsHeader({
 						<span>
 							否决{" "}
 							<strong data-testid="signals-kpi-veto" className="text-(--text-primary)">
-								{isSignalsError ? "—" : vetoCount}
+								{countsUnknown ? "—" : vetoCount}
 							</strong>
 						</span>
 						<span aria-hidden="true" className="text-(--border-default)">
@@ -160,15 +160,15 @@ export function SignalsHeader({
 						<span className="text-(--text-tertiary)">
 							策略{" "}
 							<strong data-testid="signals-kpi-active-strategies" className="text-(--text-secondary)">
-								{isSignalsError ? "—" : activeStrategyCount}
+								{countsUnknown ? "—" : activeStrategyCount}
 							</strong>{" "}
 							/ 信号{" "}
 							<strong data-testid="signals-kpi-total" className="text-(--text-secondary)">
-								{isSignalsError ? "—" : totalSignalsCount}
+								{countsUnknown ? "—" : totalSignalsCount}
 							</strong>{" "}
 							/ 排雷{" "}
 							<strong data-testid="signals-kpi-minefield" className="text-(--text-secondary)">
-								{isSignalsError ? "—" : minefieldCount}
+								{countsUnknown ? "—" : minefieldCount}
 							</strong>
 						</span>
 					</div>

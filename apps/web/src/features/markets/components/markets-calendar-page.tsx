@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { type InstrumentAutocompleteOption, ShareConservationScale } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { WorkspaceSplitLayout } from "@/components/layout";
@@ -17,10 +17,13 @@ import {
 	type CalendarEventItemResponse,
 	createCalendarCustomEvent,
 	deleteCalendarCustomEvent,
+	isCorporateCategory,
 	marketsCalendarKeys,
 	updateCalendarCustomEvent,
 } from "../api/calendar";
 import { marketsQueries } from "../queries/markets-queries";
+import { CalendarCoverage, CalendarDisclosure } from "./calendar-disclosure";
+import { useCalendarPage } from "./calendar-event-pages";
 import { CalendarPersonalEventDrawer } from "./markets-calendar-drawer";
 
 export interface MarketsCalendarPageProps {
@@ -122,8 +125,20 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 
 	const anchorDate = (isHistorical ? clockAsOfDate : clockLiveDate) || shanghaiTodayIso();
 	const [monthIso, setMonthIso] = useState<string>(() => initialMonth ?? anchorDate.slice(0, 7));
-	const [category, setCategory] = useState<CategoryFilter>("all");
-	const [holdingsOnly, setHoldingsOnly] = useState(false);
+	const [restore] = useState(() => {
+		const frame = useNavigationTrailStore.getState().pendingRestore;
+		return frame?.route === "/markets/calendar" &&
+			(!frame.search?.["month"] || frame.search["month"] === monthIso) &&
+			(frame.search?.["account_id"] ?? undefined) === accountId
+			? frame
+			: null;
+	});
+	const focusOnReturn = useRef(restore?.selectionKey);
+	const [category, setCategory] = useState<CategoryFilter>(
+		() => CATEGORY_OPTIONS.find((opt) => opt.value === restore?.groupKey?.split("|")[0])?.value ?? "all",
+	);
+	const [holdingsOnly, setHoldingsOnly] = useState(restore?.groupKey?.endsWith("|holdings") ?? false);
+	const [selectedByDay, setSelectedByDay] = useState<Readonly<Record<string, string>>>({});
 	const [selectedDate, setSelectedDate] = useState<string | null>(null);
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -159,6 +174,11 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 
 	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
 	const calendarQuery = useQuery(marketsQueries.calendar(calendarParams, liveBoundaryKey));
+	const snapshot = calendarQuery.data;
+	const gaps = snapshot?.unavailable_sources ?? [];
+	const incomplete = gaps.some((source) => source !== "prices" && source !== "instruments");
+	const verified = Boolean(snapshot) && !incomplete && !calendarQuery.isError;
+	const countLabel = (n: number) => (verified ? `${n} 项` : snapshot && n > 0 ? `已读 ${n} 项` : "待核");
 	const todayIso = isHistorical ? null : (calendarQuery.data?.clock.as_of_date ?? null);
 
 	const resetForm = () => {
@@ -241,17 +261,32 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		return map;
 	}, [events]);
 
+	const restored = restore?.selectionKey ? events.find((ev) => ev.event_id === restore.selectionKey) : undefined;
 	const validSelectedDate =
 		selectedDate !== null && selectedDate >= bounds.startDate && selectedDate <= bounds.endDate ? selectedDate : null;
 	const firstHolding = events.find((item) => item.holding_alert_active && item.days_remaining >= 0);
 	const activeSelectedDate =
 		validSelectedDate ??
+		restored?.event_date ??
 		firstHolding?.event_date ??
 		events.find((item) => item.days_remaining >= 0)?.event_date ??
 		events[0]?.event_date ??
 		bounds.startDate;
 	const selectedDayEvents = eventsByDate.get(activeSelectedDate) ?? [];
 	const overlaps = overlappingHoldings(selectedDayEvents);
+	const selectedId =
+		selectedByDay[activeSelectedDate] ?? (activeSelectedDate === restored?.event_date ? restored.event_id : undefined);
+	const selectEvent = (event: CalendarEventItemResponse) => {
+		setSelectedDate(event.event_date);
+		setSelectedByDay((before) => ({ ...before, [event.event_date]: event.event_id }));
+	};
+	const dayPage = useCalendarPage("当日", selectedDayEvents, selectedId, selectEvent);
+	const monthPage = useCalendarPage(
+		"本月",
+		events,
+		selectedId ?? (validSelectedDate ? selectedDayEvents[0]?.event_id : undefined),
+		selectEvent,
+	);
 
 	const startEditing = (ev: CalendarEventItemResponse) => {
 		setEditingEventId(ev.event_id);
@@ -309,8 +344,10 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="font-tabular text-(--text-secondary)">
 						持仓警示{" "}
-						<strong className="text-(--text-primary)">{calendarQuery.data?.active_holding_alert_count ?? 0}</strong>
-						{" · "}已退出保留 {calendarQuery.data?.exited_holding_event_count ?? 0}
+						<strong className="text-(--text-primary)">
+							{verified ? (snapshot?.active_holding_alert_count ?? "待核") : "待核"}
+						</strong>
+						{" · "}已退出保留 {verified ? (snapshot?.exited_holding_event_count ?? "待核") : "待核"}
 					</span>
 					<div className="inline-flex items-center overflow-hidden rounded-(--radius-3) border border-(--border-default)">
 						<button
@@ -318,6 +355,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 							aria-label="上一月"
 							onClick={() => {
 								setSelectedDate(null);
+								setSelectedByDay({});
 								setMonthIso((prev) => shiftMonth(prev, -1));
 							}}
 							className="inline-flex h-7 items-center bg-(--surface-panel-base) px-2 text-(--text-primary) hover:bg-(--surface-hover)"
@@ -332,6 +370,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 							aria-label="下一月"
 							onClick={() => {
 								setSelectedDate(null);
+								setSelectedByDay({});
 								setMonthIso((prev) => shiftMonth(prev, 1));
 							}}
 							className="inline-flex h-7 items-center bg-(--surface-panel-base) px-2 text-(--text-primary) hover:bg-(--surface-hover)"
@@ -356,6 +395,19 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 					</Button>
 				</div>
 			</header>
+			{gaps.length > 0 && (
+				<CalendarCoverage
+					key={JSON.stringify([calendarParams, liveBoundaryKey])}
+					gaps={gaps}
+					params={calendarParams}
+					boundary={liveBoundaryKey}
+				/>
+			)}
+			{calendarQuery.isFetching && snapshot && (
+				<p role="status" className="px-4 text-sm text-(--text-secondary)">
+					正在刷新，暂示上次读取的日历。
+				</p>
+			)}
 			{isHistorical && (
 				<div className="border-t border-(--border-subtle) px-4 py-1.5">
 					<HistoricalIndependentBanner isHistorical={isHistorical} asOfDate={clockAsOfDate} />
@@ -418,6 +470,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						>
 							<span className="flex w-full items-center justify-between gap-1">
 								<span className="font-data text-sm font-medium text-(--text-primary)">{cell.dayNum}</span>
+								<span className="min-w-[4ch] text-right font-tabular text-xs text-(--text-tertiary)">
+									{verified ? dayEvents.length || "" : dayEvents.length ? `≥${dayEvents.length}` : "—"}
+								</span>
 								{isToday && (
 									<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1 text-xs font-semibold text-(--brand-accent-stamp-fg)">
 										今天
@@ -466,21 +521,31 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			>
 				<div className="flex items-center justify-between">
 					<h2 className="text-sm font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
-					<span className="font-tabular text-(--text-tertiary)">{selectedDayEvents.length} 项</span>
+					<span className="font-tabular text-(--text-tertiary)">{countLabel(selectedDayEvents.length)}</span>
 				</div>
 				{overlaps > 0 && (
 					<p className="text-(--status-warn-fg)">同一持仓 {overlaps} 项 · 请核对同日事件与原计划是否冲突</p>
 				)}
-				{selectedDayEvents.length === 0 ? (
-					<p className="text-(--text-tertiary)">该日期无记录事件；点击月历标记日或点击「新增个人事件」。</p>
+				{dayPage.pager}
+				{!verified && !selectedDayEvents.length ? (
+					<p className="text-(--text-tertiary)">{calendarQuery.isPending ? "正在读取当日事件…" : "当日事件待核"}</p>
+				) : selectedDayEvents.length === 0 ? (
+					<p className="text-(--text-tertiary)">该日期无记录事件。可选择其他日期或新增个人事件。</p>
 				) : (
 					<div className="divide-y divide-(--border-subtle)">
-						{selectedDayEvents.map((ev) => {
+						{dayPage.items.map((ev, offset) => {
 							const progress = ev.plan_progress;
 							return (
 								<article key={ev.event_id} className="space-y-1.5 py-2 first:pt-0 last:pb-0">
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="font-medium text-(--text-primary)">
+											<button
+												type="button"
+												className="mr-1 font-tabular text-(--text-link) aria-current:underline"
+												{...dayPage.jumpButton(ev, offset)}
+											>
+												#{dayPage.start + offset + 1}
+											</button>
 											{ev.title}
 											{ev.ticker && <span className="ml-1.5 font-data text-(--text-tertiary)">{ev.ticker}</span>}
 										</div>
@@ -489,12 +554,20 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 												to="/instruments/$id"
 												params={{ id: String(ev.instrument_id) }}
 												data-trail-selection-key={ev.event_id}
+												ref={(node: HTMLAnchorElement | null) => {
+													if (node && focusOnReturn.current === ev.event_id) {
+														focusOnReturn.current = undefined;
+														node.focus();
+													}
+												}}
 												onClick={() =>
 													useNavigationTrailStore.getState().pushFrame({
 														route: "/markets/calendar",
 														search: { month: monthIso, ...(accountId ? { account_id: accountId } : {}) },
 														label: "事件日历",
 														selectionKey: ev.event_id,
+														groupKey: `${category}|${holdingsOnly ? "holdings" : "all"}`,
+														destination: `/instruments/${ev.instrument_id}`,
 														focusSelector: `[data-trail-selection-key="${ev.event_id}"]`,
 													})
 												}
@@ -505,6 +578,23 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 										)}
 									</div>
 									<p className="text-(--text-secondary)">{ev.summary}</p>
+									{ev.disclosure_status === "unresolved" && <p className="text-(--status-warn-fg)">披露关系待核</p>}
+									{ev.disclosure_status === "revision" && <p className="text-(--text-secondary)">更正披露</p>}
+									{ev.disclosure_status === "superseded" && <p className="text-(--text-tertiary)">原披露已更正</p>}
+									{ev.holding_alert_status === "unknown" && <p className="text-(--status-warn-fg)">持仓与警示待核</p>}
+									{snapshot && ev.has_full_summary && isCorporateCategory(ev.category) && (
+										<CalendarDisclosure
+											key={`${ev.event_id}|${snapshot.lake_generation_id}|${snapshot.clock.as_of_date}|${snapshot.clock.phase}`}
+											params={{
+												...snapshot.clock,
+												category: ev.category,
+												event_id: ev.event_id,
+												event_date: ev.event_date,
+												lake_generation_id: snapshot.lake_generation_id,
+											}}
+											refresh={() => void calendarQuery.refetch()}
+										/>
+									)}
 									{ev.holding_alert_status === "exited" && (
 										<p className="text-(--text-tertiary)">该标的已清仓退出：事件保留备忘，持仓警示已解除。</p>
 									)}
@@ -539,144 +629,158 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				<header className="flex items-center justify-between border-b border-(--border-subtle) px-3 py-2">
 					<h2 className="text-sm font-semibold text-(--text-primary)">本月事件倒计时</h2>
 					<span className="font-tabular">距 {calendarQuery.data?.clock.as_of_date ?? "基准日待核"} · 自然日</span>
-					<span className="font-tabular text-(--text-tertiary)">共 {events.length} 项</span>
+					<span className="font-tabular text-(--text-tertiary)">
+						{verified ? `共 ${events.length} 项` : countLabel(events.length)}
+					</span>
 				</header>
 
 				{calendarQuery.isLoading ? (
 					<p className="p-(--density-panel-padding) text-(--text-secondary)">正在聚合事件日历…</p>
-				) : calendarQuery.isError ? (
+				) : null}
+				{calendarQuery.isError && (
 					<div
 						role="alert"
 						className="flex flex-wrap items-center justify-between gap-2 p-(--density-panel-padding) text-(--status-danger-fg)"
 					>
-						<span>日历加载失败：{describeApiError(calendarQuery.error)}</span>
+						<span>
+							日历加载失败。{snapshot ? "暂示上次读取的日历。" : ""}
+							{describeApiError(calendarQuery.error)}
+						</span>
 						<Button type="button" size="xs" variant="outline" onClick={() => void calendarQuery.refetch()}>
 							重试
 						</Button>
 					</div>
-				) : events.length === 0 ? (
-					<p className="p-(--density-panel-padding) text-(--text-tertiary)">当前月份及筛选条件下暂无事件。</p>
+				)}
+				{events.length === 0 ? (
+					verified && (
+						<p className="p-(--density-panel-padding) text-(--text-tertiary)">当前月份及筛选条件下暂无事件。</p>
+					)
 				) : (
-					<ul className="divide-y divide-(--border-subtle)">
-						{events.map((ev) => {
-							const progress = ev.plan_progress;
-							const isSelected = activeSelectedDate === ev.event_date;
-							return (
-								<li
-									key={ev.event_id}
-									data-testid={`calendar-event-${ev.event_id}`}
-									data-holding-alert-active={String(ev.holding_alert_active)}
-									data-event-editable={String(ev.editable)}
-									className={`space-y-1 px-3 py-2 transition-colors ${
-										isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--surface-hover)"
-									}`}
-								>
-									<div className="flex flex-wrap items-center justify-between gap-1.5">
-										<div className="flex flex-wrap items-center gap-1.5">
-											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data font-medium text-(--text-primary)">
-												{ev.days_remaining === 0 && isHistorical ? "基准日" : countdownLabel(ev.days_remaining)}
-											</span>
-											<span className="rounded-(--radius-2) bg-(--surface-muted) px-1.5 py-0.5 text-(--text-secondary)">
-												{CATEGORY_LABELS[ev.category] ?? ev.category}
-											</span>
-											{ev.holding_alert_active && (
-												<span className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 font-medium text-(--status-warn-fg)">
-													持仓警示
+					<>
+						{monthPage.pager}
+						<ul className="divide-y divide-(--border-subtle)">
+							{monthPage.items.map((ev, offset) => {
+								const progress = ev.plan_progress;
+								const isSelected = activeSelectedDate === ev.event_date;
+								return (
+									<li
+										key={ev.event_id}
+										data-testid={`calendar-event-${ev.event_id}`}
+										data-holding-alert-active={String(ev.holding_alert_active)}
+										data-event-editable={String(ev.editable)}
+										className={`space-y-1 px-3 py-2 transition-colors ${
+											isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--surface-hover)"
+										}`}
+									>
+										<div className="flex flex-wrap items-center justify-between gap-1.5">
+											<div className="flex flex-wrap items-center gap-1.5">
+												<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 font-data font-medium text-(--text-primary)">
+													{ev.days_remaining === 0 && isHistorical ? "基准日" : countdownLabel(ev.days_remaining)}
 												</span>
-											)}
-											{ev.holding_alert_status === "exited" && (
-												<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 text-(--text-tertiary)">
-													已退出 · 警示已解除
+												<span className="rounded-(--radius-2) bg-(--surface-muted) px-1.5 py-0.5 text-(--text-secondary)">
+													{CATEGORY_LABELS[ev.category] ?? ev.category}
 												</span>
-											)}
-										</div>
-										<button
-											type="button"
-											onClick={() => setSelectedDate(ev.event_date)}
-											className="font-data text-(--text-tertiary) hover:text-(--text-primary)"
-										>
-											{ev.event_date}
-										</button>
-									</div>
-
-									<div className="flex items-start justify-between gap-2">
-										<div className="min-w-0">
-											<p className="font-medium text-(--text-primary)">{ev.title}</p>
-											<p className="text-(--text-secondary)">{ev.summary}</p>
-										</div>
-										{ev.editable && (
-											<div className="flex shrink-0 items-center gap-1">
-												<Button
-													size="xs"
-													variant="ghost"
-													disabled={isHistorical}
-													onClick={() => {
-														setConfirmDeleteId(null);
-														startEditing(ev);
-													}}
-												>
-													编辑
-												</Button>
-												{confirmDeleteId === ev.event_id ? (
-													<span className="inline-flex items-center gap-1">
-														<Button
-															size="xs"
-															variant="destructive"
-															data-testid={`calendar-event-delete-confirm-${ev.event_id}`}
-															disabled={isHistorical || deleteEventMutation.isPending}
-															onClick={() => deleteEventMutation.mutate(ev.event_id)}
-														>
-															确认删除
-														</Button>
-														<Button size="xs" variant="outline" onClick={() => setConfirmDeleteId(null)}>
-															取消
-														</Button>
+												{ev.holding_alert_active && (
+													<span className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 font-medium text-(--status-warn-fg)">
+														持仓警示
 													</span>
-												) : (
+												)}
+												{ev.holding_alert_status === "exited" && (
+													<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 py-0.5 text-(--text-tertiary)">
+														已退出 · 警示已解除
+													</span>
+												)}
+											</div>
+											<button
+												type="button"
+												{...monthPage.jumpButton(ev, offset)}
+												className="font-data text-(--text-tertiary) hover:text-(--text-primary)"
+											>
+												{ev.event_date}
+											</button>
+										</div>
+
+										<div className="flex items-start justify-between gap-2">
+											<div className="min-w-0">
+												<p className="font-medium text-(--text-primary)">{ev.title}</p>
+												<p className="text-(--text-secondary)">{ev.summary}</p>
+											</div>
+											{ev.editable && (
+												<div className="flex shrink-0 items-center gap-1">
 													<Button
 														size="xs"
 														variant="ghost"
-														disabled={isHistorical || deleteEventMutation.isPending}
-														onClick={() => setConfirmDeleteId(ev.event_id)}
+														disabled={isHistorical}
+														onClick={() => {
+															setConfirmDeleteId(null);
+															startEditing(ev);
+														}}
 													>
-														删除
+														编辑
 													</Button>
-												)}
-											</div>
-										)}
-									</div>
+													{confirmDeleteId === ev.event_id ? (
+														<span className="inline-flex items-center gap-1">
+															<Button
+																size="xs"
+																variant="destructive"
+																data-testid={`calendar-event-delete-confirm-${ev.event_id}`}
+																disabled={isHistorical || deleteEventMutation.isPending}
+																onClick={() => deleteEventMutation.mutate(ev.event_id)}
+															>
+																确认删除
+															</Button>
+															<Button size="xs" variant="outline" onClick={() => setConfirmDeleteId(null)}>
+																取消
+															</Button>
+														</span>
+													) : (
+														<Button
+															size="xs"
+															variant="ghost"
+															disabled={isHistorical || deleteEventMutation.isPending}
+															onClick={() => setConfirmDeleteId(ev.event_id)}
+														>
+															删除
+														</Button>
+													)}
+												</div>
+											)}
+										</div>
 
-									<div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-data text-(--text-secondary)">
-										{ev.category === "dividend" && ev.estimated_dividend_payout != null && (
-											<span>
-												预计派息 ¥
-												{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(
-													Math.round(ev.estimated_dividend_payout),
-												)}
-												{ev.current_shares > 0 ? `（按当前 ${ev.current_shares} 股估算）` : ""}
-											</span>
-										)}
-										{(ev.category === "share_unlock" || ev.category === "unlock") && ev.float_ratio != null && (
-											<span>
-												解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
-												{ev.estimated_unlock_value_cny
-													? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
-													: ""}
-											</span>
-										)}
-										{progress && (
-											<span
-												data-testid={`calendar-plan-progress-${ev.instrument_id}`}
-												className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)"
-											>
-												{progress.progress_label}
-											</span>
-										)}
-									</div>
-								</li>
-							);
-						})}
-					</ul>
+										<div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-data text-(--text-secondary)">
+											{ev.category === "dividend" && ev.estimated_dividend_payout != null && (
+												<span>
+													预计派息 ¥
+													{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(
+														Math.round(ev.estimated_dividend_payout),
+													)}
+													{ev.current_shares != null && ev.current_shares > 0
+														? `（按当前 ${ev.current_shares} 股估算）`
+														: ""}
+												</span>
+											)}
+											{(ev.category === "share_unlock" || ev.category === "unlock") && ev.float_ratio != null && (
+												<span>
+													解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
+													{ev.estimated_unlock_value_cny
+														? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
+														: ""}
+												</span>
+											)}
+											{progress && (
+												<span
+													data-testid={`calendar-plan-progress-${ev.instrument_id}`}
+													className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)"
+												>
+													{progress.progress_label}
+												</span>
+											)}
+										</div>
+									</li>
+								);
+							})}
+						</ul>
+					</>
 				)}
 			</section>
 		</div>

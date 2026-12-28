@@ -62,6 +62,63 @@ def _draft_spec(strategy_id: str = "strat-gov-1") -> StrategySpec:
     )
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE strategy_spec SET state='active'",
+        "UPDATE strategy_spec SET version=2",
+        "UPDATE strategy_spec SET spec_hash='other'",
+        "UPDATE strategy_spec SET spec_hash='', "
+        "payload_json=json_set(payload_json, '$.spec_hash', '')",
+        "UPDATE strategy_spec SET auto_follow_paper=1",
+        "UPDATE strategy_spec SET paper_price_mode='next_vwap'",
+        "UPDATE strategy_spec SET payload_json=json_remove(payload_json, '$.state')",
+        "UPDATE strategy_spec SET payload_json="
+        "json_set(payload_json, '$.strategy_id', 'wrong-id')",
+        "UPDATE strategy_spec SET payload_json="
+        "json_set(payload_json,'$.version',json('true'))",
+        "UPDATE strategy_spec SET payload_json=json_remove(payload_json, '$.alpha')",
+        "UPDATE strategy_spec SET payload_json=json_set(payload_json,'$.alpha',null)",
+        "UPDATE strategy_spec SET payload_json=json_set(payload_json,'$.regime',42)",
+        "UPDATE strategy_spec SET payload_json="
+        "json_set(payload_json,'$.alpha.factors',json('[null]'))",
+        "UPDATE strategy_spec SET payload_json="
+        "json_set(payload_json,'$.alpha.top_k','not-a-number')",
+        "UPDATE strategy_spec SET updated_at='wrong'",
+    ],
+)
+def test_inconsistent_draft_row_cannot_overwrite_a_version(
+    tmp_path: Path, statement: str
+) -> None:
+    pool = SQLitePool(str(tmp_path / "strategy_v3.sqlite"))
+    try:
+        store = SQLiteStrategySpecStore(pool)
+        store.init_schema()
+        base = store.create_draft(_draft_spec())
+        conn = pool.get_connection()
+        conn.execute(statement)
+        conn.commit()
+        original = conn.execute("SELECT * FROM strategy_spec").fetchall()
+        proposal = base.with_updates(
+            StrategyDraftPatch(name="unexpected"), updated_at=_NOW
+        )
+        with pytest.raises(StrategyLifecycleError):
+            store.update_draft(proposal, expected=base)
+        with pytest.raises(StrategyLifecycleError):
+            store.get(base.strategy_id)
+        with pytest.raises(StrategyLifecycleError):
+            store.activate_version(base.strategy_id, now=_NOW)
+        with pytest.raises(StrategyLifecycleError):
+            store.clone_latest(base.strategy_id, now=_NOW)
+        with pytest.raises(StrategyLifecycleError):
+            store.archive_strategy(base.strategy_id, now=_NOW)
+        with pytest.raises(StrategyLifecycleError):
+            store.delete_draft_strategy(base.strategy_id)
+        assert conn.execute("SELECT * FROM strategy_spec").fetchall() == original
+    finally:
+        pool.close_all()
+
+
 def test_strategy_v3_store_prevents_zombie_actives_and_stale_draft_overwrite(
     tmp_path: Path,
 ) -> None:

@@ -534,4 +534,5 @@ class TestRetrySubmissionRollback:
         mock_retry_handler.mark_submission_failed.assert_called_once()
         call_args = mock_retry_handler.mark_submission_failed.call_args.args
         assert call_args[0] == "child-retry-1"
-        assert "pool broken" in call_args[1]
+        assert call_args[1] == "Failed to submit backtest worker: RuntimeError"
+        assert "pool broken" not in call_args[1]

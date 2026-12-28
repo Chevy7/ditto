@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient, LONG_API_TIMEOUT_MS } from "@/api/transport";
+import { paperBindingKeys } from "@/entities/account";
 
 export type StrategyPortfolioResponse = components["schemas"]["StrategyPortfolioResponse"];
 export type StrategyPortfolioListResponse = components["schemas"]["StrategyPortfolioListResponse"];
@@ -31,7 +32,7 @@ export interface GenerateNettedSignalsInput {
 }
 
 export const strategyPortfolioKeys = {
-	all: ["strategy-portfolios"] as const,
+	all: paperBindingKeys.portfolios,
 	list: (status?: PortfolioStatus) => [...strategyPortfolioKeys.all, "list", status ?? "all"] as const,
 	detail: (portfolioId: string) => [...strategyPortfolioKeys.all, "detail", portfolioId] as const,
 	analytics: (portfolioId: string, asOfDate?: string | null, lookbackDays = 60, rollingWindow = 20) =>

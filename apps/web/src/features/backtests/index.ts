@@ -10,4 +10,6 @@ export {
 	buildBacktestTradeQuickChartTarget,
 } from "./components/backtest-trade-quick-chart";
 export { BacktestTrades } from "./components/backtest-trades";
-export type { BacktestTradeRecord } from "./types";
+export { useBacktestReport, useBacktestRun } from "./hooks/use-backtest-resources";
+export { formatRunTime, runOutcome, runProgress } from "./lib/run-display";
+export { type BacktestTradeRecord, isBacktestInProgress } from "./types";

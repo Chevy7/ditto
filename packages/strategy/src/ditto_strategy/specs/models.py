@@ -733,6 +733,11 @@ class StrategySpec:
     source_screener_id: str | None = None
     spec_hash: str = field(init=False)
 
+    @property
+    def revision(self) -> tuple[int, str]:
+        """A Draft can change content without increasing its version."""
+        return self.version, self.spec_hash
+
     def __post_init__(self) -> None:
         """Validate StrategySpec invariants and compute canonical SHA-256."""
         object.__setattr__(

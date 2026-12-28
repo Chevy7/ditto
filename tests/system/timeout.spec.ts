@@ -20,7 +20,7 @@ test("production Web fails closed when a real TCP peer never responds", async ({
 	await page.goto("/");
 	const alert = page.getByRole("alert");
 	await expect(alert).toHaveText(
-		"Ditto 启动已阻断：运行配置或后端兼容性验证失败。",
+		"等待本地服务超时",
 		{ timeout: 20_000 },
 	);
 	await expect(alert).toHaveAttribute("data-ditto-error-code", "BACKEND_TIMEOUT");

@@ -1,8 +1,47 @@
+import { useState } from "react";
 import { ErrorBoundary as ReactErrorBoundary } from "react-error-boundary";
+import { diagnosticText, type Operation, operationLabels } from "@/api/operation-result";
 import { cn } from "@/lib/utils";
 
 // ── ErrorState ──────────────────────────────────────────────
 
+/** Fall back to selectable text if clipboard access is denied. */
+function ActionDiagnostic({ operation, error }: { readonly operation: Operation; readonly error: unknown }) {
+	const [receipt, setReceipt] = useState<{ source: unknown; text: string; copied: boolean } | null>(null);
+	const label = operationLabels[operation];
+	const current = receipt?.source === error ? receipt : null;
+	async function copy() {
+		const text = diagnosticText(operation, error);
+		try {
+			await navigator.clipboard.writeText(text);
+			setReceipt({ source: error, text, copied: true });
+		} catch {
+			setReceipt({ source: error, text, copied: false });
+		}
+	}
+	return (
+		<span className="inline-flex max-w-full flex-wrap items-center gap-2 text-xs">
+			<button
+				type="button"
+				aria-label={`复制${label}诊断`}
+				className="underline underline-offset-2"
+				onClick={() => void copy()}
+			>
+				复制诊断
+			</button>
+			<span aria-live="polite">{current ? (current.copied ? "已复制诊断" : "请手动复制诊断") : ""}</span>
+			{current && !current.copied && (
+				<textarea
+					readOnly
+					aria-label={`${label}诊断信息`}
+					className="select-all break-all"
+					value={current.text}
+					onFocus={(event) => event.currentTarget.select()}
+				/>
+			)}
+		</span>
+	);
+}
 interface ErrorStateProps {
 	readonly title?: string | undefined;
 	readonly description?: string | undefined;
@@ -86,4 +125,4 @@ function DittoErrorBoundary({ children, fallbackProps, className }: DittoErrorBo
 	);
 }
 
-export { DittoErrorBoundary, ErrorState };
+export { ActionDiagnostic, DittoErrorBoundary, ErrorState };

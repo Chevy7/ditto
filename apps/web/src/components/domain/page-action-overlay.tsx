@@ -18,17 +18,19 @@ export interface PageActionDefinition<Id extends string> {
 }
 
 interface PageActionBarProps<Id extends string> {
+	readonly disabled?: boolean;
 	readonly actions: readonly PageActionDefinition<Id>[];
 	readonly ariaLabel: string;
 	readonly onOpen: (id: Id) => void;
 }
 
-export function PageActionBar<Id extends string>({ actions, ariaLabel, onOpen }: PageActionBarProps<Id>) {
+export function PageActionBar<Id extends string>({ actions, ariaLabel, onOpen, disabled }: PageActionBarProps<Id>) {
 	return (
 		<div aria-label={ariaLabel} className="flex max-w-full items-center gap-1.5 overflow-x-auto" role="toolbar">
 			{actions.map((action) => (
 				<Button
 					key={action.id}
+					disabled={disabled}
 					type="button"
 					variant="outline"
 					size="xs"

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 30c8f79d67465af503231cc4bd3942fa5e510a29e60d97a77812582ad24577db
+ * Schema SHA-256: e0e772d3da2af6a4bcbfb4de762a49e49c32538cfad5d385207b7665cb63c6ba
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -784,6 +784,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["markets_get_calendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/calendar/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Calendar Detail
+         * @description Read one disclosure under its original clock and lake generation.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["markets_get_calendar_detail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3509,7 +3531,7 @@ export interface paths {
         };
         /**
          * List Strategies
-         * @description List latest StrategySpec records optionally filtered by lifecycle state.
+         * @description List latest versions by state, or opt into actual active signal producers.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -4482,6 +4504,18 @@ export interface components {
         APIResponse_CalendarCustomEventResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["CalendarCustomEventResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[CalendarDetailResponse] */
+        APIResponse_CalendarDetailResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["CalendarDetailResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6659,6 +6693,10 @@ export interface components {
              * @default false
              */
             confirm_rebind: boolean;
+            /** Expected Bound Strategy Id */
+            expected_bound_strategy_id?: string | null;
+            /** Expected Spec Hash */
+            expected_spec_hash?: string | null;
             /**
              * Initial Cash
              * @default 1000000
@@ -6668,6 +6706,8 @@ export interface components {
             paper_binding_mode?: ("auto_create_dedicated" | "bind_existing" | "none") | null;
             /** Paper Price Mode */
             paper_price_mode?: ("next_open" | "next_vwap") | null;
+            /** Strategy Version */
+            strategy_version?: number | null;
             /** Target Paper Account Id */
             target_paper_account_id?: string | null;
         };
@@ -7502,6 +7542,7 @@ export interface components {
             strategy_promotion?: {
                 [key: string]: unknown;
             } | null;
+            studio_result?: components["schemas"]["StrategyFullBacktestResponse"] | null;
             /** @description 扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线) */
             tearsheet_analytics?: components["schemas"]["TearsheetAnalyticsResponse"] | null;
             /**
@@ -7524,6 +7565,14 @@ export interface components {
          * @description Saved request remains readable even when no report can be produced.
          */
         BacktestRequestResponse: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** Available Rerun Mode */
+            available_rerun_mode?: ("reproduce" | "modified_rerun") | null;
+            /** Current Generation */
+            current_generation?: number | null;
+            /** Data Generation */
+            data_generation?: number | null;
             /** Data Version Id */
             data_version_id?: string | null;
             /** Decision Dates */
@@ -7545,6 +7594,10 @@ export interface components {
             frozen_at: string;
             /** Initial Cash */
             initial_cash?: number | null;
+            /** Input Diff */
+            input_diff?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Input Status
              * @enum {string}
@@ -7557,6 +7610,8 @@ export interface components {
             /** Members */
             members?: string[];
             participation_summary?: components["schemas"]["ParticipationSummaryResponse"] | null;
+            /** Phase */
+            phase?: ("PRE_OPEN" | "POST_CLOSE") | null;
             /**
              * Purpose
              * @enum {string}
@@ -7574,6 +7629,13 @@ export interface components {
              * @default false
              */
             rerun_available: boolean;
+            /** Rerun Fingerprint */
+            rerun_fingerprint?: string | null;
+            /**
+             * Rerun Reason
+             * @default
+             */
+            rerun_reason: string;
             /** Run Id */
             run_id: string;
             /** Sources */
@@ -8533,6 +8595,20 @@ export interface components {
             trade_date: string;
         };
         /**
+         * CalendarDetailResponse
+         * @description Full text for the selected publication.
+         */
+        CalendarDetailResponse: {
+            /** Event Id */
+            event_id: string;
+            /** Lake Generation Id */
+            lake_generation_id: number;
+            /** Summary */
+            summary: string;
+            /** Unlock Batches */
+            unlock_batches: components["schemas"]["CalendarUnlockBatchResponse"][];
+        };
+        /**
          * CalendarEventItemResponse
          * @description Unified 3-source event row returned by ``GET /api/v1/markets/calendar``.
          */
@@ -8549,9 +8625,11 @@ export interface components {
              * Current Shares
              * @default 0
              */
-            current_shares: number;
+            current_shares: number | null;
             /** Days Remaining */
             days_remaining: number;
+            /** @default disclosure */
+            disclosure_status: components["schemas"]["DisclosureStatus"];
             /**
              * Editable
              * @default false
@@ -8573,16 +8651,21 @@ export interface components {
             /** Float Share */
             float_share?: number | null;
             /**
+             * Has Full Summary
+             * @default false
+             */
+            has_full_summary: boolean;
+            /**
              * Holding Alert Active
              * @default false
              */
-            holding_alert_active: boolean;
+            holding_alert_active: boolean | null;
             /**
              * Holding Alert Status
              * @default none
              * @enum {string}
              */
-            holding_alert_status: "holding" | "exiting" | "exited" | "none";
+            holding_alert_status: "holding" | "exiting" | "exited" | "none" | "unknown";
             /**
              * Importance
              * @default medium
@@ -8604,6 +8687,8 @@ export interface components {
              * @enum {string}
              */
             source: "lake_corporate" | "macro_calendar" | "custom";
+            /** Source Group */
+            source_group?: string | null;
             /** Summary */
             summary: string;
             /** Ticker */
@@ -8611,6 +8696,7 @@ export interface components {
             /** Title */
             title: string;
         };
+        CalendarGap: components["schemas"]["CorporateCategory"] | ("holdings" | "prices" | "personal" | "instruments");
         /**
          * CalendarPlanProgressResponse
          * @description Live multi-fill execution progress attached to a calendar holding event.
@@ -8635,6 +8721,22 @@ export interface components {
             side: "buy" | "sell";
             /** Status */
             status: string;
+        };
+        /**
+         * CalendarUnlockBatchResponse
+         * @description Source records grouped by announcement and share type.
+         */
+        CalendarUnlockBatchResponse: {
+            /** Ann Date */
+            ann_date: string | null;
+            /** Batch Id */
+            batch_id: string;
+            /** Float Ratio */
+            float_ratio: number | null;
+            /** Record Count */
+            record_count: number;
+            /** Share Type */
+            share_type: string | null;
         };
         /**
          * CancelRunResponse
@@ -9513,6 +9615,8 @@ export interface components {
             /** Trade Date */
             trade_date?: string | null;
         };
+        /** @enum {string} */
+        CorporateCategory: "dividend" | "share_unlock" | "earnings" | "repurchase" | "holder_trade";
         /**
          * CorrectManualEventRequest
          * @description Append a correction that replaces one prior business event.
@@ -9774,6 +9878,8 @@ export interface components {
              * @description 结束日期 (YYYY-MM-DD)
              */
             end_date: string;
+            /** Expected Spec Hash */
+            expected_spec_hash?: string | null;
             /**
              * Initial Cash
              * @description 初始资金
@@ -9782,14 +9888,14 @@ export interface components {
             initial_cash: number;
             /**
              * Input Diff
-             * @description 相对父运行的参数/区间/成本差异摘要
+             * @description 修正重算时必填。reason 须说明相对父运行的参数、区间或成本差异
              */
             input_diff?: {
                 [key: string]: unknown;
             } | null;
             /**
              * Parent Run Id
-             * @description 来源父运行 ID (复现或改参重跑时传入)
+             * @description 修正重算所依据的已完成父运行 ID
              */
             parent_run_id?: string | null;
             /**
@@ -9801,9 +9907,9 @@ export interface components {
             phase: "PRE_OPEN" | "POST_CLOSE";
             /**
              * Rerun Mode
-             * @description 重跑模式 (严格复现或改参重跑)
+             * @description 修改输入时显式选择修正重算。原样复现请从原报告调用 retry
              */
-            rerun_mode?: ("reproduce" | "modified_rerun") | null;
+            rerun_mode?: "modified_rerun" | null;
             /**
              * Start Date
              * @description 起始日期 (YYYY-MM-DD)
@@ -9819,6 +9925,12 @@ export interface components {
              * @description 精确策略版本; 省略时优先取 Active 版本, 无 Active 时取最新版本
              */
             strategy_version?: number | null;
+            /**
+             * Studio Validation
+             * @description 按策略工作室终验口径计算滚动验证和容量曲线
+             * @default false
+             */
+            studio_validation: boolean;
         };
         /**
          * CreateBlindReplaySessionRequest
@@ -10754,6 +10866,8 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** @enum {string} */
+        DisclosureStatus: "disclosure" | "revision" | "superseded" | "unresolved";
         /**
          * DivergencePointSeriesItemResponse
          * @description Aligned daily comparison series point.
@@ -11356,7 +11470,7 @@ export interface components {
         };
         /**
          * ETFRotationResponse
-         * @description Full response payload for ``GET /api/v1/markets/etf-rotation``.
+         * @description Full bucket counts, with only the six leading ETFs in the overview.
          */
         ETFRotationResponse: {
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
@@ -11368,6 +11482,11 @@ export interface components {
             groups?: components["schemas"]["ETFRotationGroupResponse"][];
             /** Lake Generation Id */
             lake_generation_id?: number | null;
+            /**
+             * Projection
+             * @enum {string}
+             */
+            projection: "full" | "overview";
             /** Trade Date */
             trade_date?: string | null;
         };
@@ -12523,6 +12642,7 @@ export interface components {
             dsr: components["schemas"]["DeflatedSharpeResponse"];
             /** Elapsed Ms */
             elapsed_ms: number;
+            inputs?: components["schemas"]["ScreenInputsResponse"] | null;
             /** Max Drawdown Rate */
             max_drawdown_rate: number;
             /** Nav Series */
@@ -13518,7 +13638,7 @@ export interface components {
         };
         /**
          * IndustryHeatmapResponse
-         * @description Full response payload for ``GET /api/v1/markets/industry-heatmap``.
+         * @description Full population totals, with constituents omitted in the overview.
          */
         IndustryHeatmapResponse: {
             /**
@@ -13539,10 +13659,17 @@ export interface components {
              * @default 31
              */
             expected_formal_count: number;
+            /** Formal Industry Count */
+            formal_industry_count: number;
             /** Industries */
             industries?: components["schemas"]["IndustryHeatmapGroupResponse"][];
             /** Lake Generation Id */
             lake_generation_id?: number | null;
+            /**
+             * Projection
+             * @enum {string}
+             */
+            projection: "full" | "overview";
             /** Top Formal Change Rate */
             top_formal_change_rate?: number | null;
             /** Top Formal Industry Code */
@@ -15540,7 +15667,7 @@ export interface components {
          */
         MarketsCalendarResponse: {
             /** Active Holding Alert Count */
-            active_holding_alert_count: number;
+            active_holding_alert_count: number | null;
             clock: components["schemas"]["QueryClockBoundaryResponse"];
             /**
              * End Date
@@ -15550,12 +15677,16 @@ export interface components {
             /** Events */
             events: components["schemas"]["CalendarEventItemResponse"][];
             /** Exited Holding Event Count */
-            exited_holding_event_count: number;
+            exited_holding_event_count: number | null;
+            /** Lake Generation Id */
+            lake_generation_id: number;
             /**
              * Start Date
              * Format: date
              */
             start_date: string;
+            /** Unavailable Sources */
+            unavailable_sources: components["schemas"]["CalendarGap"][];
         };
         /**
          * MemberResponse
@@ -19869,11 +20000,19 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /** Expected Spec Hash */
+            expected_spec_hash?: string | null;
             /**
              * Initial Cash
              * @default 1000000
              */
             initial_cash: number;
+            /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
             /**
              * Record Trial
              * @default true
@@ -19884,6 +20023,8 @@ export interface components {
              * Format: date
              */
             start_date: string;
+            /** Strategy Version */
+            strategy_version?: number | null;
         };
         /**
          * RunStrategyFullBacktestRequest
@@ -19899,6 +20040,8 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /** Expected Spec Hash */
+            expected_spec_hash?: string | null;
             /**
              * Include Capacity Curve
              * @default true
@@ -19915,10 +20058,18 @@ export interface components {
              */
             initial_cash: number;
             /**
+             * Phase
+             * @default POST_CLOSE
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
+            /**
              * Start Date
              * Format: date
              */
             start_date: string;
+            /** Strategy Version */
+            strategy_version?: number | null;
         };
         /**
          * SameOriginComparisonResponse
@@ -20131,6 +20282,50 @@ export interface components {
             unit: string;
             /** Wave */
             wave: string;
+        };
+        /**
+         * ScreenInputsResponse
+         * @description Exact calculation identity for a strategy screen or verification.
+         */
+        ScreenInputsResponse: {
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /** Cost Hash */
+            cost_hash: string;
+            /** Data Generation */
+            data_generation: number | null;
+            /** Effective End Date */
+            effective_end_date: string | null;
+            /** Effective Start Date */
+            effective_start_date: string | null;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Initial Cash */
+            initial_cash: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
+            /** Price Mode */
+            price_mode: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Version */
+            strategy_version: number;
         };
         /**
          * ScreenerCandidateResponse
@@ -21409,7 +21604,7 @@ export interface components {
         };
         /**
          * StrategySpecListResponse
-         * @description List of latest StrategySpecV3 records.
+         * @description Versions matching the requested strategy directory.
          */
         StrategySpecListResponse: {
             /** Strategies */
@@ -23048,11 +23243,15 @@ export interface components {
             /** Description */
             description?: string | null;
             execution?: components["schemas"]["ExecutionAssumptionsBlockRequest"] | null;
+            /** Expected Spec Hash */
+            expected_spec_hash?: string | null;
             /** Name */
             name?: string | null;
             /** Paper Price Mode */
             paper_price_mode?: ("next_open" | "next_vwap") | null;
             regime?: components["schemas"]["RegimeExitBlockRequest"] | null;
+            /** Strategy Version */
+            strategy_version?: number | null;
             universe?: components["schemas"]["UniverseMaskBlockRequest"] | null;
         };
         /**
@@ -26116,7 +26315,11 @@ export interface operations {
     };
     backtests_retry_run: {
         parameters: {
-            query?: never;
+            query?: {
+                mode?: ("reproduce" | "modified_rerun") | null;
+                expected_generation?: number | null;
+                expected_rerun_fingerprint?: string | null;
+            };
             header?: {
                 "Idempotency-Key"?: string | null;
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -28008,6 +28211,115 @@ export interface operations {
             };
         };
     };
+    markets_get_calendar_detail: {
+        parameters: {
+            query: {
+                as_of_date: string;
+                phase: components["schemas"]["QueryPhase"];
+                event_date: string;
+                category: components["schemas"]["CorporateCategory"];
+                event_id: string;
+                lake_generation_id: number;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_CalendarDetailResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Trace-ID": components["headers"]["X-Trace-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     markets_create_calendar_event: {
         parameters: {
             query?: never;
@@ -28656,6 +28968,7 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
                 phase?: components["schemas"]["QueryPhase"] | null;
+                projection?: "full" | "overview";
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -28763,6 +29076,7 @@ export interface operations {
                 as_of_date?: string | null;
                 /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
                 phase?: components["schemas"]["QueryPhase"] | null;
+                projection?: "full" | "overview";
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -43158,6 +43472,8 @@ export interface operations {
         parameters: {
             query?: {
                 state?: ("draft" | "active" | "archived") | null;
+                /** @description Include active versions behind drafts. Requires state=active. */
+                include_prior_active?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

@@ -59,11 +59,12 @@ _RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True)
 class MarketsClockQueryParams(OptionalQueryClockParams):
     """Optional paired ``QueryClock`` parameters for Markets endpoints."""
 
+    projection: Literal["full", "overview"] = "full"
 
-class MacroQuadrantsQueryParams(OptionalQueryClockParams):
+
+class MacroQuadrantsQueryParams(MarketsClockQueryParams):
     """HTTP query parameters for ``GET /api/v1/markets/macro-quadrants``."""
 
-    projection: Literal["full", "overview"] = "full"
     lookback_years: int = Field(
         default=10,
         ge=1,
@@ -355,10 +356,12 @@ class IndustryUnclassifiedSummaryResponse(BaseModel):
 
 
 class IndustryHeatmapResponse(BaseModel):
-    """Full response payload for ``GET /api/v1/markets/industry-heatmap``."""
+    """Full population totals, with constituents omitted in the overview."""
 
     model_config = _RESPONSE_CONFIG
 
+    projection: Literal["full", "overview"]
+    formal_industry_count: int = Field(ge=0)
     clock: QueryClockBoundaryResponse | None = None
     lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool
@@ -436,10 +439,11 @@ class ETFRotationGroupResponse(BaseModel):
 
 
 class ETFRotationResponse(BaseModel):
-    """Full response payload for ``GET /api/v1/markets/etf-rotation``."""
+    """Full bucket counts, with only the six leading ETFs in the overview."""
 
     model_config = _RESPONSE_CONFIG
 
+    projection: Literal["full", "overview"]
     clock: QueryClockBoundaryResponse | None = None
     lake_generation_id: int | None = Field(default=None, ge=0)
     data_available: bool

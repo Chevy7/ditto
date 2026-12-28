@@ -12,7 +12,6 @@ import {
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { benchmarkCoverage } from "../../api/benchmark-fallback-label";
 import type {
 	CalendarDayCellResponse,
 	LiveBacktestDriftResponse,
@@ -21,6 +20,7 @@ import type {
 	TradeReplayMetricsResponse,
 } from "../../api/review-cockpit";
 import type { ReviewInstrumentLabel } from "../hooks/use-review-cockpit";
+import { reviewBenchmark } from "../model/review-benchmark";
 import { fmtReviewSignedMoney, MISSING_COMPARATOR_LABELS } from "../model/review-view-model";
 
 const STEP_FALLBACK_LABELS: Readonly<Record<ExecutionAlphaStepId, string>> = {
@@ -141,46 +141,13 @@ export function ReviewAttributionTab({
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
 
-	const {
-		available,
-		cashProxy,
-		label: benchmarkLabel,
-	} = benchmarkCoverage(cockpit.brinson.benchmark_fallback_reason, cockpit.brinson.periods_count);
-	const brinsonBlock = !available ? (
-		<p className="text-sm text-(--text-secondary)">基准 Brinson · {benchmarkLabel}</p>
+	const { chart, summary: benchmarkSummary } = reviewBenchmark(cockpit.brinson);
+	const brinsonBlock = chart ? (
+		<BrinsonAttributionChart {...chart} />
 	) : (
-		<BrinsonAttributionChart
-			portfolioReturn={cockpit.brinson.portfolio_return}
-			benchmarkReturn={cockpit.brinson.benchmark_return}
-			excessReturn={cockpit.brinson.excess_return}
-			totalAllocation={cockpit.brinson.total_allocation}
-			totalSelection={cockpit.brinson.total_selection}
-			totalInteraction={cockpit.brinson.total_interaction}
-			residualError={cockpit.brinson.residual_error}
-			benchmarkIndexCode={cockpit.brinson.benchmark_code}
-			benchmarkCaliber={cashProxy ? "cash_proxy" : cockpit.brinson.benchmark_caliber}
-			benchmarkFallbackReason={benchmarkLabel}
-			buckets={cockpit.brinson.buckets.map((b) => ({
-				bucket: b.bucket,
-				avgPortfolioWeight: b.avg_portfolio_weight,
-				avgBenchmarkWeight: b.avg_benchmark_weight,
-				portfolioReturn: b.portfolio_return,
-				benchmarkReturn: b.benchmark_return,
-				allocationEffect: b.allocation_effect,
-				selectionEffect: b.selection_effect,
-				interactionEffect: b.interaction_effect,
-				totalEffect: b.total_effect,
-			}))}
-		/>
+		<p className="text-sm text-(--text-secondary)">基准 Brinson · {benchmarkSummary}</p>
 	);
 
-	const excessPct = cockpit.brinson.excess_return * 100;
-	const brinsonExcessText =
-		Math.abs(excessPct) < 0.005 ? "0.00%" : `${excessPct > 0 ? "+" : "−"}${Math.abs(excessPct).toFixed(2)}%`;
-
-	const benchmarkSummary = available
-		? `${benchmarkLabel ? `${benchmarkLabel} · ` : ""}超额 ${brinsonExcessText}`
-		: benchmarkLabel;
 	const leftPane = (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base)">
 			{/* 8-Step Closed Execution Alpha Waterfall (or honest non-comparable notice without duplicate dropdowns) */}
@@ -519,8 +486,8 @@ export function ReviewAttributionTab({
 										? "按计划等待 · 未行动理由"
 										: "未关联记录（缺流水）";
 							const resolved = instrumentLabelMap.get(item.instrument_id);
-							const displayName = item.instrument_name ?? resolved?.name ?? null;
-							const displayCode = item.ticker ?? resolved?.tsCode ?? null;
+							const displayName = item.instrument_name?.trim() || resolved?.name || null;
+							const displayCode = item.ticker?.trim() || resolved?.tsCode || null;
 							return (
 								<article
 									key={item.plan_id}

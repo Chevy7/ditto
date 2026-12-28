@@ -12,16 +12,13 @@ import {
 	watchlistItemsKeys,
 } from "@/entities/instrument";
 import { ObjectHubLayout } from "@/features/shell";
+import { useMeasuredRead } from "@/hooks/use-measured-read";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import {
-	hasValidId,
-	InstrumentSourceClock,
-	useActiveQueryClockKey,
-	useInstrumentDetail,
-} from "../hooks/use-instrument-workspace";
+import { hasValidId, InstrumentSourceClock, useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
 import type { TechnicalResearchEvidence } from "../model/technical-evidence";
+import { instrumentQueries } from "../queries/instrument-queries";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
@@ -45,7 +42,9 @@ export function InstrumentHubPage({
 	const queryClient = useQueryClient();
 	const { id } = useParams({ strict: false }) as { id: string };
 	const instrumentId = id ?? "";
-	const detailQuery = useInstrumentDetail(instrumentId);
+	const { query: detailQuery, retry: retryIdentity } = useMeasuredRead("instrument", (beginRead) =>
+		instrumentQueries.detail(instrumentId, { enabled: hasValidId(instrumentId), beginRead }),
+	);
 	const clock = useActiveQueryClockKey();
 	// Identity is the gate for the whole page: an id missing from the master table
 	// must never fan out into six more 404s from the views below.
@@ -188,7 +187,7 @@ export function InstrumentHubPage({
 		return (
 			<section className="flex h-full flex-col gap-3 p-6">
 				{pageTitle}
-				<ErrorState title="标的身份读取失败" onRetry={() => void detailQuery.refetch()} />
+				<ErrorState title="标的身份读取失败" onRetry={retryIdentity} />
 			</section>
 		);
 	}
@@ -221,13 +220,7 @@ export function InstrumentHubPage({
 					className="flex items-center justify-between gap-2 border-b border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) px-3 py-1 text-xs text-(--text-primary)"
 				>
 					<span>身份信息可能已过期（后台刷新失败，当前展示最近一次缓存身份）。</span>
-					<Button
-						type="button"
-						size="xs"
-						variant="outline"
-						disabled={detailQuery.isFetching}
-						onClick={() => void detailQuery.refetch()}
-					>
+					<Button type="button" size="xs" variant="outline" disabled={detailQuery.isFetching} onClick={retryIdentity}>
 						{detailQuery.isFetching ? "重试中…" : "重新核对"}
 					</Button>
 				</div>

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurveResponse,
@@ -315,10 +315,31 @@ class CreateStrategyRequest(BaseModel):
     source_screener_id: str | None = Field(default=None, max_length=128)
 
 
-class UpdateStrategyRequest(BaseModel):
-    """Update a Draft 5-block StrategySpecV3 in place."""
+class _DraftWriteRequest(BaseModel):
+    """A client editing a reviewed draft pins both parts of its identity."""
 
     model_config = _REQUEST_CONFIG
+
+    strategy_version: int | None = Field(default=None, ge=1)
+    expected_spec_hash: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def paired_revision(self) -> Self:
+        if (self.strategy_version is None) != (self.expected_spec_hash is None):
+            raise ValueError(
+                "strategy_version and expected_spec_hash must be supplied together"
+            )
+        return self
+
+    @property
+    def expected_revision(self) -> tuple[int, str] | None:
+        if self.strategy_version is None or self.expected_spec_hash is None:
+            return None
+        return self.strategy_version, self.expected_spec_hash
+
+
+class UpdateStrategyRequest(_DraftWriteRequest):
+    """Update a Draft 5-block StrategySpecV3 in place."""
 
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = Field(default=None, max_length=2000)
@@ -331,10 +352,8 @@ class UpdateStrategyRequest(BaseModel):
     paper_price_mode: Literal["next_open", "next_vwap"] | None = None
 
 
-class ActivateStrategyRequest(BaseModel):
+class ActivateStrategyRequest(_DraftWriteRequest):
     """Optional overrides and 1:1 Paper account binding on Draft activation."""
-
-    model_config = _REQUEST_CONFIG
 
     auto_follow_paper: bool | None = None
     paper_price_mode: Literal["next_open", "next_vwap"] | None = None
@@ -342,10 +361,23 @@ class ActivateStrategyRequest(BaseModel):
         Literal["auto_create_dedicated", "bind_existing", "none"] | None
     ) = None
     target_paper_account_id: str | None = Field(
-        default=None, min_length=1, max_length=128
+        default=None, min_length=1, max_length=128 + len("paper:")
     )
     initial_cash: float = Field(default=1_000_000.0, gt=0.0)
     confirm_rebind: bool = False
+    expected_bound_strategy_id: str | None = Field(
+        default=None, min_length=1, max_length=128 + len("portfolio:")
+    )
+
+    @model_validator(mode="after")
+    def valid_rebind(self) -> Self:
+        if self.expected_bound_strategy_id is not None and (
+            not self.confirm_rebind or self.paper_binding_mode in {None, "none"}
+        ):
+            raise ValueError(
+                "expected_bound_strategy_id requires a Paper rebind confirmation"
+            )
+        return self
 
 
 class CloneStrategyRequest(BaseModel):
@@ -356,6 +388,14 @@ class CloneStrategyRequest(BaseModel):
     new_strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
     new_name: str | None = Field(default=None, min_length=1, max_length=256)
 
+    @field_validator("new_strategy_id", "new_name")
+    @classmethod
+    def reject_blank_target(cls, value: str | None) -> str | None:
+        """Report an explicit blank on its own field before attempting a clone."""
+        if value is not None and not value.strip():
+            raise ValueError("克隆目标不能只含空白字符。")
+        return value
+
 
 class RunStrategyFastScreenRequest(BaseModel):
     """Trigger Track 1 vectorized fast-screen on a saved StrategySpecV3."""
@@ -365,6 +405,9 @@ class RunStrategyFastScreenRequest(BaseModel):
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    strategy_version: int | None = Field(default=None, gt=0)
+    expected_spec_hash: str | None = Field(default=None, min_length=1)
     initial_cash: float = Field(default=1_000_000.0, gt=0.0)
     record_trial: bool = True
 
@@ -377,6 +420,9 @@ class RunStrategyFullBacktestRequest(BaseModel):
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     as_of_date: date | None = Field(default=None, strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    strategy_version: int | None = Field(default=None, gt=0)
+    expected_spec_hash: str | None = Field(default=None, min_length=1)
     initial_cash: float = Field(default=1_000_000.0, gt=0.0)
     include_walk_forward: bool = True
     include_capacity_curve: bool = True
@@ -430,7 +476,7 @@ class StrategySpecResponse(BaseModel):
 
 
 class StrategySpecListResponse(BaseModel):
-    """List of latest StrategySpecV3 records."""
+    """Versions matching the requested strategy directory."""
 
     model_config = _RESPONSE_CONFIG
 

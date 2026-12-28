@@ -51,6 +51,10 @@ class RunLifecycleService(Protocol):
         """将同一确定性 batch 的 failed 记录恢复为 pending。"""
         ...
 
+    def reserve_report(self, run_id: str) -> bool:
+        """Exclude cancellation before recording a trial and installing its report."""
+        ...
+
     def mark_completed(self, run_id: str) -> bool:
         """标记运行为 completed。"""
         ...

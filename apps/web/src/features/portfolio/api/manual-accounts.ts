@@ -1,4 +1,5 @@
 import type { components } from "@/api/generated/schema";
+import type { PageAction } from "@/api/operation-result";
 import { apiClient } from "@/api/transport";
 import { isManualEventHash, matchesEvent, matchesPostingReceipt, requireLiveManualAccount } from "@/entities/account";
 import {
@@ -150,10 +151,12 @@ export function postedEvent(accountId: string, receipt: ManualAccountReceipt, ke
 export async function recordManualAccountEvent(
 	accountId: string,
 	body: ManualEventRequest,
+	action?: PageAction,
 ): Promise<ManualAccountReceipt> {
 	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...payload } = body;
 	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
+		...(action ? { action } : {}),
 		body: payload,
 		params: {
 			path: { account_id: accountId },
@@ -168,10 +171,12 @@ export async function recordManualAccountEvent(
 export async function correctManualAccountEvent(
 	accountId: string,
 	body: CorrectManualEventRequest,
+	action?: PageAction,
 ): Promise<ManualAccountReceipt> {
 	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...replacementPayload } = body.replacement;
 	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
+		...(action ? { action } : {}),
 		body: {
 			corrects_event_id: body.corrects_event_id,
 			expected_ledger_hash: body.expected_ledger_hash,
@@ -191,10 +196,12 @@ export async function correctManualAccountEvent(
 export async function reverseManualAccountEvent(
 	accountId: string,
 	body: ReverseManualEventRequest,
+	action?: PageAction,
 ): Promise<ManualAccountReceipt> {
 	requireLiveManualAccount(accountId);
 	const { idempotency_key, ...payload } = body;
 	const receipt = await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
+		...(action ? { action } : {}),
 		body: payload,
 		params: {
 			path: { account_id: accountId },

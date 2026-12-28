@@ -23,7 +23,7 @@ test("production Web rejects a real backend with an incompatible contract versio
 	await page.goto("/");
 	const alert = page.getByRole("alert");
 	await expect(alert).toHaveText(
-		"Ditto 启动已阻断：运行配置或后端兼容性验证失败。",
+		"接口版本不兼容",
 	);
 	await expect(alert).toHaveAttribute("data-ditto-error-code", "API_CONTRACT_INCOMPATIBLE");
 	await expect(alert).toHaveAttribute(

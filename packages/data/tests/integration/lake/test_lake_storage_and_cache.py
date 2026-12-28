@@ -12,8 +12,11 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.query_service import LakeQueryService, collect_query_partitions
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.query_clock import QueryClock
 
 
 @pytest.mark.integration
@@ -108,6 +111,73 @@ def test_lake_writer_atomic_replace_and_concurrent_reads(tmp_path: Path) -> None
     assert store.latest_generation_id("eq_bar_daily") == 9
 
 
+def _row(day: date, close: float) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "trade_date": [day],
+            "open": [close],
+            "high": [close],
+            "low": [close],
+            "close": [close],
+            "pre_close": [close],
+            "volume": [1000.0],
+            "amount": [10000.0],
+            "adj_factor": [1.0],
+            "up_limit": [close * 1.1],
+            "down_limit": [close * 0.9],
+            "limit_rule": ["NORMAL"],
+            "is_suspended": [False],
+            "adj_status": ["OK"],
+        }
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_replaced_partition_cannot_certify_a_cached_result_for_another_price(
+    tmp_path: Path,
+) -> None:
+    lake_root = tmp_path / "lake"
+    state = tmp_path / "state"
+    store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
+    dataset = "eq_bar_daily"
+    day = date(2026, 6, 5)
+    writer.write_partition(dataset, _row(day, 10.0), partition_key="2026")
+    reader = LakePartitionReader(lake_root=lake_root)
+    query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, catalog_store=store),
+        reference_store=ReferenceStore(state),
+    )
+    path = LAKE_DATASET_SPECS[dataset].partition_path(lake_root, "2026")
+    original = path.read_bytes()
+
+    def price() -> float:
+        return float(
+            query.query(
+                dataset, clock=QueryClock.post_close(day), columns=["close"]
+            ).item()
+        )
+
+    assert price() == 10.0
+    # Simulate the same numbered catalog surviving a restored file. A warm
+    # reader cannot present stale memory as the contents of the active file.
+    _row(day, 22.0).write_parquet(path)
+    assert price() == 22.0
+    assert query.verified_partition_checksums({dataset: ["2026"]}) is None
+    with collect_query_partitions():
+        assert price() == 22.0
+        path.write_bytes(original)
+        assert query.observed_partition_checksums() is None
+    with collect_query_partitions():
+        assert price() == 10.0
+        assert query.observed_partition_checksums() == {
+            dataset: store.latest_partition_checksums(dataset)
+        }
+    assert query.observed_partition_checksums() is None
+
+
 @pytest.mark.integration
 def test_hot_cache_incrementally_reloads_only_changed_year_partition(
     tmp_path: Path,
@@ -131,27 +201,6 @@ def test_hot_cache_incrementally_reloads_only_changed_year_partition(
 
     counting_reader = _CountingReader(lake_root=lake_root)
     cache = LakeHotCache(reader=counting_reader, catalog_store=store)
-
-    def _row(day: date, close: float) -> pl.DataFrame:
-        return pl.DataFrame(
-            {
-                "instrument_id": [1],
-                "trade_date": [day],
-                "open": [close],
-                "high": [close],
-                "low": [close],
-                "close": [close],
-                "pre_close": [close],
-                "volume": [1000.0],
-                "amount": [10000.0],
-                "adj_factor": [1.0],
-                "up_limit": [close * 1.1],
-                "down_limit": [close * 0.9],
-                "limit_rule": ["NORMAL"],
-                "is_suspended": [False],
-                "adj_status": ["OK"],
-            }
-        )
 
     writer.write_partition(
         "eq_bar_daily", _row(date(2025, 12, 31), 10.0), partition_key="2025"

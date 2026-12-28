@@ -42,10 +42,14 @@ export async function fetchInstrumentCatalogSummary(
 	};
 }
 
-export async function fetchInstrumentCatalog(filter: InstrumentCatalogFilter = {}): Promise<InstrumentCatalog> {
+export async function fetchInstrumentCatalog(
+	filter: InstrumentCatalogFilter = {},
+	signal?: AbortSignal,
+): Promise<InstrumentCatalog> {
 	const limit = filter.limit ?? 100;
 	const offset = filter.offset ?? 0;
 	const response = await apiClient.getPayload("/api/v1/instruments", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				...(filter.assetClass ? { asset_class: filter.assetClass } : {}),
@@ -57,8 +61,19 @@ export async function fetchInstrumentCatalog(filter: InstrumentCatalogFilter = {
 			},
 		},
 	});
+	const page = response.pagination;
+	if (
+		page &&
+		(!Number.isSafeInteger(page.total) ||
+			page.total < 0 ||
+			page.offset !== offset ||
+			(response.data.length === 0 && page.total > offset) ||
+			(response.data.length > 0 && offset + response.data.length > page.total))
+	) {
+		throw new Error("证券目录分页与结果不一致，请重新检索");
+	}
 	return {
 		items: response.data,
-		total: response.pagination?.total ?? response.data.length,
+		total: page?.total ?? response.data.length,
 	};
 }

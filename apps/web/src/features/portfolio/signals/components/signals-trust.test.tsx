@@ -170,7 +170,12 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		await waitFor(() => expect(sent).toMatchObject({ quantity: 100, price: 12, risk_1r: null }));
 		expect(await screen.findByText(/已记入 Manual 实盘账本/)).toBeVisible();
 	});
-	it("shares 1R capital/risk/target state between PreTrade1RCalculator and inline row fill (eliminates 5.2x mismatch)", async () => {
+	it.each([
+		["09:20", /盘中（元）/],
+		["10:05", /盘中（元）/],
+		["16:00", /参考价（元）/],
+	] as const)("shares 1R capital/risk/target and shows the price basis at Shanghai %s", async (time, priceHeader) => {
+		vi.spyOn(Date, "now").mockReturnValue(Date.parse(`2026-10-15T${time}:00+08:00`));
 		server.use(
 			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) =>
 				HttpResponse.json({
@@ -203,7 +208,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
 		await waitFor(() => expect(screen.getByLabelText("总资金")).toHaveValue(50000));
-		expect(screen.getByRole("columnheader", { name: /参考价/ })).toHaveTextContent("元");
+		expect(screen.getByRole("columnheader", { name: priceHeader })).toHaveTextContent("元");
 		expect(screen.getByRole("columnheader", { name: /较实盘/ })).toHaveTextContent("百分点");
 		expect(screen.queryByText("正常可交易")).not.toBeInTheDocument();
 
@@ -365,10 +370,12 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
+		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("—");
 		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
 
 		const errorBanner = await screen.findByTestId("signals-error-banner");
 		expect(errorBanner).toBeInTheDocument();
+		expect(within(errorBanner).getByRole("button", { name: "复制信号查询诊断" })).toBeVisible();
 		// All 4 KPI cards show "—" instead of fake zeros
 		expect(screen.getByTestId("signals-kpi-active-strategies")).toHaveTextContent("—");
 		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("—");

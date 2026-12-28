@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { MarketsCalendarPage } from "./markets-calendar-page";
@@ -44,6 +45,7 @@ function createWrapper() {
 
 afterEach(() => {
 	server.resetHandlers();
+	useNavigationTrailStore.getState().clearTrail();
 	useQueryClockStore.getState().returnToLive();
 });
 
@@ -404,5 +406,201 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		expect(screen.getByTestId("calendar-selected-day-detail")).toHaveTextContent("2026-07-01 联动明细");
 		expect(screen.getByTestId("calendar-selected-day-detail")).not.toHaveTextContent("2026-06-15");
 		expect(screen.getByText(/距 2026-06-15/)).toBeInTheDocument();
+	});
+});
+
+function busyMonth(count = 2590) {
+	const events = Array.from({ length: count }, (_, i) => {
+		const day = i < 202 ? 1 : 2 + ((i - 202) % 30);
+		return {
+			event_id: `lake:test:${i}`,
+			event_date: `2026-12-${String(day).padStart(2, "0")}`,
+			days_remaining: day - 1,
+			title: `公告 #${i}`,
+			instrument_id: 314,
+			source: "lake_corporate",
+			category: i < 242 ? "share_unlock" : "earnings",
+			summary: i === 201 ? "持有人摘录…" : "已披露",
+			has_full_summary: i === 201,
+			disclosure_status: i === 200 ? "unresolved" : "disclosure",
+			holding_alert_active: false,
+			holding_alert_status: "none",
+			current_shares: 0,
+		};
+	});
+	return {
+		start_date: "2026-12-01",
+		end_date: "2026-12-31",
+		clock: { as_of_date: "2026-12-01", phase: "PRE_OPEN" },
+		lake_generation_id: 77,
+		active_holding_alert_count: 0,
+		exited_holding_event_count: 0,
+		unavailable_sources: [],
+		events,
+	};
+}
+describe("calendar source boundaries and navigation", () => {
+	it("keeps 2590 monthly and 202 daily items reachable without mounting them together", async () => {
+		const sample = busyMonth();
+		const sorted = [...sample.events].sort((a, b) => a.days_remaining - b.days_remaining);
+		server.use(
+			http.get("/api/v1/markets/calendar", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				return HttpResponse.json({
+					data: params.get("category") === "unlock" ? { ...sample, events: sample.events.slice(0, 242) } : sample,
+				});
+			}),
+		);
+		render(<MarketsCalendarPage initialMonth="2026-12" />, { wrapper: createWrapper() });
+		const month = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
+		const day = screen.getByTestId("calendar-selected-day-detail");
+		expect(await within(month).findByText("共 2590 项")).toBeVisible();
+		expect(day).toHaveTextContent("202 项");
+		expect(within(month).getAllByRole("listitem").length).toBeLessThanOrEqual(24);
+		expect(within(day).getAllByRole("article").length).toBeLessThanOrEqual(10);
+		expect(screen.getByTestId("calendar-grid-day-2026-12-01")).toHaveTextContent("202");
+		const first = within(day).getByRole("button", { name: "当日第 1 项" });
+		fireEvent.keyDown(first, { key: "End" });
+		const last = within(day).getByRole("button", { name: "当日第 202 项" });
+		expect(last).toHaveFocus();
+		expect(day).toHaveTextContent("公告 #201");
+		expect(day).toHaveTextContent("披露关系待核");
+		fireEvent.keyDown(last, { key: "ArrowUp" });
+		expect(within(day).getByRole("button", { name: "当日第 201 项" })).toHaveFocus();
+		fireEvent.keyDown(document.activeElement ?? last, { key: "PageUp" });
+		expect(within(day).getByRole("button", { name: "当日第 193 项" })).toHaveFocus();
+		fireEvent.click(screen.getByTestId("calendar-grid-day-2026-12-02"));
+		fireEvent.click(screen.getByTestId("calendar-grid-day-2026-12-01"));
+		expect(within(day).getByRole("button", { name: "当日第 193 项" })).toHaveAttribute("aria-current", "true");
+		fireEvent.keyDown(within(month).getAllByRole("button", { name: /本月第 .* 项/ })[0] ?? first, { key: "End" });
+		expect(within(month).getByRole("button", { name: "本月第 2590 项" })).toHaveFocus();
+		expect(day).toHaveTextContent(sorted.at(-1)?.title ?? "missing");
+		fireEvent.keyDown(document.activeElement ?? last, { key: "Home" });
+		expect(within(month).getByRole("button", { name: "本月第 1 项" })).toHaveFocus();
+		fireEvent.click(screen.getByText("解禁"));
+		expect(await within(month).findByText("共 242 项")).toBeVisible();
+	});
+	it("only requests the full visible publication on demand and rejects a changed generation", async () => {
+		const requests: URLSearchParams[] = [];
+		const sample = busyMonth(202);
+		const full = "证据".repeat(165000);
+		server.use(
+			http.get("/api/v1/markets/calendar", () => HttpResponse.json({ data: sample })),
+			http.get("/api/v1/markets/calendar/detail", ({ request }) => {
+				requests.push(new URL(request.url).searchParams);
+				return HttpResponse.json({
+					data: {
+						lake_generation_id: requests.length === 1 ? 78 : 77,
+						event_id: "lake:test:201",
+						summary: full,
+						unlock_batches: [
+							{ batch_id: "first", ann_date: "2026-11-27", share_type: "首发", record_count: 1, float_ratio: null },
+							{ batch_id: "second", ann_date: "2026-11-27", share_type: "激励", record_count: 2, float_ratio: 0.03 },
+						],
+					},
+				});
+			}),
+		);
+		useNavigationTrailStore.setState({
+			pendingRestore: { route: "/markets/calendar", label: "日历", selectionKey: "lake:test:201", scrollTopByPane: {} },
+		});
+		render(<MarketsCalendarPage initialMonth="2026-12" />, { wrapper: createWrapper() });
+		const day = screen.getByTestId("calendar-selected-day-detail");
+		const open = await within(day).findByRole("button", { name: "展开披露全文" });
+		expect(requests).toHaveLength(0);
+		expect(day.querySelector('[data-trail-selection-key="lake:test:201"]')).toHaveFocus();
+		fireEvent.click(open);
+		expect(await within(day).findByText(/披露版本已变/)).toBeVisible();
+		expect(day.textContent?.includes(full)).toBe(false);
+		expect(Object.fromEntries(requests[0] ?? [])).toMatchObject({
+			event_id: "lake:test:201",
+			category: "share_unlock",
+			event_date: "2026-12-01",
+			as_of_date: "2026-12-01",
+			phase: "PRE_OPEN",
+			lake_generation_id: "77",
+		});
+		fireEvent.click(within(day).getByRole("button", { name: "重试全文" }));
+		await waitFor(() => expect(day.textContent?.includes(full)).toBe(true));
+		const firstBatch = within(day).getByText("2026-11-27 · 首发");
+		const secondBatch = within(day).getByText("2026-11-27 · 激励");
+		fireEvent.click(firstBatch);
+		expect(within(day).getByText("1 条来源记录 · 占比待核")).toBeVisible();
+		expect(within(day).getByText("2 条来源记录 · 占比 3.00%")).not.toBeVisible();
+		fireEvent.click(secondBatch);
+		expect(within(day).getByText("2 条来源记录 · 占比 3.00%")).toBeVisible();
+		expect(requests).toHaveLength(2);
+		fireEvent.click(within(day).getByRole("button", { name: "收起披露全文" }));
+		expect(day.textContent?.includes(full)).toBe(false);
+	});
+	it("keeps unknown counts pending, retries the missing source then refreshes one coherent month", async () => {
+		const sample = busyMonth(1);
+		const memo = {
+			...sample.events[0],
+			event_id: "memo",
+			source: "custom",
+			category: "personal",
+			title: "私人提醒",
+			editable: true,
+		};
+		const requests: string[] = [];
+		let allow: () => void = () => {};
+		const firstRead = new Promise<void>((resolve) => {
+			allow = resolve;
+		});
+		server.use(
+			http.get("/api/v1/markets/calendar", async ({ request }) => {
+				const category = new URL(request.url).searchParams.get("category") ?? "all";
+				requests.push(category);
+				if (requests.length === 1) {
+					await firstRead;
+					return HttpResponse.json({
+						data: {
+							...sample,
+							events: [memo],
+							unavailable_sources: ["share_unlock"],
+							active_holding_alert_count: null,
+							exited_holding_event_count: null,
+						},
+					});
+				}
+				return HttpResponse.json({
+					data: category === "all" ? { ...sample, events: [memo, ...sample.events] } : sample,
+				});
+			}),
+		);
+		render(<MarketsCalendarPage initialMonth="2026-12" />, { wrapper: createWrapper() });
+		expect(screen.getByTestId("markets-calendar-page")).not.toHaveTextContent(/持仓警示\s*0|共 0 项|无记录事件/);
+		await waitFor(() => expect(requests).toHaveLength(1));
+		allow();
+		const retry = await screen.findByRole("button", { name: "重试限售解禁" });
+		expect(screen.getByTestId("calendar-event-memo")).toHaveTextContent("私人提醒");
+		expect(screen.getByTestId("markets-calendar-page")).not.toHaveTextContent(/持仓警示\s*0|共 1 项|无记录事件/);
+		fireEvent.click(retry);
+		expect(await screen.findByText("共 2 项")).toBeVisible();
+		expect(requests).toEqual(["all", "share_unlock", "all"]);
+		expect(screen.getByTestId("calendar-event-memo")).toBeVisible();
+		expect(screen.getByTestId("markets-calendar-page")).toHaveTextContent(/持仓警示\s*0/);
+	});
+	it("does not present a broken holdings filter as an empty month", async () => {
+		const sample = busyMonth(0);
+		server.use(
+			http.get("/api/v1/markets/calendar", () =>
+				HttpResponse.json({
+					data: {
+						...sample,
+						unavailable_sources: ["holdings"],
+						active_holding_alert_count: null,
+						exited_holding_event_count: null,
+					},
+				}),
+			),
+		);
+		render(<MarketsCalendarPage initialMonth="2026-12" />, { wrapper: createWrapper() });
+		fireEvent.click(screen.getByText("仅看持仓关联"));
+		expect(await screen.findByText(/无法核实持仓筛选/)).toBeVisible();
+		expect(screen.getByTestId("markets-calendar-page")).not.toHaveTextContent(
+			/持仓警示\s*0|共 0 项|无记录事件|暂无事件/,
+		);
 	});
 });

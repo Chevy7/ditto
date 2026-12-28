@@ -445,6 +445,12 @@ export interface BacktestAuditRecord {
 	readonly createdAt: string;
 }
 
+export interface VerifiedRerun {
+	readonly mode: "reproduce" | "modified_rerun";
+	readonly generation: number;
+	readonly fingerprint: string;
+}
+
 export interface BacktestRequest {
 	readonly runId: string;
 	readonly purpose: string;
@@ -458,7 +464,13 @@ export interface BacktestRequest {
 	readonly inputStatus: string;
 	readonly frozenAt: string;
 	readonly dataVersionId: string | null;
-	readonly rerunAvailable?: boolean;
+	readonly clock: { readonly asOfDate: string; readonly phase: "PRE_OPEN" | "POST_CLOSE" } | null;
+	readonly rerun: VerifiedRerun | null;
+	readonly rerunReason: string;
+	readonly dataGeneration: number | null;
+	readonly comparisonRunId: string | null;
+	readonly inputDifference?: string | null;
+	readonly differenceOrigin?: "user" | "system" | "unverified";
 	readonly reason: string;
 	readonly members: readonly string[];
 	readonly limitations: readonly string[];

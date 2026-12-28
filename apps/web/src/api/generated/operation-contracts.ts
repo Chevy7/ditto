@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 30c8f79d67465af503231cc4bd3942fa5e510a29e60d97a77812582ad24577db
+ * Schema SHA-256: e0e772d3da2af6a4bcbfb4de762a49e49c32538cfad5d385207b7665cb63c6ba
  * Generator: ditto-operation-response-contracts 6
  */
 
@@ -48,6 +48,7 @@ export const operationSuccessContracts: Readonly<Record<string, OperationSuccess
   "get /api/v1/instruments/{instrument_id}/intraday/volume-profile": 200,
   "get /api/v1/instruments/{instrument_id}/risk-profile": 200,
   "get /api/v1/markets/calendar": 200,
+  "get /api/v1/markets/calendar/detail": 200,
   "get /api/v1/markets/context": 200,
   "get /api/v1/markets/etf-candidates": 200,
   "get /api/v1/markets/etf-reference-snapshots": 200,

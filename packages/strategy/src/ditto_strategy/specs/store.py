@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -283,8 +283,24 @@ def deserialize_strategy_spec(payload_json: str) -> StrategySpec:
     return _deserialize_spec(payload_json)
 
 
-def _deserialize_spec(payload_json: str) -> StrategySpec:
+def _deserialize_spec(
+    payload_json: str, *, indexed: Mapping[str, object] | None = None
+) -> StrategySpec:
     data = cast(dict[str, object], json_loads(payload_json))
+    # Compare indexed fields before legacy defaults or ID trimming can make
+    # a damaged row look like a different valid strategy.
+    if indexed is not None and (
+        not isinstance(data, dict)
+        or not data.get("spec_hash")
+        or type(data.get("version")) is not int
+        or type(data.get("auto_follow_paper")) is not bool
+        or any(
+            data.get(key) != value
+            for key, value in indexed.items()
+            if key != "payload_json"
+        )
+    ):
+        raise StrategyLifecycleError("策略记录与其索引不一致。请核对后再保存。")
     reg = cast(dict[str, object], data.get("regime", {}))
     alloc = cast(dict[str, object], data.get("allocation", {}))
     exe = cast(dict[str, object], data.get("execution", {}))
@@ -402,6 +418,8 @@ def _deserialize_spec(payload_json: str) -> StrategySpec:
         created_at=datetime.fromisoformat(str(data["created_at"])),
         updated_at=datetime.fromisoformat(str(data["updated_at"])),
     )
+    if indexed is not None and spec.strategy_id != indexed["strategy_id"]:
+        raise StrategyLifecycleError("策略标识与记录不一致。请核对后再操作。")
     stored_hash = str(data.get("spec_hash", ""))
     if stored_hash and not matches_spec_hash(spec, stored_hash):
         raise StrategySpecValidationError(
@@ -421,8 +439,10 @@ class StrategySpecStorePort(Protocol):
         """Atomically create a new Draft strategy."""
         ...
 
-    def update_draft(self, spec: StrategySpec) -> StrategySpec:
-        """Atomically update a Draft strategy guarded by state='draft'."""
+    def update_draft(
+        self, spec: StrategySpec, *, expected: StrategySpec | None = None
+    ) -> StrategySpec:
+        """Replace the latest draft only while its source still matches."""
         ...
 
     def activate_version(
@@ -430,6 +450,7 @@ class StrategySpecStorePort(Protocol):
         strategy_id: str,
         *,
         now: datetime,
+        expected_revision: tuple[int, str] | None = None,
         auto_follow_paper: bool | None = None,
         paper_price_mode: PaperPriceModeV3 | None = None,
     ) -> StrategySpec | None:
@@ -603,6 +624,55 @@ class EodSignalStorePort(Protocol):
         ...
 
 
+def _spec_from_row(row: Mapping[str, object]) -> StrategySpec:
+    """All persisted reads use the row identity, including inside writes."""
+    try:
+        return _deserialize_spec(str(row["payload_json"]), indexed=row)
+    except (
+        StrategySpecValidationError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        OverflowError,
+    ) as exc:
+        raise StrategyLifecycleError("策略记录校验失败。请核对后再操作。") from exc
+
+
+_INSERT_SPEC = """
+INSERT INTO strategy_spec (
+    strategy_id, version, state, spec_hash, auto_follow_paper,
+    paper_price_mode, created_at, updated_at, payload_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+_UPSERT_SPEC = (
+    _INSERT_SPEC
+    + """
+ON CONFLICT(strategy_id, version) DO UPDATE SET
+    state = excluded.state,
+    spec_hash = excluded.spec_hash,
+    auto_follow_paper = excluded.auto_follow_paper,
+    paper_price_mode = excluded.paper_price_mode,
+    updated_at = excluded.updated_at,
+    payload_json = excluded.payload_json
+"""
+)
+
+
+def _spec_parameters(spec: StrategySpec) -> tuple[str | int, ...]:
+    return (
+        spec.strategy_id,
+        spec.version,
+        spec.state,
+        spec.spec_hash,
+        int(spec.auto_follow_paper),
+        spec.paper_price_mode,
+        spec.created_at.isoformat(),
+        spec.updated_at.isoformat(),
+        _serialize_spec(spec),
+    )
+
+
 class SQLiteStrategySpecStore:
     """SQLite store for 5-block StrategySpec versions and 3-state governance."""
 
@@ -629,32 +699,29 @@ class SQLiteStrategySpecStore:
             conn.commit()
 
     def _upsert_row(self, spec: StrategySpec) -> None:
-        self._client.execute(
-            """
-            INSERT INTO strategy_spec (
-                strategy_id, version, state, spec_hash, auto_follow_paper,
-                paper_price_mode, created_at, updated_at, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(strategy_id, version) DO UPDATE SET
-                state = excluded.state,
-                spec_hash = excluded.spec_hash,
-                auto_follow_paper = excluded.auto_follow_paper,
-                paper_price_mode = excluded.paper_price_mode,
-                updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
-            """,
-            (
-                spec.strategy_id,
-                spec.version,
-                spec.state,
-                spec.spec_hash,
-                1 if spec.auto_follow_paper else 0,
-                spec.paper_price_mode,
-                spec.created_at.isoformat(),
-                spec.updated_at.isoformat(),
-                _serialize_spec(spec),
-            ),
+        self._client.execute(_UPSERT_SPEC, _spec_parameters(spec))
+
+    def _insert_draft(self, spec: StrategySpec, *, is_new_strategy: bool) -> None:
+        """Check the final model ID in the caller's transaction."""
+        if (
+            is_new_strategy
+            and self._client.fetchone(
+                "SELECT 1 FROM strategy_spec WHERE strategy_id = ? LIMIT 1",
+                (spec.strategy_id,),
+            )
+            is not None
+        ):
+            raise StrategyLifecycleError(
+                f"strategy_id already exists: {spec.strategy_id}"
+            )
+        if not is_sqlite_int64(spec.version):
+            raise StrategyLifecycleError("策略版本号超出可用范围。")
+        inserted = self._client.execute(
+            _INSERT_SPEC + " ON CONFLICT(strategy_id, version) DO NOTHING",
+            _spec_parameters(spec),
         )
+        if inserted.rowcount != 1:
+            raise StrategyLifecycleError("目标策略版本已存在。请核对后再操作。")
 
     def save(self, spec: StrategySpec) -> StrategySpec:
         """Insert or update a strategy spec version."""
@@ -667,38 +734,30 @@ class SQLiteStrategySpecStore:
         if spec.state != "draft":
             raise StrategyLifecycleError("create_draft requires state='draft'")
         with self._immediate_tx():
-            exists = self._client.fetchone(
-                "SELECT 1 FROM strategy_spec WHERE strategy_id = ? LIMIT 1",
-                (spec.strategy_id,),
-            )
-            if exists is not None:
-                raise StrategyLifecycleError(
-                    f"strategy_id already exists: {spec.strategy_id}"
-                )
-            self._upsert_row(spec)
+            self._insert_draft(spec, is_new_strategy=True)
         return spec
 
-    def update_draft(self, spec: StrategySpec) -> StrategySpec:
-        """Atomically update a draft version with CAS guard on state='draft'."""
+    def update_draft(
+        self, spec: StrategySpec, *, expected: StrategySpec | None = None
+    ) -> StrategySpec:
+        """Check the version and source in the same write transaction as the edit."""
         if spec.state != "draft":
             raise StrategyLifecycleError("update_draft requires state='draft'")
         with self._immediate_tx():
-            row = self._client.fetchone(
-                """
-                SELECT state FROM strategy_spec
-                WHERE strategy_id = ? AND version = ?
-                """,
-                (spec.strategy_id, spec.version),
-            )
-            if row is None:
+            current = self.get(spec.strategy_id)
+            if current is None:
                 raise StrategyLifecycleError(
                     f"strategy version not found: {spec.strategy_id}@v{spec.version}"
                 )
-            if str(row["state"]) != "draft":
+            if current.state != "draft":
                 raise StrategyLifecycleError(
-                    f"cannot update {row['state']} strategy "
+                    f"cannot update {current.state} strategy "
                     + f"{spec.strategy_id}@v{spec.version}; clone to draft first"
                 )
+            if current.version != spec.version or (
+                expected is not None and current != expected
+            ):
+                raise StrategyLifecycleError("保存前草稿已变化。请重新读取后核对。")
             self._upsert_row(spec)
         return spec
 
@@ -707,22 +766,17 @@ class SQLiteStrategySpecStore:
         strategy_id: str,
         *,
         now: datetime,
+        expected_revision: tuple[int, str] | None = None,
         auto_follow_paper: bool | None = None,
         paper_price_mode: PaperPriceModeV3 | None = None,
     ) -> StrategySpec | None:
         """Atomically activate latest version and archive any prior active version."""
         with self._immediate_tx():
-            row = self._client.fetchone(
-                """
-                SELECT payload_json FROM strategy_spec
-                WHERE strategy_id = ?
-                ORDER BY version DESC LIMIT 1
-                """,
-                (strategy_id,),
-            )
-            if row is None:
+            current = self.get(strategy_id)
+            if current is None:
                 return None
-            current = _deserialize_spec(str(row["payload_json"]))
+            if expected_revision is not None and current.revision != expected_revision:
+                raise StrategyLifecycleError("激活前草稿已变化。请重新读取后核对。")
             activated = activate_strategy(
                 current,
                 now=now,
@@ -731,13 +785,13 @@ class SQLiteStrategySpecStore:
             )
             prior_actives = self._client.fetchall(
                 """
-                SELECT payload_json FROM strategy_spec
+                SELECT * FROM strategy_spec
                 WHERE strategy_id = ? AND state = 'active' AND version != ?
                 """,
                 (strategy_id, activated.version),
             )
             for active_row in prior_actives:
-                prior_spec = _deserialize_spec(str(active_row["payload_json"]))
+                prior_spec = _spec_from_row(active_row)
                 self._upsert_row(archive_strategy(prior_spec, now=now))
             self._upsert_row(activated)
         return activated
@@ -750,28 +804,20 @@ class SQLiteStrategySpecStore:
     ) -> StrategySpec | None:
         """Atomically archive latest version AND any prior active versions."""
         with self._immediate_tx():
-            row = self._client.fetchone(
-                """
-                SELECT payload_json FROM strategy_spec
-                WHERE strategy_id = ?
-                ORDER BY version DESC LIMIT 1
-                """,
-                (strategy_id,),
-            )
-            if row is None:
+            current = self.get(strategy_id)
+            if current is None:
                 return None
-            current = _deserialize_spec(str(row["payload_json"]))
             archived = archive_strategy(current, now=now)
             self._upsert_row(archived)
             other_actives = self._client.fetchall(
                 """
-                SELECT payload_json FROM strategy_spec
+                SELECT * FROM strategy_spec
                 WHERE strategy_id = ? AND state = 'active' AND version != ?
                 """,
                 (strategy_id, archived.version),
             )
             for active_row in other_actives:
-                prior_spec = _deserialize_spec(str(active_row["payload_json"]))
+                prior_spec = _spec_from_row(active_row)
                 self._upsert_row(archive_strategy(prior_spec, now=now))
         return archived
 
@@ -779,16 +825,17 @@ class SQLiteStrategySpecStore:
         """Delete a draft-only strategy; refuse if any version was active/archived."""
         with self._immediate_tx():
             rows = self._client.fetchall(
-                "SELECT state FROM strategy_spec WHERE strategy_id = ?",
+                "SELECT * FROM strategy_spec WHERE strategy_id = ?",
                 (strategy_id,),
             )
             if not rows:
                 return False
-            non_draft = [str(r["state"]) for r in rows if str(r["state"]) != "draft"]
+            states = {_spec_from_row(row).state for row in rows}
+            non_draft = states - {"draft"}
             if non_draft:
                 raise StrategyLifecycleError(
                     f"cannot delete non-draft strategy {strategy_id} "
-                    f"(states={sorted(set(non_draft))}); archive it instead"
+                    f"(states={sorted(non_draft)}); archive it instead"
                 )
             self._client.execute(
                 "DELETE FROM strategy_spec WHERE strategy_id = ?",
@@ -806,47 +853,16 @@ class SQLiteStrategySpecStore:
     ) -> StrategySpec | None:
         """Atomically clone latest version into a brand-new sequential draft."""
         with self._immediate_tx():
-            row = self._client.fetchone(
-                """
-                SELECT payload_json FROM strategy_spec
-                WHERE strategy_id = ?
-                ORDER BY version DESC LIMIT 1
-                """,
-                (strategy_id,),
-            )
-            if row is None:
+            current = self.get(strategy_id)
+            if current is None:
                 return None
-            current = _deserialize_spec(str(row["payload_json"]))
-            target_id = new_strategy_id or strategy_id
-            if new_strategy_id is not None:
-                exists = self._client.fetchone(
-                    "SELECT 1 FROM strategy_spec WHERE strategy_id = ? LIMIT 1",
-                    (new_strategy_id,),
-                )
-                if exists is not None:
-                    raise StrategyLifecycleError(
-                        f"target strategy_id already exists: {new_strategy_id}"
-                    )
-            max_row = self._client.fetchone(
-                """
-                SELECT MAX(version) AS max_v FROM strategy_spec
-                WHERE strategy_id = ?
-                """,
-                (target_id,),
-            )
-            next_ver = (
-                1
-                if (max_row is None or max_row["max_v"] is None)
-                else int(max_row["max_v"]) + 1
-            )
             cloned = clone_to_draft(
                 current,
                 now=now,
-                new_strategy_id=target_id,
-                new_version=next_ver,
+                new_strategy_id=new_strategy_id,
                 new_name=new_name,
             )
-            self._upsert_row(cloned)
+            self._insert_draft(cloned, is_new_strategy=new_strategy_id is not None)
         return cloned
 
     def get(
@@ -856,7 +872,7 @@ class SQLiteStrategySpecStore:
         if version is None:
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_spec
+                SELECT * FROM strategy_spec
                 WHERE strategy_id = ?
                 ORDER BY version DESC LIMIT 1
                 """,
@@ -867,24 +883,24 @@ class SQLiteStrategySpecStore:
                 return None
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_spec
+                SELECT * FROM strategy_spec
                 WHERE strategy_id = ? AND version = ?
                 """,
                 (strategy_id, version),
             )
-        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+        return _spec_from_row(row) if row is not None else None
 
     def get_active(self, strategy_id: str) -> StrategySpec | None:
         """Fetch the Active version of ``strategy_id`` (never an unactivated Draft)."""
         row = self._client.fetchone(
             """
-            SELECT payload_json FROM strategy_spec
+            SELECT * FROM strategy_spec
             WHERE strategy_id = ? AND state = 'active'
             ORDER BY version DESC LIMIT 1
             """,
             (strategy_id,),
         )
-        return _deserialize_spec(str(row["payload_json"])) if row is not None else None
+        return _spec_from_row(row) if row is not None else None
 
     def get_version(self, strategy_id: str, version: int) -> StrategySpec | None:
         """Fetch one exact StrategySpec version."""
@@ -896,14 +912,14 @@ class SQLiteStrategySpecStore:
             return None
         row = self._client.fetchone(
             """
-            SELECT payload_json FROM strategy_spec
+            SELECT * FROM strategy_spec
             WHERE strategy_id = ? AND spec_hash = ?
             ORDER BY version DESC LIMIT 1
             """,
             (strategy_id, spec_hash),
         )
         if row is not None:
-            return _deserialize_spec(str(row["payload_json"]))
+            return _spec_from_row(row)
         for candidate in self.list_versions(strategy_id):
             if matches_spec_hash(candidate, spec_hash):
                 return candidate
@@ -913,13 +929,13 @@ class SQLiteStrategySpecStore:
         """List all versions of one strategy ordered newest first."""
         rows = self._client.fetchall(
             """
-            SELECT payload_json FROM strategy_spec
+            SELECT * FROM strategy_spec
             WHERE strategy_id = ?
             ORDER BY version DESC
             """,
             (strategy_id,),
         )
-        return tuple(_deserialize_spec(str(r["payload_json"])) for r in rows)
+        return tuple(_spec_from_row(r) for r in rows)
 
     def list_latest(
         self,
@@ -929,7 +945,7 @@ class SQLiteStrategySpecStore:
         """List the latest version of every strategy, optionally filtered by state."""
         rows = self._client.fetchall(
             """
-            SELECT s.payload_json
+            SELECT s.*
             FROM strategy_spec s
             INNER JOIN (
                 SELECT strategy_id, MAX(version) AS max_ver
@@ -942,18 +958,18 @@ class SQLiteStrategySpecStore:
             """,
             (state, state),
         )
-        return tuple(_deserialize_spec(str(r["payload_json"])) for r in rows)
+        return tuple(_spec_from_row(r) for r in rows)
 
     def list_active(self) -> tuple[StrategySpec, ...]:
         """List all Active strategy versions (ordered deterministically)."""
         rows = self._client.fetchall(
             """
-            SELECT payload_json FROM strategy_spec
+            SELECT * FROM strategy_spec
             WHERE state = 'active'
             ORDER BY strategy_id ASC, version DESC
             """
         )
-        return tuple(_deserialize_spec(str(r["payload_json"])) for r in rows)
+        return tuple(_spec_from_row(r) for r in rows)
 
     def next_version(self, strategy_id: str) -> int:
         """Return next sequential version number for ``strategy_id``."""

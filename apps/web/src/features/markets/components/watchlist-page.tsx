@@ -22,6 +22,8 @@ import {
 } from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
+import { useMeasuredRead } from "@/hooks/use-measured-read";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { WatchlistQuoteItem, WatchlistQuotesMode } from "../api/watchlist-quotes";
 import { marketsQueries } from "../queries/markets-queries";
@@ -122,7 +124,12 @@ export function WatchlistPage({
 		livePhase: clockLivePhase,
 	});
 
-	const sqliteItemsQuery = useQuery(instrumentEntityQueries.watchlistItems({ retry: false }));
+	const { query: sqliteItemsQuery, retry: retryList } = useMeasuredRead("watchlist", (beginRead) =>
+		instrumentEntityQueries.watchlistItems({ retry: false, beginRead }),
+	);
+	const listReady = sqliteItemsQuery.isSuccess;
+	const [clearSelection, setClearSelection] = useState<readonly number[]>([]);
+	const listUpdated = sqliteItemsQuery.dataUpdatedAt;
 	const signalPlansProgress = useSignalPlansProgress({
 		enabled: !!clockKey.asOfDate,
 		valuation: clockKey.asOfDate ? { asOfDate: clockKey.asOfDate, phase: clockKey.phase } : undefined,
@@ -151,13 +158,14 @@ export function WatchlistPage({
 	}, [sqliteItemsQuery.data]);
 
 	useEffect(() => {
+		if (!listReady) return;
 		if (ids.length === 0) {
 			setSelectedId(null);
 			setQuickChartOpen(false);
 		} else if (selectedId === null || !ids.includes(selectedId)) {
-			setSelectedId(ids[0] ?? null);
+			setSelectedId(readStoredSelectedId(ids));
 		}
-	}, [ids, selectedId]);
+	}, [ids, selectedId, listReady]);
 
 	const upsertMutation = useMutation({
 		mutationFn: ({ instrumentId, body }: { readonly instrumentId: number; readonly body: UpsertWatchlistItemInput }) =>
@@ -171,29 +179,30 @@ export function WatchlistPage({
 
 	const deleteMutation = useMutation({
 		mutationFn: (instrumentId: number) => deleteWatchlistItem(instrumentId),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
-		},
+		onSettled: () => queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all }),
 	});
 
 	const clearAllMutation = useMutation({
 		mutationFn: async (targetIds: readonly number[]) => {
-			await Promise.all(targetIds.map((id) => deleteWatchlistItem(id).catch(() => null)));
+			const outcomes = await Promise.allSettled(targetIds.map(deleteWatchlistItem));
+			const failed = outcomes.find((outcome) => outcome.status === "rejected");
+			if (failed) throw failed.reason;
 		},
-		onSuccess: () => {
+		onSettled: () => {
 			setActiveOverlay(null);
-			void queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
+			return queryClient.invalidateQueries({ queryKey: watchlistItemsKeys.all });
 		},
 	});
 
 	useEffect(() => {
 		try {
+			if (!listReady) return;
 			if (selectedId !== null) window.sessionStorage.setItem(SELECTED_ID_STORAGE_KEY, String(selectedId));
 			else window.sessionStorage.removeItem(SELECTED_ID_STORAGE_KEY);
 		} catch {
 			// Ignore restricted sessionStorage
 		}
-	}, [selectedId]);
+	}, [selectedId, listReady]);
 
 	useEffect(() => {
 		try {
@@ -203,6 +212,13 @@ export function WatchlistPage({
 		}
 	}, [mode]);
 
+	const listWritable =
+		listReady && !clearAllMutation.isPending && !deleteMutation.isPending && !upsertMutation.isPending;
+	const canClear =
+		listWritable &&
+		!sqliteItemsQuery.isFetching &&
+		clearSelection.length === ids.length &&
+		clearSelection.every((id, i) => id === ids[i]);
 	const quotesQuery = useQuery(marketsQueries.watchlistQuotes({ ids, mode, clockKey }));
 	const liveQuotes = useLiveQuotes({
 		instrumentIds: ids,
@@ -299,7 +315,7 @@ export function WatchlistPage({
 	}, [activeOverlay, nextDayPlanDrawerOpen, showPlans, ids, openSelectedInstrument, selectedId]);
 
 	function addInstrument(instrumentId: number): void {
-		if (!sqliteItemsQuery.isSuccess || upsertMutation.isPending || sqliteItemById.has(instrumentId)) return;
+		if (!listWritable || sqliteItemById.has(instrumentId)) return;
 		upsertMutation.mutate({ instrumentId, body: { sort_order: ids.length } });
 	}
 
@@ -352,7 +368,15 @@ export function WatchlistPage({
 					>
 						记录次日计划
 					</Button>
-					<PageActionBar ariaLabel="自选页面操作" actions={watchlistActions} onOpen={setActiveOverlay} />
+					<PageActionBar
+						ariaLabel="自选页面操作"
+						actions={watchlistActions}
+						disabled={!listWritable}
+						onOpen={(overlay) => {
+							if (overlay === "bulk-delete") setClearSelection(ids);
+							setActiveOverlay(overlay);
+						}}
+					/>
 				</div>
 			</div>
 			{isHistoricalClock && (
@@ -420,18 +444,40 @@ export function WatchlistPage({
 				data-info-unit="watchlist-catalog"
 				data-testid="watchlist-catalog"
 			>
-				{sqliteItemsQuery.isError ? (
+				{(deleteMutation.isError || clearAllMutation.isError) && (
+					<div role="alert" className="p-(--density-panel-padding) text-sm">
+						移除结果未确认，请核对最新清单。
+						<ActionDiagnostic operation="watchlist" error={deleteMutation.error ?? clearAllMutation.error} />
+						<Button
+							type="button"
+							size="xs"
+							onClick={() => {
+								deleteMutation.reset();
+								clearAllMutation.reset();
+							}}
+						>
+							知道了
+						</Button>
+					</div>
+				)}
+				{sqliteItemsQuery.isError && (
 					<div role="alert" className="p-5 text-sm">
-						自选清单读取失败{" "}
-						<Button type="button" variant="outline" onClick={() => void sqliteItemsQuery.refetch()}>
+						自选清单读取失败。
+						{listUpdated > 0
+							? `上次读取于 ${new Date(listUpdated).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}，已保留清单。`
+							: ""}
+						核实前暂停更改。
+						<ActionDiagnostic operation="watchlist" error={sqliteItemsQuery.error} />
+						<Button type="button" variant="outline" disabled={sqliteItemsQuery.isFetching} onClick={retryList}>
 							重试读取自选
 						</Button>
 					</div>
-				) : sqliteItemsQuery.isPending ? (
+				)}
+				{sqliteItemsQuery.isPending ? (
 					<p role="status" className="p-5 text-sm">
 						正在读取自选清单
 					</p>
-				) : ids.length === 0 ? (
+				) : !listReady && ids.length === 0 ? null : ids.length === 0 ? (
 					<div className="p-12 text-center">
 						<p className="text-sm font-medium text-(--text-primary)">尚未添加标的</p>
 						<Button
@@ -479,7 +525,7 @@ export function WatchlistPage({
 									else rowRefs.current.delete(id);
 								}}
 								resolveEntry={resolveEntry}
-								onRemove={() => deleteMutation.mutate(id)}
+								onRemove={listWritable ? () => deleteMutation.mutate(id) : undefined}
 							/>
 						))}
 					</ul>
@@ -501,8 +547,10 @@ export function WatchlistPage({
 			observeDate={selectedObserveDate}
 			editingPlan={editingPlanInInspector}
 			onEditingPlanChange={setEditingPlanInInspector}
-			onSavePlan={(instrumentId, body) => upsertMutation.mutate({ instrumentId, body })}
-			savingPlan={upsertMutation.isPending}
+			onSavePlan={(instrumentId, body) => {
+				if (listWritable) upsertMutation.mutate({ instrumentId, body });
+			}}
+			savingPlan={!listWritable}
 			onOpenNextDayPlanDrawer={() => setNextDayPlanDrawerOpen(true)}
 		/>
 	);
@@ -559,7 +607,7 @@ export function WatchlistPage({
 											<Button
 												size="xs"
 												variant="outline"
-												disabled={upsertMutation.isPending || !label}
+												disabled={!listWritable || !label}
 												aria-label={`添加${name}到自选`}
 												onClick={() => addInstrument(id)}
 											>
@@ -595,7 +643,13 @@ export function WatchlistPage({
 								<SheetTitle>候选理由与次日计划</SheetTitle>
 								<SheetDescription>盘后判断留档与次日执行计划核对</SheetDescription>
 							</div>
-							<Button type="button" size="xs" variant="outline" onClick={() => setDrawerAddOpen((open) => !open)}>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								disabled={!listWritable}
+								onClick={() => setDrawerAddOpen((open) => !open)}
+							>
 								{drawerAddOpen ? "收起添加" : "添加标的"}
 							</Button>
 						</div>
@@ -627,9 +681,13 @@ export function WatchlistPage({
 			<WatchlistOverlay
 				active={activeOverlay}
 				count={ids.length}
-				onClear={() => clearAllMutation.mutate(ids)}
+				onClear={canClear ? () => clearAllMutation.mutate(clearSelection) : undefined}
 				onClose={() => setActiveOverlay(null)}
-				addForm={<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />}
+				addForm={
+					<fieldset disabled={!listWritable}>
+						<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />
+					</fieldset>
+				}
 			/>
 		</>
 	);

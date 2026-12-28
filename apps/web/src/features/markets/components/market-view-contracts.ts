@@ -61,7 +61,7 @@ export interface MarketCatalogSummary {
 	readonly exchangeCounts: Readonly<Record<string, number>>;
 }
 
-export type WatchlistSearchFn = (term: string, offset: number) => Promise<MarketCatalog>;
+export type WatchlistSearchFn = (term: string, offset: number, signal?: AbortSignal) => Promise<MarketCatalog>;
 export type WatchlistEntryFn = (instrumentId: number) => Promise<MarketCatalogInstrument>;
 
 export type MarketCatalogQuery = MarketQueryResult<MarketCatalog>;

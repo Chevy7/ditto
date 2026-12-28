@@ -20,6 +20,8 @@ export interface CommandPaletteProps {
 	readonly onOpenChange: (open: boolean) => void;
 	readonly items: readonly CommandPaletteItem[];
 	readonly initialQuery?: string;
+	readonly onRetry?: (() => void) | undefined;
+	readonly isSearching?: boolean;
 	readonly onQueryChange?: (query: string) => void;
 	readonly placeholder?: string;
 }
@@ -48,10 +50,13 @@ export function CommandPalette({
 	onOpenChange,
 	items,
 	initialQuery = "",
+	isSearching = false,
+	onRetry,
 	onQueryChange,
 	placeholder = "跳转代码 / 中文名 / 拼音首字母 / 页面，或输入 > 执行动作",
 }: CommandPaletteProps) {
 	const [query, setQuery] = useState(initialQuery);
+	const [composing, setComposing] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -64,6 +69,7 @@ export function CommandPalette({
 		if (open) {
 			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			setQuery(initialQuery);
+			setComposing(false);
 			onQueryChangeRef.current?.(initialQuery);
 			setActiveIndex(-1);
 			requestAnimationFrame(() => {
@@ -82,10 +88,11 @@ export function CommandPalette({
 	const normalizedQuery = (isActionMode ? query.trimStart().slice(1) : query).trim().toLowerCase();
 
 	const filteredItems = useMemo(() => {
+		if (composing) return [];
 		const pool = isActionMode ? items.filter((item) => item.kind === "action") : items;
 		const matched = pool.filter((item) => matchesQuery(item, normalizedQuery));
 		return [...matched].sort((left, right) => KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind));
-	}, [isActionMode, items, normalizedQuery]);
+	}, [composing, isActionMode, items, normalizedQuery]);
 
 	// Visually highlight item 0 as the default Enter target when activeIndex === -1 (matching V15).
 	const clampedIndex =
@@ -104,7 +111,7 @@ export function CommandPalette({
 	const handleQueryInput = (nextValue: string) => {
 		setQuery(nextValue);
 		setActiveIndex(-1);
-		onQueryChange?.(nextValue);
+		if (!composing) onQueryChange?.(nextValue);
 	};
 
 	const executeItem = (item: CommandPaletteItem) => {
@@ -113,7 +120,7 @@ export function CommandPalette({
 	};
 
 	const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+		if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -184,6 +191,11 @@ export function CommandPalette({
 							aria-label="搜索命令或标的"
 							data-testid="command-palette-input"
 							value={query}
+							onCompositionStart={() => setComposing(true)}
+							onCompositionEnd={(event) => {
+								setComposing(false);
+								onQueryChange?.(event.currentTarget.value);
+							}}
 							onChange={(event) => handleQueryInput(event.target.value)}
 							onKeyDown={handleKeyDown}
 							placeholder={placeholder}
@@ -194,8 +206,21 @@ export function CommandPalette({
 						</kbd>
 					</div>
 
+					{!composing &&
+						(isSearching ? (
+							<p role="status" className="px-4 py-2 text-sm">
+								正在检索标的…
+							</p>
+						) : onRetry ? (
+							<div role="alert" className="px-4 py-2 text-sm">
+								标的检索失败{" "}
+								<button type="button" className="underline" onClick={onRetry}>
+									重试检索
+								</button>
+							</div>
+						) : null)}
 					<div id={listboxId} role="listbox" aria-label="命令列表" className="max-h-96 overflow-y-auto py-1">
-						{filteredItems.length === 0 ? (
+						{filteredItems.length === 0 && !composing && !isSearching && !onRetry ? (
 							<div
 								data-testid="command-palette-empty"
 								className="px-4 py-6 text-center text-sm text-(--color-foreground-tertiary)"

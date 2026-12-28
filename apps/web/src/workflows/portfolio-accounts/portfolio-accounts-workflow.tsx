@@ -7,7 +7,7 @@ import {
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "@/features/portfolio";
-import { strategiesListQueryOptions } from "@/features/strategies";
+import { paperDirectory, signalStrategiesQueryOptions, strategiesListQueryOptions } from "@/features/strategies";
 import { useSystemDataHealth } from "@/features/system";
 
 export interface PortfolioAccountsWorkflowProps {
@@ -32,36 +32,39 @@ export function PortfolioAccountsWorkflow({
 	onConsumeIncomingDraft,
 }: PortfolioAccountsWorkflowProps) {
 	const [searchQuery, setSearchQuery] = useState("");
-	const isAsciiPinyin = /^[a-zA-Z]{2,12}$/u.test(searchQuery.trim());
-	const serverSearch = searchQuery.trim() && !isAsciiPinyin ? searchQuery.trim() : undefined;
-
-	const catalogQuery = useQuery(instrumentQueries.fullPinyinOrPagedCatalog(serverSearch, isAsciiPinyin));
+	const term = searchQuery.trim();
+	const catalogQuery = useQuery(
+		instrumentQueries.catalog(
+			{ limit: 40, ...(term ? { search: term } : {}) },
+			{
+				retry: false,
+			},
+		),
+	);
 
 	const strategiesQuery = useQuery(strategiesListQueryOptions(undefined, { staleTime: 60_000 }));
+	const latest = useMemo(() => paperDirectory(strategiesQuery.data), [strategiesQuery.data]);
+	const needsActive = strategiesQuery.isSuccess && latest.needsActive;
+	const activeQuery = useQuery(signalStrategiesQueryOptions(needsActive));
+	const directory = needsActive ? activeQuery : strategiesQuery;
+	const followOptions = useMemo(
+		() => (needsActive ? paperDirectory(activeQuery.data).follow : latest.follow),
+		[needsActive, activeQuery.data, latest.follow],
+	);
 	const healthQuery = useSystemDataHealth();
 
 	const instrumentOptions = useMemo(
 		() =>
 			(catalogQuery.data?.items ?? []).map((item) => ({
+				matchedQuery: term,
+				isActive: item.is_active,
 				instrumentId: item.instrument_id,
 				tsCode: item.ticker,
 				name: item.name,
 				exchange: item.exchange,
 				assetClass: item.asset_class,
 			})),
-		[catalogQuery.data?.items],
-	);
-
-	const strategyOptions = useMemo(
-		() =>
-			(strategiesQuery.data ?? [])
-				.filter((spec) => spec.state !== "archived")
-				.map((spec) => ({
-					strategyId: spec.strategy_id,
-					name: spec.name,
-					version: spec.version,
-				})),
-		[strategiesQuery.data],
+		[catalogQuery.data?.items, term],
 	);
 
 	const availableDataVersionIds = useMemo(
@@ -83,9 +86,18 @@ export function PortfolioAccountsWorkflow({
 			incomingPlanDraft={incomingPlanDraft}
 			onConsumeIncomingDraft={onConsumeIncomingDraft}
 			instrumentOptions={instrumentOptions}
-			isSearchingInstruments={catalogQuery.isLoading}
+			isSearchingInstruments={catalogQuery.isFetching}
+			onRetryInstrumentSearch={catalogQuery.isError ? () => void catalogQuery.refetch() : undefined}
 			onInstrumentSearchChange={setSearchQuery}
-			strategyOptions={strategyOptions}
+			strategyOptions={latest.onboarding}
+			followOptions={followOptions}
+			strategyDirectory={
+				strategiesQuery.isFetching || directory.isPending || directory.isFetching
+					? "loading"
+					: directory.isError
+						? { error: directory.error, retry: () => void directory.refetch() }
+						: "ready"
+			}
 			availableDataVersionIds={availableDataVersionIds}
 		/>
 	);

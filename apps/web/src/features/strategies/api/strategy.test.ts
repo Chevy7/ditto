@@ -10,6 +10,8 @@ import {
 	diffStrategy,
 	getStrategy,
 	listStrategies,
+	type RunStrategyFastScreenRequest,
+	type RunStrategyFullBacktestRequest,
 	runStrategyFastScreen,
 	runStrategyFullBacktest,
 	type StrategySpecResponse,
@@ -161,9 +163,13 @@ describe("strategy-v3 API adapter", () => {
 			http.post("/api/v1/strategies/:id/clone", () =>
 				HttpResponse.json({ data: { ...MOCK_SPEC, strategy_id: "etf-slope-r2-copy", version: 1 } }, { status: 201 }),
 			),
-			http.post("/api/v1/strategies/:id/fast-screen", () => HttpResponse.json({ data: MOCK_SCREEN })),
-			http.post("/api/v1/strategies/:id/full-backtest", () =>
-				HttpResponse.json({
+			http.post("/api/v1/strategies/:id/fast-screen", async ({ request }) => {
+				expect(await request.json()).toMatchObject({ phase: "PRE_OPEN", as_of_date: "2026-12-12" });
+				return HttpResponse.json({ data: MOCK_SCREEN });
+			}),
+			http.post("/api/v1/strategies/:id/full-backtest", async ({ request }) => {
+				expect(await request.json()).toMatchObject({ phase: "POST_CLOSE", as_of_date: "2026-12-12" });
+				return HttpResponse.json({
 					data: {
 						strategy_id: MOCK_SPEC.strategy_id,
 						strategy_version: 1,
@@ -172,8 +178,8 @@ describe("strategy-v3 API adapter", () => {
 						walk_forward: null,
 						capacity: null,
 					},
-				}),
-			),
+				});
+			}),
 		);
 
 		expect(await listStrategies()).toHaveLength(1);
@@ -189,8 +195,17 @@ describe("strategy-v3 API adapter", () => {
 		expect((await cloneStrategy("etf-slope-r2")).strategy_id).toBe("etf-slope-r2-copy");
 
 		const ac = new AbortController();
-		const fastBody = { start_date: "2026-01-01", end_date: "2026-12-12", initial_cash: 1_000_000, record_trial: false };
-		const fullBody = {
+		const fastBody: RunStrategyFastScreenRequest = {
+			phase: "PRE_OPEN",
+			as_of_date: "2026-12-12",
+			start_date: "2026-01-01",
+			end_date: "2026-12-12",
+			initial_cash: 1_000_000,
+			record_trial: false,
+		};
+		const fullBody: RunStrategyFullBacktestRequest = {
+			phase: "POST_CLOSE",
+			as_of_date: "2026-12-12",
 			start_date: "2026-01-01",
 			end_date: "2026-12-12",
 			initial_cash: 1_000_000,

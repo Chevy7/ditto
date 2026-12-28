@@ -10,4 +10,6 @@ export {
 	type StrategyStudioPageProps,
 	type StrategyStudioPaperAccountOption,
 } from "./components/strategy-studio-page";
-export { strategiesListQueryOptions } from "./queries/strategy-queries";
+export { paperDirectory } from "./model/strategy-identity";
+export type { StudioValidationInputs } from "./model/studio-result";
+export { signalStrategiesQueryOptions, strategiesListQueryOptions } from "./queries/strategy-queries";

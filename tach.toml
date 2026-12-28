@@ -567,7 +567,7 @@ depends_on = ["ditto_analysis", "ditto_analysis.errors", "ditto_analysis.researc
 
 [[modules]]
 path = "ditto_application.commands"
-depends_on = ["ditto_application", "ditto_application.processes", "ditto_application.processes.quality.types", "ditto_data.models", "ditto_data.quality", "ditto_data.quality.protocols", "ditto_data.quality.quality_types", "ditto_data.services.metadata_service", "ditto_execution.paper.session", "ditto_kernel", "ditto_platform", "ditto_portfolio", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_strategy", "ditto_strategy.alpha", "ditto_data.catalog.lake_catalog_store", "ditto_execution", "ditto_strategy.services", "ditto_kernel.exceptions"]
+depends_on = ["ditto_application", "ditto_application.processes", "ditto_application.processes.quality.types", "ditto_data.models", "ditto_data.quality", "ditto_data.quality.protocols", "ditto_data.quality.quality_types", "ditto_data.services.metadata_service", "ditto_execution.paper.session", "ditto_kernel", "ditto_platform", "ditto_portfolio", "ditto_portfolio.account_ledger", "ditto_portfolio.account_projection", "ditto_strategy", "ditto_strategy.alpha", "ditto_data.catalog.lake_catalog_store", "ditto_execution", "ditto_kernel.exceptions"]
 
 [[modules]]
 path = "ditto_application.research"

@@ -12,7 +12,6 @@ import {
 	fetchBacktestTradesByDate,
 	mapBacktestReport,
 	mapBacktestRun,
-	pollBacktestRun,
 } from "./backtests";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -40,6 +39,7 @@ describe("single-track 5-block backtest submission transport", () => {
 		await expect(sent.json()).resolves.toEqual({
 			strategy_id: "momentum",
 			strategy_version: 2,
+			studio_validation: false,
 			start_date: "2026-11-30",
 			end_date: "2026-12-07",
 			as_of_date: "2026-12-07",
@@ -560,7 +560,7 @@ it("distinguishes audit-confirmed frequency mismatch, missing reports and zero f
 	expect(backtestReportNotice(mapBacktestRun({ ...entry, report_state: "no_trades" }))).toBe("报告完整，无成交");
 });
 
-describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-date, tearsheet)", () => {
+describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, tearsheet)", () => {
 	it("submits createBacktestRun with full costConfig and QueryClock and rejects malformed responses", async () => {
 		let capturedBody: Record<string, unknown> | null = null;
 		vi.stubGlobal(
@@ -615,9 +615,8 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 		});
 	});
 
-	it("cancels, polls with progress & abort, fetches trades by tradeDate, and maps full tearsheet analytics", async () => {
+	it("cancels explicitly, fetches trades by tradeDate, and maps full tearsheet analytics", async () => {
 		const calls: string[] = [];
-		let pollCount = 0;
 		vi.stubGlobal(
 			"fetch",
 			vi.fn<typeof fetch>(async (input) => {
@@ -649,33 +648,14 @@ describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-da
 						],
 					});
 				}
-				pollCount += 1;
-				return Response.json({
-					data: {
-						...mockBacktestRuns[0],
-						run_id: "bt-poll-1",
-						status: pollCount >= 2 ? "completed" : "running",
-						progress_pct: pollCount >= 2 ? 100 : 40,
-					},
-				});
+				throw new Error(url);
 			}),
 		);
 
 		const cancelled = await cancelBacktestRun("bt-poll-1");
 		expect(cancelled).toEqual({ runId: "bt-poll-1", status: "cancelled" });
 
-		const progressSeen: number[] = [];
-		const finalRun = await pollBacktestRun("bt-poll-1", {
-			intervalMs: 0,
-			onProgress: (r) => progressSeen.push(r.progressPct),
-		});
-		expect(finalRun.status).toBe("completed");
-		expect(progressSeen).toEqual([40, 100]);
-
-		const abortCtrl = new AbortController();
-		abortCtrl.abort();
-		await expect(pollBacktestRun("bt-poll-1", { signal: abortCtrl.signal })).rejects.toBeDefined();
-		expect(calls.some((u) => u.endsWith("/cancel"))).toBe(true);
+		expect(calls.filter((u) => u.endsWith("/cancel"))).toHaveLength(1);
 
 		const trades = await fetchBacktestTradesByDate("bt-poll-1", "2024-11-09");
 		expect(trades).toHaveLength(1);

@@ -1,22 +1,34 @@
 import type { components } from "@/api/generated/schema";
-import { pollAsyncTask } from "@/api/long-task";
 import { apiClient } from "@/api/transport";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { isChildRun, isRerunFingerprint } from "../lib/recovery-intent";
 
-export async function createBacktestRun(input: {
+type BacktestSubmission = {
+	readonly signal?: AbortSignal;
 	readonly strategyId: string;
-	readonly strategyVersion?: number;
 	readonly idempotencyKey: string;
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly asOfDate?: string;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 	readonly initialCash: number;
-	readonly costConfig?: BacktestCostConfigInput;
-}) {
+} & (
+	| {
+			readonly strategyVersion?: number;
+			readonly costConfig?: BacktestCostConfigInput;
+			readonly studioSpecHash?: never;
+	  }
+	| { readonly strategyVersion: number; readonly costConfig?: never; readonly studioSpecHash: string }
+);
+
+export async function createBacktestRun(input: BacktestSubmission) {
 	const result = await apiClient.post("/api/v1/backtests/runs", {
 		params: { header: { "Idempotency-Key": input.idempotencyKey } },
+		...(input.signal ? { signal: input.signal } : {}),
 		body: {
 			strategy_id: input.strategyId,
+			studio_validation: input.studioSpecHash !== undefined,
+			...(input.studioSpecHash !== undefined ? { expected_spec_hash: input.studioSpecHash } : {}),
 			...(input.strategyVersion !== undefined ? { strategy_version: input.strategyVersion } : {}),
 			start_date: input.startDate,
 			end_date: input.endDate,
@@ -41,6 +53,12 @@ export async function createBacktestRun(input: {
 				: {}),
 		},
 	});
+	if (
+		result.strategy_id !== input.strategyId ||
+		typeof result.run_id !== "string" ||
+		!/^[a-zA-Z0-9_-]+$/.test(result.run_id)
+	)
+		throw new Error("无法确认任务编号及受理策略");
 	return { runId: result.run_id, status: result.status };
 }
 
@@ -55,6 +73,7 @@ import type {
 	BacktestTradeRecord,
 	BacktestYearlyRow,
 	TearsheetAnalytics,
+	VerifiedRerun,
 } from "../types";
 import { legacyBacktestUsage } from "../types";
 
@@ -139,7 +158,7 @@ export async function fetchBacktestRunStatusCounts(params?: {
 	readonly search?: string | undefined;
 }): Promise<Readonly<Record<string, number>>> {
 	const hasParams = params && (params.strategyId || params.search);
-	return apiClient.get(
+	const counts = await apiClient.get(
 		"/api/v1/backtests/runs/status-counts",
 		hasParams
 			? {
@@ -152,6 +171,16 @@ export async function fetchBacktestRunStatusCounts(params?: {
 				}
 			: undefined,
 	);
+	if (
+		!counts ||
+		typeof counts !== "object" ||
+		Array.isArray(counts) ||
+		Object.values(counts).some((count) => !Number.isSafeInteger(count) || count < 0) ||
+		!Number.isSafeInteger(Object.values(counts).reduce((total, count) => total + count, 0))
+	) {
+		throw new Error("回测状态计数无效");
+	}
+	return counts;
 }
 
 export async function fetchBacktestRun(runId: string, signal?: AbortSignal): Promise<BacktestRun> {
@@ -167,6 +196,7 @@ export async function cancelBacktestRun(runId: string): Promise<{ readonly runId
 	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/cancel", {
 		params: { path: { run_id: runId } },
 	});
+	if (dto.run_id !== runId || dto.status !== "cancelled") throw new Error("取消回执与运行不符");
 	return { runId: dto.run_id, status: dto.status };
 }
 
@@ -175,32 +205,6 @@ export async function deleteBacktestRun(runId: string): Promise<boolean> {
 		params: { path: { run_id: runId } },
 	});
 	return receipt.deleted;
-}
-
-export function pollBacktestRun(
-	runId: string,
-	options: {
-		readonly signal?: AbortSignal;
-		readonly intervalMs?: number;
-		readonly onProgress?: (run: BacktestRun) => void;
-		readonly cancelOnAbort?: boolean;
-	} = {},
-): Promise<BacktestRun> {
-	const cancelOnAbort = options.cancelOnAbort ?? true;
-	return pollAsyncTask<BacktestRun>({
-		fetchStatus: (signal) => fetchBacktestRun(runId, signal),
-		isTerminal: (run) => !["pending", "running"].includes(run.status),
-		...(cancelOnAbort
-			? {
-					onCancel: async () => {
-						await cancelBacktestRun(runId);
-					},
-				}
-			: {}),
-		...(options.onProgress ? { onProgress: options.onProgress } : {}),
-		...(options.signal ? { signal: options.signal } : {}),
-		intervalMs: options.intervalMs ?? 500,
-	});
 }
 
 export function mapTearsheetAnalytics(
@@ -262,7 +266,8 @@ function mapFinancialCoverage(
 	}));
 }
 
-export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
+type ReportWithValidation = BacktestReport & { readonly studioResult: BacktestReportResponse["studio_result"] | null };
+export function mapBacktestReport(dto: BacktestReportResponse): ReportWithValidation {
 	const alpha = dto.alpha_stats;
 	const trades = dto.aggregated_trade_stats;
 	const dividends = dto.dividend_statement;
@@ -276,6 +281,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	}
 	return {
 		runId: dto.run_id,
+		studioResult: dto.studio_result ?? null,
 		artifactCreatedAt: dto.artifact_created_at ?? null,
 		benchmarkInstrumentId: dto.benchmark_instrument_id ?? null,
 		coverage: coverage
@@ -549,9 +555,10 @@ function mapYearlyPerformance(
 	};
 }
 
-export async function fetchBacktestReport(runId: string): Promise<BacktestReport> {
+export async function fetchBacktestReport(runId: string, signal?: AbortSignal): Promise<ReportWithValidation> {
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/report", {
 		params: { path: { run_id: runId } },
+		...(signal ? { signal } : {}),
 	});
 	if (dto.run_id !== runId) throw new Error("报告运行身份不一致，请重新核对");
 	return mapBacktestReport(dto);
@@ -664,10 +671,45 @@ export async function fetchBacktestAudit(runId: string): Promise<BacktestAuditRe
 	}));
 }
 
+function validGeneration(value: number | null | undefined): value is number {
+	return value != null && Number.isSafeInteger(value) && value > 0;
+}
+
+function rerunQualification(
+	dto: components["schemas"]["BacktestRequestResponse"],
+): Pick<BacktestRequest, "rerun" | "rerunReason"> {
+	const mode = dto.available_rerun_mode;
+	const generation = dto.current_generation;
+	const fingerprint = dto.rerun_fingerprint;
+	const original = dto.data_generation;
+	const reason = dto.rerun_reason?.trim() ?? "";
+	if (mode == null && dto.rerun_available !== true) return { rerun: null, rerunReason: reason };
+	if (
+		validGeneration(original) &&
+		validGeneration(generation) &&
+		isRerunFingerprint(fingerprint) &&
+		reason &&
+		((mode === "reproduce" &&
+			dto.input_status === "ready" &&
+			dto.rerun_available === true &&
+			original === generation) ||
+			(mode === "modified_rerun" && dto.input_status === "restricted" && dto.rerun_available === false))
+	) {
+		return { rerun: { mode, generation, fingerprint }, rerunReason: reason };
+	}
+	return { rerun: null, rerunReason: "无法核对复算条件。请重新读取原报告。" };
+}
+
 export async function fetchBacktestRequest(runId: string): Promise<BacktestRequest> {
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/request", {
 		params: { path: { run_id: runId } },
 	});
+	if (dto.run_id !== runId) throw new Error("请求凭证与当前运行不符。请重新读取。");
+	const comparison = dto.input_diff?.["parent_run_id"];
+	const origin = dto.input_diff?.["origin"];
+	const reason = dto.input_diff?.["reason"];
+	const comparisonRunId = typeof comparison === "string" && comparison.trim() ? comparison : null;
+	const inputDifference = typeof reason === "string" && reason.trim() ? reason : null;
 	const summary = dto.participation_summary ?? null;
 
 	return {
@@ -683,7 +725,18 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		inputStatus: dto.input_status,
 		frozenAt: dto.frozen_at,
 		dataVersionId: dto.data_version_id ?? null,
-		rerunAvailable: dto.rerun_available === true,
+		clock:
+			dto.as_of_date &&
+			isValidIsoCalendarDate(dto.as_of_date) &&
+			(dto.phase === "PRE_OPEN" || dto.phase === "POST_CLOSE")
+				? { asOfDate: dto.as_of_date, phase: dto.phase }
+				: null,
+		comparisonRunId,
+		...rerunQualification(dto),
+		dataGeneration: validGeneration(dto.data_generation) ? dto.data_generation : null,
+		differenceOrigin:
+			comparisonRunId && inputDifference && (origin === "user" || origin === "system") ? origin : "unverified",
+		inputDifference,
 		reason: dto.reason,
 		members: dto.members ?? [],
 		limitations: dto.limitations ?? [],
@@ -739,10 +792,27 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 	};
 }
 
-export async function retryBacktestRun(input: { readonly runId: string; readonly idempotencyKey: string }) {
+export async function retryBacktestRun(input: {
+	readonly runId: string;
+	readonly idempotencyKey: string;
+	readonly rerun: VerifiedRerun | null;
+}) {
 	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/retry", {
-		params: { path: { run_id: input.runId }, header: { "Idempotency-Key": input.idempotencyKey } },
+		params: {
+			path: { run_id: input.runId },
+			query: input.rerun
+				? {
+						mode: input.rerun.mode,
+						expected_generation: input.rerun.generation,
+						expected_rerun_fingerprint: input.rerun.fingerprint,
+					}
+				: {},
+			header: { "Idempotency-Key": input.idempotencyKey },
+		},
 	});
+	if (dto.parent_run_id !== input.runId || !isChildRun(dto.run_id, input.runId)) {
+		throw new Error("无法核对新运行回执与原请求的关系。请用同一次请求重试。");
+	}
 	return { runId: dto.run_id };
 }
 

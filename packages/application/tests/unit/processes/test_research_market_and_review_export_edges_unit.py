@@ -642,14 +642,19 @@ def test_review_markdown_export_renders_all_optional_sections_and_error_fallback
     assert "1/3 个时段采用行业等权" in mixed
     assert "2/3 个时段采用指数权重" in mixed
     assert "1/3 个时段无当时可见的指数权重" in mixed
-    cockpit_ns.brinson.periods_count = 0
-    cockpit_ns.brinson.benchmark_fallback_reason = "no_active_portfolio_periods"
-    empty = render_periodic_review_markdown(
-        cockpit=cockpit_full, tag_stats=tags, intraday_tca=None, drift=None
-    ).markdown
-    assert "没有可供比较的归因时段" in empty
-    assert "no_active_portfolio_periods" not in empty
-    assert "| 组合收益 | 基准收益 | 超额收益 |" not in empty
+    for count, reason in (
+        (3, "no_active_portfolio_periods"),
+        (0, None),
+        (0, "no_active_portfolio_periods"),
+    ):
+        cockpit_ns.brinson.periods_count = count
+        cockpit_ns.brinson.benchmark_fallback_reason = reason
+        empty = render_periodic_review_markdown(
+            cockpit=cockpit_full, tag_stats=tags, intraday_tca=None, drift=None
+        ).markdown
+        assert empty.count("没有可供比较的归因时段") == 2
+        assert "no_active_portfolio_periods" not in empty
+        assert "| 组合收益 | 基准收益 | 超额收益 |" not in empty
     assert "最新账本修订" in rendered.markdown
     assert "计划偏差复盘" in rendered.markdown
     assert "未关联计划核查" in rendered.markdown

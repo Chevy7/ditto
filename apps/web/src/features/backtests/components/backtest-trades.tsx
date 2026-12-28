@@ -16,6 +16,7 @@ import { isBacktestInProgress } from "../types";
 
 export interface BacktestTradesProps {
 	readonly jobId: string;
+	readonly runMode?: "follow" | "snapshot";
 	readonly onOpenQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
@@ -34,10 +35,10 @@ function tradeRowKey(trade: BacktestTradeRecord): string {
 	return `${trade.instrumentId}:${trade.tradeDate}:${trade.entryDate}:${trade.exitDate}:${trade.quantity}`;
 }
 
-export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps) {
+export function BacktestTrades({ jobId, runMode = "follow", onOpenQuickChart }: BacktestTradesProps) {
 	const [offset, setOffset] = useState(0);
 	const [activeKey, setActiveKey] = useState<string | null>(null);
-	const runQuery = useBacktestRun(jobId);
+	const runQuery = useBacktestRun(jobId, runMode);
 	const run = runQuery.data;
 	const running = isBacktestInProgress(run?.status);
 	const query = useBacktestTrades(jobId, offset, !!run && !running && run.reportState !== "missing");

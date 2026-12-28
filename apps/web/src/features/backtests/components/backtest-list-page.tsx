@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readFailure } from "@/api/operation-result";
 import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
@@ -9,6 +10,7 @@ import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
@@ -224,25 +226,26 @@ function BacktestDirectory({
 		if (!run) break;
 		compareRuns.push(run);
 	}
-	const catalogCounts = statusCountsQuery.data;
-	const totalCatalogCount =
-		catalogCounts !== undefined ? Object.values(catalogCounts).reduce((acc, n) => acc + n, 0) : runs.length;
-	const completedCount = catalogCounts?.["completed"] ?? runs.filter((run) => run.status === "completed").length;
-	const activeCount =
-		catalogCounts !== undefined
-			? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0)
-			: runs.filter((run) => isBacktestInProgress(run.status)).length;
-	const filteredCatalogCount =
-		status === "all"
-			? totalCatalogCount
+	const catalogCounts = statusCountsQuery.isSuccess ? statusCountsQuery.data : undefined;
+	const completedCount = catalogCounts ? (catalogCounts["completed"] ?? 0) : null;
+	const activeCount = catalogCounts ? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0) : null;
+	const filteredCatalogCount = !catalogCounts
+		? null
+		: status === "all"
+			? Object.values(catalogCounts).reduce((total, n) => total + n, 0)
 			: status === "active"
 				? activeCount
-				: (catalogCounts?.[status] ?? filtered.length);
+				: (catalogCounts[status] ?? 0);
 	useEffect(() => {
-		if (catalogCounts && !statusCountsQuery.isFetching && pageOffset > 0 && pageOffset >= filteredCatalogCount) {
+		if (
+			filteredCatalogCount !== null &&
+			!statusCountsQuery.isFetching &&
+			pageOffset > 0 &&
+			pageOffset >= filteredCatalogCount
+		) {
 			setPageOffset(Math.max(0, Math.floor((filteredCatalogCount - 1) / PAGE_SIZE) * PAGE_SIZE));
 		}
-	}, [catalogCounts, statusCountsQuery.isFetching, filteredCatalogCount, pageOffset]);
+	}, [statusCountsQuery.isFetching, filteredCatalogCount, pageOffset]);
 	const statuses = useMemo(
 		() => [...new Set([...(catalogCounts ? Object.keys(catalogCounts) : []), ...runs.map((r) => r.status)])].sort(),
 		[catalogCounts, runs],
@@ -309,8 +312,28 @@ function BacktestDirectory({
 						<p className="text-xs text-(--status-warn-fg)">独立报告目录 · 不计入 {effectiveAsOf} 当时可知信息</p>
 					)}
 					<p className="text-sm text-(--text-secondary)" data-testid="compare-selection-count">
-						{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
+						{compareIds.length}/{MAX_COMPARE_RUNS} 对比 ·{" "}
+						{catalogCounts
+							? `${completedCount} 已完成 · ${activeCount} 进行中`
+							: statusCountsQuery.isError
+								? "计数待核实"
+								: "正在读取计数"}
 					</p>
+					{statusCountsQuery.isError && (
+						<div className="flex flex-wrap items-center gap-2 text-xs">
+							<span role="alert">回测计数{readFailure(statusCountsQuery.error)}，目录与本地勾选仍可独立查看。</span>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								disabled={statusCountsQuery.isFetching}
+								onClick={() => void statusCountsQuery.refetch()}
+							>
+								重试回测计数
+							</Button>
+							<ActionDiagnostic operation="jobs" error={statusCountsQuery.error} />
+						</div>
+					)}
 				</div>
 				<label className="min-w-40 flex-1 sm:ml-auto sm:max-w-60">
 					<span className="sr-only">搜索回测运行</span>
@@ -490,14 +513,21 @@ function BacktestDirectory({
 									{compareError}
 								</p>
 							)}
-							{query.error ? (
+							{query.isError && (
 								<div className="flex flex-col items-start gap-2 py-2 text-xs text-(--status-danger-fg)">
-									<p role="alert">{describeApiError(query.error)}</p>
-									<Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+									<p role="alert">
+										回测目录{readFailure(query.error)}
+										{query.dataUpdatedAt
+											? `。上次读取于 ${new Date(query.dataUpdatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}，仅供核对。`
+											: ""}
+									</p>
+									<ActionDiagnostic operation="jobs" error={query.error} />
+									<Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
 										重试回测目录
 									</Button>
 								</div>
-							) : query.isLoading && runs.length === 0 ? (
+							)}
+							{query.isError && filtered.length === 0 ? null : query.isLoading && runs.length === 0 ? (
 								<p className="py-2 text-xs text-(--text-secondary)">正在加载回测记录…</p>
 							) : (
 								<BacktestRunsTable
@@ -509,10 +539,10 @@ function BacktestDirectory({
 									search={search}
 									onSelectRun={setSelectedRunId}
 									onToggleCompare={handleToggleCompare}
-									onDeleteRun={handleDeleteRun}
+									onDeleteRun={query.isSuccess ? handleDeleteRun : undefined}
 								/>
 							)}
-							{filteredCatalogCount > PAGE_SIZE && (
+							{filteredCatalogCount !== null && filteredCatalogCount > PAGE_SIZE && (
 								<div className="flex items-center justify-between border-t border-(--border-subtle) pt-2 text-sm text-(--text-secondary)">
 									<span className="font-tabular">
 										第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页 · 共 {filteredCatalogCount} 条

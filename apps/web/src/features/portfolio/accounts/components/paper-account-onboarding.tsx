@@ -7,6 +7,7 @@ import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { describeApiError } from "@/lib/api-error-text";
 import { createPaperAccount, createPaperSession } from "../../api/paper-accounts";
 import { paperAccountsQueryOptions, paperSessionsQueryOptions } from "../queries/accounts-queries";
+import { AccountDirectoryProblem } from "./account-directory-problem";
 import { AccountIdentityStrip } from "./account-identity-strip";
 
 export interface PaperStrategyOption {
@@ -37,11 +38,13 @@ function mintSlugId(prefix: string): string {
 
 function SessionResumeList({
 	onWorkspaceSelected,
+	accountsQuery,
 }: {
+	readonly accountsQuery: ReturnType<typeof usePaperAccounts>;
 	readonly onWorkspaceSelected?: ((accountId: string, sessionId: string) => void) | undefined;
 }) {
 	const [expandedAccountId, setExpandedAccountId] = useState<string | null>(null);
-	const accountsQuery = useQuery(paperAccountsQueryOptions());
+
 	const sessionsQuery = useQuery(paperSessionsQueryOptions(expandedAccountId ?? ""));
 	const accounts = accountsQuery.data ?? [];
 
@@ -56,17 +59,14 @@ function SessionResumeList({
 			</div>
 			{accountsQuery.isLoading && <LoadingSkeleton variant="table" rows={3} />}
 			{accountsQuery.isError && (
-				<div
-					role="alert"
-					className="flex items-center justify-between border-l-2 border-(--status-danger-fg) pl-3 py-1.5 text-xs"
-				>
-					<span>PAPER 账户目录读取失败：{describeApiError(accountsQuery.error)}</span>
-					<Button type="button" variant="outline" size="xs" onClick={() => void accountsQuery.refetch()}>
-						重试
-					</Button>
-				</div>
+				<AccountDirectoryProblem
+					name="模拟"
+					error={accountsQuery.error}
+					pending={accountsQuery.isFetching}
+					retry={() => void accountsQuery.refetch()}
+				/>
 			)}
-			{accountsQuery.data && accounts.length === 0 && (
+			{accountsQuery.isSuccess && accounts.length === 0 && (
 				<p className="border-y border-(--border-subtle) py-4 text-xs text-(--text-secondary)">
 					还没有 PAPER 账户；可在下方创建第一个，之后重启也能从这里找回。
 				</p>
@@ -99,11 +99,14 @@ function SessionResumeList({
 									<li className="bg-(--surface-canvas) px-3 py-2">
 										{sessionsQuery.isLoading && <LoadingSkeleton variant="table" rows={2} />}
 										{sessionsQuery.isError && (
-											<p role="alert" className="py-2 text-xs text-(--status-danger-fg)">
-												会话目录读取失败：{describeApiError(sessionsQuery.error)}
-											</p>
+											<AccountDirectoryProblem
+												name="会话"
+												error={sessionsQuery.error}
+												pending={sessionsQuery.isFetching}
+												retry={() => void sessionsQuery.refetch()}
+											/>
 										)}
-										{sessionsQuery.data && sessionsQuery.data.length === 0 && (
+										{sessionsQuery.isSuccess && sessionsQuery.data.length === 0 && (
 											<p className="py-2 text-xs text-(--text-tertiary)">该账户暂无会话；可从右侧入口创建。</p>
 										)}
 										{sessionsQuery.data && sessionsQuery.data.length > 0 && (
@@ -140,7 +143,12 @@ function SessionResumeList({
 	);
 }
 
+function usePaperAccounts() {
+	return useQuery(paperAccountsQueryOptions());
+}
+
 export function PaperOnboarding({ asOf, strategyOptions = [], onWorkspaceSelected }: PaperOnboardingProps) {
+	const accountsQuery = usePaperAccounts();
 	const [accountName, setAccountName] = useState("");
 	const [strategyId, setStrategyId] = useState(() => strategyOptions[0]?.strategyId ?? "");
 	const [initialCash, setInitialCash] = useState("1000000");
@@ -150,6 +158,7 @@ export function PaperOnboarding({ asOf, strategyOptions = [], onWorkspaceSelecte
 
 	const effectiveStrategyId = strategyId || strategyOptions[0]?.strategyId || "";
 	const ready =
+		accountsQuery.isSuccess &&
 		accountName.trim() !== "" &&
 		initialCash.trim() !== "" &&
 		Number(initialCash) > 0 &&
@@ -196,7 +205,7 @@ export function PaperOnboarding({ asOf, strategyOptions = [], onWorkspaceSelecte
 			<WorkspaceSplitLayout
 				className="min-h-0 flex-1"
 				rightWidth="380px"
-				left={<SessionResumeList onWorkspaceSelected={onWorkspaceSelected} />}
+				left={<SessionResumeList accountsQuery={accountsQuery} onWorkspaceSelected={onWorkspaceSelected} />}
 				right={
 					<section aria-label="创建模拟账户" className="space-y-4 bg-(--surface-canvas) p-4">
 						<div>

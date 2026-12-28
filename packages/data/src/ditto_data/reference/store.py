@@ -49,6 +49,7 @@ from ditto_data.reference._writers import (
     upsert_instruments_in_conn,
     upsert_taxonomy_sectors_in_conn,
 )
+from ditto_data.reference.instrument_lookup import search_master
 
 __all__ = [
     "REFERENCE_BASELINE_VERSION",
@@ -697,6 +698,7 @@ class ReferenceStore:
         asset_class: str | None = None,
         is_active: bool | None = None,
         search: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         """Return server-side aggregated instrument counts grouped by exchange."""
         active_flag = None if is_active is None else (1 if is_active else 0)
@@ -707,6 +709,7 @@ class ReferenceStore:
                 SELECT exchange, COUNT(*) AS cnt
                 FROM instrument
                 WHERE (? IS NULL OR asset_class = ?)
+                  AND asset_class NOT IN (SELECT value FROM json_each(?))
                   AND (? IS NULL OR is_active = ?)
                   AND (
                       ? IS NULL
@@ -720,6 +723,7 @@ class ReferenceStore:
                 (
                     asset_class,
                     asset_class,
+                    json.dumps(sorted(excluded_asset_classes)),
                     active_flag,
                     active_flag,
                     like_val,
@@ -751,6 +755,29 @@ class ReferenceStore:
             if iid is not None and (item := summaries.get(iid)) is not None:
                 out[iid] = item
         return out
+
+    def search_catalog(
+        self,
+        *,
+        term: str,
+        through: date,
+        former_names: Iterable[tuple[int, str]],
+        asset_class: str | None,
+        exchange: str | None,
+        is_active: bool | None,
+        instrument_ids: set[int] | None,
+    ) -> list[InstrumentMasterRow]:
+        """Search the current display catalog, including previously used identifiers."""
+        return search_master(
+            self._get_master_snapshot(),
+            term=term,
+            through=through,
+            former_names=former_names,
+            asset_class=asset_class,
+            exchange=exchange,
+            is_active=is_active,
+            instrument_ids=instrument_ids,
+        )
 
     def list_instruments(
         self,

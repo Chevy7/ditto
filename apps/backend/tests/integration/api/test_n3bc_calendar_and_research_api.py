@@ -43,6 +43,7 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
@@ -50,7 +51,10 @@ from ditto_execution.contracts import (
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.account_journal import (
+    AccountJournalIntegrityError,
+    SqliteAccountEventJournal,
+)
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_features.panel.panel_builder import FactorPanelBuilder
@@ -1700,6 +1704,289 @@ def test_first_divergence_status_frozen_window_fees_and_units(tmp_path: Path) ->
         assert compare()["first_divergence_date"] == "2026-10-12"
         report_file.unlink()
         assert compare()["comparison_status"] == "incomparable_no_overlap"
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+def test_calendar_distinguishes_missing_account_from_empty_ledger(
+    tmp_path: Path,
+) -> None:
+    client, ctx = _make_client(tmp_path)
+    path = "/api/v1/markets/calendar"
+    query = {
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "as_of_date": "2026-12-15",
+        "phase": "POST_CLOSE",
+        "category": "dividend",
+        "account_id": "manual-empty",
+    }
+    filtered = {**query, "holdings_only": "true"}
+    try:
+        missing = client.get(path, params=filtered).json()["data"]
+        assert missing["unavailable_sources"] == ["holdings"]
+        assert missing["events"] == []
+        assert missing["active_holding_alert_count"] is None
+        assert missing["exited_holding_event_count"] is None
+        (dividend,) = client.get(path, params=query).json()["data"]["events"]
+        assert dividend["holding_alert_status"] == "unknown"
+        assert dividend["current_shares"] is None
+        assert dividend["estimated_dividend_payout"] is None
+
+        journal = SqliteAccountEventJournal(
+            SQLiteClient(ctx["trading_pool"]), ensure_schema=False
+        )
+        CreateAccountHandler(journal=journal).handle(
+            CreateAccountCommand.manual(
+                account_id="manual-empty",
+                name="Empty Account",
+                opened_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        empty = client.get(path, params=filtered).json()["data"]
+        assert empty["unavailable_sources"] == []
+        assert empty["events"] == []
+        assert empty["active_holding_alert_count"] == 0
+        assert empty["exited_holding_event_count"] == 0
+        combined = client.get(
+            path, params={**filtered, "account_id": "ALL_MANUAL"}
+        ).json()["data"]
+        assert combined["unavailable_sources"] == []
+        assert combined["active_holding_alert_count"] == 1
+        assert combined["events"][0]["current_shares"] == 500
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("storage_error", [AccountJournalIntegrityError, OSError])
+def test_calendar_source_failures_limit_only_dependent_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, storage_error: type[Exception]
+) -> None:
+    client, ctx = _make_client(tmp_path)
+    path = "/api/v1/markets/calendar"
+    query = {
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "as_of_date": "2026-12-15",
+        "phase": "POST_CLOSE",
+    }
+    read = LakeQueryService.query
+    reads: list[str] = []
+
+    def fail_unlock(
+        lake: LakeQueryService, dataset_key: str, **kwargs: Any
+    ) -> pl.DataFrame:
+        reads.append(dataset_key)
+        if dataset_key == "corp_share_unlock_events":
+            raise OSError("disk read failed")
+        return read(lake, dataset_key, **kwargs)
+
+    def fail_positions(_journal: object) -> None:
+        raise storage_error("positions unavailable")
+
+    try:
+        created = client.post(
+            path + "/events",
+            json={
+                "event_date": "2026-12-20",
+                "title": "私人日程",
+                "category": "personal",
+            },
+        )
+        assert created.status_code == 201, created.text
+        private = created.json()["data"]["event_id"]
+        # The same as-of date with no source file and with an observed empty
+        # partition must not give the same holding assurance.
+        missing = client.get(path, params={**query, "category": "earnings"}).json()[
+            "data"
+        ]
+        assert missing["unavailable_sources"] == ["earnings"]
+        assert missing["active_holding_alert_count"] is None
+        writer = LakePartitionWriter(
+            lake_root=tmp_path / "lake",
+            catalog_store=LakeCatalogStore(tmp_path / "state"),
+        )
+        for dataset in (
+            "fin_earnings_events",
+            "corp_insider_trade_events",
+            "corp_share_unlock_events",
+            "corp_repurchase_events",
+        ):
+            writer.write_partition(dataset, empty_lake_frame(dataset))
+        with monkeypatch.context() as patch:
+            patch.setattr(LakeQueryService, "query", fail_unlock)
+            result = client.get(path, params=query)
+            assert result.status_code == 200, result.text
+            data = result.json()["data"]
+            assert data["unavailable_sources"] == ["share_unlock"]
+            assert data["active_holding_alert_count"] is None
+            assert any(e["event_id"] == private for e in data["events"])
+            assert any(
+                e["category"] == "dividend" and e["holding_alert_active"]
+                for e in data["events"]
+            )
+            reads.clear()
+            only = client.get(
+                path, params={**query, "category": "share_unlock"}
+            ).json()["data"]
+            assert only["unavailable_sources"] == ["share_unlock"]
+            assert reads == ["corp_share_unlock_events"]
+        with monkeypatch.context() as patch:
+            patch.setattr(SqliteAccountEventJournal, "list_accounts", fail_positions)
+            limited = client.get(path, params=query).json()["data"]
+            assert limited["unavailable_sources"] == ["holdings"]
+            assert limited["active_holding_alert_count"] is None
+            dividend = next(e for e in limited["events"] if e["category"] == "dividend")
+            assert dividend["holding_alert_status"] == "unknown"
+            for key in (
+                "current_shares",
+                "holding_alert_active",
+                "estimated_dividend_payout",
+            ):
+                assert dividend[key] is None
+            filtered = client.get(
+                path, params={**query, "holdings_only": "true"}
+            ).json()["data"]
+            assert filtered["unavailable_sources"] == ["holdings"]
+            assert not filtered["events"]
+        restored = client.get(path, params=query).json()["data"]
+        assert restored["unavailable_sources"] == []
+        assert restored["active_holding_alert_count"] > 0
+        assert any(e["event_id"] == private for e in restored["events"])
+        empty = client.get(path, params={**query, "category": "earnings"}).json()[
+            "data"
+        ]
+        assert empty["events"] == []
+        assert empty["unavailable_sources"] == []
+        assert empty["active_holding_alert_count"] == 0
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_calendar_long_disclosure_requires_same_day_version_and_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, ctx = _make_client(tmp_path)
+    path = "/api/v1/markets/calendar"
+    query = {
+        "start_date": "2027-01-01",
+        "end_date": "2027-01-31",
+        "as_of_date": "2026-12-15",
+        "phase": "POST_CLOSE",
+        "category": "share_unlock",
+    }
+    holder = "甲" * 330000
+
+    extra: list[dict[str, object]] = []
+
+    def read(_lake: object, key: str, **_kwargs: object) -> pl.DataFrame:
+        if key != "corp_share_unlock_events":
+            return pl.DataFrame()
+        common = {
+            "instrument_id": 603501,
+            "unlock_date": date(2027, 1, 5),
+            "event_key": "a",
+            "share_type": "首发",
+            "holder_name": holder,
+            "is_cancelled": False,
+        }
+        return pl.DataFrame(
+            [
+                {
+                    **common,
+                    "ann_date": date(2026, 12, 10),
+                    "unlock_shares": 200.0,
+                    "superseded_date": date(2026, 12, 15),
+                },
+                {
+                    **common,
+                    "ann_date": date(2026, 12, 14),
+                    "unlock_shares": 100.0,
+                    "superseded_date": date.max,
+                },
+                *extra,
+            ]
+        )
+
+    try:
+        monkeypatch.setattr(LakeQueryService, "query", read)
+        result = client.get(path, params=query)
+        assert result.status_code == 200
+        assert len(result.content) < 5000
+        view = result.json()["data"]
+        [event] = view["events"]
+        assert event["has_full_summary"]
+        assert event["float_share"] == 100.0
+        detail = {k: event[k] for k in ("event_id", "event_date", "category")}
+        detail.update(view["clock"], lake_generation_id=view["lake_generation_id"])
+        full = client.get(path + "/detail", params=detail)
+        assert full.status_code == 200, full.text[:160]
+        assert full.json()["data"]["summary"] == "首发 · " + holder
+        assert full.json()["data"]["unlock_batches"] == []
+        holder = "同一持有人"
+        extra.append(
+            {
+                "instrument_id": 603501,
+                "unlock_date": date(2027, 1, 5),
+                "ann_date": date(2026, 12, 14),
+                "holder_name": holder,
+                "share_type": "激励",
+                "unlock_shares": 55.0,
+                "unlock_share_ratio": 0.03,
+                "event_key": "a",
+                "is_cancelled": False,
+                "superseded_date": date.max,
+            }
+        )
+        [combined] = client.get(path, params=query).json()["data"]["events"]
+        assert combined["event_id"] == event["event_id"]
+        assert combined["float_share"] == 155.0
+        assert "unlock_batches" not in combined
+        assert combined["has_full_summary"]
+        parts = client.get(path + "/detail", params=detail).json()["data"][
+            "unlock_batches"
+        ]
+        assert {
+            item["share_type"]: (item["record_count"], item["float_ratio"])
+            for item in parts
+        } == {
+            "首发": (1, None),
+            "激励": (1, 0.03),
+        }
+        assert len({p["batch_id"] for p in parts}) == 2
+        assert all(holder not in str(p) for p in parts)
+        holder = "修订后的持有人姓名"
+        assert (
+            client.get(path + "/detail", params=detail).json()["data"]["unlock_batches"]
+            == parts
+        )
+        assert (
+            client.get(
+                path + "/detail", params={**detail, "event_date": "2027-01-04"}
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                path + "/detail",
+                params={**detail, "lake_generation_id": view["lake_generation_id"] + 1},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.get(
+                path + "/detail",
+                params={k: v for k, v in detail.items() if k != "phase"},
+            ).status_code
+            == 422
+        )
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

@@ -12,11 +12,13 @@ export const todaySummaryKeys = {
 
 export const todayQueries = {
 	summary: (params: {
+		readonly enabled?: boolean;
 		readonly accountId: string | undefined;
 		readonly watchlistIds: readonly number[];
 		readonly clock: QueryClockKey;
 	}) =>
 		queryOptions({
+			enabled: params.enabled ?? true,
 			queryKey: todaySummaryKeys.view(params.accountId, params.watchlistIds, params.clock),
 			queryFn: () => {
 				const clockParams = toQueryClockParams(params.clock);

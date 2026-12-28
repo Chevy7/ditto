@@ -98,8 +98,15 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("strategy-v3-backtest-results")).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByTestId("strategy-v3-dsr-card")).toBeVisible();
 		await expect(page.getByTestId("strategy-v3-backtest-results")).toContainText("Track 2");
-		await expect(page.getByTestId("strategy-v3-track2-meta")).toContainText(/成交 \d+ 笔/);
-		await expect(page.getByTestId("strategy-v3-track2-meta")).toContainText("spec_hash");
+		const track2Meta = page.getByTestId("strategy-v3-track2-meta");
+		await expect(track2Meta).toContainText(/成交 \d+ 笔 · 版本/);
+		const identity = track2Meta.getByRole("button", { expanded: false });
+		await expect(identity).toHaveAttribute("title", /^strategy-spec-v3:sha256:[0-9a-f]{64}$/);
+		const specHash = await identity.getAttribute("title");
+		if (!specHash) throw new Error("Missing strategy version identity");
+		await identity.click();
+		await expect(track2Meta.locator("code")).toHaveText(specHash);
+		await track2Meta.getByRole("button", { expanded: true }).click();
 		await expect(page.getByTestId("strategy-v3-wf-summary")).toContainText("样本不足 · 未验证");
 		const persistedRunLink = page.getByTestId("strategy-v3-persisted-run-link");
 		await expect(persistedRunLink).toBeVisible();

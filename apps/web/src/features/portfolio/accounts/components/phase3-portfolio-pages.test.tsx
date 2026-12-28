@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { server } from "@/test/setup-msw";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
-import { pendingCorporateActionsQueryOptions } from "../queries/accounts-queries";
+import { manualAccountsQueryOptions, pendingCorporateActionsQueryOptions } from "../queries/accounts-queries";
 import { UnifiedAccountsPage } from "./unified-accounts-page";
 
 vi.mock("@/components/chart", async () => {
@@ -49,8 +49,7 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
-function createWrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function createWrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -598,118 +597,136 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(await screen.findByTestId("review-cash-identity")).toBeInTheDocument();
 	});
 
-	it("RiskPage renders concentration KPIs, SW/cap exposure bars, and all 4 factor IC decay health lights", async () => {
-		server.use(
-			http.get("/api/v1/portfolio/risk/overview", ({ request }) =>
-				HttpResponse.json({
-					data: {
-						as_of_date: new URL(request.url).searchParams.get("as_of_date"),
-						phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
-						lake_generation_id: 10,
-						account_id: "manual-a",
-						account_state: "ready",
-						total_equity: 248_000,
-						cash_weight: 0.185,
-						position_count: 4,
-						top1_weight: 0.28,
-						top3_weight: 0.68,
-						top5_weight: 0.815,
-						hhi: 0.22,
-						var_95_daily_rate: 0.0185,
-						annualized_volatility_rate: 0.174,
-						max_drawdown_rate: -0.064,
-						realized_account_max_drawdown_rate: -0.042,
-						realized_account_observation_days: 60,
-						current_holdings_simulated_120d_risk: {
-							label: "120d_current_holdings_simulation",
-							window_days: 120,
-							sample_days: 120,
-							max_drawdown_rate: -0.064,
-							annualized_volatility_rate: 0.174,
+	it.each([true, false])(
+		"RiskPage reads the selected account and its factor IC decay lights (outage %s)",
+		async (outage) => {
+			const reads: string[] = [];
+
+			server.use(
+				http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
+					reads.push(request.url);
+					if (outage && reads.length === 1) return HttpResponse.json({ detail: "SECRET-RISK-RAW" }, { status: 503 });
+					return HttpResponse.json({
+						data: {
+							as_of_date: new URL(request.url).searchParams.get("as_of_date"),
+							phase: new URL(request.url).searchParams.get("phase") ?? "POST_CLOSE",
+							lake_generation_id: 10,
+							account_id: "manual-a",
+							account_state: "ready",
+							total_equity: 248_000,
+							cash_weight: 0.185,
+							position_count: 4,
+							top1_weight: 0.28,
+							top3_weight: 0.68,
+							top5_weight: 0.815,
+							hhi: 0.22,
 							var_95_daily_rate: 0.0185,
+							annualized_volatility_rate: 0.174,
+							max_drawdown_rate: -0.064,
+							realized_account_max_drawdown_rate: -0.042,
+							realized_account_observation_days: 60,
+							current_holdings_simulated_120d_risk: {
+								label: "120d_current_holdings_simulation",
+								window_days: 120,
+								sample_days: 120,
+								max_drawdown_rate: -0.064,
+								annualized_volatility_rate: 0.174,
+								var_95_daily_rate: 0.0185,
+							},
+							industry_exposures: [
+								{ label: "食品饮料", market_value: 69_440, weight: 0.28, position_count: 1 },
+								{ label: "电子", market_value: 59_520, weight: 0.24, position_count: 1 },
+							],
+							market_cap_exposures: [
+								{ label: "大盘 (>500亿)", market_value: 153_760, weight: 0.62, position_count: 2 },
+							],
+							factor_health: [
+								{
+									strategy_id: "strat-v3-1",
+									factor_name: "20日动量",
+									as_of_date: "2026-10-15",
+									rolling_ic_20d: 0.055,
+									rolling_ic_60d: 0.048,
+									rolling_ic_252d: 0.041,
+									icir_60d: 1.32,
+									decay_ratio_60d_vs_252d: 1.17,
+									sample_count: 252,
+									valid_days: 252,
+									target_window_days: 252,
+									status: "healthy",
+									evaluation_status: "healthy",
+								},
+								{
+									strategy_id: "strat-v3-1",
+									factor_name: "5日反转",
+									as_of_date: "2026-10-15",
+									rolling_ic_20d: -0.012,
+									rolling_ic_60d: 0.011,
+									rolling_ic_252d: 0.025,
+									icir_60d: 0.28,
+									decay_ratio_60d_vs_252d: 0.44,
+									sample_count: 252,
+									valid_days: 252,
+									target_window_days: 252,
+									status: "degrading",
+									evaluation_status: "warning",
+								},
+								{
+									strategy_id: "strat-v3-2",
+									factor_name: "失效估值",
+									as_of_date: "2026-10-15",
+									rolling_ic_20d: -0.04,
+									rolling_ic_60d: -0.03,
+									rolling_ic_252d: 0.02,
+									icir_60d: -0.5,
+									decay_ratio_60d_vs_252d: -1.5,
+									sample_count: 252,
+									valid_days: 252,
+									target_window_days: 252,
+									status: "broken",
+									evaluation_status: "decay",
+								},
+								{
+									strategy_id: "strat-v3-2",
+									factor_name: "新因子",
+									as_of_date: "2026-10-15",
+									rolling_ic_20d: null,
+									rolling_ic_60d: null,
+									rolling_ic_252d: null,
+									icir_60d: null,
+									decay_ratio_60d_vs_252d: null,
+									sample_count: 8,
+									valid_days: 8,
+									target_window_days: 252,
+									status: "insufficient_history",
+									evaluation_status: "insufficient_sample",
+								},
+							],
 						},
-						industry_exposures: [
-							{ label: "食品饮料", market_value: 69_440, weight: 0.28, position_count: 1 },
-							{ label: "电子", market_value: 59_520, weight: 0.24, position_count: 1 },
-						],
-						market_cap_exposures: [{ label: "大盘 (>500亿)", market_value: 153_760, weight: 0.62, position_count: 2 }],
-						factor_health: [
-							{
-								strategy_id: "strat-v3-1",
-								factor_name: "20日动量",
-								as_of_date: "2026-10-15",
-								rolling_ic_20d: 0.055,
-								rolling_ic_60d: 0.048,
-								rolling_ic_252d: 0.041,
-								icir_60d: 1.32,
-								decay_ratio_60d_vs_252d: 1.17,
-								sample_count: 252,
-								valid_days: 252,
-								target_window_days: 252,
-								status: "healthy",
-								evaluation_status: "healthy",
-							},
-							{
-								strategy_id: "strat-v3-1",
-								factor_name: "5日反转",
-								as_of_date: "2026-10-15",
-								rolling_ic_20d: -0.012,
-								rolling_ic_60d: 0.011,
-								rolling_ic_252d: 0.025,
-								icir_60d: 0.28,
-								decay_ratio_60d_vs_252d: 0.44,
-								sample_count: 252,
-								valid_days: 252,
-								target_window_days: 252,
-								status: "degrading",
-								evaluation_status: "warning",
-							},
-							{
-								strategy_id: "strat-v3-2",
-								factor_name: "失效估值",
-								as_of_date: "2026-10-15",
-								rolling_ic_20d: -0.04,
-								rolling_ic_60d: -0.03,
-								rolling_ic_252d: 0.02,
-								icir_60d: -0.5,
-								decay_ratio_60d_vs_252d: -1.5,
-								sample_count: 252,
-								valid_days: 252,
-								target_window_days: 252,
-								status: "broken",
-								evaluation_status: "decay",
-							},
-							{
-								strategy_id: "strat-v3-2",
-								factor_name: "新因子",
-								as_of_date: "2026-10-15",
-								rolling_ic_20d: null,
-								rolling_ic_60d: null,
-								rolling_ic_252d: null,
-								icir_60d: null,
-								decay_ratio_60d_vs_252d: null,
-								sample_count: 8,
-								valid_days: 8,
-								target_window_days: 252,
-								status: "insufficient_history",
-								evaluation_status: "insufficient_sample",
-							},
-						],
-					},
+					});
 				}),
-			),
-		);
+			);
 
-		render(<RiskPage />, { wrapper: createWrapper() });
+			render(<RiskPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
+			if (outage) {
+				const retry = await screen.findByRole("button", { name: "重试风险总览" });
+				expect(screen.getByRole("button", { name: "复制风险试算诊断" })).toBeVisible();
+				expect(screen.queryByText(/食品饮料/)).toBeNull();
+				fireEvent.click(retry);
+			}
 
-		expect(await screen.findByTestId("portfolio-risk-v2-page")).toBeInTheDocument();
-		expect(await screen.findByText(/食品饮料/)).toBeInTheDocument();
-		expect(screen.getByText(/大盘/)).toBeInTheDocument();
-		expect(screen.getByText("20日动量")).toBeInTheDocument();
-		expect(screen.getByText("5日反转")).toBeInTheDocument();
-		expect(screen.getByText("失效估值")).toBeInTheDocument();
-		expect(screen.getByText("新因子")).toBeInTheDocument();
-	});
+			expect(await screen.findByTestId("portfolio-risk-v2-page")).toBeInTheDocument();
+			expect(await screen.findByText(/食品饮料/)).toBeInTheDocument();
+			expect(reads).toHaveLength(outage ? 2 : 1);
+			expect(new Set(reads).size).toBe(1);
+			expect(reads[0]).toContain("manual-a");
+			expect(screen.getByText(/大盘/)).toBeInTheDocument();
+			expect(screen.getByText("20日动量")).toBeInTheDocument();
+			expect(screen.getByText("5日反转")).toBeInTheDocument();
+			expect(screen.getByText("失效估值")).toBeInTheDocument();
+			expect(screen.getByText("新因子")).toBeInTheDocument();
+		},
+	);
 
 	it("ReviewCockpitPage handles zero-change, discrepancy warning, replay overlays, and PNG canvas export", async () => {
 		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:png-mock");
@@ -1078,5 +1095,86 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(within(drawer).getByLabelText("主力资金流")).not.toBeChecked();
 		fireEvent.click(within(drawer).getByTestId("review-bar-replay-toggle"));
 		expect(within(drawer).getByTestId("review-replay-header-metrics")).toHaveTextContent("未来离场与终态 R 已隐匿");
+	});
+});
+
+describe("账户目录未知与确认为空", () => {
+	const fail = () => HttpResponse.json({ detail: "ledger-secret" }, { status: 503 });
+	const empty = () => HttpResponse.json({ data: { accounts: [] } });
+	it("不因实盘目录失败自动打开另一个账户或引导新建", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts", fail),
+			http.get("/api/v1/portfolio/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-1",
+								kind: "paper",
+								name: "模拟主账户",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<UnifiedAccountsPage />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/实盘目录暂不可用/)).toBeInTheDocument();
+		expect(screen.getByRole("tabpanel", { name: "manual 账户面板" })).toBeInTheDocument();
+		expect(screen.queryByText(/已建 0|还没有 MANUAL/)).toBeNull();
+		expect(screen.queryByTestId("paper-auto-follow-panel")).toBeNull();
+		expect(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" })).toBeDisabled();
+		expect(screen.getByTestId("toggle-day0-onboarding-wizard")).toBeDisabled();
+		expect(screen.queryByText(/ledger-secret/)).toBeNull();
+	});
+	it("刷新失败保留已有输入，恢复空目录只重读并允许继续创建", async () => {
+		let down = false;
+		let manualReads = 0;
+		let paperReads = 0;
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () => {
+				manualReads++;
+				return down ? fail() : empty();
+			}),
+			http.get("/api/v1/portfolio/paper/accounts", () => {
+				paperReads++;
+				return empty();
+			}),
+		);
+		render(<UnifiedAccountsPage activeTab="manual" />, { wrapper: createWrapper(client) });
+		await screen.findByText(/还没有 MANUAL/);
+		const name = screen.getByLabelText("账户名称");
+		fireEvent.change(name, { target: { value: "临时输入" } });
+		const before = paperReads;
+		down = true;
+		await act(() => client.invalidateQueries({ queryKey: manualAccountsQueryOptions().queryKey }));
+		const retry = await screen.findByRole("button", { name: "重试读取实盘目录" });
+		expect(screen.queryByText(/已建 0|还没有 MANUAL/)).toBeNull();
+		expect(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" })).toBeDisabled();
+		const total = manualReads;
+		down = false;
+		fireEvent.click(retry);
+		expect(await screen.findByText(/还没有 MANUAL/)).toBeInTheDocument();
+		expect(name).toHaveValue("临时输入");
+		expect(screen.getByRole("button", { name: "创建 MANUAL 账户并入账" })).toBeEnabled();
+		expect(manualReads).toBe(total + 1);
+		expect(paperReads).toBe(before);
+	});
+	it("模拟目录失败时既不报零户也不能新建会话", async () => {
+		server.use(http.get("/api/v1/portfolio/accounts", empty), http.get("/api/v1/portfolio/paper/accounts", fail));
+		render(<UnifiedAccountsPage activeTab="paper" />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/模拟目录暂不可用/)).toBeInTheDocument();
+		expect(screen.queryByText(/已建 0|ledger-secret/)).toBeNull();
+		fireEvent.change(await screen.findByLabelText("Paper 账户名称"), { target: { value: "明日模拟" } });
+		expect(screen.getByRole("button", { name: "创建 PAPER 账户并启动会话" })).toBeDisabled();
+	});
+	it("比较表任一目录不可用时隐藏总户数", async () => {
+		server.use(http.get("/api/v1/portfolio/accounts", empty), http.get("/api/v1/portfolio/paper/accounts", fail));
+		render(<UnifiedAccountsPage activeTab="model" />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/模拟目录暂不可用/)).toBeInTheDocument();
+		expect(screen.queryByText("0 账户")).toBeNull();
 	});
 });

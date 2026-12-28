@@ -131,6 +131,8 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 				http.get("/api/v1/markets/industry-heatmap", () =>
 					HttpResponse.json({
 						data: {
+							projection: "overview",
+							formal_industry_count: 31,
 							trade_date: "2026-12-25",
 							advancing_formal_count: 5,
 							effective_formal_count: 31,
@@ -191,6 +193,100 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		} else {
 			expect(screen.getByText("新上市 (515000)")).toBeVisible();
 			expect(screen.getByText(/动量领跑/)).toBeVisible();
+		}
+	});
+	it.each([
+		["industry-heatmap", "行业热力图", "暂无申万行业热力数据。"],
+		["etf-rotation", "ETF 轮动", "暂无 ETF 轮动数据。"],
+		["macro-quadrants", "宏观总览", "没有共同有效的基准日或后续报价不足，可展开宏观四象限核对。"],
+	] as const)(
+		"separates an unavailable %s from confirmed absence and retries only that view",
+		async (path, name, empty) => {
+			let failed = true;
+			const calls: string[] = [];
+			const observe = ({ request }: { request: Request }) => {
+				const url = new URL(request.url);
+				if (url.searchParams.get("projection") === "overview") calls.push(url.pathname.split("/").at(-1) ?? "");
+			};
+			server.events.on("request:start", observe);
+			server.use(
+				http.get(`/api/v1/markets/${path}`, () => {
+					if (failed) return HttpResponse.json({ detail: "读取临时中断" }, { status: 503 });
+				}),
+			);
+			try {
+				render(<MarketsPage />, { wrapper: wrapper() });
+				const retry = await screen.findByRole("button", { name: `重试${name}` });
+				expect(screen.queryByText(empty)).toBeNull();
+				await waitFor(() => expect(calls).toHaveLength(3));
+				failed = false;
+				await userEvent.click(retry);
+				await waitFor(() => expect(screen.queryByRole("button", { name: `重试${name}` })).toBeNull());
+				expect(calls.slice(3)).toEqual([path]);
+			} finally {
+				server.events.removeListener("request:start", observe);
+			}
+		},
+	);
+	it("marks the same-clock industry result stale when a refresh fails and never carries it to another day", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<MarketsPage />
+			</QueryClientProvider>,
+		);
+		await screen.findByText(/共 2 个行业/);
+		server.use(
+			http.get("/api/v1/markets/industry-heatmap", () => HttpResponse.json({ detail: "暂时中断" }, { status: 503 })),
+		);
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: ["markets", "industry"] });
+		});
+		expect(await screen.findByText(/行业热力图刷新失败，保留上次结果/)).toBeVisible();
+		expect(screen.getByText(/共 2 个行业/)).toBeVisible();
+		act(() => useQueryClockStore.getState().enterHistorical("2026-05-20", "PRE_OPEN"));
+		expect(await screen.findByText(/行业热力图暂时无法读取/)).toBeVisible();
+		expect(screen.queryByText(/共 2 个行业/)).toBeNull();
+	});
+	it("opens only the three projections and caches each separately from its detail", async () => {
+		const calls: string[] = [];
+		function record({ request }: { request: Request }) {
+			const url = new URL(request.url);
+			const key = url.pathname.split("/").at(-1);
+			if (key && ["macro-quadrants", "industry-heatmap", "etf-rotation"].includes(key)) {
+				calls.push(
+					[
+						key,
+						url.searchParams.get("projection") ?? "full",
+						url.searchParams.get("as_of_date"),
+						url.searchParams.get("phase"),
+					].join("/"),
+				);
+			}
+		}
+		server.events.on("request:start", record);
+		try {
+			const user = userEvent.setup();
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await screen.findByText(/共 2 个行业/);
+			const surfaces = ["macro-quadrants", "industry-heatmap", "etf-rotation"];
+			const summary = surfaces.map((s) => `${s}/overview/2026-12-25/POST_CLOSE`);
+			expect(calls.toSorted()).toEqual(summary.toSorted());
+			for (const [tab, testId] of [
+				["macro", "macro-quadrant-erp"],
+				["industry", "industry-area-amount"],
+				["etf", "etf-bucket-all"],
+			] as const) {
+				await user.click(screen.getByTestId(`markets-view-tab-${tab}`));
+				await screen.findByTestId(testId);
+			}
+			await user.click(screen.getByTestId("markets-view-tab-overview"));
+			await screen.findByText(/共 2 个行业/);
+			expect(calls.toSorted()).toEqual(
+				[...summary, ...surfaces.map((s) => `${s}/full/2026-12-25/POST_CLOSE`)].toSorted(),
+			);
+		} finally {
+			server.events.removeListener("request:start", record);
 		}
 	});
 	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
@@ -313,12 +409,14 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 				http.get("/api/v1/markets/industry-heatmap", () =>
 					HttpResponse.json({
 						data: {
+							projection: "overview",
+							formal_industry_count: 31,
 							trade_date: "2026-12-25",
 							advancing_formal_count: advancing,
 							effective_formal_count: 31,
 							expected_formal_count: 31,
 							data_available: true,
-							industries: groups,
+							industries: groups.slice(0, 24),
 							unclassified_summary: { stock_count: 1, sample_tickers: [] },
 						},
 					}),
@@ -329,6 +427,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			await waitFor(() => expect(hero).toHaveTextContent(`申万一级 · 12-25 · ${advancing}/31 行业上涨`));
 			expect(hero).toHaveTextContent("跨资产环境 · 12-17 · 均衡");
 			expect(hero).not.toHaveTextContent(`${advancing}/32`);
+			expect(screen.getByText(/共 31 个行业/)).toBeVisible();
 			fireEvent.click(screen.getByText("核对市场数据"));
 			const breadth = screen.getByText(/A 股涨跌.*2026-12-16.*5,104 只/);
 			expect(breadth).toBeVisible();

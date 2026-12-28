@@ -14,6 +14,7 @@ import {
 	type ManualFlowPosition,
 	uploadManualAttachment,
 } from "../../api/manual-accounts";
+import type { ManualPostingOutcome } from "../hooks/use-posting-feedback";
 import {
 	buildManualClockBucketKey,
 	fromManualDraftDirection,
@@ -264,7 +265,25 @@ function toBody(form: EventFormState, key: string): ManualEventRequest {
 	};
 }
 
-export type ManualPostingOutcome = "confirmed" | "rejected" | "unknown";
+function usePostingFocus(disabled: boolean, advancedOpen: boolean, expand: (open: boolean) => void) {
+	const fieldset = useRef<HTMLFieldSetElement>(null);
+	const [rejected, setRejected] = useState<string>();
+	useEffect(() => {
+		if (!rejected || disabled || !fieldset.current) return;
+		// Compare against fields owned by this form. A server pointer is never a selector.
+		const target = Array.from(fieldset.current.querySelectorAll<HTMLElement>("[data-posting-field]")).find(
+			(node) => node.dataset["postingField"] === rejected,
+		);
+		if (!target && !advancedOpen) {
+			expand(true);
+			return;
+		}
+		const controls = "input:not([type=hidden]),textarea,select,button";
+		if (target) (target.matches(controls) ? target : target.querySelector<HTMLElement>(controls))?.focus();
+		setRejected(undefined);
+	}, [disabled, advancedOpen, expand, rejected]);
+	return { fieldset, setRejected };
+}
 
 function matchesPostingForm(intent: ManualPosting, current: EventFormState) {
 	return sameManualPosting(toBody(intent.form, intent.key), toBody(current, intent.key));
@@ -330,12 +349,14 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 function Field({
+	field,
 	label,
 	value,
 	type = "text",
 	hint,
 	onChange,
 }: {
+	readonly field: keyof ManualEventRequest;
 	readonly label: string;
 	readonly value: string;
 	readonly type?: "text" | "date" | "number";
@@ -344,7 +365,7 @@ function Field({
 }) {
 	if (type === "date") {
 		return (
-			<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+			<div data-posting-field={field} className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 				<span>{label}</span>
 				<DittoDateInput ariaLabel={label} value={value} onChange={onChange} className="w-full" />
 				{hint && <span className="text-xs text-(--color-foreground-secondary)">{hint}</span>}
@@ -355,6 +376,7 @@ function Field({
 		<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 			{label}
 			<input
+				data-posting-field={field}
 				aria-label={label}
 				className={INPUT_CLASS}
 				inputMode={type === "number" ? "decimal" : undefined}
@@ -377,6 +399,7 @@ export function ManualAccountEventComposer({
 	positions,
 	instrumentOptions = [],
 	isSearchingInstruments = false,
+	onRetryInstrumentSearch,
 	onInstrumentSearchChange,
 	correctionTarget,
 	incomingPlanDraft,
@@ -391,6 +414,7 @@ export function ManualAccountEventComposer({
 	readonly positions: readonly AccountPositionSnapshot[];
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onRetryInstrumentSearch?: (() => void) | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly correctionTarget?: ManualAccountEvent | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
@@ -460,20 +484,31 @@ export function ManualAccountEventComposer({
 	const replay = confirmed && matchesPostingForm(confirmed, form) ? confirmed : null;
 	const draftKey = replay?.key ?? newKey;
 
+	const { fieldset, setRejected } = usePostingFocus(busy || submitting, advancedOpen, setAdvancedOpen);
+
+	async function send(body: ManualEventRequest) {
+		const result = await onSubmit(body);
+		if (typeof result === "object" && result !== null) {
+			setRejected(result.rejectedField);
+			return "rejected";
+		}
+		return result;
+	}
+
 	async function submit() {
 		if (busy || isHistoricalReadOnly || invalidPosting || (pending && !matchesPending)) return;
 		const original = pending ?? replay;
 		const key = original?.key ?? draftKey;
 		const body = toBody(original?.form ?? form, key);
 		if (isCorrection) {
-			await onSubmit(body);
+			await send(body);
 			return;
 		}
 		const store = useManualDraftsStore.getState();
 		const intent = original ?? { sourceDate: asOf, key, form, payload: JSON.stringify(body) };
 		if (!store.startPosting(draftAccountKey, intent)) return;
 		setSubmitting(true);
-		const result = await onSubmit(body).finally(() => setSubmitting(false));
+		const result = await send(body).finally(() => setSubmitting(false));
 		if (result !== "confirmed" && result !== "rejected") {
 			setPending(intent);
 			return;
@@ -691,6 +726,7 @@ export function ManualAccountEventComposer({
 
 	return (
 		<fieldset
+			ref={fieldset}
 			disabled={busy || submitting}
 			className="min-w-0 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)"
 		>
@@ -820,6 +856,7 @@ export function ManualAccountEventComposer({
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					事件类型
 					<select
+						data-posting-field="event_type"
 						aria-label="事件类型"
 						className={INPUT_CLASS}
 						value={form.eventType}
@@ -832,13 +869,20 @@ export function ManualAccountEventComposer({
 						))}
 					</select>
 				</label>
-				<Field label="交易日期" type="date" value={form.tradeDate} onChange={(value) => change("tradeDate", value)} />
-				<div className="col-span-2">
+				<Field
+					field="trade_date"
+					label="交易日期"
+					type="date"
+					value={form.tradeDate}
+					onChange={(value) => change("tradeDate", value)}
+				/>
+				<div data-posting-field="instrument_id" className="col-span-2">
 					<InstrumentAutocomplete
 						label="标的（代码 / 中文名 / 拼音）"
 						options={instrumentOptions}
 						value={form.instrument}
 						isLoading={isSearchingInstruments}
+						onRetry={onRetryInstrumentSearch}
 						onQueryChange={onInstrumentSearchChange}
 						onSelect={(opt) => change("instrument", opt)}
 						testId="manual-composer-instrument-autocomplete"
@@ -853,6 +897,7 @@ export function ManualAccountEventComposer({
 				form.eventType === "dividend" ? (
 					<>
 						<Field
+							field="gross_amount"
 							label="总额"
 							type="number"
 							value={form.grossAmount}
@@ -862,6 +907,7 @@ export function ManualAccountEventComposer({
 							<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 								资金流时点
 								<select
+									data-posting-field="flow_position"
 									aria-label="资金流时点"
 									className={INPUT_CLASS}
 									value={form.flowPosition}
@@ -876,21 +922,40 @@ export function ManualAccountEventComposer({
 								</select>
 							</label>
 						) : (
-							<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
+							<Field
+								field="fees"
+								label="费用"
+								type="number"
+								value={form.fees}
+								onChange={(value) => change("fees", value)}
+							/>
 						)}
-						<Field label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />
+						<Field field="tax" label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />
 					</>
 				) : (
 					<>
 						<Field
+							field="quantity"
 							label="数量"
 							type="number"
 							hint={quantityHint}
 							value={form.quantity}
 							onChange={(value) => change("quantity", value)}
 						/>
-						<Field label="价格" type="number" value={form.price} onChange={(value) => change("price", value)} />
-						<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
+						<Field
+							field="price"
+							label="价格"
+							type="number"
+							value={form.price}
+							onChange={(value) => change("price", value)}
+						/>
+						<Field
+							field="fees"
+							label="费用"
+							type="number"
+							value={form.fees}
+							onChange={(value) => change("fees", value)}
+						/>
 					</>
 				)}
 			</div>
@@ -918,6 +983,7 @@ export function ManualAccountEventComposer({
 				{advancedOpen && (
 					<div data-testid="manual-composer-advanced-drawer" className="mt-3 grid grid-cols-2 gap-2.5 pb-2">
 						<Field
+							field="settlement_date"
 							label="结算日期"
 							type="date"
 							value={form.settlementDate}
@@ -925,6 +991,7 @@ export function ManualAccountEventComposer({
 						/>
 						{isTradeEvent && (
 							<Field
+								field="gross_amount"
 								label="总额"
 								type="number"
 								value={form.grossAmount}
@@ -932,7 +999,13 @@ export function ManualAccountEventComposer({
 							/>
 						)}
 						{(form.eventType === "deposit" || form.eventType === "withdrawal") && (
-							<Field label="费用" type="number" value={form.fees} onChange={(value) => change("fees", value)} />
+							<Field
+								field="fees"
+								label="费用"
+								type="number"
+								value={form.fees}
+								onChange={(value) => change("fees", value)}
+							/>
 						)}
 						{!(
 							form.eventType === "opening_cash" ||
@@ -942,8 +1015,17 @@ export function ManualAccountEventComposer({
 							form.eventType === "tax" ||
 							form.eventType === "interest" ||
 							form.eventType === "dividend"
-						) && <Field label="税费" type="number" value={form.tax} onChange={(value) => change("tax", value)} />}
+						) && (
+							<Field
+								field="tax"
+								label="税费"
+								type="number"
+								value={form.tax}
+								onChange={(value) => change("tax", value)}
+							/>
+						)}
 						<Field
+							field="external_reference"
 							label="外部凭证号"
 							value={form.externalReference}
 							onChange={(value) => change("externalReference", value)}
@@ -954,6 +1036,7 @@ export function ManualAccountEventComposer({
 								<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 									成交时刻（选填 HH:MM:SS）
 									<input
+										data-posting-field="executed_at"
 										aria-label="成交时刻（HH:MM:SS）"
 										data-testid="manual-event-executed-at"
 										className={INPUT_CLASS}
@@ -967,24 +1050,28 @@ export function ManualAccountEventComposer({
 									</span>
 								</label>
 								<Field
+									field="planned_entry"
 									label="计划入场价（1R）"
 									type="number"
 									value={form.plannedEntry}
 									onChange={(value) => change("plannedEntry", value)}
 								/>
 								<Field
+									field="planned_stop"
 									label="结构止损价（1R）"
 									type="number"
 									value={form.plannedStop}
 									onChange={(value) => change("plannedStop", value)}
 								/>
 								<Field
+									field="planned_target"
 									label="计划目标价（1R）"
 									type="number"
 									value={form.plannedTarget}
 									onChange={(value) => change("plannedTarget", value)}
 								/>
 								<Field
+									field="risk_1r"
 									label="初始风险 1R（元，可自动推算）"
 									type="number"
 									value={form.risk1r}
@@ -1034,6 +1121,7 @@ export function ManualAccountEventComposer({
 									))}
 								<div className="inline-flex items-center gap-1">
 									<input
+										data-posting-field="tags"
 										aria-label="新增自定义标签"
 										placeholder="自定义标签…"
 										value={customTagInput}
@@ -1064,6 +1152,7 @@ export function ManualAccountEventComposer({
 								<label className="cursor-pointer rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)">
 									{uploading ? "上传中…" : "上传本地快照"}
 									<input
+										data-posting-field="attachment_refs"
 										aria-label="上传本地盘面快照"
 										type="file"
 										accept=".png,.jpg,.jpeg,.webp,.md"
@@ -1116,6 +1205,7 @@ export function ManualAccountEventComposer({
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					备注 / 复盘笔记（支持 Markdown）
 					<textarea
+						data-posting-field="note"
 						aria-label="备注"
 						className={`${INPUT_CLASS} min-h-14 resize-y font-sans`}
 						value={form.note}

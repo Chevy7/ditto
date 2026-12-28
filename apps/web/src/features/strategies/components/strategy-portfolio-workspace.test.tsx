@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/errors";
 import * as strategyV3Api from "../api/strategy";
 import * as strategyPortfoliosApi from "../api/strategy-portfolios";
 import { StrategyListPage } from "./strategy-list-page";
@@ -151,6 +152,7 @@ const INITIAL_PORTFOLIO: strategyPortfoliosApi.StrategyPortfolioResponse = {
 describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/strategies", () => {
 	beforeEach(() => {
 		vi.spyOn(strategyV3Api, "listStrategies").mockResolvedValue(ACTIVE_STRATEGIES);
+		vi.spyOn(strategyV3Api, "listSignalStrategies").mockResolvedValue(ACTIVE_STRATEGIES);
 	});
 
 	afterEach(() => {
@@ -419,6 +421,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			makeActiveStrategy("strat-6", "策略六"),
 		];
 		vi.spyOn(strategyV3Api, "listStrategies").mockResolvedValue(sixStrategies);
+		vi.spyOn(strategyV3Api, "listSignalStrategies").mockResolvedValue(sixStrategies);
 
 		const fixedPortfolio: strategyPortfoliosApi.StrategyPortfolioResponse = {
 			...INITIAL_PORTFOLIO,
@@ -441,19 +444,28 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 					fixed_weight: 0.4,
 					enabled: true,
 				},
+				{
+					strategy_id: "strat-dividend",
+					strategy_name: "红利低波底仓",
+					strategy_state: "active",
+					fixed_weight: null,
+					enabled: false,
+				},
 			],
 		};
 
 		vi.spyOn(strategyPortfoliosApi, "listStrategyPortfolios").mockResolvedValue([fixedPortfolio, INITIAL_PORTFOLIO]);
 		const createSpy = vi
 			.spyOn(strategyPortfoliosApi, "createStrategyPortfolio")
-			.mockRejectedValueOnce(new Error("portfolio limit reached"))
+			.mockRejectedValueOnce(new ApiError({ status: 422, message: "portfolio limit reached", payload: null }))
 			.mockResolvedValueOnce(fixedPortfolio);
 		const updateSpy = vi.spyOn(strategyPortfoliosApi, "updateStrategyPortfolio").mockResolvedValue({
 			...fixedPortfolio,
 			status: "paused",
 		});
-		vi.spyOn(strategyPortfoliosApi, "deleteStrategyPortfolio").mockRejectedValueOnce(new Error("delete blocked"));
+		vi.spyOn(strategyPortfoliosApi, "deleteStrategyPortfolio").mockRejectedValueOnce(
+			new ApiError({ status: 409, message: "delete blocked", payload: null }),
+		);
 		const analyticsSpy = vi
 			.spyOn(strategyPortfoliosApi, "getStrategyPortfolioAnalytics")
 			.mockResolvedValueOnce({
@@ -552,12 +564,16 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		}
 		// 6th strategy ignored due to 5-member cap
 		expect(screen.getByTestId("portfolio-member-toggle-strat-6")).toHaveAttribute("aria-pressed", "false");
+		expect(screen.getByTestId("portfolio-form-submit")).toBeDisabled();
 		// Deselect strat-5 -> 4 members
 		fireEvent.click(screen.getByTestId("portfolio-member-toggle-strat-5"));
 		expect(screen.getByTestId("portfolio-member-toggle-strat-5")).toHaveAttribute("aria-pressed", "false");
 		// Equalize button & manual fixed weight input
 		fireEvent.click(screen.getByRole("button", { name: "一键等分固定权重" }));
+		fireEvent.change(screen.getByLabelText("核心 ETF 宏观轮动 固定权重"), { target: { value: "" } });
+		expect(screen.getByTestId("portfolio-form-submit")).toBeDisabled();
 		fireEvent.change(screen.getByLabelText("核心 ETF 宏观轮动 固定权重"), { target: { value: "0.4" } });
+		fireEvent.change(screen.getByLabelText("小市值多因子排雷 固定权重"), { target: { value: "0.1" } });
 		fireEvent.click(screen.getByTestId("portfolio-form-submit"));
 		await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
 		expect(await screen.findByTestId("portfolio-workspace-feedback")).toHaveTextContent("portfolio limit reached");
@@ -567,8 +583,18 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		// Edit status=paused on fixed portfolio
 		fireEvent.click(screen.getByTestId("portfolio-edit-sp-fixed-1"));
 		fireEvent.change(screen.getByLabelText("组合状态"), { target: { value: "paused" } });
+		expect(screen.getByTestId("portfolio-form-submit")).toBeEnabled();
+		expect(screen.getByTestId("portfolio-member-toggle-strat-dividend")).toHaveTextContent("已停用");
 		fireEvent.click(screen.getByTestId("portfolio-form-submit"));
 		await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+		expect(updateSpy.mock.calls[0]?.[1]).toMatchObject({
+			status: "paused",
+			members: [
+				{ strategy_id: "strat-etf-rot", enabled: true, fixed_weight: 0.6 },
+				{ strategy_id: "strat-smallcap", enabled: true, fixed_weight: 0.4 },
+				{ strategy_id: "strat-dividend", enabled: false, fixed_weight: null },
+			],
+		});
 
 		// Switch portfolio card & delete cancel + delete error
 		fireEvent.click(screen.getByRole("button", { name: /双策略均衡组合/ }));

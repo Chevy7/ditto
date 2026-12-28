@@ -78,8 +78,8 @@ export function WatchlistPage({
 	readonly sourceJudgmentId?: string;
 	readonly returnReviewId?: string;
 }) {
-	const searchCatalog = async (term: string, offset: number): Promise<MarketCatalog> => {
-		const catalog = await fetchInstrumentCatalog({ search: term, limit: 20, offset });
+	const searchCatalog = async (term: string, offset: number, signal?: AbortSignal): Promise<MarketCatalog> => {
+		const catalog = await fetchInstrumentCatalog({ search: term, limit: 20, offset }, signal);
 		return { items: catalog.items.map(toMarketInstrument), total: catalog.total };
 	};
 	const resolveEntry = async (instrumentId: number): Promise<MarketCatalogInstrument> => {

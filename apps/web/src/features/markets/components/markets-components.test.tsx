@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { batchUpsertWatchlistItems } from "@/entities/instrument";
+import { batchUpsertWatchlistItems, watchlistItemsKeys } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { WatchlistPage } from "@/workflows/market-pages";
@@ -64,8 +64,7 @@ vi.mock("@/components/chart", async (importOriginal) => {
 	};
 });
 
-function wrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function wrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -359,5 +358,192 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		await expect(within(catalog).findByText("1600.00")).resolves.toBeInTheDocument();
 		expect(screen.getByTestId("watchlist-anchor")).toHaveTextContent("A股 2026-06-01");
 		expect(document.body.textContent).not.toContain("2026-12-11");
+	});
+});
+
+describe("自选清单独立恢复", () => {
+	it("离开清单中止在途读取，迟到的 200 不能计作已看到结果", async () => {
+		let finish: () => void = () => {};
+		const later = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		const started = vi.fn();
+		server.use(
+			http.get("/api/v1/markets/watchlist/items", async () => {
+				started();
+				await later;
+				return HttpResponse.json({ data: { items: [] } });
+			}),
+		);
+		const measure = vi.spyOn(performance, "measure");
+		try {
+			const view = render(<WatchlistPage />, { wrapper: wrapper() });
+			await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+			view.unmount();
+			finish();
+			await waitFor(() =>
+				expect(measure).toHaveBeenCalledWith(
+					"ditto.watchlist",
+					expect.objectContaining({
+						detail: expect.objectContaining({
+							business: "cancelled",
+							page: "left",
+							attemptCount: 1,
+							firstUsableMs: null,
+							attempts: [expect.objectContaining({ status: null, requestId: null })],
+						}),
+					}),
+				),
+			);
+		} finally {
+			finish();
+			measure.mockRestore();
+		}
+	});
+	it("初次失败不引导重建，复制安全诊断，只重试读取", async () => {
+		const user = userEvent.setup();
+		let reads = 0;
+		const requestId = "58997531-a013-45e1-9ad1-31496c312b33";
+		const measure = vi.spyOn(performance, "measure");
+		try {
+			server.use(
+				http.get("/api/v1/markets/watchlist/items", () =>
+					++reads === 1
+						? HttpResponse.json(
+								{ detail: "private-ledger-secret" },
+								{ status: 503, headers: { "X-Request-ID": requestId } },
+							)
+						: HttpResponse.json({ data: { items: [] } }),
+				),
+			);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<WatchlistPage />, { wrapper: wrapper(client) });
+			const retry = await screen.findByRole("button", { name: "重试读取自选" });
+			expect(screen.queryByText("尚未添加标的")).toBeNull();
+			expect(screen.getByRole("button", { name: "添加标的" })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled();
+			await user.click(screen.getByRole("button", { name: "复制自选清单诊断" }));
+			const diagnostic = await navigator.clipboard.readText();
+			expect(diagnostic).toContain(requestId);
+			expect(diagnostic).not.toContain("private-ledger-secret");
+			await user.click(retry);
+			expect(await screen.findByText("尚未添加标的")).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "添加标的" })).toBeEnabled();
+			expect(reads).toBe(2);
+			await waitFor(() =>
+				expect(measure).toHaveBeenCalledWith(
+					"ditto.watchlist",
+					expect.objectContaining({
+						detail: expect.objectContaining({
+							business: "empty",
+							page: "empty",
+							recoveredMs: expect.any(Number),
+							attempts: [
+								expect.objectContaining({ status: 503, requestId }),
+								expect.objectContaining({ status: 200, retry: "user" }),
+							],
+						}),
+					}),
+				),
+			);
+			await act(async () => {
+				await client.invalidateQueries({ queryKey: watchlistItemsKeys.list() });
+			});
+			expect(reads).toBe(3);
+			await waitFor(() =>
+				expect(measure).toHaveBeenLastCalledWith(
+					"ditto.watchlist",
+					expect.objectContaining({
+						detail: expect.objectContaining({
+							business: "empty",
+							page: "empty",
+							attemptCount: 1,
+							recoveredMs: null,
+							attempts: [expect.objectContaining({ status: 200, retry: "initial" })],
+						}),
+					}),
+				),
+			);
+		} finally {
+			measure.mockRestore();
+		}
+	});
+	it.each(["单笔", "批量"])("%s移除断连后等待核验，核验失败只重读清单", async (kind) => {
+		await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
+		const user = userEvent.setup();
+		render(<WatchlistPage />, { wrapper: wrapper() });
+		const remove = await screen.findByRole("button", { name: "移除 贵州茅台" });
+		let release = () => {};
+		const reading = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let deletes = 0;
+		let reads = 0;
+		server.use(
+			http.delete("/api/v1/markets/watchlist/items/:id", () => {
+				deletes++;
+				return HttpResponse.error();
+			}),
+			http.get("/api/v1/markets/watchlist/items", async () => {
+				if (++reads === 1) {
+					await reading;
+					return HttpResponse.json({}, { status: 503 });
+				}
+				return HttpResponse.json({ data: { items: [] } });
+			}),
+		);
+		try {
+			if (kind === "批量") {
+				await user.click(screen.getByRole("button", { name: "批量删除" }));
+				await user.click(screen.getByRole("button", { name: "确认清空" }));
+			} else {
+				await user.click(remove);
+			}
+			await waitFor(() => expect(reads).toBe(1));
+			expect(remove).toBeDisabled();
+			expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled();
+		} finally {
+			release();
+		}
+		const retry = await screen.findByRole("button", { name: "重试读取自选" });
+		expect(screen.getByText(/移除结果未确认/)).toBeVisible();
+		expect(remove).toBeDisabled();
+		await user.click(retry);
+		expect(await screen.findByText("尚未添加标的")).toBeVisible();
+		expect(screen.getByRole("button", { name: "添加标的" })).toBeEnabled();
+		expect(reads).toBe(2);
+		expect(deletes).toBe(1);
+	});
+	it("刷新失败时保留列表、选中项和上次时间，已打开的清空也要锁住", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
+		let deletes = 0;
+		render(<WatchlistPage />, { wrapper: wrapper(client) });
+		const catalog = screen.getByTestId("watchlist-catalog");
+		const name = await within(catalog).findByText("贵州茅台");
+		await user.click(screen.getByRole("button", { name: "批量删除" }));
+		const confirm = screen.getByRole("button", { name: "确认清空" });
+		server.use(
+			http.get("/api/v1/markets/watchlist/items", () => HttpResponse.json({}, { status: 503 })),
+			http.delete("/api/v1/markets/watchlist/items/:id", () => {
+				deletes++;
+				return HttpResponse.error();
+			}),
+		);
+		await act(() => client.invalidateQueries({ queryKey: watchlistItemsKeys.list() }));
+		expect(await screen.findByText(/上次读取于/)).toBeInTheDocument();
+		expect(name).toBeInTheDocument();
+		expect(confirm).toBeDisabled();
+		await user.click(confirm);
+		expect(deletes).toBe(0);
+		await user.click(screen.getByRole("button", { name: "取消" }));
+		expect(screen.getByRole("button", { name: "移除 贵州茅台" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled();
+		expect(sessionStorage.getItem("ditto.watchlist-selected-id.v1")).toBe("1000001");
+		server.resetHandlers();
+		await user.click(screen.getByRole("button", { name: "重试读取自选" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "批量删除" })).toBeEnabled());
+		expect(name).toBeInTheDocument();
 	});
 });

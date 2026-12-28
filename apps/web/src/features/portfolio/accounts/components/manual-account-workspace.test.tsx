@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PageAction } from "@/api/operation-result";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import type {
@@ -409,12 +410,23 @@ describe("ManualAccountWorkspace", () => {
 		await user.type(screen.getByLabelText("价格"), "10.00");
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
 
-		await waitFor(() => expect(screen.getByText(/响应丢失/)).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/入账结果未知/)).toBeInTheDocument());
 		// 失败后账本被重读：已落账但响应丢失的事件立即可见，防不可见双记。
 		await waitFor(() => expect(ledgerReads).toBeGreaterThan(readsAfterLoad));
 	});
 
-	it("reuses the draft idempotency key on retry and mints a new key only when the draft changes", async () => {
+	it("reuses the draft idempotency key on retry and mints a new key only when the draft changes", async ({
+		onTestFinished,
+	}) => {
+		const measured = vi.spyOn(PageAction.prototype, "visible");
+		onTestFinished(() => {
+			measured.mockRestore();
+		});
+		function results() {
+			return measured.mock.results.flatMap((r) =>
+				r.type === "return" && r.value.operation === "posting" ? [r.value] : [],
+			);
+		}
 		const user = userEvent.setup();
 		const postedKeys: string[] = [];
 		let attempts = 0;
@@ -456,13 +468,27 @@ describe("ManualAccountWorkspace", () => {
 		await user.type(screen.getByLabelText("价格"), "10.00");
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
 
-		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("入账结果未知"));
 
 		// 同一草稿重试：复用同一幂等键，服务端精确重放，不重复入账（票 770）。
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("事件已追加"));
 		expect(postedKeys).toHaveLength(2);
 		expect(new Set(postedKeys).size).toBe(1);
+		const [failure, recovery] = results();
+		expect(failure).toMatchObject({
+			business: "unknown",
+			page: "failed",
+			attempts: [{ status: 500, retry: "initial" }],
+		});
+		expect(recovery).toMatchObject({
+			actionId: failure?.actionId,
+			business: "ready",
+			page: "usable",
+			recoveredMs: expect.any(Number),
+			attempts: [{ status: 500 }, { status: 201, retry: "verify" }],
+		});
+		expect(JSON.stringify(recovery)).not.toContain(postedKeys[0] ?? "");
 
 		// 修改任一字段即新草稿：换新键，避免同键不同载荷撞服务端 payload 冲突 409（票 770）。
 		await user.clear(screen.getByLabelText("数量"));
@@ -470,6 +496,8 @@ describe("ManualAccountWorkspace", () => {
 		await user.click(screen.getByRole("button", { name: "记入不可变流水" }));
 		await waitFor(() => expect(postedKeys).toHaveLength(3));
 		expect(postedKeys[2]).not.toBe(postedKeys[1]);
+		await waitFor(() => expect(results().length).toBe(3));
+		expect(results()[2]?.actionId).not.toBe(recovery?.actionId);
 	});
 
 	it("shows available quantity beside sells, warns before an oversell, and still lets the ledger decide", async () => {
@@ -967,12 +995,13 @@ describe("ManualAccountWorkspace", () => {
 
 		render(<ManualAccountWorkspace asOf="2026-08-31" />, { wrapper: createWrapper() });
 		const alert = await screen.findByRole("alert");
-		expect(alert.textContent).toContain("MANUAL 账户列表加载失败");
-		expect(alert.textContent).toContain("列表暂不可用");
-		expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+		expect(alert.textContent).toContain("实盘目录暂不可用");
+		expect(alert.textContent).not.toContain("列表暂不可用");
+		expect(screen.getByRole("button", { name: "复制读取账户诊断" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "重试读取实盘目录" })).toBeInTheDocument();
 
 		server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
-		await user.click(screen.getByRole("button", { name: "重试" }));
+		await user.click(screen.getByRole("button", { name: "重试读取实盘目录" }));
 		expect(await screen.findByText("还没有 MANUAL 账户；可在下方创建第一个。")).toBeInTheDocument();
 	});
 
@@ -1036,7 +1065,7 @@ describe("ManualAccountWorkspace", () => {
 		await user.click(screen.getByRole("button", { name: "冲正 event-001" }));
 		await user.type(screen.getByLabelText("冲正原因"), "金额记错");
 		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
-		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("入账结果未知"));
 
 		// 同一对话框不改原因重试：同键=服务端精确重放，不重复冲正（票 773）。
 		await user.click(screen.getByRole("button", { name: "确认追加冲正" }));
@@ -1095,7 +1124,7 @@ describe("ManualAccountWorkspace", () => {
 		await user.clear(screen.getByLabelText("总额"));
 		await user.type(screen.getByLabelText("总额"), "120000");
 		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
-		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("写入中途失败"));
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("入账结果未知"));
 
 		// 同一草稿重试：同键（票 770 语义在更正路径保持，票 773 复核）。
 		await user.click(screen.getByRole("button", { name: "追加更正事件" }));
@@ -1904,7 +1933,18 @@ describe("Manual preview and posting recovery", () => {
 			await waitFor(() => expect(committed.size).toBe(2));
 		},
 	);
-	it("warns without session storage, blocks a second intent and allows reconciliation against the returned ledger", async () => {
+	it("warns without session storage, blocks a second intent and allows reconciliation against the returned ledger", async ({
+		onTestFinished,
+	}) => {
+		const measured = vi.spyOn(PageAction.prototype, "visible");
+		onTestFinished(() => {
+			measured.mockRestore();
+		});
+		function results() {
+			return measured.mock.results.flatMap((r) =>
+				r.type === "return" && r.value.operation === "posting" ? [r.value] : [],
+			);
+		}
 		const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
 			throw new Error("storage denied");
 		});
@@ -1932,6 +1972,14 @@ describe("Manual preview and posting recovery", () => {
 			fireEvent.click(screen.getByTestId("manual-event-submit-btn"));
 			await screen.findByText(/事件已重放/);
 			expect(writes).toBe(1);
+			const [failed, verified] = results();
+			expect(verified).toMatchObject({
+				actionId: failed?.actionId,
+				business: "replayed",
+				page: "usable",
+				attemptCount: 1,
+				attempts: [{ status: null, requestId: null }],
+			});
 			fireEvent.change(screen.getByLabelText("备注"), { target: { value: " " } });
 			fireEvent.change(screen.getByLabelText("总额"), { target: { value: "800.00" } });
 			fireEvent.click(screen.getByTestId("manual-draft-tab-withdraw"));
@@ -1985,6 +2033,82 @@ describe("Manual preview and posting recovery", () => {
 			act(() => useQueryClockStore.getState().reset());
 		}
 	});
+	it.each([
+		["gross_amount", "总额"],
+		["external_reference", "外部凭证号"],
+	])("focuses rejected %s without sacrificing the deposit", async (field, label) => {
+		let reads = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => {
+				reads++;
+				return HttpResponse.json({ data: ledger });
+			}),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () =>
+				HttpResponse.json(
+					{
+						detail: "请更正此项",
+						errors: [{ pointer: `#/body/${field}`, code: "invalid", detail: "请核对该字段" }],
+					},
+					{ status: 422 },
+				),
+			),
+		);
+		render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
+		expect(screen.getByLabelText("总额")).toHaveValue("800");
+		expect(reads).toBe(1);
+		expect(screen.queryByText(/回执待核对/)).toBeNull();
+	});
+
+	it("checks the ledger once after a conflict without resending or showing it for another account", async () => {
+		const actions: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) => {
+				actions.push(`read ${params["accountId"]}`);
+				return HttpResponse.json({ data: { ...ledger, account: receiptAccount(String(params["accountId"])) } });
+			}),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () => {
+				actions.push("post");
+				return HttpResponse.json({ detail: "版本冲突" }, { status: 409 });
+			}),
+		);
+		const view = render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/版本冲突/);
+		await waitFor(() => expect(actions).toEqual(["read manual-a", "post", "read manual-a"]));
+		expect(screen.getByLabelText("总额")).toHaveValue("800");
+		view.rerender(<ManualAccountWorkspace accountId="manual-b" asOf="2026-08-31" />);
+		await waitFor(() => expect(actions.at(-1)).toBe("read manual-b"));
+		expect(screen.queryByText(/版本冲突/)).toBeNull();
+	});
+
+	it.each([true, false])("limits unknown deposit diagnostics to safe fields (clipboard access %s)", async (allowed) => {
+		const user = userEvent.setup();
+		if (!allowed) vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("not allowed"));
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () =>
+				HttpResponse.json(
+					{ detail: "private-backend-log" },
+					{ status: 503, headers: { "X-Request-Id": "7dbf0930-1596-4da8-84b4-3109238b94f4" } },
+				),
+			),
+		);
+		render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/回执待核对/);
+		await user.click(screen.getByRole("button", { name: "复制账本登记诊断" }));
+		await screen.findByText(allowed ? "已复制诊断" : "请手动复制诊断");
+		const receipt = allowed
+			? await navigator.clipboard.readText()
+			: screen.getByLabelText<HTMLTextAreaElement>("账本登记诊断信息").value;
+		expect(receipt).toContain("HTTP 503");
+		expect(receipt).toContain("7dbf0930-1596-4da8-84b4-3109238b94f4");
+		expect(receipt).not.toMatch(/private-backend-log|manual-event:|manual-a/);
+		expect(screen.queryByText(/private-backend-log/)).toBeNull();
+	});
+
 	it("retains a rejected deposit and its input without claiming an uncertain write", async () => {
 		server.use(
 			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
@@ -2001,6 +2125,34 @@ describe("Manual preview and posting recovery", () => {
 			"800",
 		);
 	});
+	it("retains the draft through a failed conflict read and only retries the read", async () => {
+		let reads = 0;
+		let posts = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				++reads === 2
+					? HttpResponse.json({ detail: "冲突后的账本读取失败" }, { status: 503 })
+					: HttpResponse.json({ data: ledger }),
+			),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () => {
+				posts++;
+				return HttpResponse.json({ detail: "版本已变更" }, { status: 409 });
+			}),
+		);
+		render(account, { wrapper: createWrapper() });
+		await enterDeposit();
+		await screen.findByText(/冲突后的账本读取失败/);
+		const input = screen.getByLabelText("总额");
+		expect(input).toHaveValue("800");
+		expect(screen.getByTestId("manual-event-submit-btn")).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await waitFor(() => expect(screen.getByTestId("manual-event-submit-btn")).toBeEnabled());
+		expect(screen.getByLabelText("总额")).toBe(input);
+		expect(input).toHaveValue("800");
+		expect(reads).toBe(3);
+		expect(posts).toBe(1);
+	});
+
 	it("keeps the successful receipt when a ledger refresh fails and retries only the read", async () => {
 		let ledgerReads = 0;
 		let writes = 0;

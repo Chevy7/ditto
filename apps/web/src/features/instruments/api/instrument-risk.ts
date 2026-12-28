@@ -127,6 +127,7 @@ export function adaptFinancialIndicators(
 export async function fetchInstrumentRiskProfile(
 	value: string,
 	request: RiskProfileRequest = {},
+	signal?: AbortSignal,
 ): Promise<InstrumentRiskProfile> {
 	const instrumentId = parseInstrumentId(value);
 	const clockQuery = assertQueryClockPair({
@@ -134,6 +135,7 @@ export async function fetchInstrumentRiskProfile(
 		phase: request.phase ?? null,
 	});
 	return apiClient.get("/api/v1/instruments/{instrument_id}/risk-profile", {
+		...(signal ? { signal } : {}),
 		params: {
 			path: { instrument_id: instrumentId },
 			query: {

@@ -1,6 +1,12 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { type QueryClockKey, type QueryClockPhase, toQueryClockParams } from "@/features/shell";
-import { type FetchMarketsCalendarParams, fetchMarketsCalendar, marketsCalendarKeys } from "../api/calendar";
+import {
+	type CalendarDetailParams,
+	type FetchMarketsCalendarParams,
+	fetchCalendarDetail,
+	fetchMarketsCalendar,
+	marketsCalendarKeys,
+} from "../api/calendar";
 import { fetchMarketContext, type MarketContext } from "../api/market-evidence";
 import {
 	fetchEtfRotation,
@@ -25,8 +31,10 @@ export const marketsKeys = {
 			clock,
 			projection,
 		] as const,
-	industry: (clock: QueryClockKey) => [...marketsKeys.all, "industry", clock] as const,
-	etf: (clock: QueryClockKey) => [...marketsKeys.all, "etf", clock] as const,
+	industry: (clock: QueryClockKey, projection: MarketProjection = "full") =>
+		[...marketsKeys.all, "industry", clock, projection] as const,
+	etf: (clock: QueryClockKey, projection: MarketProjection = "full") =>
+		[...marketsKeys.all, "etf", clock, projection] as const,
 	liveOverview: () => liveOverviewKeys.all,
 };
 
@@ -85,18 +93,18 @@ export const marketsQueries = {
 			staleTime: 60_000,
 		});
 	},
-	industry: (clock: QueryClockKey, enabled = true) =>
+	industry: (clock: QueryClockKey, enabled = true, projection: MarketProjection = "full") =>
 		queryOptions({
-			queryKey: marketsKeys.industry(clock),
-			queryFn: ({ signal }) => fetchIndustryHeatmap(selectedBoundary(clock), signal),
+			queryKey: marketsKeys.industry(clock, projection),
+			queryFn: ({ signal }) => fetchIndustryHeatmap({ ...selectedBoundary(clock), projection }, signal),
 			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		}),
-	etf: (clock: QueryClockKey, enabled = true) =>
+	etf: (clock: QueryClockKey, enabled = true, projection: MarketProjection = "full") =>
 		queryOptions({
-			queryKey: marketsKeys.etf(clock),
-			queryFn: ({ signal }) => fetchEtfRotation(selectedBoundary(clock), signal),
+			queryKey: marketsKeys.etf(clock, projection),
+			queryFn: ({ signal }) => fetchEtfRotation({ ...selectedBoundary(clock), projection }, signal),
 			...publicationPolicy(clock),
 			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
@@ -110,24 +118,27 @@ export const marketsQueries = {
 			enabled: !!clock.asOfDate || !!asOf,
 			staleTime: 60_000,
 		}),
-	calendar: (calendarParams: FetchMarketsCalendarParams, liveBoundaryKey: string | null) =>
+	calendar: (
+		calendarParams: FetchMarketsCalendarParams,
+		liveBoundaryKey: string | null,
+		options?: { readonly staleTime?: number },
+	) =>
 		queryOptions({
 			queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey] as const,
-			queryFn: () => fetchMarketsCalendar(calendarParams),
+			queryFn: ({ signal }) => fetchMarketsCalendar(calendarParams, signal),
 			// 日历响应已按账户、业务钟和卖出计划投影。跨页登记或否决后重新获取同一快照。
 			refetchOnMount: "always",
-			placeholderData: (previousData, previousQuery) => {
-				if (!previousQuery) return undefined;
-				const prevKey = previousQuery.queryKey as readonly unknown[];
-				const prevParams = prevKey[2] as FetchMarketsCalendarParams | undefined;
-				const prevBoundary = prevKey[3] as string | null | undefined;
-				// Never flash another account's or another QueryClock snapshot's calendar events!
-				if (prevBoundary !== liveBoundaryKey) return undefined;
-				if (prevParams?.accountId !== calendarParams.accountId) return undefined;
-				if (prevParams?.asOfDate !== calendarParams.asOfDate) return undefined;
-				if (prevParams?.phase !== calendarParams.phase) return undefined;
-				return previousData;
-			},
+			...options,
+			retry: false,
+		}),
+	calendarDetail: (params: CalendarDetailParams, enabled = true) =>
+		queryOptions({
+			queryKey: [...marketsCalendarKeys.all, "detail", params] as const,
+			queryFn: ({ signal }) => fetchCalendarDetail(params, signal),
+			enabled,
+			staleTime: Infinity,
+			gcTime: 60_000,
+			retry: false,
 		}),
 	nextDayPlans: () =>
 		queryOptions({
@@ -157,7 +168,7 @@ export const marketsQueries = {
 	watchlistSearch: (term: string, searchCatalog: WatchlistSearchFn) =>
 		infiniteQueryOptions({
 			queryKey: ["watchlist-search", term] as const,
-			queryFn: ({ pageParam }) => searchCatalog(term, pageParam),
+			queryFn: ({ pageParam, signal }) => searchCatalog(term, pageParam, signal),
 			initialPageParam: 0,
 			getNextPageParam: (lastPage, allPages) => {
 				const loaded = allPages.reduce((count, page) => count + page.items.length, 0);

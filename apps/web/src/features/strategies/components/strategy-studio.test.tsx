@@ -1,11 +1,14 @@
 import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/errors";
+import { useQueryClockStore } from "@/features/shell";
+import { serveStudioRun } from "@/test/studio-validation";
+import { StrategyStudioSession as StrategyStudioPage } from "@/workflows/strategy-studio";
 import * as strategyV3Api from "../api/strategy";
 import { StrategyListPage } from "./strategy-list-page";
-import { StrategyStudioPage } from "./strategy-studio-page";
 
 const mockNavigate = vi.fn();
 
@@ -27,11 +30,13 @@ vi.mock("@tanstack/react-router", async () => {
 		Link: ({
 			to,
 			params,
+			search,
 			children,
 			...rest
 		}: {
 			to: string;
 			params?: Record<string, string>;
+			search?: Record<string, unknown>;
 			children?: ReactNode;
 			[key: string]: unknown;
 		}) => {
@@ -39,6 +44,8 @@ vi.mock("@tanstack/react-router", async () => {
 			if (params) {
 				for (const [k, v] of Object.entries(params)) href = href.replace(`$${k}`, v);
 			}
+			if (typeof search?.["account_id"] === "string")
+				href += "?" + new URLSearchParams({ account_id: search["account_id"] });
 			return (
 				<a href={href} {...rest}>
 					{children}
@@ -127,8 +134,61 @@ const DRAFT_SPEC: strategyV3Api.StrategySpecResponse = {
 
 describe("Strategy v3 Library & 5-block Studio", () => {
 	afterEach(() => {
+		window.sessionStorage.clear();
+		window.localStorage.clear();
+		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
 		mockNavigate.mockReset();
+	});
+
+	it("reflects the enabled account and its current execution price in the library", async () => {
+		vi.spyOn(strategyV3Api, "listStrategies").mockResolvedValue([
+			{ ...DRAFT_SPEC, state: "active", auto_follow_paper: true, paper_binding: null },
+			{
+				...DRAFT_SPEC,
+				state: "active",
+				strategy_id: "second",
+				name: "另一策略",
+				auto_follow_paper: false,
+				paper_binding: {
+					account_id: "p-active",
+					account_name: "日常",
+					account_created: false,
+					auto_follow: true,
+					price_mode: "next_vwap",
+				},
+			},
+		]);
+		renderWithQuery(<StrategyListPage />);
+		await screen.findByText("另一策略");
+		expect(screen.getByText("未核实跟跑绑定")).toBeVisible();
+		expect(screen.getByRole("link", { name: "已开启（次日 VWAP）" })).toHaveAttribute(
+			"href",
+			expect.stringContaining("account_id=p-active"),
+		);
+		expect(screen.queryByText("已开启（次日开盘）")).toBeNull();
+	});
+
+	it("retries only the filtered strategy catalog without reissuing a mutation", async () => {
+		const reads = vi
+			.spyOn(strategyV3Api, "listStrategies")
+			.mockResolvedValueOnce([])
+			.mockRejectedValueOnce(new Error("catalog"))
+			.mockResolvedValueOnce([DRAFT_SPEC]);
+		const create = vi.spyOn(strategyV3Api, "createStrategy");
+		renderWithQuery(<StrategyListPage />);
+		await screen.findByText(/当前状态下暂无/);
+		const filter = screen.getByRole("button", { name: "草稿" });
+		fireEvent.click(filter);
+		const retry = await screen.findByRole("button", { name: "重试策略目录" });
+		expect(screen.getByRole("button", { name: "复制策略研究诊断" })).toBeVisible();
+		expect(screen.queryByText(/当前状态下暂无/)).toBeNull();
+		expect(screen.getByTestId("strategy-recipes-disclosure")).not.toHaveAttribute("open");
+		fireEvent.click(retry);
+		expect(await screen.findByText("缓冲动量 v2")).toBeVisible();
+		expect(filter).toHaveAttribute("aria-pressed", "true");
+		expect(reads.mock.calls.map(([x]) => x)).toEqual([undefined, "draft", "draft"]);
+		expect(create).not.toHaveBeenCalled();
 	});
 
 	it("renders StrategyListPage with 3-state filter, 3 starter recipes, and direct Studio links", async () => {
@@ -147,7 +207,8 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 	});
 
 	it("edits 5 blocks, highlights parent diff, runs fast-screen, and activates with Paper auto-follow", async () => {
-		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue(DRAFT_SPEC);
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue({ ...DRAFT_SPEC, spec_hash: "before-edit" });
 		vi.spyOn(strategyV3Api, "diffStrategy").mockResolvedValue({
 			strategy_id: "strat-demo",
 			version: 2,
@@ -164,8 +225,31 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 			...DRAFT_SPEC,
 			state: "active",
 			auto_follow_paper: true,
+			paper_binding: {
+				account_id: "paper:strat-demo",
+				account_name: "专属模拟盘",
+				auto_follow: true,
+				account_created: true,
+				initial_cash: 1_000_000,
+				price_mode: "next_open",
+			},
 		});
 		const fastSpy = vi.spyOn(strategyV3Api, "runStrategyFastScreen").mockResolvedValue({
+			inputs: {
+				strategy_id: "strat-demo",
+				strategy_version: DRAFT_SPEC.version,
+				spec_hash: DRAFT_SPEC.spec_hash,
+				start_date: "2025-12-26",
+				end_date: "2026-12-26",
+				as_of_date: "2026-12-26",
+				phase: "POST_CLOSE",
+				effective_start_date: null,
+				effective_end_date: null,
+				data_generation: 7,
+				cost_hash: "cost-a",
+				price_mode: "next_open",
+				initial_cash: 1_000_000,
+			},
 			strategy_family: "strat-demo",
 			trial_count: 1,
 			trial_incremented: true,
@@ -212,6 +296,8 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		fireEvent.click(screen.getByTestId("strategy-v3-save"));
 		await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
 
+		fireEvent.change(screen.getByLabelText("回测开始日"), { target: { value: "2025-12-26" } });
+		fireEvent.change(screen.getByLabelText("回测结束日"), { target: { value: "2026-12-26" } });
 		fireEvent.click(screen.getByTestId("strategy-v3-fast-screen"));
 		await waitFor(() => expect(fastSpy).toHaveBeenCalledTimes(1));
 		expect(screen.getByTestId("strategy-v3-backtest-results")).toHaveTextContent("22.40%");
@@ -245,7 +331,9 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		await waitFor(() => expect(cloneListSpy).toHaveBeenCalledTimes(1));
 		unmount();
 
-		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue(DRAFT_SPEC);
+		useQueryClockStore.getState().setLiveBoundary("2026-12-01", "POST_CLOSE");
+		let serverDraft = { ...DRAFT_SPEC, spec_hash: "before-edit" };
+		vi.spyOn(strategyV3Api, "getStrategy").mockImplementation(async () => serverDraft);
 		vi.spyOn(strategyV3Api, "diffStrategy").mockResolvedValue({
 			strategy_id: "strat-demo",
 			version: 2,
@@ -254,13 +342,30 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 			parent_spec_hash: "parent1234",
 			diffs: [],
 		});
-		const fullSpy = vi.spyOn(strategyV3Api, "runStrategyFullBacktest").mockResolvedValue({
+		const { submitted: fullSpy } = serveStudioRun({
 			strategy_id: "strat-demo",
 			strategy_version: 2,
 			spec_hash: "current567890",
 			engine_track: "track2",
+			run_id: "bt-track2-strat-demo",
+			verified_spec_hash: "current567890",
 			total_trades: 12,
 			screen: {
+				inputs: {
+					strategy_id: "strat-demo",
+					strategy_version: 2,
+					spec_hash: DRAFT_SPEC.spec_hash,
+					start_date: "2025-01-01",
+					end_date: "2026-12-01",
+					as_of_date: "2026-12-01",
+					phase: "POST_CLOSE",
+					effective_start_date: "2026-01-05",
+					effective_end_date: "2026-11-30",
+					data_generation: 7,
+					cost_hash: "cost-a",
+					price_mode: "next_vwap",
+					initial_cash: 1_000_000,
+				},
 				strategy_family: "strat-demo",
 				trial_count: 2,
 				trial_incremented: true,
@@ -280,7 +385,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 				nav_series: [
 					["2026-01-05", 1.0],
 					["2026-06-05", 1.18],
-					["2026-12-12", 1.315],
+					["2026-11-30", 1.315],
 				],
 				dsr: {
 					observed_sharpe: 1.9,
@@ -348,19 +453,27 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 			},
 		});
 
-		const updateSpy = vi.spyOn(strategyV3Api, "updateStrategy").mockImplementation(async (_id, body) => ({
-			...DRAFT_SPEC,
-			...(body.alpha
-				? {
-						alpha: {
-							...DRAFT_SPEC.alpha,
-							...body.alpha,
-							filter_rules: body.alpha.filter_rules ?? DRAFT_SPEC.alpha.filter_rules,
-						},
-					}
-				: {}),
-			version: 2,
-		}));
+		const updateSpy = vi.spyOn(strategyV3Api, "updateStrategy").mockImplementation(async (_id, body) => {
+			serverDraft = {
+				...DRAFT_SPEC,
+				universe: { ...DRAFT_SPEC.universe, ...body.universe },
+				regime: { ...DRAFT_SPEC.regime, ...body.regime },
+				allocation: { ...DRAFT_SPEC.allocation, ...body.allocation },
+				execution: { ...DRAFT_SPEC.execution, ...body.execution },
+				...(body.alpha
+					? {
+							alpha: {
+								...DRAFT_SPEC.alpha,
+								...body.alpha,
+								filter_rules: body.alpha.filter_rules ?? DRAFT_SPEC.alpha.filter_rules,
+							},
+						}
+					: {}),
+				version: 2,
+			};
+			archiveListSpy.mockResolvedValue({ ...serverDraft, state: "archived" });
+			return serverDraft;
+		});
 		renderWithQuery(<StrategyStudioPage strategyId="strat-demo" />);
 		await waitFor(() => expect(screen.getByTestId("strategy-studio-v3-page")).toBeInTheDocument());
 
@@ -375,8 +488,10 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		const alphaEditorHost = await screen.findByTestId("strategy-v3-alpha-codemirror");
 		const cmView = EditorView.findFromDOM(alphaEditorHost.querySelector(".cm-editor") as HTMLElement);
 		expect(cmView).not.toBeNull();
-		cmView?.dispatch({
-			changes: { from: 0, to: cmView.state.doc.length, insert: "ts_pct_change(close, 10)" },
+		act(() => {
+			cmView?.dispatch({
+				changes: { from: 0, to: cmView.state.doc.length, insert: "ts_pct_change(close, 10)" },
+			});
 		});
 		fireEvent.change(screen.getByLabelText("合成方式"), { target: { value: "ic_weighted" } });
 		fireEvent.change(screen.getByLabelText("标准化"), { target: { value: "rank" } });
@@ -405,8 +520,9 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		fireEvent.click(screen.getByTestId("strategy-v3-full-backtest"));
 		await waitFor(() => expect(fullSpy).toHaveBeenCalledTimes(1));
 		expect(updateSpy).toHaveBeenCalledTimes(1);
+		expect(updateSpy.mock.calls[0]?.[1]?.execution?.price_mode).toBe("next_vwap");
 		expect(updateSpy.mock.calls[0]?.[1]?.alpha?.factors?.[0]?.expression).toBe("ts_pct_change(close, 10)");
-		expect(screen.getByTestId("strategy-v3-backtest-results")).toHaveTextContent("Walk-Forward");
+		expect(await screen.findByTestId("strategy-v3-backtest-results")).toHaveTextContent("Walk-Forward");
 		expect(screen.getByTestId("strategy-v3-backtest-results")).toHaveTextContent("50万→24.5%");
 		expect(screen.getByTestId("strategy-v3-dsr-badge")).toHaveTextContent("统计显著");
 		expect(screen.getByTestId("mock-chart-cockpit")).toBeInTheDocument();
@@ -414,16 +530,38 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		// Clone and archive (2-step confirmation) from studio
 		fireEvent.click(screen.getByTestId("strategy-v3-clone"));
 		await waitFor(() => expect(cloneListSpy).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByTestId("strategy-v3-archive")).toBeEnabled());
 		fireEvent.click(screen.getByTestId("strategy-v3-archive"));
 		expect(archiveListSpy).toHaveBeenCalledTimes(0);
 		fireEvent.click(screen.getByTestId("strategy-v3-archive-confirm"));
 		await waitFor(() => expect(archiveListSpy).toHaveBeenCalledTimes(1));
+		expect(await screen.findByText(/策略已归档（Archived）/)).toBeVisible();
 	});
 
+	it("rechecks an uncertain Paper preference with its request ID", async () => {
+		const requestId = "afaefaf0-447a-4844-8e96-5912809e2c37";
+		const directory = vi.spyOn(strategyV3Api, "listStrategies").mockResolvedValue([DRAFT_SPEC]);
+		const write = vi
+			.spyOn(strategyV3Api, "updateStrategy")
+			.mockRejectedValue(new ApiError({ status: 503, message: "raw secret", payload: null, requestId }));
+		renderWithQuery(<StrategyListPage />);
+		const toggle = await screen.findByRole("switch", { name: /切换 缓冲动量 v2 Paper 自动跟跑/ });
+		const before = directory.mock.calls.length;
+		fireEvent.click(toggle);
+		const feedback = await screen.findByText(/保存结果待核对/);
+		expect(feedback).toHaveTextContent(requestId);
+		expect(feedback).not.toHaveTextContent("raw secret");
+		await waitFor(() => expect(directory.mock.calls.length).toBeGreaterThan(before));
+		expect(write).toHaveBeenCalledOnce();
+	});
 	it("renders initial-load error alert instead of permanent loading, cancels in-flight backtest on strategy switch, and toggles list Paper switch", async () => {
-		vi.spyOn(strategyV3Api, "getStrategy").mockRejectedValueOnce(new Error("策略不存在 (404)"));
+		vi.spyOn(strategyV3Api, "getStrategy").mockRejectedValueOnce(
+			new ApiError({ status: 404, message: "private content", payload: null }),
+		);
 		renderWithQuery(<StrategyStudioPage strategyId="missing-id" />);
 		expect(await screen.findByRole("alert")).toHaveTextContent("策略不存在 (404)");
+		expect(screen.getByRole("button", { name: "重新读取策略" })).toBeEnabled();
+		expect(screen.queryByText(/private content/)).toBeNull();
 
 		// Verify Paper auto-follow switch on draft row in StrategyListPage
 		vi.spyOn(strategyV3Api, "listStrategies").mockResolvedValue([DRAFT_SPEC]);
@@ -434,10 +572,17 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		const toggleSwitch = await screen.findByRole("switch", { name: /切换 缓冲动量 v2 Paper 自动跟跑/ });
 		expect(toggleSwitch).toHaveAttribute("aria-checked", "false");
 		fireEvent.click(toggleSwitch);
-		await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith("strat-demo", { auto_follow_paper: true }));
+		await waitFor(() =>
+			expect(toggleSpy).toHaveBeenCalledWith("strat-demo", {
+				auto_follow_paper: true,
+				strategy_version: 2,
+				expected_spec_hash: DRAFT_SPEC.spec_hash,
+			}),
+		);
 	});
 
 	it("renders draft promotion lot discretization precheck strip with real account NAV warning", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
 		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue(DRAFT_SPEC);
 		const precheckSpy = vi.spyOn(strategyV3Api, "fetchStrategyPromotionPrecheck").mockResolvedValue({
 			strategy_id: "strat-demo",

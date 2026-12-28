@@ -3,9 +3,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import { serveStudioRun } from "@/test/studio-validation";
+import { StrategyStudioSession as StrategyStudioPage } from "@/workflows/strategy-studio";
 import * as strategyV3Api from "../api/strategy";
-import { StrategyStudioPage } from "./strategy-studio-page";
 
 const mockNavigate = vi.fn();
 
@@ -55,7 +57,7 @@ function renderWithQuery(ui: ReactNode) {
 
 const BASE_SPEC: strategyV3Api.StrategySpecResponse = {
 	strategy_id: "strat-n4-defense",
-	version: 1,
+	version: 2,
 	name: "跨资产防御测试策略",
 	description: "N4 Block 3/4 防御与优化验证",
 	universe: {
@@ -132,10 +134,13 @@ const BASE_SPEC: strategyV3Api.StrategySpecResponse = {
 
 describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer & vol_target_de_risk_days", () => {
 	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
 		window.sessionStorage.clear();
 	});
 
 	afterEach(() => {
+		window.localStorage.clear();
+		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
 		mockNavigate.mockReset();
 	});
@@ -144,7 +149,7 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue(BASE_SPEC);
 		vi.spyOn(strategyV3Api, "diffStrategy").mockResolvedValue({
 			strategy_id: BASE_SPEC.strategy_id,
-			version: 1,
+			version: 2,
 			spec_hash: BASE_SPEC.spec_hash,
 			parent_version: null,
 			parent_spec_hash: null,
@@ -155,9 +160,9 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 			regime: body.regime ? { ...BASE_SPEC.regime, ...body.regime } : BASE_SPEC.regime,
 			allocation: body.allocation ? { ...BASE_SPEC.allocation, ...body.allocation } : BASE_SPEC.allocation,
 			version: 2,
-			spec_hash: "n4hash0002",
+			spec_hash: body.regime?.trailing_stop_mode === "none" ? "n4hash0003" : "n4hash0002",
 		}));
-		const fullSpy = vi.spyOn(strategyV3Api, "runStrategyFullBacktest").mockResolvedValue({
+		const { submitted: fullSpy } = serveStudioRun({
 			strategy_id: BASE_SPEC.strategy_id,
 			strategy_version: 2,
 			spec_hash: "n4hash0002",
@@ -181,6 +186,21 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 				vol_target_de_risk_days: 14,
 			},
 			screen: {
+				inputs: {
+					strategy_id: BASE_SPEC.strategy_id,
+					strategy_version: 2,
+					spec_hash: "n4hash0002",
+					start_date: "2025-12-26",
+					end_date: "2026-12-26",
+					as_of_date: "2026-12-26",
+					phase: "POST_CLOSE",
+					effective_start_date: "2026-01-05",
+					effective_end_date: "2026-12-16",
+					data_generation: 7,
+					cost_hash: "cost-a",
+					price_mode: "next_open",
+					initial_cash: 1_000_000,
+				},
 				strategy_family: BASE_SPEC.strategy_id,
 				trial_count: 1,
 				trial_incremented: true,
@@ -267,6 +287,7 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
 
 		const savedBody = updateSpy.mock.calls[0]?.[1];
+		expect(savedBody).toMatchObject({ strategy_version: BASE_SPEC.version, expected_spec_hash: BASE_SPEC.spec_hash });
 		expect(savedBody?.regime).toMatchObject({
 			trailing_stop_mode: "atr_multiple",
 			trailing_stop_value: 2.5,
@@ -280,6 +301,8 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		});
 
 		// Run Track 2 full backtest -> rule triggers display vol_target_de_risk_days
+		fireEvent.change(screen.getByLabelText("回测开始日"), { target: { value: "2025-12-26" } });
+		fireEvent.change(screen.getByLabelText("回测结束日"), { target: { value: "2026-12-26" } });
 		fireEvent.click(screen.getByTestId("strategy-v3-full-backtest"));
 		await waitFor(() => expect(fullSpy).toHaveBeenCalledTimes(1));
 		expect(await screen.findByTestId("strategy-v3-rule-triggers")).toHaveTextContent("目标波动降仓 14 天");
@@ -292,6 +315,10 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		fireEvent.change(screen.getByLabelText(/行业集中度上限/), { target: { value: "" } });
 		fireEvent.click(screen.getByTestId("strategy-v3-save"));
 		await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
+		expect(updateSpy.mock.calls[1]?.[1]).toMatchObject({
+			strategy_version: BASE_SPEC.version,
+			expected_spec_hash: "n4hash0002",
+		});
 		expect(updateSpy.mock.calls[1]?.[1]?.regime).toMatchObject({
 			trailing_stop_mode: "none",
 			trailing_stop_value: null,

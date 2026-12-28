@@ -137,7 +137,11 @@ export function runProgress(run: BacktestRun) {
 		return { stage, detail: "进度待核", percent: null };
 	if (total === 0)
 		return { stage, detail: done > 0 ? `已处理 ${done} 个交易日 · 总数未定` : "等待进度回报", percent: null };
-	return { stage, detail: `${done} / ${total} 交易日`, percent: Math.floor((100 * done) / total) };
+	return {
+		stage,
+		detail: `${done} / ${total} 交易日`,
+		percent: done < total ? Math.floor((100 * done) / total) : null,
+	};
 }
 
 export function runOutcome(run: BacktestRun): string {

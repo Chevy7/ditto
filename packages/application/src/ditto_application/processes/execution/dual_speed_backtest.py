@@ -89,6 +89,7 @@ from ditto_strategy.trial_counter import (
     TrialScope,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppCommandError,
     AppErrorCategory,
@@ -123,6 +124,7 @@ __all__ = [
     "MonthlyReturnRowView",
     "ParameterSweepOutput",
     "ParameterSweepRequest",
+    "ScreenInputs",
     "TearsheetAnalyticsView",
     "WalkForwardOutput",
     "WalkForwardRequest",
@@ -378,6 +380,25 @@ class FastScreenRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenInputs:
+    """Saved strategy inputs as submitted and as used by the engine."""
+
+    strategy_id: str
+    strategy_version: int
+    spec_hash: str
+    start_date: date
+    end_date: date
+    as_of_date: date
+    phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    effective_start_date: date | None
+    effective_end_date: date | None
+    initial_cash: float
+    data_generation: int | None
+    cost_hash: str
+    price_mode: str
+
+
+@dataclass(frozen=True, slots=True)
 class FastScreenOutput:
     """Track 1 fast-screen output with tearsheet analytics and cumulative DSR."""
 
@@ -389,6 +410,7 @@ class FastScreenOutput:
     elapsed_ms: float
     trial_incremented: bool = False
     trial_note: str | None = None
+    inputs: ScreenInputs | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1099,11 +1121,12 @@ def _apply_screen_config_param(
     return fn(value) if fn is not None else cfg
 
 
-def _canonical_fast_screen_fingerprint(request: FastScreenRequest) -> str:
+def _fast_screen_inputs(request: FastScreenRequest) -> str:
+    """Hash all executable terms, even for a named trial with a pinned spec."""
     return canonical_candidate_fingerprint(
         CandidateFingerprintSpec(
             expression=request.expression,
-            spec_hash=request.spec_hash,
+            spec_hash=None,
             asset_class=request.asset_class,
             instrument_ids=request.instrument_ids,
             mask=request.mask,
@@ -1679,18 +1702,29 @@ class DualSpeedBacktestService:
             reason=reason,
         )
 
+    def _generation(self, expected: int | None = None) -> int:
+        """Scope in-flight work to a publication without changing trial identity."""
+        return require_lake_generation(
+            self._panel_builder.catalog_store.latest_generation_id(), expected
+        )
+
     def run_fast_screen(self, request: FastScreenRequest) -> FastScreenOutput:
         """Run Track 1 vectorized screening, record trial counter, and compute DSR."""
         try:
-            fingerprint = _canonical_fast_screen_fingerprint(request)
+            inputs = _fast_screen_inputs(request)
+            fingerprint = request.spec_hash or inputs
+            generation = self._generation()
             sf_key = (
-                f"fast_screen:{request.strategy_family.strip()}:{fingerprint}:"
+                f"fast_screen:{request.strategy_family.strip()}:{fingerprint}:{inputs}:"
                 f"{request.start_date.isoformat()}:{request.end_date.isoformat()}:"
                 f"{request.clock.as_of_date.isoformat()}:{request.clock.phase}:"
                 f"{request.record_trial}"
             )
             return self._compute_gate.run(
-                sf_key, lambda _token: self._run_fast_screen_impl(request, fingerprint)
+                f"{sf_key}:lake:{generation}",
+                lambda _token: self._run_fast_screen_impl(
+                    request, fingerprint, generation
+                ),
             )
         except ValueError as exc:
             raise AppValidationError(str(exc)) from exc
@@ -1699,6 +1733,7 @@ class DualSpeedBacktestService:
         self,
         request: FastScreenRequest,
         fingerprint: str,
+        generation: int,
     ) -> FastScreenOutput:
         t0 = time.perf_counter()
         masked_panel, vec_panel, _ = self._load_evaluated_panel(
@@ -1735,6 +1770,7 @@ class DualSpeedBacktestService:
         cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
         res = self._engine.run(vec_panel, signals=signals, config=cfg)
 
+        self._generation(generation)
         dedup_end_date = effective_dedup_end_date(request.end_date, request.clock)
         trial_count, trial_samples, incremented, trial_note = (
             self.record_or_dedup_trial(
@@ -1803,6 +1839,8 @@ class DualSpeedBacktestService:
         cancel_event: threading.Event | None = None,
     ) -> ParameterSweepOutput:
         """Run 2D parameter sweep with per-cell atomic dedup and DSR/PBO."""
+        check_cancel(cancel_event)
+        generation = self._generation()
         sf_key = canonical_sweep_singleflight_key(
             SweepSingleflightSpec(
                 strategy_family=request.strategy_family,
@@ -1827,9 +1865,9 @@ class DualSpeedBacktestService:
         )
         try:
             return self._compute_gate.run(
-                sf_key,
+                f"{sf_key}:lake:{generation}",
                 lambda token: self._run_parameter_sweep_impl(
-                    request, cancel_token=token
+                    request, cancel_token=token, generation=generation
                 ),
                 cancel_event=cancel_event,
             )
@@ -1841,6 +1879,7 @@ class DualSpeedBacktestService:
         request: ParameterSweepRequest,
         *,
         cancel_token: CancelToken | None,
+        generation: int,
     ) -> ParameterSweepOutput:
         check_cancel(cancel_token)
         rendered_exprs = list(
@@ -1967,6 +2006,8 @@ class DualSpeedBacktestService:
                     sharpe=cell.sharpe,
                 )
             )
+        check_cancel(cancel_token)
+        self._generation(generation)
         trial_count, trial_samples, newly_recorded = self._record_entries_idempotent(
             strategy_family=request.strategy_family,
             entries=entries,
@@ -1996,6 +2037,8 @@ class DualSpeedBacktestService:
         cancel_event: threading.Event | None = None,
     ) -> WalkForwardOutput:
         """Execute flexible Walk-Forward validation with Purge & Embargo."""
+        check_cancel(cancel_event)
+        generation = self._generation()
         wf_fp = _canonical_walk_forward_fingerprint(request)
         sf_key = (
             f"wf:{request.strategy_family.strip()}:{wf_fp}:"
@@ -2005,9 +2048,12 @@ class DualSpeedBacktestService:
         )
         try:
             return self._compute_gate.run(
-                sf_key,
+                f"{sf_key}:lake:{generation}",
                 lambda token: self._run_walk_forward_impl(
-                    request, wf_fingerprint=wf_fp, cancel_token=token
+                    request,
+                    wf_fingerprint=wf_fp,
+                    cancel_token=token,
+                    generation=generation,
                 ),
                 cancel_event=cancel_event,
             )
@@ -2020,6 +2066,7 @@ class DualSpeedBacktestService:
         *,
         wf_fingerprint: str,
         cancel_token: CancelToken | None,
+        generation: int,
     ) -> WalkForwardOutput:
         t0 = time.perf_counter()
         check_cancel(cancel_token)
@@ -2158,6 +2205,8 @@ class DualSpeedBacktestService:
             required_min_days=required_min_days,
             observed_days=observed_days,
         )
+        check_cancel(cancel_token)
+        self._generation(generation)
         trial_count, trial_samples, trial_incremented, trial_note = (
             self._record_walk_forward_trials(
                 request=request,

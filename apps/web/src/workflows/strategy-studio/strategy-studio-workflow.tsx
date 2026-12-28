@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { paperAccountsQueryOptions, tradingKeys } from "@/features/portfolio";
-import { StrategyStudioPage, type StrategyStudioPaperAccountOption } from "@/features/strategies";
+import { paperAccountsQueryOptions } from "@/features/portfolio";
+import type { StrategyStudioPaperAccountOption } from "@/features/strategies";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
+import { StrategyStudioSession } from "./studio-validation-session";
 
 export interface StrategyStudioWorkflowProps {
 	readonly strategyId: string;
@@ -17,7 +18,6 @@ function readStudySearch() {
 }
 
 export function StrategyStudioWorkflow({ strategyId, initialStudyId, initialMonth }: StrategyStudioWorkflowProps) {
-	const queryClient = useQueryClient();
 	const router = useRouter({ warn: false });
 	const [urlSearch, setUrlSearch] = useState(() => readStudySearch());
 
@@ -43,15 +43,12 @@ export function StrategyStudioWorkflow({ strategyId, initialStudyId, initialMont
 	);
 
 	return (
-		<StrategyStudioPage
+		<StrategyStudioSession
 			key={strategyId}
 			strategyId={strategyId}
 			paperAccounts={paperAccounts}
 			initialStudyId={initialStudyId ?? urlSearch.studyId}
 			initialMonth={initialMonth ?? urlSearch.month}
-			onActivated={() => {
-				void queryClient.invalidateQueries({ queryKey: tradingKeys.paperAccounts() });
-			}}
 		/>
 	);
 }

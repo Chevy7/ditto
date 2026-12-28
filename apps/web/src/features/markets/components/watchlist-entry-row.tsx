@@ -70,7 +70,7 @@ export function WatchlistEntryRow({
 	readonly onToggleQuickChart: () => void;
 	readonly onRegisterMeta: (instrument: MarketCatalogInstrument) => void;
 	readonly registerRowRef: (el: HTMLElement | null) => void;
-	readonly onRemove: () => void;
+	readonly onRemove: (() => void) | undefined;
 	readonly resolveEntry: WatchlistEntryFn;
 }) {
 	const entry = useQuery(marketsQueries.resolvedWatchlistEntry(instrumentId, resolveEntry));
@@ -109,6 +109,7 @@ export function WatchlistEntryRow({
 					<button
 						type="button"
 						aria-label={`移除 未知标的 ${instrumentId}`}
+						disabled={!onRemove}
 						onClick={onRemove}
 						className="rounded-(--radius-3) border border-(--border-subtle) px-2 py-1 hover:bg-(--interaction-hover-subtle-bg)"
 					>
@@ -243,9 +244,10 @@ export function WatchlistEntryRow({
 				<button
 					type="button"
 					aria-label={`移除 ${instrument.name}`}
+					disabled={!onRemove}
 					onClick={(event) => {
 						event.stopPropagation();
-						onRemove();
+						onRemove?.();
 					}}
 					className="rounded-(--radius-3) border border-(--border-subtle) px-2 py-1 text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
 				>

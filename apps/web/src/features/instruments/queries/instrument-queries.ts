@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import type { PageAction } from "@/api/operation-result";
 import { searchInstrumentCatalog } from "@/entities/instrument";
 import type { QueryClockKey, QueryClockPhase } from "@/features/shell";
 import { type CapitalProfileRange, fetchCapitalProfile } from "../api/capital-profile";
@@ -18,7 +19,6 @@ import {
 import {
 	fetchInstrumentCatalog,
 	fetchInstrumentCatalogSummary,
-	type InstrumentCatalog,
 	type InstrumentCatalogFilter,
 	type InstrumentCatalogSummaryFilter,
 } from "../api/instrument-catalog";
@@ -36,22 +36,6 @@ import {
 	parseInstrumentId,
 } from "../api/instrument-workspace";
 import { queryTechnicalAnalysis, type TechnicalAnalysisRequest } from "../api/technical-analysis";
-
-const CATALOG_PAGE_LIMIT = 100;
-const PINYIN_CATALOG_MAX_PAGES = 60;
-const REVIEW_CATALOG_MAX_PAGES = 10;
-
-async function fetchPagedInstrumentCatalog(maxPages: number): Promise<readonly InstrumentCatalog["items"][number][]> {
-	const collected: InstrumentCatalog["items"][number][] = [];
-	for (let page = 0; page < maxPages; page += 1) {
-		const res = await fetchInstrumentCatalog({ limit: CATALOG_PAGE_LIMIT, offset: page * CATALOG_PAGE_LIMIT });
-		collected.push(...res.items);
-		if (res.items.length < CATALOG_PAGE_LIMIT || collected.length >= res.total) {
-			break;
-		}
-	}
-	return collected;
-}
 
 export const instrumentKeys = {
 	all: ["instruments"] as const,
@@ -96,10 +80,13 @@ export const instrumentKeys = {
 };
 
 export const instrumentQueries = {
-	detail: (id: string, options?: { readonly enabled?: boolean | undefined }) =>
+	detail: (
+		id: string,
+		options?: { readonly enabled?: boolean | undefined; readonly beginRead?: (signal: AbortSignal) => PageAction },
+	) =>
 		queryOptions({
 			queryKey: instrumentKeys.detail(id),
-			queryFn: ({ signal }) => fetchInstrumentIdentity(id, signal),
+			queryFn: ({ signal }) => fetchInstrumentIdentity(id, signal, options?.beginRead?.(signal)),
 			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 		}),
 	bars: (
@@ -133,7 +120,7 @@ export const instrumentQueries = {
 	) =>
 		queryOptions({
 			queryKey: instrumentKeys.nav(id, range, clock),
-			queryFn: () => fetchEtfNav(id, range),
+			queryFn: ({ signal }) => fetchEtfNav(id, range, signal),
 			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 		}),
 	capitalProfile: (
@@ -156,13 +143,17 @@ export const instrumentQueries = {
 	}) =>
 		queryOptions({
 			queryKey: instrumentKeys.riskProfile(params.id, params.windowDays, params.clock, params.effectiveClock),
-			queryFn: () =>
-				fetchInstrumentRiskProfile(params.id, {
-					windowDays: params.windowDays,
-					...(params.effectiveClock
-						? { asOfDate: params.effectiveClock.asOfDate, phase: params.effectiveClock.phase }
-						: {}),
-				}),
+			queryFn: ({ signal }) =>
+				fetchInstrumentRiskProfile(
+					params.id,
+					{
+						windowDays: params.windowDays,
+						...(params.effectiveClock
+							? { asOfDate: params.effectiveClock.asOfDate, phase: params.effectiveClock.phase }
+							: {}),
+					},
+					signal,
+				),
 			staleTime: 60_000,
 			...(params.enabled !== undefined ? { enabled: params.enabled } : {}),
 		}),
@@ -247,62 +238,18 @@ export const instrumentQueries = {
 			enabled,
 			retry: false,
 		}),
-	catalog: (filter: InstrumentCatalogFilter = {}) =>
+	catalog: (filter: InstrumentCatalogFilter = {}, options?: { readonly enabled?: boolean; readonly retry?: boolean }) =>
 		queryOptions({
 			queryKey: ["market-page-catalog", filter] as const,
-			queryFn: () => fetchInstrumentCatalog(filter),
+			queryFn: ({ signal }) => fetchInstrumentCatalog(filter, signal),
 			staleTime: 60_000,
+			...options,
 		}),
 	catalogSummary: (filter: InstrumentCatalogSummaryFilter = {}) =>
 		queryOptions({
 			queryKey: ["market-page-catalog", "summary", filter] as const,
 			queryFn: () => fetchInstrumentCatalogSummary(filter),
 			staleTime: 60_000,
-		}),
-	commandPaletteSearch: (params: {
-		readonly serverSearch: string | undefined;
-		readonly isLikelyPinyinQuery: boolean;
-		readonly enabled: boolean;
-	}) =>
-		queryOptions({
-			queryKey: [
-				"command-palette",
-				"instruments",
-				params.serverSearch ?? "",
-				params.isLikelyPinyinQuery ? "pinyin" : "default",
-			] as const,
-			queryFn: () =>
-				fetchInstrumentCatalog({
-					limit: params.isLikelyPinyinQuery ? 100 : 20,
-					...(params.serverSearch ? { search: params.serverSearch } : {}),
-				}),
-			enabled: params.enabled,
-			staleTime: 60_000,
-		}),
-	fullPinyinOrPagedCatalog: (serverSearch: string | undefined, isAsciiPinyin: boolean) =>
-		queryOptions({
-			queryKey: [
-				"portfolio-accounts-instruments",
-				serverSearch ?? "",
-				isAsciiPinyin ? "pinyin-full" : "default",
-			] as const,
-			queryFn: async () => {
-				if (isAsciiPinyin) {
-					const items = await fetchPagedInstrumentCatalog(PINYIN_CATALOG_MAX_PAGES);
-					return { items, total: items.length };
-				}
-				return fetchInstrumentCatalog({
-					limit: 40,
-					...(serverSearch ? { search: serverSearch } : {}),
-				});
-			},
-			staleTime: isAsciiPinyin ? 5 * 60_000 : 60_000,
-		}),
-	reviewCatalogLabels: () =>
-		queryOptions({
-			queryKey: ["portfolio-review-instruments"] as const,
-			queryFn: () => fetchPagedInstrumentCatalog(REVIEW_CATALOG_MAX_PAGES),
-			staleTime: 5 * 60_000,
 		}),
 	etfReferenceSnapshots: (cutoffUTC: string) =>
 		queryOptions({

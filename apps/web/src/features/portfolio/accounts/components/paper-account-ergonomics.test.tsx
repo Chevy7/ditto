@@ -137,7 +137,9 @@ describe("Paper Ergonomics & TWR History Zero Raw IDs (Stage N1C)", () => {
 		fireEvent.change(screen.getByLabelText("Paper 账户名称"), { target: { value: "动量专属模拟盘" } });
 		fireEvent.change(screen.getByLabelText("选择跟跑策略"), { target: { value: "strat-v3-alpha" } });
 		fireEvent.change(screen.getByLabelText("期初现金"), { target: { value: "250000" } });
-		fireEvent.click(screen.getByRole("button", { name: "创建 PAPER 账户并启动会话" }));
+		const create = screen.getByRole("button", { name: "创建 PAPER 账户并启动会话" });
+		await waitFor(() => expect(create).toBeEnabled());
+		fireEvent.click(create);
 
 		await waitFor(() => expect(postedAccounts).toHaveLength(1));
 		await waitFor(() => expect(postedSessions).toHaveLength(1));

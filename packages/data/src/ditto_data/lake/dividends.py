@@ -39,6 +39,8 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort, default_cn_equity_par_value
 from ditto_platform.foundation import logger
 
+from ditto_data.lake.corporate_events import active_event_versions
+
 _NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
     "nonholder_distributions.json"
 )
@@ -1244,17 +1246,7 @@ def _load_active_events_safe(
         return pl.DataFrame()
     if frame.is_empty():
         return frame
-    # PIT invariant: restrict to currently active (non-superseded) versions at
-    # clock BEFORE dropping cancelled rows so a T1 row cancelled/revised at T2
-    # never resurrects.
-    if "superseded_date" in frame.columns:
-        frame = frame.filter(
-            pl.col("superseded_date").is_null()
-            | (pl.col("superseded_date") > clock.as_of_date)
-        )
-    if "is_cancelled" in frame.columns:
-        frame = frame.filter(~pl.col("is_cancelled").fill_null(False))
-    return frame
+    return active_event_versions(frame, as_of=clock.as_of_date)
 
 
 def _extract_stock_dividend_records(

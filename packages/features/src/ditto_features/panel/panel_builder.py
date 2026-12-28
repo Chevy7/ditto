@@ -41,6 +41,8 @@ __all__ = [
     "FactorPanelBuilder",
     "PanelAssetClass",
     "PanelBuildRequest",
+    "panel_history_start",
+    "panel_reference_inputs",
 ]
 
 type AssetClass = Literal["stock", "etf"]
@@ -389,8 +391,71 @@ class PanelBuildRequest:
     degraded_datasets_out: list[str] | None = None
 
 
-def _calendar_pad_days(lookback_days: int) -> int:
-    return max(30, int(lookback_days * 1.8) + 40)
+def panel_history_start(
+    start: date, lookback_days: int, asset_class: PanelAssetClass
+) -> date:
+    lookback = max(lookback_days, 30) if asset_class == "cb" else lookback_days
+    padding = max(30, int(lookback * 1.8) + 40)
+    return date.fromordinal(max(1, start.toordinal() - padding))
+
+
+def _resolve_benchmark_instrument_id(
+    reference: ReferenceReaderPort, code: str
+) -> int | None:
+    resolved = reference.resolve_instrument_id(code)
+    if resolved is not None:
+        return int(resolved)
+    for row in reference.list_instruments(search=code, limit=5):
+        if code in {row.vendor_code, row.ticker}:
+            return int(row.instrument_id)
+    return None
+
+
+def _sector_name_lookup(reference: ReferenceReaderPort) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for tax in ("sw_2014", "sw_2021", "sw_pit"):
+        for row in reference.list_taxonomy_sectors(taxonomy=tax):
+            mapping[row.sector_code] = row.sector_name
+    return mapping
+
+
+_FUTURES_BASIS_PRODUCTS = (("macro.im_basis_ann", "IM"), ("macro.ic_basis_ann", "IC"))
+
+
+def _resolve_futures_id(reference: ReferenceReaderPort, product: str) -> int | None:
+    row = reference.get_futures_product(product)
+    return (
+        row.instrument_id
+        if row is not None
+        else reference.resolve_instrument_id(product)
+    )
+
+
+def panel_reference_inputs(
+    reference: ReferenceReaderPort,
+    *,
+    asset_class: PanelAssetClass,
+    dependencies: Sequence[str],
+) -> dict[str, object]:
+    """Resolve the reference mappings used independently of the lake generation."""
+    deps = frozenset(map(normalize_dsl_column_name, dependencies))
+    inputs: dict[str, object] = {
+        "benchmark": _resolve_benchmark_instrument_id(reference, "000300.SH")
+    }
+    if asset_class == "stock":
+        inputs["sectors"] = _sector_name_lookup(reference)
+    if {"macro.cn_10y", "macro.csi300_erp"}.intersection(deps):
+        inputs["cn_yields"] = [
+            reference.resolve_instrument_id(code) for code in _CN_10Y_CODES
+        ]
+    if "macro.us_10y" in deps:
+        inputs["us_yields"] = [
+            reference.resolve_instrument_id(code) for code in _US_10Y_CODES
+        ]
+    for dep, product in _FUTURES_BASIS_PRODUCTS:
+        if dep in deps:
+            inputs[dep] = _resolve_futures_id(reference, product)
+    return inputs
 
 
 class FactorPanelBuilder:
@@ -438,16 +503,8 @@ class FactorPanelBuilder:
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
         effective_end = min(request.end_date, request.clock.as_of_date)
-        effective_lookback = (
-            max(request.lookback_days, 30)
-            if request.asset_class == "cb"
-            else request.lookback_days
-        )
-        padded_start = date.fromordinal(
-            max(
-                1,
-                request.start_date.toordinal() - _calendar_pad_days(effective_lookback),
-            )
+        padded_start = panel_history_start(
+            request.start_date, request.lookback_days, request.asset_class
         )
         if request.asset_class == "etf":
             panel = self._build_etf_base(request, padded_start, effective_end)
@@ -553,15 +610,6 @@ class FactorPanelBuilder:
             decision_phase=ClockPhase.POST_CLOSE,
         )
 
-    def _resolve_benchmark_instrument_id(self, code: str) -> int | None:
-        resolved = self._reference_store.resolve_instrument_id(code)
-        if resolved is not None:
-            return int(resolved)
-        for row in self._reference_store.list_instruments(search=code, limit=5):
-            if code in {row.vendor_code, row.ticker}:
-                return int(row.instrument_id)
-        return None
-
     def load_market_daily_returns(
         self,
         *,
@@ -574,7 +622,9 @@ class FactorPanelBuilder:
         spine = self._visible_date_spine(
             clock=clock, start_date=start_date, end_date=end_date
         )
-        bench_iid = self._resolve_benchmark_instrument_id(benchmark_code)
+        bench_iid = _resolve_benchmark_instrument_id(
+            self._reference_store, benchmark_code
+        )
         if spine is None or bench_iid is None:
             return pl.DataFrame(
                 schema={"trade_date": pl.Date, "market_return": pl.Float64}
@@ -611,7 +661,9 @@ class FactorPanelBuilder:
         spine = self._visible_date_spine(
             clock=clock, start_date=start_date, end_date=end_date
         )
-        bench_iid = self._resolve_benchmark_instrument_id(benchmark_code)
+        bench_iid = _resolve_benchmark_instrument_id(
+            self._reference_store, benchmark_code
+        )
         if spine is None or bench_iid is None:
             return {}
         idx_df = self._lake.query_aligned(
@@ -687,7 +739,9 @@ class FactorPanelBuilder:
             ]
             return df.select("trade_date", *exprs)
 
-        bench_iid = self._resolve_benchmark_instrument_id(benchmark_code)
+        bench_iid = _resolve_benchmark_instrument_id(
+            self._reference_store, benchmark_code
+        )
         spine = self._visible_date_spine(
             clock=clock, start_date=start_date, end_date=effective_end
         )
@@ -1342,13 +1396,6 @@ class FactorPanelBuilder:
             .alias("eq.log_float_market_cap")
         )
 
-    def _sector_name_lookup(self) -> dict[str, str]:
-        mapping: dict[str, str] = {}
-        for tax in ("sw_2014", "sw_2021", "sw_pit"):
-            for row in self._reference_store.list_taxonomy_sectors(taxonomy=tax):
-                mapping[row.sector_code] = row.sector_name
-        return mapping
-
     def _map_industry_l1_names(
         self, aligned: pl.DataFrame, *, default_label: str | None
     ) -> pl.Series:
@@ -1356,7 +1403,7 @@ class FactorPanelBuilder:
             return pl.Series(
                 "industry", [default_label] * aligned.height, dtype=pl.String
             )
-        code_map = self._sector_name_lookup()
+        code_map = _sector_name_lookup(self._reference_store)
         l1_expr = pl.col("l1_code").replace(code_map) if code_map else pl.col("l1_code")
         if default_label is not None:
             l1_expr = l1_expr.fill_null(default_label)
@@ -1977,10 +2024,7 @@ class FactorPanelBuilder:
             macro_frame = self._join_us_10y(macro_frame, macro_spine, clock)
         if "macro.csi300_erp" in deps:
             macro_frame = self._join_csi300_erp(macro_frame, macro_spine, clock)
-        for dep, product in (
-            ("macro.im_basis_ann", "IM"),
-            ("macro.ic_basis_ann", "IC"),
-        ):
+        for dep, product in _FUTURES_BASIS_PRODUCTS:
             if dep in deps:
                 macro_frame = self._join_futures_basis(
                     macro_frame, macro_spine, dep, product, clock
@@ -2059,7 +2103,7 @@ class FactorPanelBuilder:
         macro_spine: EvaluationSpine[pl.DataFrame],
         clock: QueryClock,
     ) -> pl.DataFrame:
-        csi_iid = self._resolve_benchmark_instrument_id("000300.SH")
+        csi_iid = _resolve_benchmark_instrument_id(self._reference_store, "000300.SH")
         if csi_iid is None:
             return macro_frame.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias("macro.csi300_erp")
@@ -2098,12 +2142,7 @@ class FactorPanelBuilder:
         product: str,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        fut_prod = self._reference_store.get_futures_product(product)
-        fut_iid = (
-            fut_prod.instrument_id
-            if fut_prod is not None
-            else self._reference_store.resolve_instrument_id(product)
-        )
+        fut_iid = _resolve_futures_id(self._reference_store, product)
         if fut_iid is None:
             return macro_frame.with_columns(pl.lit(None, dtype=pl.Float64).alias(dep))
         aligned = self._lake.query_aligned(

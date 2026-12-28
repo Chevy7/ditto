@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from math import isfinite
+from threading import Lock
 from typing import Literal, Protocol, runtime_checkable
 
 from ditto_execution.errors import ExecutionError
@@ -20,6 +22,8 @@ __all__ = [
     "InMemoryPaperSessionStore",
     "PaperAutoFollowBinding",
     "PaperAutoFollowPriceMode",
+    "PaperBindingChangedError",
+    "PaperBindingExpectation",
     "PaperExecutionRecord",
     "PaperReconciliation",
     "PaperSession",
@@ -58,8 +62,16 @@ class PaperAutoFollowBinding:
             raise ValueError("updated_at must be timezone-aware")
 
 
+# None requires an unbound account. Direct account edits are unconditional.
+type PaperBindingExpectation = PaperAutoFollowBinding | None | Literal["any"]
+
+
 class PaperSessionConflictError(ExecutionError):
     """A paper identity, revision, or idempotency contract conflicted."""
+
+
+class PaperBindingChangedError(PaperSessionConflictError):
+    """The expected binding snapshot no longer owns the account row."""
 
 
 class PaperSessionStatus(StrEnum):
@@ -290,8 +302,14 @@ class PaperSessionStorePort(Protocol):
     def upsert_auto_follow_binding(
         self,
         binding: PaperAutoFollowBinding,
+        *,
+        expected: PaperBindingExpectation = "any",
     ) -> PaperAutoFollowBinding:
-        """Persist or update one PAPER account's auto-follow configuration."""
+        """Raise PaperSessionConflictError if the supplied snapshot is stale."""
+        ...
+
+    def disable_auto_follow_for_strategy(self, strategy_id: str, now: datetime) -> None:
+        """Disable all rows still owned by strategy_id in one write."""
         ...
 
     def get_auto_follow_binding(
@@ -320,6 +338,7 @@ class InMemoryPaperSessionStore:
         self._executions: dict[str, PaperExecutionRecord] = {}
         self._execution_keys: dict[tuple[str, str], str] = {}
         self._reconciliations: dict[str, list[PaperReconciliation]] = {}
+        self._binding_lock = Lock()
         self._auto_follow_bindings: dict[str, PaperAutoFollowBinding] = {}
 
     def create_session(
@@ -480,12 +499,38 @@ class InMemoryPaperSessionStore:
         records = self._reconciliations.get(session_id, [])
         return records[-1] if records else None
 
+    @contextmanager
+    def _binding_guard(self) -> Generator[None]:
+        if not self._binding_lock.acquire(timeout=5):
+            raise PaperSessionConflictError("paper binding lock timed out")
+        try:
+            yield
+        finally:
+            self._binding_lock.release()
+
+    def disable_auto_follow_for_strategy(self, strategy_id: str, now: datetime) -> None:
+        """Release the strategy without replacing any concurrent account settings."""
+        with self._binding_guard():
+            for account_id, binding in self._auto_follow_bindings.items():
+                if binding.strategy_id == strategy_id and binding.auto_follow:
+                    self._auto_follow_bindings[account_id] = replace(
+                        binding, auto_follow=False, updated_at=now
+                    )
+
     def upsert_auto_follow_binding(
         self,
         binding: PaperAutoFollowBinding,
+        *,
+        expected: PaperBindingExpectation = "any",
     ) -> PaperAutoFollowBinding:
         """Store or replace one in-memory auto-follow binding."""
-        self._auto_follow_bindings[binding.account_id] = binding
+        with self._binding_guard():
+            if (
+                expected != "any"
+                and self._auto_follow_bindings.get(binding.account_id) != expected
+            ):
+                raise PaperBindingChangedError("Paper binding changed")
+            self._auto_follow_bindings[binding.account_id] = binding
         return binding
 
     def get_auto_follow_binding(
@@ -493,7 +538,8 @@ class InMemoryPaperSessionStore:
         account_id: str,
     ) -> PaperAutoFollowBinding | None:
         """Read one in-memory auto-follow binding."""
-        return self._auto_follow_bindings.get(account_id)
+        with self._binding_guard():
+            return self._auto_follow_bindings.get(account_id)
 
     def list_auto_follow_bindings(
         self,
@@ -502,9 +548,11 @@ class InMemoryPaperSessionStore:
         strategy_id: str | None = None,
     ) -> tuple[PaperAutoFollowBinding, ...]:
         """List in-memory auto-follow bindings in account_id order."""
+        with self._binding_guard():
+            bindings = tuple(self._auto_follow_bindings.values())
         items = [
             b
-            for b in self._auto_follow_bindings.values()
+            for b in bindings
             if (not enabled_only or b.auto_follow)
             and (strategy_id is None or b.strategy_id == strategy_id)
         ]

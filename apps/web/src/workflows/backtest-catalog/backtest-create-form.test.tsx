@@ -57,6 +57,7 @@ describe("single-track 5-block BacktestCreateForm", () => {
 				end_date: "2026-11-25",
 				as_of_date: "2026-11-25",
 				phase: "PRE_OPEN",
+				studio_validation: false,
 				initial_cash: 1_000_000,
 			},
 		]);
@@ -117,6 +118,7 @@ describe("single-track 5-block BacktestCreateForm", () => {
 			start_date: "2025-01-02",
 			end_date: "2025-01-31",
 			phase: "POST_CLOSE",
+			studio_validation: false,
 			initial_cash: 250000.5,
 		});
 		second.unmount();

@@ -8,14 +8,17 @@ from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 from time import monotonic, sleep
 
 import polars as pl
 import pytest
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_apps.jobs.flows.backtest import BacktestFlowRequest
+from ditto_apps.jobs.flows.backtest import (
+    BacktestFlowRequest,
+    execute_workbench_backtest,
+)
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_data.lake.writer import LakePartitionWriter
@@ -236,7 +239,6 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
     release = Event()
     duplicate_finished = Event()
     persist = BacktestService._persist_artifact
-    execute = backtest_run_routes.execute_workbench_backtest
 
     def interrupt(self, *args, **kwargs):
         if fault == "after_install":
@@ -246,13 +248,17 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
         os._exit(73)
 
     def observe_active_duplicate(run_id: str) -> None:
-        execute(run_id)
+        execute_workbench_backtest(run_id, in_subprocess=False)
         duplicate_finished.set()
 
     with pytest.MonkeyPatch.context() as patch, TestClient(app) as client:
         patch.setattr(BacktestService, "_persist_artifact", interrupt)
         patch.setattr(
-            backtest_run_routes, "execute_workbench_backtest", observe_active_duplicate
+            backtest_run_routes,
+            "submit_backtest_flow",
+            lambda run_id: Thread(
+                target=observe_active_duplicate, args=(run_id,)
+            ).start(),
         )
         body = {
             "strategy_id": "seed_etf_industry_rotation",

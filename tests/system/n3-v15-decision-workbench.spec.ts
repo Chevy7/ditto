@@ -443,20 +443,34 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("rechecks the selected portfolio before each offline ETF file and clipboard", async ({page,context},testInfo)=>{
-		await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:webOrigin});
-		await page.setViewportSize({width:1366,height:768});
-		await page.goto(`${webOrigin}/portfolio/signals`,{waitUntil:"networkidle"});
+	async function openEtfBatch(page: Page, time: "10:05" | "16:00") {
+		await page.clock.setFixedTime(new Date(`2026-06-03T${time}:00+08:00`));
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
 		await page.getByLabel("信号日期").fill("2026-06-03");
 		await page.getByLabel("对照 Manual 账户").selectOption("manual-n3-z-orders");
 		await page.getByRole("button", { name: "批量", exact: true }).click();
+		return page.locator("tr", { hasText: "510300.SH" });
+	}
+
+	test("shows the offline ETF reference price at tick precision after close", async ({ page }) => {
+		const row = await openEtfBatch(page, "16:00");
+		await expect(page.getByRole("columnheader", { name: /参考价（元）/ })).toBeVisible();
+		await expect(row.getByText("6.212", { exact: true })).toBeVisible();
+	});
+
+	test("rechecks the selected portfolio before each offline ETF file and clipboard", async ({page,context},testInfo)=>{
+		await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:webOrigin});
+		const row = await openEtfBatch(page, "10:05");
 		const etf=page.getByTestId("signal-batch-check-sig-n3-etf");
 		const mixed=page.getByTestId("signal-batch-check-sig-n3-over");
 		const download=page.getByTestId("signals-basket-export-csv-btn");
 		const copy=page.getByTestId("signals-basket-copy-btn");
 		const status=page.getByTestId("signals-order-check");
 		await expect(download).toBeDisabled();
-		await expect(page.locator("tr",{hasText:"510300.SH"}).first()).toContainText("6.212");
+		// The live quote must not replace the selected order's limit price.
+		await expect(page.getByRole("columnheader", { name: /盘中（元）/ })).toBeVisible();
+		await expect(row.getByText("102.500", { exact: true })).toBeVisible();
 		await etf.click();
 		await mixed.click();
 		await expect(status).toContainText("超预算");

@@ -11,21 +11,15 @@ import json
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal, cast
 
 from ditto_kernel.strategy import RunStatus
 from ditto_platform.foundation import json_dumps
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
-from ditto_strategy.runs.artifact_evidence import (
-    is_track2_rerun_pinned,
-    workbench_rerun_pin,
-)
+from ditto_strategy.runs.artifact_evidence import RerunVersions, saved_execution_version
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
 from ditto_strategy.specs.store import (
     StrategySpecStorePort,
     serialize_strategy_spec,
@@ -41,6 +35,11 @@ from ditto_application.exceptions import (
     AppValidationError,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.processes.strategy.rerun import (
+    SavedRerun,
+    Track2RerunEvidence,
+    child_request_digest,
+)
 from ditto_application.processes.strategy.spec_resolution import (
     canonical_spec_hex64,
     precompile_strategy_spec_alpha,
@@ -71,6 +70,22 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WORKER_SUBMIT_FAILURE_PREFIX = "Failed to submit backtest worker:"
 
 
+def _recover_submission_status(
+    runs: RunLifecycleService, record: StrategyRunRecord
+) -> str:
+    """Only retry a failed dispatch. A concurrent winner owns the latest state."""
+    if record.status != RunStatus.FAILED or not record.error_message.startswith(
+        _WORKER_SUBMIT_FAILURE_PREFIX
+    ):
+        return record.status
+    if runs.retry_failed(record.run_id, config_json=record.config_json):
+        return RunStatus.PENDING
+    current = runs.get_run(record.run_id)
+    if current is None:
+        raise AppConflictError("Backtest submission disappeared during retry")
+    return current.status
+
+
 @dataclass(frozen=True)
 class BacktestRunCommand:
     """Single-track 5-block async backtest trigger command."""
@@ -88,6 +103,8 @@ class BacktestRunCommand:
     parent_run_id: str | None = None
     rerun_mode: Literal["reproduce", "modified_rerun"] | None = None
     input_diff: dict[str, object] | None = None
+    expected_spec_hash: str | None = None
+    studio_validation: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,6 +146,7 @@ class BacktestRunHandler:
         if replay is not None:
             return replay
 
+        self._validate_lineage(command)
         start_d, end_d, as_of_d, cutoff = self._validate_dates(
             command.start_date,
             command.end_date,
@@ -148,10 +166,21 @@ class BacktestRunHandler:
                 ),
             )
 
+        if command.studio_validation and (
+            command.strategy_version is None
+            or not command.expected_spec_hash
+            or command.idempotency is None
+            or command.cost_config is not None
+        ):
+            raise AppValidationError(
+                "工作室终验需要策略版本、策略摘要、幂等键和策略原有成交成本。",
+                error_code="STUDIO_VALIDATION_INPUTS_REQUIRED",
+            )
         spec = resolve_strategy_spec(
             self._strategy_store,
             strategy_id=command.strategy_id,
             strategy_version=command.strategy_version,
+            expected_spec_hash=command.expected_spec_hash,
         )
         precompile_strategy_spec_alpha(spec)
 
@@ -169,7 +198,7 @@ class BacktestRunHandler:
             "start_date": start_d.isoformat(),
             "end_date": cutoff.isoformat(),
             "requested_end_date": end_d.isoformat(),
-            "as_of_date": as_of_d.isoformat() if as_of_d is not None else None,
+            "as_of_date": (as_of_d or end_d).isoformat(),
             "phase": command.phase,
             "initial_cash": command.initial_cash,
             "strategy_version": spec.version,
@@ -187,10 +216,15 @@ class BacktestRunHandler:
             "universe": spec.universe.asset_class,
             "workbench_code_version": command.workbench_code_version,
         }
+        if command.studio_validation:
+            config_data["studio_validation"] = True
         if command.rerun_mode is not None:
             config_data["rerun_mode"] = command.rerun_mode
         if command.input_diff:
-            config_data["input_diff"] = command.input_diff
+            config_data["input_diff"] = {
+                **command.input_diff,
+                "parent_run_id": command.parent_run_id,
+            }
         if command.cost_config is not None:
             config_data["cost_config"] = {
                 "commission_rate": command.cost_config.commission_rate,
@@ -202,6 +236,10 @@ class BacktestRunHandler:
                 "max_adv_participation": command.cost_config.max_adv_participation,
                 "price_mode": command.cost_config.price_mode,
             }
+        if command.parent_run_id:
+            config_data["child_request_digest"] = child_request_digest(
+                config_data, run_id=run_id, parent_run_id=command.parent_run_id
+            )
         if command.idempotency is not None:
             config_data = mutation_receipt_detail(
                 command.idempotency,
@@ -236,6 +274,50 @@ class BacktestRunHandler:
             rebalance_freq=spec.allocation.rebalance_freq,
             cost_config=command.cost_config,
         )
+
+    def _validate_lineage(self, command: BacktestRunCommand) -> None:
+        def invalid(pointer: str, message: str) -> AppValidationError:
+            code = "BACKTEST_RERUN_UNSUPPORTED"
+            return AppValidationError(
+                message,
+                error_code=code,
+                field_errors=(
+                    AppFieldError(pointer=pointer, code=code, detail=message),
+                ),
+            )
+
+        if command.rerun_mode is None:
+            if command.parent_run_id is not None or command.input_diff is not None:
+                raise invalid("/rerun_mode", "修改回测需要显式选择修正重算")
+            return
+        if command.rerun_mode != "modified_rerun":
+            raise invalid("/rerun_mode", "原样复现须从已有运行核对输入后发起")
+        parent = (
+            self._run_service.get_run(command.parent_run_id)
+            if command.parent_run_id
+            else None
+        )
+        if (
+            parent is None
+            or parent.status != RunStatus.COMPLETED
+            or parent.mode != "backtest"
+            or parent.strategy_id != command.strategy_id
+            or parent.run_id != command.parent_run_id
+        ):
+            raise invalid("/parent_run_id", "修正重算需要同一策略的原运行")
+        reason = command.input_diff.get("reason") if command.input_diff else None
+        if not isinstance(reason, str) or not reason.strip():
+            raise invalid("/input_diff/reason", "请说明相对原运行修改了哪些输入")
+        if (
+            command.input_diff
+            and command.input_diff.get("parent_run_id", parent.run_id) != parent.run_id
+        ):
+            raise invalid("/input_diff/parent_run_id", "输入差异与原运行不一致")
+        if command.input_diff and RerunVersions.has_system_fields(command.input_diff):
+            raise invalid(
+                "/input_diff",
+                "数据代际、执行版本和来源由原报告核对。请只填写修改说明和参数。",
+            )
 
     def _existing_submission(
         self, command: BacktestRunCommand, run_id: str
@@ -275,13 +357,7 @@ class BacktestRunHandler:
             or record.mode != "backtest"
         ):
             raise AppConflictError("Invalid backtest submission receipt")
-        status = record.status
-        if status == RunStatus.FAILED and record.error_message.startswith(
-            _WORKER_SUBMIT_FAILURE_PREFIX
-        ):
-            retry_fn = getattr(self._run_service, "retry_failed", None)
-            if callable(retry_fn) and retry_fn(run_id, config_json=record.config_json):
-                status = RunStatus.PENDING
+        status = _recover_submission_status(self._run_service, record)
         frequency = config.get("rebalance_freq")
         return BacktestRunResult(
             run_id=run_id,
@@ -374,6 +450,9 @@ class RetryRunCommand:
     run_id: str
     idempotency: MutationIdempotency | None = None
     workbench_code_version: str | None = None
+    mode: Literal["reproduce", "modified_rerun"] | None = None
+    expected_generation: int | None = None
+    expected_rerun_fingerprint: str | None = None
 
 
 class CancelRunHandler:
@@ -386,19 +465,23 @@ class CancelRunHandler:
         """Mark a pending/running backtest run cancelled."""
         run_id = command.run_id
         record = self._run_service.get_run(run_id)
+        if record is not None and record.status in _CANCEL_ALLOWED:
+            if self._run_service.mark_cancelled(run_id):
+                return
+            # Completion or a different caller may have won after the read.
+            record = self._run_service.get_run(run_id)
         if record is None:
             raise AppNotFoundError(
                 f"Run not found: {run_id}",
                 error_code="BACKTEST_RUN_NOT_FOUND",
                 details={"run_id": run_id},
             )
-        if record.status not in _CANCEL_ALLOWED:
+        if record.status != RunStatus.CANCELLED:
             raise AppConflictError(
                 f"Cannot cancel run in '{record.status}' status",
                 error_code="BACKTEST_RUN_STATE_CONFLICT",
                 details={"run_id": run_id, "status": str(record.status)},
             )
-        self._run_service.mark_cancelled(run_id)
 
     def delete_terminal(self, run_id: str) -> bool:
         """Delete a failed or cancelled backtest run; reject active/completed runs."""
@@ -429,47 +512,98 @@ class RetryRunHandler:
         self,
         *,
         run_service: RunLifecycleService,
-        artifacts: StrategyArtifactService | None = None,
+        reruns: Track2RerunEvidence | None = None,
     ) -> None:
         self._run_service = run_service
-        self._artifacts = artifacts
+        self._reruns = reruns
 
-    def _rerun_config(self, record: StrategyRunRecord) -> tuple[str, bool]:
+    def _rerun_config(
+        self,
+        record: StrategyRunRecord,
+        command: RetryRunCommand,
+    ) -> dict[str, object]:
         config = _load_config_json(record.config_json)
-        original = (
-            self._artifacts.get_artifact(f"{record.run_id}:historical_inputs")
-            if self._artifacts is not None
-            else None
-        )
-        if is_track2_rerun_pinned(record, config):
-            if original is not None:
-                if (
-                    original.metadata.get("input_status") not in (None, "ready")
-                    or original.metadata.get("restricted_suspension_valuation") is True
-                ):
-                    raise AppConflictError(
-                        "Cannot reproduce run with restricted historical inputs",
-                        error_code="BACKTEST_RERUN_UNSUPPORTED",
-                    )
-                orig_ver = original.metadata.get("data_version_id")
-                if isinstance(orig_ver, str) and orig_ver:
-                    config["data_version_id"] = orig_ver
-            cleaned = without_validated_mutation_receipt(config)
-            has_data_ver = bool(cleaned.get("data_version_id"))
-            has_spec_or_cost = any(
-                k in cleaned for k in ("strategy_spec_json", "cost_config", "spec_hash")
-            )
-            reproducible = has_data_ver and has_spec_or_cost
-            return json_dumps(cleaned), reproducible
-        pin = workbench_rerun_pin(record, config, original)
-        if pin is None:
+        if config.get("engine_track") != "track2":
             raise AppConflictError(
                 "Cannot rerun without a saved workbench request and fixed inputs",
                 error_code="BACKTEST_RERUN_UNSUPPORTED",
             )
-        config["strategy_version"], config["data_version_id"] = pin
-        config.pop("rebalance_freq", None)
-        return json_dumps(without_validated_mutation_receipt(config)), True
+        if self._reruns is None:
+            raise AppConflictError(
+                "Missing report or input evidence",
+                error_code="BACKTEST_RERUN_UNSUPPORTED",
+            )
+        decision = self._reruns.for_execution(
+            record, config, command.workbench_code_version
+        )
+        if decision.mode is None or decision.current is None:
+            raise AppConflictError(
+                decision.reason, error_code="BACKTEST_RERUN_UNSUPPORTED"
+            )
+        reviewed = command.expected_rerun_fingerprint
+        if (
+            decision.mode != (command.mode or "reproduce")
+            or (
+                reviewed is not None
+                and reviewed
+                != decision.fingerprint(record, command.workbench_code_version)
+            )
+            or (
+                command.expected_generation is not None
+                and decision.current != command.expected_generation
+            )
+            or (
+                decision.mode == "modified_rerun"
+                and (command.expected_generation is None or reviewed is None)
+            )
+        ):
+            raise AppConflictError(
+                f"请重新核对重算条件。{decision.reason}",
+                error_code="BACKTEST_RERUN_CHANGED",
+            )
+        child = without_validated_mutation_receipt(config)
+        child.pop("execution_code_version", None)
+        child.pop("child_request_digest", None)
+        child["rerun_mode"] = decision.mode
+        child["expected_generation"] = decision.current
+        child["expected_input_digest"] = decision.input_digest
+        child["reviewed_rerun_fingerprint"] = decision.fingerprint(
+            record, command.workbench_code_version
+        )
+        child["input_diff"] = {
+            "reason": decision.reason,
+            "parent_run_id": record.run_id,
+            "from_generation": decision.original,
+            "to_generation": decision.current,
+            "from_code": saved_execution_version(config),
+            "to_code": command.workbench_code_version,
+        }
+        return child
+
+    def _retry_config(
+        self, record: StrategyRunRecord, command: RetryRunCommand
+    ) -> dict[str, object]:
+        config = _load_config_json(record.config_json)
+        replay = SavedRerun.parse(config, record)
+        if replay is None:
+            return without_validated_mutation_receipt(config)
+        if saved_execution_version(config) != command.workbench_code_version:
+            raise AppConflictError(
+                "原复算版本已变化。请回到原报告重新核对。",
+                error_code="BACKTEST_RERUN_CHANGED",
+            )
+        source = replay.verify_source(
+            self._run_service.get_run(replay.source_id), record
+        )
+        return self._rerun_config(
+            source,
+            replace(
+                command,
+                mode=replay.mode,
+                expected_generation=replay.generation,
+                expected_rerun_fingerprint=replay.fingerprint,
+            ),
+        )
 
     def handle(self, command: RetryRunCommand) -> str:
         """Persist and return the new child ``run_id``."""
@@ -482,19 +616,32 @@ class RetryRunHandler:
                 details={"run_id": run_id},
             )
 
+        new_run_id = (
+            canonical_request_hash(mutation_event_id(command.idempotency))
+            if command.idempotency is not None
+            else uuid.uuid4().hex[:8]
+        )
+        expected = {"run_id": new_run_id, "parent_run_id": run_id}
+        if (
+            command.idempotency is not None
+            and self._run_service.get_run(new_run_id) is not None
+        ):
+            self._verify_and_recover_retry_child(
+                new_run_id=new_run_id,
+                parent_run_id=run_id,
+                expected=expected,
+                idempotency=command.idempotency,
+            )
+            return new_run_id
         if record.status == RunStatus.COMPLETED:
-            config_json, is_reproducible = self._rerun_config(record)
-            parsed_cfg = _load_config_json(config_json)
-            parsed_cfg["rerun_mode"] = (
-                "reproduce" if is_reproducible else "modified_rerun"
-            )
-            config_json = json_dumps(parsed_cfg)
-        elif record.status in _RETRY_ALLOWED:
-            config_json = json_dumps(
-                without_validated_mutation_receipt(
-                    _load_config_json(record.config_json)
-                )
-            )
+            owned_config = self._rerun_config(record, command)
+        elif (
+            record.status in _RETRY_ALLOWED
+            and command.mode is None
+            and command.expected_generation is None
+            and command.expected_rerun_fingerprint is None
+        ):
+            owned_config = self._retry_config(record, command)
         else:
             raise AppConflictError(
                 f"Cannot retry run in '{record.status}' status",
@@ -502,30 +649,23 @@ class RetryRunHandler:
                 details={"run_id": run_id, "status": str(record.status)},
             )
 
-        new_run_id = (
-            canonical_request_hash(mutation_event_id(command.idempotency))
-            if command.idempotency is not None
-            else uuid.uuid4().hex[:8]
-        )
-        expected = {"run_id": new_run_id, "parent_run_id": run_id}
-        if command.idempotency is not None:
-            config_json = json_dumps(
-                mutation_receipt_detail(
-                    command.idempotency,
-                    response=expected,
-                    detail=without_validated_mutation_receipt(
-                        _load_config_json(config_json)
-                    ),
-                )
-            )
         if command.workbench_code_version is not None:
-            owned_config = _load_config_json(config_json)
             if "resume_from_run_id" in owned_config:
                 _require_checkpoint_code_version(
                     owned_config, command.workbench_code_version
                 )
             owned_config["workbench_code_version"] = command.workbench_code_version
-            config_json = json_dumps(owned_config)
+        owned_config["child_request_digest"] = child_request_digest(
+            owned_config, run_id=new_run_id, parent_run_id=run_id
+        )
+        if command.idempotency is not None:
+            owned_config = mutation_receipt_detail(
+                command.idempotency,
+                response=expected,
+                detail=owned_config,
+            )
+        config_json = json_dumps(owned_config)
+
         self._run_service.create_run(
             run_id=new_run_id,
             strategy_id=record.strategy_id,
@@ -561,12 +701,7 @@ class RetryRunHandler:
             != expected
         ):
             raise AppConflictError("Invalid backtest retry receipt")
-        if child.status == RunStatus.FAILED and child.error_message.startswith(
-            _WORKER_SUBMIT_FAILURE_PREFIX
-        ):
-            retry_fn = getattr(self._run_service, "retry_failed", None)
-            if callable(retry_fn):
-                retry_fn(new_run_id, config_json=child.config_json)
+        _recover_submission_status(self._run_service, child)
 
     def mark_submission_failed(self, run_id: str, error_message: str) -> None:
         """Mark a pending retry run failed when background worker submission fails."""

@@ -6,9 +6,9 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import { StrategyStudioSession as StrategyStudioPage } from "@/workflows/strategy-studio";
 import * as strategyV3Api from "../api/strategy";
 import { StrategyListPage } from "./strategy-list-page";
-import { StrategyStudioPage } from "./strategy-studio-page";
 
 const mockNavigate = vi.fn();
 

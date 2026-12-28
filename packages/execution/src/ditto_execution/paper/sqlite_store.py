@@ -31,6 +31,8 @@ from ditto_execution.paper.contracts import (
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperAutoFollowPriceMode,
+    PaperBindingChangedError,
+    PaperBindingExpectation,
     PaperExecutionRecord,
     PaperReconciliation,
     PaperSession,
@@ -377,10 +379,20 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
     def upsert_auto_follow_binding(
         self,
         binding: PaperAutoFollowBinding,
+        *,
+        expected: PaperBindingExpectation = "any",
     ) -> PaperAutoFollowBinding:
-        """Persist or update one PAPER account's auto-follow configuration."""
-        self._db.execute(
-            """
+        """Compare the entire binding under SQLite's writer lock."""
+        connection = self._db
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if (
+                expected != "any"
+                and self.get_auto_follow_binding(binding.account_id) != expected
+            ):
+                raise PaperBindingChangedError("Paper binding changed")
+            connection.execute(
+                """
             INSERT INTO paper_auto_follow_binding (
                 account_id, strategy_id, auto_follow, price_mode,
                 slippage_bps, updated_at
@@ -392,17 +404,28 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
                 slippage_bps = excluded.slippage_bps,
                 updated_at = excluded.updated_at
             """,
-            (
-                binding.account_id,
-                binding.strategy_id,
-                1 if binding.auto_follow else 0,
-                binding.price_mode,
-                binding.slippage_bps,
-                binding.updated_at.isoformat(),
-            ),
-        )
-        self._db.commit()
+                (
+                    binding.account_id,
+                    binding.strategy_id,
+                    1 if binding.auto_follow else 0,
+                    binding.price_mode,
+                    binding.slippage_bps,
+                    binding.updated_at.isoformat(),
+                ),
+            )
         return binding
+
+    def disable_auto_follow_for_strategy(self, strategy_id: str, now: datetime) -> None:
+        """Match the owner at write time, preserving account-side price changes."""
+        connection = self._db
+        with connection:
+            connection.execute(
+                """
+                UPDATE paper_auto_follow_binding SET auto_follow=0, updated_at=?
+                WHERE strategy_id=? AND auto_follow=1
+                """,
+                (now.isoformat(), strategy_id),
+            )
 
     def get_auto_follow_binding(
         self,

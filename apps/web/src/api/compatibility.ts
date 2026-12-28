@@ -14,9 +14,11 @@ export type CompatibilityResult = {
 };
 
 export class CompatibilityError extends Error {
-	constructor(message: string) {
+	readonly reason: "api_version" | "service_not_ready" | "release_identity";
+	constructor(message: string, reason: CompatibilityError["reason"] = "release_identity") {
 		super(message);
 		this.name = "CompatibilityError";
+		this.reason = reason;
 	}
 }
 
@@ -24,7 +26,7 @@ export function parseSystemStatus(value: unknown): SystemStatus {
 	const boundary = "systemStatus";
 	const record = recordValue(value, boundary);
 	if (stringValue(record, "status", boundary) !== "running") {
-		throw new CompatibilityError("system status must be running");
+		throw new CompatibilityError("system status must be running", "service_not_ready");
 	}
 	stringValue(record, "version", boundary);
 	stringValue(record, "product_version", boundary);
@@ -55,6 +57,7 @@ export function evaluateCompatibility(server: SystemStatus, web: unknown): Compa
 				checkedWeb.apiContractVersion +
 				", backend=" +
 				server.api_contract_version,
+			"api_version",
 		);
 	}
 

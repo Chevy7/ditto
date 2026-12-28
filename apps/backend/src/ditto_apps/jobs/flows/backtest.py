@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Mapping
+from concurrent.futures import Future
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
 from functools import partial
@@ -20,19 +21,29 @@ from typing import Literal, cast
 
 from ditto_application.commands.backtest import CostConfig
 from ditto_application.config import DEFAULT_INITIAL_CASH
-from ditto_application.exceptions import AppError, AppProcessError
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppError,
+    AppErrorCategory,
+    AppProcessError,
+)
 from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
 )
+from ditto_application.processes.strategy.inputs import FullBacktestRequest
+from ditto_application.processes.strategy.rerun import SavedRerun
 from ditto_application.processes.strategy.spec_resolution import (
     resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
 )
 from ditto_application.processes.strategy.track2_runner import (
+    Track2RunOutput,
     Track2RunRequest,
     run_strategy_track2,
 )
+from ditto_application.processes.strategy.validation_report import validation_record
 from ditto_application.queries.artifact_readers import compute_total_return
 from ditto_kernel.strategy import ImpactModel, RunStatus
 from ditto_platform.foundation import (
@@ -73,10 +84,29 @@ class BacktestFlowRequest:
     parent_run_id: str = ""
     strategy_spec_json: str | None = None
     expected_spec_hash: str | None = None
+    expected_generation: int | None = None
+    expected_input_digest: str | None = None
+    studio_validation: bool = False
+
+    def report_request_bytes(self) -> bytes:
+        """Preserve report recovery keys for requests predating the optional flags."""
+        fields = asdict(self)
+        if not self.studio_validation:
+            fields.pop("studio_validation")
+        if self.expected_generation is None:
+            fields.pop("expected_generation")
+            fields.pop("expected_input_digest")
+        return json_dumps_bytes(fields, sort_keys=True)
 
     @classmethod
     def from_mapping(cls, params: Mapping[str, object]) -> BacktestFlowRequest:
         """Build a typed flow request from saved config_json or wire parameters."""
+        return cls.from_verified_inputs(params, SavedRerun.parse(params))
+
+    @classmethod
+    def from_verified_inputs(
+        cls, params: Mapping[str, object], replay: SavedRerun | None
+    ) -> BacktestFlowRequest:
         raw_as_of = params.get("as_of_date")
         as_of_date = (
             str(raw_as_of).strip()
@@ -106,7 +136,13 @@ class BacktestFlowRequest:
             if isinstance(raw_hash, str) and raw_hash.strip()
             else None
         )
+        studio = params.get("studio_validation", False)
+        if not isinstance(studio, bool):
+            raise ValueError("Invalid studio_validation")
         return cls(
+            expected_generation=replay.generation if replay else None,
+            expected_input_digest=replay.digest if replay else None,
+            studio_validation=studio,
             run_id=_required_str(params, "run_id"),
             strategy_id=_required_str(params, "strategy_id"),
             strategy_version=_int_param(params, "strategy_version"),
@@ -139,6 +175,147 @@ def run_backtest_flow(
         return _execute_backtest(flow_request, bundle)
 
 
+# The process pool bounds execution but its submission queue is unbounded.
+# Keep one waiting job per worker. Duplicate requests already have a durable
+# run_id; they share the original dispatch without occupying another slot.
+_admission = threading.Condition()
+_dispatched: dict[str, Literal["submitted", "settling"]] = {}
+_deleting: set[str] = set()
+
+
+def delete_workbench_run(run_id: str, delete_terminal: Callable[[str], bool]) -> bool:
+    """Keep the idempotent receipt until the last worker callback releases it."""
+    with _admission:
+        if run_id in _dispatched or run_id in _deleting:
+            raise AppConflictError(
+                "回测仍在执行或收尾。请稍后核对状态再删除。",
+                error_code="BACKTEST_RUN_STATE_CONFLICT",
+                details={"run_id": run_id},
+            )
+        _deleting.add(run_id)
+    try:
+        # No global admission lock during SQLite I/O.
+        return delete_terminal(run_id)
+    finally:
+        with _admission:
+            _deleting.remove(run_id)
+            _admission.notify_all()
+
+
+def _release_workbench_slot(run_id: str) -> None:
+    with _admission:
+        _dispatched.pop(run_id, None)
+        _admission.notify_all()
+
+
+def _reconcile_lost_worker(run_id: str, reason: str) -> None:
+    """Only a released OS lock proves a failed future has no live run owner."""
+    try:
+        with _locked_workbench(run_id) as bundle:
+            if bundle is None or bundle.run_service is None:
+                return
+            runs = bundle.run_service
+            current = runs.get_run(run_id)
+            if current is None:
+                return
+            if current.status == RunStatus.PENDING:
+                runs.mark_pending_failed(
+                    run_id, f"Failed to submit backtest worker: {reason}"
+                )
+            elif current.status == RunStatus.RUNNING:
+                # Installed files remain recoverable after a worker died before
+                # the matching durable status was committed.
+                prefix = (
+                    f"{REPORT_WRITE_FAILURE}: "
+                    if current.current_step == "publishing_report"
+                    else ""
+                )
+                runs.mark_failed(run_id, f"{prefix}Backtest worker stopped: {reason}")
+    except Exception:
+        logger.exception("Could not reconcile interrupted backtest", run_id=run_id)
+
+
+def _settle_interrupted_job(run_id: str, failure: str) -> None:
+    # The failure can be visible in SQLite before this callback drops its
+    # slot. A retry can no longer share that worker once settlement starts.
+    with _admission:
+        _dispatched[run_id] = "settling"
+    try:
+        _reconcile_lost_worker(run_id, failure)
+    finally:
+        _release_workbench_slot(run_id)
+
+
+def _workbench_finished(run_id: str, done: Future[None]) -> None:
+    if done.cancelled():
+        failure = "CancelledError"
+    elif (error := done.exception()) is not None:
+        failure = type(error).__name__
+    else:
+        _release_workbench_slot(run_id)
+        return
+    # A broken process pool invokes callbacks under its internal shutdown
+    # lock. Reconcile on a separate thread, still charged to this slot.
+    threading.Thread(
+        target=_settle_interrupted_job,
+        args=(run_id, failure),
+        name="backtest-worker-reconcile",
+    ).start()
+
+
+def submit_workbench_backtest(
+    run_id: str,
+    *,
+    request_id: str | None = None,
+    recovery_stop: threading.Event | None = None,
+) -> bool:
+    """Bound outstanding work across POST, retry and startup recovery."""
+    executor = get_subprocess_executor()
+    limit = executor.max_workers * 2
+    with _admission:
+        while True:
+            if recovery_stop is None and (
+                _dispatched.get(run_id) == "settling" or run_id in _deleting
+            ):
+                raise AppCommandError(
+                    "正在核对回测状态。请稍后用原请求重试",
+                    category=AppErrorCategory.UNAVAILABLE,
+                    error_code="BACKTEST_WORKER_SETTLING",
+                    details={"run_id": run_id},
+                )
+            if run_id in _dispatched or (
+                recovery_stop is not None and recovery_stop.is_set()
+            ):
+                return False
+            if run_id not in _deleting and len(_dispatched) < limit:
+                _dispatched[run_id] = "submitted"
+                break
+            if recovery_stop is None:
+                raise AppCommandError(
+                    "回测队列已满。待已有运行结束后用原请求重试",
+                    category=AppErrorCategory.UNAVAILABLE,
+                    error_code="BACKTEST_QUEUE_FULL",
+                    details={"run_id": run_id, "capacity": limit},
+                )
+            _admission.wait(timeout=0.25)
+    try:
+        job = executor.submit(
+            execute_workbench_backtest,
+            run_id,
+            request_id=request_id,
+            in_subprocess=True,
+            recovering=recovery_stop is not None,
+        )
+    except BaseException as exc:
+        if recovery_stop is not None:
+            _settle_interrupted_job(run_id, type(exc).__name__)
+        else:
+            _release_workbench_slot(run_id)
+        raise
+    job.add_done_callback(partial(_workbench_finished, run_id))
+    return True
+
+
 def recover_workbench_backtests(
     *,
     use_subprocess: bool = True,
@@ -153,19 +330,26 @@ def recover_workbench_backtests(
     except Exception:
         logger.exception("Could not read unfinished workbench backtests")
         return dispatched
+    recovery_stop = stop_event or threading.Event()
     for run_id in unfinished:
         if stop_event is not None and stop_event.is_set():
             break
-        dispatched.append(run_id)
         if use_subprocess:
-            get_subprocess_executor().submit(execute_workbench_backtest, run_id)
+            try:
+                if not submit_workbench_backtest(run_id, recovery_stop=recovery_stop):
+                    continue
+            except Exception:
+                logger.exception("Could not submit recovered backtest", run_id=run_id)
+                continue
         else:
-            execute_workbench_backtest(run_id, in_subprocess=False)
+            execute_workbench_backtest(run_id, in_subprocess=False, recovering=True)
+        dispatched.append(run_id)
     return dispatched
 
 
-def _run_workbench_backtest_body(run_id: str) -> None:
-    """Acquire run lock, load persisted config, and execute workbench backtest."""
+@contextmanager
+def _locked_workbench(run_id: str) -> Generator[StrategyBundle | None]:
+    """Acquire the same nonblocking, process-wide run lock for work and recovery."""
     with create_strategy_bundle() as bundle, ExitStack() as lock:
         runs = bundle.run_service
         lock_root = bundle.workbench_lock_root
@@ -178,7 +362,17 @@ def _run_workbench_backtest_body(run_id: str) -> None:
                 )
             )
         except LockAcquisitionError:
+            yield None
             return
+        yield bundle
+
+
+def _run_workbench_backtest_body(run_id: str, *, recovering: bool) -> None:
+    """Load and validate the saved request only after claiming its process lock."""
+    with _locked_workbench(run_id) as bundle:
+        if bundle is None or bundle.run_service is None:
+            return
+        runs = bundle.run_service
         record = runs.get_run(run_id)
         if record is None or not (
             record.status in (RunStatus.PENDING, RunStatus.RUNNING)
@@ -188,20 +382,28 @@ def _run_workbench_backtest_body(run_id: str) -> None:
             )
         ):
             return
-        raw: object = json_loads(record.config_json)
+        try:
+            raw: object = json_loads(record.config_json)
+        except ValueError:
+            raw = None
         if not isinstance(raw, dict):
+            runs.mark_failed(run_id, "Invalid saved workbench request")
             return
         saved = cast(dict[str, object], raw)
         code_version = saved.get("workbench_code_version")
-        if code_version is None or (
-            code_version == "" and record.status != RunStatus.PENDING
-        ):
+        if code_version is None:
             return
-        if code_version != os.getenv("DITTO_GIT_SHA", ""):
-            raise AppProcessError(
-                f"Workbench backtest requires original code for {run_id}"
+        if (
+            code_version == "" and (recovering or record.status != RunStatus.PENDING)
+        ) or code_version != os.getenv("DITTO_GIT_SHA", ""):
+            runs.mark_failed(
+                run_id, f"Workbench backtest requires original code for {run_id}"
             )
+            return
         try:
+            replay = SavedRerun.parse(saved, record)
+            if replay is not None:
+                replay.verify_source(runs.get_run(replay.source_id), record)
             saved.update(
                 run_id=record.run_id,
                 strategy_id=record.strategy_id,
@@ -210,11 +412,18 @@ def _run_workbench_backtest_body(run_id: str) -> None:
                     int(record.strategy_version) if record.strategy_version else 0
                 ),
             )
-            request = BacktestFlowRequest.from_mapping(saved)
-        except (AppError, TypeError, ValueError) as exc:
-            runs.mark_pending_failed(run_id, str(exc))
+            request = BacktestFlowRequest.from_verified_inputs(saved, replay)
+            _execute_backtest(
+                request,
+                bundle,
+                workbench=True,
+                replay=replay,
+            )
+        except Exception as exc:
+            runs.mark_failed(
+                run_id, str(exc) if isinstance(exc, AppError) else type(exc).__name__
+            )
             raise
-        _execute_backtest(request, bundle, workbench=True)
 
 
 def execute_workbench_backtest(
@@ -222,6 +431,7 @@ def execute_workbench_backtest(
     *,
     request_id: str | None = None,
     in_subprocess: bool = True,
+    recovering: bool = False,
 ) -> None:
     """Read the original request and execute while holding its process lock."""
     state_root = configured_state_root()
@@ -243,13 +453,15 @@ def execute_workbench_backtest(
     try:
         with logger.contextualize(**ctx_fields):
             try:
-                _run_workbench_backtest_body(run_id)
+                _run_workbench_backtest_body(run_id, recovering=recovering)
             except Exception:
                 logger.exception(
                     "Workbench backtest execution failed",
                     event="workbench_backtest_failed",
                     run_id=run_id,
                 )
+                if in_subprocess:
+                    raise
     finally:
         if worker_logging_configured:
             logger.complete()
@@ -260,8 +472,9 @@ def _execute_backtest(
     bundle: StrategyBundle,
     *,
     workbench: bool = False,
+    replay: SavedRerun | None = None,
 ) -> dict[str, object]:
-    request_bytes = json_dumps_bytes(asdict(flow_request), sort_keys=True)
+    request_bytes = flow_request.report_request_bytes()
     request_hash = sha256(request_bytes).hexdigest()
     cost_cfg = _deserialize_cost_config(flow_request.cost_config)
     code_version = os.getenv("DITTO_GIT_SHA", "")
@@ -331,6 +544,18 @@ def _execute_backtest(
         )
 
     try:
+        if flow_request.expected_generation is not None:
+            parent = run_svc.get_run(replay.source_id) if run_svc and replay else None
+            if (
+                bundle.reruns is None
+                or replay is None
+                or parent is None
+                or parent.strategy_id != flow_request.strategy_id
+            ):
+                raise AppProcessError("原运行输入无法复核。已停止执行。")
+            checked_digest = bundle.reruns.check_dispatch(parent, replay, code_version)
+            if checked_digest != flow_request.expected_input_digest:
+                raise AppProcessError("排队期间输入发生变化。请重新核对。")
         spec = resolve_strategy_spec(
             bundle.strategy_store,
             strategy_id=flow_request.strategy_id,
@@ -342,6 +567,28 @@ def _execute_backtest(
             strategy_spec_json=flow_request.strategy_spec_json,
             expected_spec_hash=flow_request.expected_spec_hash,
         )
+
+        def studio_result(
+            result: Track2RunOutput, generation: int
+        ) -> dict[str, object]:
+            if bundle.strategy_service is None:
+                raise AppCommandError("工作室终验服务不可用。")
+            validation = bundle.strategy_service.complete_validation(
+                spec,
+                FullBacktestRequest(
+                    start_date=start_d,
+                    end_date=end_d,
+                    as_of_date=as_of_d,
+                    phase=flow_request.phase,
+                    strategy_version=spec.version,
+                    expected_spec_hash=spec.spec_hash,
+                    initial_cash=flow_request.initial_cash,
+                ),
+                generation=generation,
+                track2=result,
+            )
+            return validation_record(validation)
+
         output = run_strategy_track2(
             Track2RunRequest(
                 spec=spec,
@@ -355,11 +602,14 @@ def _execute_backtest(
                 cost_config=cost_cfg,
                 code_version=code_version,
                 report_request_hash=request_hash,
+                expected_generation=flow_request.expected_generation,
+                expected_input_digest=flow_request.expected_input_digest,
                 replay_frozen_inputs=replay_frozen_inputs,
             ),
             lake_market=bundle.lake_market,
             dual_speed=bundle.dual_speed,
             backtest_services=bundle.backtest_services,
+            studio_result=studio_result if flow_request.studio_validation else None,
         )
 
         total_return = compute_total_return(
@@ -412,15 +662,14 @@ def _matches_saved_request(
             parent_run_id=request.parent_run_id,
         )
         saved.setdefault("strategy_version", request.strategy_version)
-        return _claim_request_identity(saved) == _claim_request_identity(
-            asdict(request)
-        )
+        return _claim_request_identity(
+            BacktestFlowRequest.from_mapping(saved)
+        ) == _claim_request_identity(request)
     except (AppError, KeyError, TypeError, ValueError):
         return False
 
 
-def _claim_request_identity(params: Mapping[str, object]) -> bytes:
-    request = BacktestFlowRequest.from_mapping(params)
+def _claim_request_identity(request: BacktestFlowRequest) -> bytes:
     fields = asdict(request)
     fields["cost_config"] = _deserialize_cost_config(request.cost_config)
     return json_dumps_bytes(fields, sort_keys=True)
@@ -444,7 +693,7 @@ def _normalize_flow_request(
 
 
 def _required_str(params: Mapping[str, object], key: str) -> str:
-    value = params[key]
+    value = params.get(key)
     if value is None:
         raise ValueError(f"Missing required backtest flow parameter: {key}")
     return str(value)

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable
 from typing import Annotated
 
@@ -207,7 +208,9 @@ async def get_request(
     facade: Annotated[BacktestQueryFacade, FromComponent()],
 ) -> APIResponse[BacktestRequestResponse]:
     """重开原始请求与冻结来源；预检失败不需要伪造绩效报告。"""
-    request = await run_blocking(facade.get_request, run_id)
+    request = await run_blocking(
+        facade.get_request, run_id, code_version=os.getenv("DITTO_GIT_SHA", "")
+    )
     if request is None:
         raise NotFoundError(f"Run not found: {run_id}")
     return APIResponse(

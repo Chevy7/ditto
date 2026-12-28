@@ -22,6 +22,7 @@ from pydantic import (
 
 from ditto_apps.models._iso_dates import DateField
 from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
+from ditto_apps.models.strategies import StrategyFullBacktestResponse
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -286,6 +287,12 @@ class CreateBacktestRunRequest(BaseModel):
         gt=0,
         description="精确策略版本; 省略时优先取 Active 版本, 无 Active 时取最新版本",
     )
+    expected_spec_hash: str | None = Field(default=None, min_length=1)
+    studio_validation: bool = Field(
+        default=False,
+        strict=True,
+        description="按策略工作室终验口径计算滚动验证和容量曲线",
+    )
     start_date: str = Field(..., min_length=1, description="起始日期 (YYYY-MM-DD)")
     end_date: str = Field(..., min_length=1, description="结束日期 (YYYY-MM-DD)")
     as_of_date: DateField = Field(
@@ -308,15 +315,15 @@ class CreateBacktestRunRequest(BaseModel):
     parent_run_id: str | None = Field(
         default=None,
         min_length=1,
-        description="来源父运行 ID (复现或改参重跑时传入)",
+        description="修正重算所依据的已完成父运行 ID",
     )
-    rerun_mode: Literal["reproduce", "modified_rerun"] | None = Field(
+    rerun_mode: Literal["modified_rerun"] | None = Field(
         default=None,
-        description="重跑模式 (严格复现或改参重跑)",
+        description="修改输入时显式选择修正重算。原样复现请从原报告调用 retry",
     )
     input_diff: dict[str, object] | None = Field(
         default=None,
-        description="相对父运行的参数/区间/成本差异摘要",
+        description="修正重算时必填。reason 须说明相对父运行的参数、区间或成本差异",
     )
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -712,6 +719,7 @@ class BacktestOrderExecutionGapResponse(BaseModel):
 class BacktestReportResponse(BaseModel):
     """回测报告响应 — 对应 backtest_report.json 的元数据结构."""
 
+    studio_result: StrategyFullBacktestResponse | None = None
     run_id: str = Field(default="")
     period: dict[str, str] = Field(
         default_factory=dict, description="回测期间 {start, end}"
@@ -947,6 +955,8 @@ class BacktestRequestResponse(BaseModel):
     ]
     start_date: str | None = None
     end_date: str | None = None
+    as_of_date: str | None = None
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] | None = None
     effective_start_date: str | None = None
     effective_end_date: str | None = None
     discarded_sessions: list[str] | None = None
@@ -956,6 +966,12 @@ class BacktestRequestResponse(BaseModel):
     frozen_at: str = ""
     data_version_id: str | None = None
     rerun_available: bool = False
+    available_rerun_mode: Literal["reproduce", "modified_rerun"] | None = None
+    rerun_reason: str = ""
+    data_generation: int | None = None
+    current_generation: int | None = None
+    rerun_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    input_diff: dict[str, object] | None = None
     rebalance_freq: str | None = None
     decision_dates: list[str] = Field(default_factory=list)
     financial_coverage: list[BacktestFinancialCoverage] = Field(default_factory=list)

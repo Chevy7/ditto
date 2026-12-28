@@ -16,6 +16,7 @@ from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.processes.strategy.rerun import Track2RerunEvidence
 from ditto_application.queries.backtest import (
     BacktestQueryEvidence,
     BacktestQueryFacade,
@@ -51,13 +52,27 @@ class AppStrategyQueryProvider(Provider):
         return BacktestArtifactReader()
 
     @provide
+    def track2_rerun_evidence(
+        self,
+        artifacts: StrategyArtifactService,
+        layout: ArtifactFileLayout,
+        market: LakeMarketReader,
+        run_service: StrategyRunLifecycleStore,
+    ) -> Track2RerunEvidence:
+        """Share the authoritative input checks with retry commands."""
+        return Track2RerunEvidence(artifacts, layout, market, run_service.get_run)
+
+    @provide
     def backtest_query_evidence(
         self,
         lake_market: LakeMarketReader,
         layout: ArtifactFileLayout,
+        reruns: Track2RerunEvidence,
     ) -> BacktestQueryEvidence:
         """Bind the product's Lake v2 and managed artifact evidence."""
-        return BacktestQueryEvidence(lake_market=lake_market, artifacts=layout)
+        return BacktestQueryEvidence(
+            lake_market=lake_market, artifacts=layout, reruns=reruns.decide
+        )
 
     @provide
     def run_read_model(

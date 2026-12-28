@@ -8,7 +8,10 @@ substituted.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Final
 
@@ -43,9 +46,85 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
 from ditto_data.lake.protocols import BarSpineDatasetKey
+from ditto_data.lake.reader import PartitionRevision
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
-__all__ = ["LakeQueryService"]
+__all__ = ["LakeQueryService", "collect_query_partitions"]
+
+
+@dataclass(frozen=True, slots=True)
+class _PartitionWindow:
+    """A query selects a year range or all keys, even when none exist yet."""
+
+    first: int | None
+    last: int | None
+
+    def matches(self, part: str) -> bool:
+        if self.last is None:
+            return True
+        if self.first is None:
+            return not part.isdigit() or int(part) <= self.last
+        return part.isdigit() and self.first <= int(part) <= self.last
+
+    @classmethod
+    def from_receipt(cls, pair: object) -> _PartitionWindow:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError("invalid lake query window")
+        first, last = pair
+        for year in (first, last):
+            if year is not None and (
+                type(year) is not int or not date.min.year <= year <= date.max.year
+            ):
+                raise ValueError("invalid lake query year")
+        if first is not None and (last is None or first > last):
+            raise ValueError("invalid lake query bounds")
+        return cls(first, last)
+
+
+@dataclass(slots=True)
+class _PartitionReads:
+    windows: dict[str, dict[_PartitionWindow, None]] = field(default_factory=dict)
+    revisions: dict[str, dict[str, PartitionRevision | None]] = field(
+        default_factory=dict
+    )
+    declared: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    def observe(
+        self,
+        cache: LakeHotCache,
+        key: str,
+        parts: tuple[str, ...],
+        window: _PartitionWindow,
+    ) -> None:
+        self.windows.setdefault(key, {})[window] = None
+        if key not in self.declared:
+            self.declared[key] = cache.declared_partition_keys(key)
+        missing = {p for p in self.declared[key].difference(parts) if window.matches(p)}
+        if not missing and not parts:
+            return
+        reads = self.revisions.setdefault(key, {})
+        for part in missing:
+            reads[part] = None
+        for part in parts:
+            if part not in reads:
+                reads[part] = cache.reader.partition_revision(key, part)
+
+
+_read_set: ContextVar[_PartitionReads | None] = ContextVar(
+    "lake_query_partitions", default=None
+)
+
+
+@contextmanager
+def collect_query_partitions() -> Generator[None]:
+    """Collect resolved partitions for a single job, including warm reads."""
+    seen = _PartitionReads()
+    token = _read_set.set(seen)
+    try:
+        yield
+    finally:
+        _read_set.reset(token)
+
 
 _BAR_SPINE_DATASETS: Final[frozenset[str]] = frozenset(
     {"eq_bar_daily", "etf_bar_daily", "cb_bar_daily"}
@@ -205,6 +284,73 @@ class LakeQueryService:
         """Return the current global catalog watermark, including an empty lake (0)."""
         return self._cache.latest_generation_id()
 
+    def observed_partition_checksums(self) -> dict[str, dict[str, str]] | None:
+        """Bind a receipt to the files seen by this job, including cache hits."""
+        scope = _read_set.get()
+        if scope is None or not scope.revisions:
+            return None
+        seen = scope.revisions
+        if any(None in parts.values() for parts in seen.values()):
+            return None
+        verified = self.verified_partition_checksums(
+            {key: sorted(parts) for key, parts in sorted(seen.items())}
+        )
+        for key, parts in seen.items():
+            for part, initial in parts.items():
+                if (
+                    initial is None
+                    or self._cache.reader.partition_revision(key, part) != initial
+                ):
+                    return None
+        return verified
+
+    def observed_partition_windows(
+        self,
+    ) -> dict[str, list[tuple[int | None, int | None]]] | None:
+        scope = _read_set.get()
+        if scope is None:
+            return None
+        return {
+            key: [(w.first, w.last) for w in windows]
+            for key, windows in scope.windows.items()
+        }
+
+    def recheck_partition_windows(
+        self, saved: object
+    ) -> dict[str, dict[str, str]] | None:
+        """Recheck logical reads, including sources empty at the first run."""
+        if not isinstance(saved, dict) or not saved:
+            return None
+        selected: dict[str, list[str]] = {}
+        for key, bounds in saved.items():
+            if not isinstance(key, str) or not isinstance(bounds, list) or not bounds:
+                return None
+            try:
+                get_lake_dataset_spec(key)
+                windows = [_PartitionWindow.from_receipt(pair) for pair in bounds]
+            except (KeyError, ValueError):
+                return None
+            candidates = self._cache.declared_partition_keys(key).union(
+                self._cache.reader.list_partitions(key)
+            )
+            parts = [p for p in candidates if any(w.matches(p) for w in windows)]
+            if parts:
+                selected[key] = sorted(parts)
+        return self.verified_partition_checksums(selected)
+
+    def verified_partition_checksums(
+        self,
+        partitions: Mapping[str, Sequence[str]],
+    ) -> dict[str, dict[str, str]] | None:
+        """Return an all-or-nothing receipt for the actual files behind a report."""
+        verified: dict[str, dict[str, str]] = {}
+        for key, parts in partitions.items():
+            actual = self._cache.verified_partition_checksums(key, parts)
+            if not actual:
+                return None
+            verified[key] = actual
+        return verified or None
+
     @property
     def reference_store(self) -> ReferenceReaderPort:
         """Read-only reference master/calendar store bound to this query facade."""
@@ -274,23 +420,31 @@ class LakeQueryService:
         end_date: date | None,
     ) -> tuple[tuple[int, ...] | None, tuple[str, ...]]:
         disk_parts = self._cache.reader.list_partitions(spec.dataset_key)
-        if not spec.partitioned_by_year:
-            return None, disk_parts
-        if start_date is None and end_date is None:
-            return None, disk_parts
-        upper_year = (
-            min(end_date.year, clock.as_of_date.year)
-            if end_date is not None
-            else clock.as_of_date.year
+        years: tuple[int, ...] | None = None
+        first = last = None
+        if spec.partitioned_by_year and (
+            start_date is not None or end_date is not None
+        ):
+            last = (
+                min(end_date, clock.as_of_date).year
+                if end_date is not None
+                else clock.as_of_date.year
+            )
+            if start_date is not None:
+                first = start_date.year
+                years = tuple(range(first, last + 1))
+                if not years:
+                    return (), ()
+        window = _PartitionWindow(first, last)
+        selected = (
+            disk_parts
+            if last is None
+            else tuple(p for p in disk_parts if window.matches(p))
         )
-        if start_date is not None:
-            years = tuple(range(start_date.year, upper_year + 1))
-            allowed = {str(y) for y in years}
-            return years, tuple(p for p in disk_parts if p in allowed)
-        selected = tuple(
-            p for p in disk_parts if not p.isdigit() or int(p) <= upper_year
-        )
-        return None, selected
+        seen = _read_set.get()
+        if seen is not None:
+            seen.observe(self._cache, spec.dataset_key, selected, window)
+        return years, selected
 
     def _query_lazy_cold_path(
         self,
@@ -387,8 +541,14 @@ class LakeQueryService:
         instrument_ids: Sequence[int] | None = None,
         include_quarantined: bool = False,
         columns: Sequence[str] | None = None,
+        require_partition: bool = False,
     ) -> pl.DataFrame:
-        """Read PIT-visible rows of ``dataset_key`` strictly truncated at ``clock``."""
+        """
+        Read rows visible at ``clock``, optionally requiring physical coverage.
+
+        Callers reporting an observed zero (e.g. disclosures) must distinguish
+        a missing source from an existing partition with no PIT-visible rows.
+        """
         validated_clock = _require_clock(clock)
         spec = get_lake_dataset_spec(dataset_key)
 
@@ -398,6 +558,8 @@ class LakeQueryService:
             start_date=start_date,
             end_date=end_date,
         )
+        if require_partition and not target_partitions:
+            raise FileNotFoundError(f"No source partition for {dataset_key}")
         hot_partitions = set(self._cache.hot_partition_keys(dataset_key))
         touches_cold = spec.partitioned_by_year and any(
             part not in hot_partitions for part in target_partitions
@@ -699,6 +861,13 @@ class LakeQueryService:
             )
         return visible
 
+    def _whole_dataset(self, key: str, clock: QueryClock) -> pl.DataFrame:
+        if _read_set.get() is not None:
+            self._resolve_target_partitions(
+                get_lake_dataset_spec(key), clock=clock, start_date=None, end_date=None
+            )
+        return self._cache.get_dataset(key)
+
     def query_raw_dividends(
         self,
         *,
@@ -709,7 +878,7 @@ class LakeQueryService:
     ) -> pl.DataFrame:
         """Read raw ``corp_dividend_events`` (all stages) visible at ``clock``."""
         validated_clock = _require_clock(clock)
-        frame = self._cache.get_dataset("corp_dividend_events")
+        frame = self._whole_dataset("corp_dividend_events", validated_clock)
         if frame.is_empty():
             return frame
         if instrument_ids is not None and "instrument_id" in frame.columns:
@@ -756,6 +925,19 @@ class LakeQueryService:
             )
         return visible
 
+    def visible_instrument_names(self, *, clock: QueryClock) -> list[tuple[int, str]]:
+        """Published current and former names for display lookup only."""
+        day = _require_clock(clock).as_of_date
+        frame = self._cache.get_dataset("ref_security_status_intervals")
+        if frame.is_empty():
+            return []
+        visible = frame.filter(
+            (pl.col("effective_from") <= day)
+            & (pl.col("available_date") <= day)
+            & pl.col("historical_name").is_not_null()
+        )
+        return visible.select("instrument_id", "historical_name").unique().rows()
+
     def query_industry_history(
         self,
         *,
@@ -765,7 +947,7 @@ class LakeQueryService:
     ) -> pl.DataFrame:
         """Read PIT-visible industry intervals up to ``clock`` for ``taxonomy``."""
         validated_clock = _require_clock(clock)
-        frame = self._cache.get_dataset("ref_industry_intervals")
+        frame = self._whole_dataset("ref_industry_intervals", validated_clock)
         if frame.is_empty():
             return frame
         if "taxonomy" in frame.columns:
@@ -800,7 +982,7 @@ class LakeQueryService:
     ) -> pl.DataFrame:
         """Read PIT-visible revised ALFRED vintage rows up to ``clock``."""
         validated_clock = _require_clock(clock)
-        frame = self._cache.get_dataset("macro_us_indicator_vintages")
+        frame = self._whole_dataset("macro_us_indicator_vintages", validated_clock)
         if frame.is_empty():
             return frame
         pit_df = frame.filter(

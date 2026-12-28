@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -15,6 +16,7 @@ import polars as pl
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
+    PaperBindingChangedError,
     PaperSessionStorePort,
 )
 from ditto_features.derived_types import (
@@ -41,6 +43,7 @@ from ditto_features.panel.tradable_mask import (
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import json_dumps_bytes
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEventDraft,
@@ -92,6 +95,7 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedScreenConfig,
     FastScreenOutput,
     FastScreenRequest,
+    ScreenInputs,
     WalkForwardOutput,
     WalkForwardRequest,
 )
@@ -116,7 +120,11 @@ from ditto_application.processes.strategy.inputs import (
     to_screener_spec,
     to_universe_block,
 )
+from ditto_application.processes.strategy.spec_resolution import (
+    resolve_backtest_clock_cutoff,
+)
 from ditto_application.processes.strategy.track2_runner import (
+    Track2RunOutput,
     Track2RunRequest,
     run_strategy_track2,
 )
@@ -153,6 +161,7 @@ class _PaperBindingActivation:
     target_paper_account_id: str | None
     initial_cash: float
     confirm_rebind: bool
+    expected_bound_strategy_id: str | None
 
 
 class StrategyService:
@@ -181,7 +190,11 @@ class StrategyService:
         key: object = (
             self._paper_store if self._paper_store is not None else self._store
         )
-        with _ACTIVATION_LOCKS_GUARD:
+        if not _ACTIVATION_LOCKS_GUARD.acquire(timeout=5):
+            raise AppConflictError(
+                "策略正在变更。请稍后重试。", code="STRATEGY_CONFLICT"
+            )
+        try:
             try:
                 lock = _ACTIVATION_LOCKS.get(key)
                 if lock is None:
@@ -190,6 +203,20 @@ class StrategyService:
                 return lock
             except TypeError:
                 return self._instance_lock
+        finally:
+            _ACTIVATION_LOCKS_GUARD.release()
+
+    @contextmanager
+    def _activation_guard(self) -> Generator[None]:
+        lock = self._get_activation_lock()
+        if not lock.acquire(timeout=15):
+            raise AppConflictError(
+                "策略正在变更。请重新核对后再试。", code="STRATEGY_CONFLICT"
+            )
+        try:
+            yield
+        finally:
+            lock.release()
 
     def resolve_strategy_name(self, strategy_id: str) -> str | None:
         """Resolve display name for a StrategySpec without throwing on missing IDs."""
@@ -247,7 +274,9 @@ class StrategyService:
             price_mode=binding.price_mode,
             account_created=account_created,
             initial_cash=resolved_cash,
-            next_signal_date=self._resolve_next_signal_date(self._clock_fn().date()),
+            next_signal_date=self._resolve_next_signal_date(self._clock_fn().date())
+            if binding.auto_follow
+            else None,
             rebound_from_strategy_id=rebound_from_strategy_id,
             rebound_from_strategy_name=rebound_from_strategy_name,
         )
@@ -287,6 +316,10 @@ class StrategyService:
         """List latest strategy versions optionally filtered by lifecycle state."""
         return self._store.list_latest(state=state)
 
+    def list_signal_strategies(self) -> tuple[StrategySpec, ...]:
+        """Return the actual active versions, even under newer drafts."""
+        return self._store.list_active()
+
     def get_strategy(
         self,
         strategy_id: str,
@@ -294,7 +327,12 @@ class StrategyService:
         version: int | None = None,
     ) -> StrategySpec:
         """Read one exact StrategySpec or raise AppNotFoundError."""
-        spec = self._store.get(strategy_id, version=version)
+        try:
+            spec = self._store.get(strategy_id, version=version)
+        except StrategyLifecycleError as exc:
+            raise AppConflictError(
+                str(exc), error_code="STRATEGY_VERSION_CONFLICT"
+            ) from exc
         if spec is None:
             raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
         return spec
@@ -342,10 +380,19 @@ class StrategyService:
             raise AppConflictError(str(exc)) from exc
 
     def update_from_input(
-        self, strategy_id: str, data: StrategyUpdateInput
+        self,
+        strategy_id: str,
+        data: StrategyUpdateInput,
+        *,
+        expected_revision: tuple[int, str] | None = None,
     ) -> StrategySpec:
         """Edit the latest Draft version in place; reject Active/Archived edits."""
         current = self.get_strategy(strategy_id)
+        if expected_revision is not None and current.revision != expected_revision:
+            raise AppConflictError(
+                "草稿已变化。请重新读取并核对策略后再保存。",
+                error_code="STRATEGY_VERSION_CONFLICT",
+            )
         try:
             patch = StrategyDraftPatch(
                 name=data.name,
@@ -379,9 +426,11 @@ class StrategyService:
         except StrategySpecValidationError as exc:
             raise AppConflictError(str(exc)) from exc
         try:
-            return self._store.update_draft(updated)
+            return self._store.update_draft(updated, expected=current)
         except StrategyLifecycleError as exc:
-            raise AppConflictError(str(exc)) from exc
+            raise AppConflictError(
+                str(exc), error_code="STRATEGY_VERSION_CONFLICT"
+            ) from exc
 
     def diff_from_parent(
         self,
@@ -426,15 +475,17 @@ class StrategyService:
     def _activate_metadata_only(
         self,
         *,
-        strategy_id: str,
+        current: StrategySpec,
         now: datetime,
         auto_follow_paper: bool | None,
         paper_price_mode: PaperPriceModeV3 | None,
-    ) -> StrategyActivationOutput:
+    ) -> StrategySpec:
+        strategy_id = current.strategy_id
         try:
             activated = self._store.activate_version(
                 strategy_id,
                 now=now,
+                expected_revision=current.revision,
                 auto_follow_paper=auto_follow_paper,
                 paper_price_mode=paper_price_mode,
             )
@@ -442,10 +493,7 @@ class StrategyService:
             raise AppConflictError(str(exc)) from exc
         if activated is None:
             raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
-        return StrategyActivationOutput(
-            spec=activated,
-            paper_binding=self.get_paper_binding(strategy_id),
-        )
+        return activated
 
     def activate_with_binding(
         self,
@@ -457,42 +505,37 @@ class StrategyService:
         target_paper_account_id: str | None = None,
         initial_cash: float = 1_000_000.0,
         confirm_rebind: bool = False,
+        expected_bound_strategy_id: str | None = None,
+        expected_revision: tuple[int, str] | None = None,
     ) -> StrategyActivationOutput:
         """Activate Draft with optional 1:1 Paper account binding and rollback."""
         now = self._clock_fn()
-        current = self._store.get(strategy_id)
-        if current is None:
-            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        current = self.get_strategy(strategy_id)
+        if expected_revision is not None and current.revision != expected_revision:
+            raise AppConflictError(
+                "草稿已变化。请重新读取并核对策略后再激活。",
+                error_code="STRATEGY_VERSION_CONFLICT",
+            )
         if current.state == "archived":
             raise AppConflictError(
                 f"cannot activate archived strategy: {strategy_id}",
                 code="STRATEGY_CONFLICT",
             )
-        if paper_binding_mode is None:
-            return self._activate_metadata_only(
-                strategy_id=strategy_id,
-                now=now,
-                auto_follow_paper=auto_follow_paper,
-                paper_price_mode=paper_price_mode,
-            )
-        if paper_binding_mode == "none":
-            eff_follow = False if auto_follow_paper is None else auto_follow_paper
-            with self._get_activation_lock():
-                out = self._activate_metadata_only(
-                    strategy_id=strategy_id,
+        if paper_binding_mode in (None, "none"):
+            release = paper_binding_mode == "none" and not auto_follow_paper
+            with self._activation_guard():
+                activated = self._activate_metadata_only(
+                    current=current,
                     now=now,
-                    auto_follow_paper=eff_follow,
+                    auto_follow_paper=False if release else auto_follow_paper,
                     paper_price_mode=paper_price_mode,
                 )
-                if not eff_follow and self._paper_store is not None:
-                    for old_b in self._paper_store.list_auto_follow_bindings(
-                        enabled_only=True,
-                        strategy_id=strategy_id,
-                    ):
-                        self._paper_store.upsert_auto_follow_binding(
-                            replace(old_b, auto_follow=False, updated_at=now)
-                        )
-                return out
+                if release:
+                    self._release_paper_bindings(strategy_id, now)
+                    return StrategyActivationOutput(spec=activated)
+                return StrategyActivationOutput(
+                    spec=activated, paper_binding=self.get_paper_binding(strategy_id)
+                )
         return self._activate_with_paper_binding(
             _PaperBindingActivation(
                 current=current,
@@ -502,7 +545,13 @@ class StrategyService:
                 paper_binding_mode=paper_binding_mode,
                 target_paper_account_id=target_paper_account_id,
                 initial_cash=initial_cash,
-                confirm_rebind=confirm_rebind,
+                # A reviewed draft must confirm the very strategy shown in the
+                # conflict. Unversioned callers retain the original boolean API.
+                confirm_rebind=confirm_rebind
+                and (
+                    expected_revision is None or expected_bound_strategy_id is not None
+                ),
+                expected_bound_strategy_id=expected_bound_strategy_id,
             )
         )
 
@@ -511,6 +560,7 @@ class StrategyService:
         *,
         paper_store: PaperSessionStorePort,
         acct_id: str,
+        prior_binding: PaperAutoFollowBinding | None,
         current: StrategySpec,
         eff_follow: bool,
         eff_price_mode: PaperPriceModeV3,
@@ -530,7 +580,7 @@ class StrategyService:
         try:
             for old_b in prior_other_bindings:
                 paper_store.upsert_auto_follow_binding(
-                    replace(old_b, auto_follow=False, updated_at=now)
+                    replace(old_b, auto_follow=False, updated_at=now), expected=old_b
                 )
                 disabled_others.append(old_b)
             new_binding = PaperAutoFollowBinding(
@@ -541,10 +591,16 @@ class StrategyService:
                 slippage_bps=float(current.execution.base_slippage_bps),
                 updated_at=now,
             )
-            saved_binding = paper_store.upsert_auto_follow_binding(new_binding)
-        except Exception:
-            for old_b in disabled_others:
-                paper_store.upsert_auto_follow_binding(old_b)
+            saved_binding = paper_store.upsert_auto_follow_binding(
+                new_binding, expected=prior_binding
+            )
+        except Exception as exc:
+            self._restore_disabled_bindings(disabled_others, now)
+            if isinstance(exc, PaperBindingChangedError):
+                raise AppConflictError(
+                    "Paper 绑定已变更。请重新核对目标账户。",
+                    code="PAPER_BINDING_CHANGED",
+                ) from exc
             raise
         return saved_binding, prior_other_bindings
 
@@ -556,8 +612,13 @@ class StrategyService:
         if req.initial_cash <= 0.0:
             raise AppCommandError("initial_cash must be positive")
 
-        with self._get_activation_lock():
-            current = self._store.get(req.current.strategy_id) or req.current
+        with self._activation_guard():
+            current = self._store.get(req.current.strategy_id)
+            if current is None or current.revision != req.current.revision:
+                raise AppConflictError(
+                    "换绑前草稿已变化。请重新读取并核对。",
+                    error_code="STRATEGY_VERSION_CONFLICT",
+                )
             eff_price_mode: PaperPriceModeV3 = (
                 req.paper_price_mode or current.paper_price_mode
             )
@@ -575,6 +636,7 @@ class StrategyService:
                 mode=req.paper_binding_mode,
                 target_paper_account_id=req.target_paper_account_id,
                 confirm_rebind=req.confirm_rebind,
+                expected_bound_strategy_id=req.expected_bound_strategy_id,
             )
 
             # Pre-validate dedicated account & opening event in memory before
@@ -599,6 +661,7 @@ class StrategyService:
             saved_binding, prior_other_bindings = self._apply_paper_binding_updates(
                 paper_store=paper_store,
                 acct_id=acct_id,
+                prior_binding=prior_binding,
                 current=current,
                 eff_follow=eff_follow,
                 eff_price_mode=eff_price_mode,
@@ -609,6 +672,7 @@ class StrategyService:
                 activated = self._store.activate_version(
                     current.strategy_id,
                     now=req.now,
+                    expected_revision=current.revision,
                     auto_follow_paper=eff_follow,
                     paper_price_mode=eff_price_mode,
                 )
@@ -649,6 +713,10 @@ class StrategyService:
                     raise
                 account_created = True
 
+            # A direct account edit may have committed during the metadata write.
+            # Never send a superseded binding as evidence of current ownership.
+            if paper_store.get_auto_follow_binding(acct_id) != saved_binding:
+                return StrategyActivationOutput(spec=activated)
             receipt = self._receipt_from_binding(
                 saved_binding,
                 account_created=account_created,
@@ -665,6 +733,7 @@ class StrategyService:
         mode: Literal["auto_create_dedicated", "bind_existing"],
         target_paper_account_id: str | None,
         confirm_rebind: bool,
+        expected_bound_strategy_id: str | None,
     ) -> tuple[
         str,
         bool,
@@ -712,11 +781,14 @@ class StrategyService:
             bound_name = (
                 bound_spec.name if bound_spec is not None else prior_binding.strategy_id
             )
-            if not confirm_rebind:
+            if not confirm_rebind or (
+                expected_bound_strategy_id is not None
+                and expected_bound_strategy_id != prior_binding.strategy_id
+            ):
                 raise AppConflictError(
                     f"Paper account '{acct_id}' is already bound to strategy "
                     f"'{bound_name}' ({prior_binding.strategy_id}). "
-                    "Set confirm_rebind=true to confirm rebinding.",
+                    "Review the current binding before confirming.",
                     code="PAPER_ACCOUNT_BOUND_CONFLICT",
                     target_paper_account_id=acct_id,
                     bound_strategy_id=prior_binding.strategy_id,
@@ -724,6 +796,11 @@ class StrategyService:
                 )
             rebound_from_id = prior_binding.strategy_id
             rebound_from_name = bound_name
+        elif expected_bound_strategy_id is not None:
+            raise AppConflictError(
+                "原 Paper 绑定已解除或变更。请重新核对目标账户。",
+                code="PAPER_BINDING_CHANGED",
+            )
 
         return acct_id, needs_create, prior_binding, rebound_from_id, rebound_from_name
 
@@ -786,41 +863,48 @@ class StrategyService:
     ) -> None:
         if self._paper_store is None:
             return
-        # Non-destructive guard: only roll back the target binding if it is still
-        # owned by THIS failed activation (never clobber another winner).
-        current_binding = self._paper_store.get_auto_follow_binding(
-            written_binding.account_id
+        self._replace_if_current(
+            written_binding,
+            prior_binding or replace(written_binding, auto_follow=False),
         )
-        if (
-            current_binding is None
-            or current_binding.strategy_id == written_binding.strategy_id
-        ):
-            if prior_binding is not None:
-                self._paper_store.upsert_auto_follow_binding(prior_binding)
-            else:
+        self._restore_disabled_bindings(
+            prior_other_bindings, written_binding.updated_at
+        )
+
+    def _replace_if_current(
+        self, written: PaperAutoFollowBinding, replacement: PaperAutoFollowBinding
+    ) -> None:
+        # A later account edit owns the row, even when the strategy ID is unchanged.
+        if self._paper_store is not None:
+            with suppress(PaperBindingChangedError):
                 self._paper_store.upsert_auto_follow_binding(
-                    replace(written_binding, auto_follow=False)
+                    replacement, expected=written
                 )
-        for old_b in prior_other_bindings:
-            cur_old = self._paper_store.get_auto_follow_binding(old_b.account_id)
-            if cur_old is None or cur_old.strategy_id == old_b.strategy_id:
-                self._paper_store.upsert_auto_follow_binding(old_b)
+
+    def _restore_disabled_bindings(
+        self, prior: Iterable[PaperAutoFollowBinding], now: datetime
+    ) -> None:
+        for binding in prior:
+            self._replace_if_current(
+                replace(binding, auto_follow=False, updated_at=now), binding
+            )
+
+    def _release_paper_bindings(self, strategy_id: str, now: datetime) -> None:
+        if self._paper_store is not None:
+            self._paper_store.disable_auto_follow_for_strategy(strategy_id, now)
 
     def archive(self, strategy_id: str) -> StrategySpec:
-        """Atomically archive latest/active versions and release Paper bindings."""
-        now = self._clock_fn()
-        archived = self._store.archive_strategy(strategy_id, now=now)
-        if archived is None:
-            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
-        if self._paper_store is not None:
-            for binding in self._paper_store.list_auto_follow_bindings(
-                enabled_only=True
-            ):
-                if binding.strategy_id == strategy_id:
-                    self._paper_store.upsert_auto_follow_binding(
-                        replace(binding, auto_follow=False, updated_at=now)
-                    )
-        return archived
+        """Archive the strategy and release only the bindings it still owns."""
+        with self._activation_guard():
+            now = self._clock_fn()
+            try:
+                archived = self._store.archive_strategy(strategy_id, now=now)
+            except StrategyLifecycleError as exc:
+                raise AppConflictError(str(exc)) from exc
+            if archived is None:
+                raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+            self._release_paper_bindings(strategy_id, now)
+            return archived
 
     def delete_draft(self, strategy_id: str) -> bool:
         """Delete a draft-only StrategySpec; reject active or archived strategies."""
@@ -854,6 +938,8 @@ class StrategyService:
             )
         except StrategyLifecycleError as exc:
             raise AppConflictError(str(exc)) from exc
+        except StrategySpecValidationError as exc:
+            raise AppCommandError(str(exc)) from exc
         if cloned is None:
             raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
         return cloned
@@ -900,6 +986,67 @@ class StrategyService:
             is_etf=(spec.universe.asset_class == "etf"),
         )
 
+    def _screen_spec(
+        self, strategy_id: str, version: int | None, expected_hash: str | None
+    ) -> StrategySpec:
+        spec = self.get_strategy(strategy_id, version=version)
+        if expected_hash is not None and expected_hash != spec.spec_hash:
+            raise AppConflictError(
+                "策略版本与提交时的摘要不匹配。请重新读取草稿",
+                error_code="STRATEGY_VERSION_CONFLICT",
+            )
+        return spec
+
+    def _screen_generation(self) -> int | None:
+        return (
+            self._lake_market.lake_query.latest_generation_id()
+            if self._lake_market is not None
+            else None
+        )
+
+    def _bind_screen(
+        self,
+        screen: FastScreenOutput,
+        spec: StrategySpec,
+        *,
+        clock: QueryClock,
+        start: date,
+        end: date,
+        cutoff: date,
+        cash: float,
+        generation: int | None,
+    ) -> FastScreenOutput:
+        if generation != self._screen_generation():
+            raise AppConflictError(
+                "研究期间行情代际已改变。请重新计算",
+                error_code="RESEARCH_INPUTS_CHANGED",
+            )
+        days = screen.result.dates
+        if days and (min(days) < start.isoformat() or max(days) > cutoff.isoformat()):
+            raise AppCommandError(
+                "净值日期越过可见行情区间", error_code="RESEARCH_WINDOW_MISMATCH"
+            )
+        return replace(
+            screen,
+            inputs=ScreenInputs(
+                strategy_id=spec.strategy_id,
+                strategy_version=spec.version,
+                spec_hash=spec.spec_hash,
+                start_date=start,
+                end_date=end,
+                as_of_date=clock.as_of_date,
+                phase=clock.phase,
+                effective_start_date=date.fromisoformat(days[0]) if days else None,
+                effective_end_date=date.fromisoformat(days[-1]) if days else None,
+                initial_cash=cash,
+                data_generation=generation,
+                price_mode=spec.execution.price_mode,
+                cost_hash=sha256(
+                    json_dumps_bytes(spec.execution.to_canonical_dict())
+                ).hexdigest(),
+            ),
+        )
+
     def run_fast_screen(
         self,
         strategy_id: str,
@@ -910,17 +1057,22 @@ class StrategyService:
         initial_cash: float = 1_000_000.0,
         record_trial: bool = True,
         version: int | None = None,
+        expected_spec_hash: str | None = None,
+        phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
     ) -> FastScreenOutput:
         """Run Track 1 vectorized fast-screen directly from a 5-block StrategySpec."""
-        spec = self.get_strategy(strategy_id, version=version)
-        clock = QueryClock.post_close(as_of_date or end_date)
+        spec = self._screen_spec(strategy_id, version, expected_spec_hash)
+        clock, cutoff = resolve_backtest_clock_cutoff(
+            start_date, end_date, as_of_date=as_of_date, phase=phase
+        )
+        generation = self._screen_generation()
         cfg = self._build_screen_config(spec, initial_cash=initial_cash)
-        return self._dual_speed.run_fast_screen(
+        screen = self._dual_speed.run_fast_screen(
             FastScreenRequest(
                 expression=spec.alpha.composite_expression,
                 clock=clock,
                 start_date=start_date,
-                end_date=end_date,
+                end_date=cutoff,
                 asset_class=spec.universe.asset_class,
                 strategy_family=spec.strategy_id,
                 instrument_ids=spec.universe.instrument_ids,
@@ -933,6 +1085,17 @@ class StrategyService:
                 spec_hash=spec.spec_hash,
                 record_trial=record_trial,
             )
+        )
+
+        return self._bind_screen(
+            screen,
+            spec,
+            clock=clock,
+            start=start_date,
+            end=end_date,
+            cutoff=cutoff,
+            cash=initial_cash,
+            generation=generation,
         )
 
     def generate_pit_target_weights(
@@ -976,8 +1139,43 @@ class StrategyService:
         request: FullBacktestRequest,
     ) -> FullBacktestOutput:
         """Run realistic Track-2 validation (event-driven engine + WF + Capacity)."""
-        spec = self.get_strategy(strategy_id)
-        clock = QueryClock.post_close(request.as_of_date or request.end_date)
+        spec = self._screen_spec(
+            strategy_id, request.strategy_version, request.expected_spec_hash
+        )
+        generation = self._screen_generation()
+        t2 = None
+        if self._lake_market is not None and self._backtest_services is not None:
+            t2 = run_strategy_track2(
+                Track2RunRequest(
+                    spec=spec,
+                    code_version=request.code_version,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    as_of_date=request.as_of_date,
+                    phase=request.phase,
+                    initial_cash=request.initial_cash,
+                ),
+                lake_market=self._lake_market,
+                dual_speed=self._dual_speed,
+                backtest_services=self._backtest_services,
+            )
+        return self.complete_validation(spec, request, generation=generation, track2=t2)
+
+    def complete_validation(
+        self,
+        spec: StrategySpec,
+        request: FullBacktestRequest,
+        *,
+        generation: int | None,
+        track2: Track2RunOutput | None,
+    ) -> FullBacktestOutput:
+        """Evaluate the same validation window without resubmitting the simulation."""
+        clock, cutoff = resolve_backtest_clock_cutoff(
+            request.start_date,
+            request.end_date,
+            as_of_date=request.as_of_date,
+            phase=request.phase,
+        )
         cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
 
         run_id: str | None = None
@@ -987,34 +1185,25 @@ class StrategyService:
         total_trades = 0
         final_nav: float | None = None
 
-        if self._lake_market is not None and self._backtest_services is not None:
-            t2 = run_strategy_track2(
-                Track2RunRequest(
-                    spec=spec,
-                    start_date=request.start_date,
-                    end_date=request.end_date,
-                    as_of_date=request.as_of_date,
-                    initial_cash=request.initial_cash,
-                ),
-                lake_market=self._lake_market,
-                dual_speed=self._dual_speed,
-                backtest_services=self._backtest_services,
-            )
-            screen = t2.screen
-            run_id = t2.run_id
-            engine_track = t2.engine_track
-            verified_spec_hash = t2.verified_spec_hash
-            rule_triggers = t2.rule_triggers
-            total_trades = t2.total_trades
-            final_nav = t2.final_nav
+        if track2 is not None:
+            screen = track2.screen
+            run_id = track2.run_id
+            engine_track = track2.engine_track
+            verified_spec_hash = track2.verified_spec_hash
+            rule_triggers = track2.rule_triggers
+            total_trades = track2.total_trades
+            final_nav = track2.final_nav
         else:
             screen = self.run_fast_screen(
-                strategy_id,
+                spec.strategy_id,
                 start_date=request.start_date,
                 end_date=request.end_date,
                 as_of_date=request.as_of_date,
                 initial_cash=request.initial_cash,
                 record_trial=True,
+                phase=request.phase,
+                version=spec.version,
+                expected_spec_hash=spec.spec_hash,
             )
             res = screen.result
             engine_track = "track1"
@@ -1037,7 +1226,7 @@ class StrategyService:
                     expression_template=spec.alpha.composite_expression,
                     clock=clock,
                     start_date=request.start_date,
-                    end_date=request.end_date,
+                    end_date=cutoff,
                     asset_class=spec.universe.asset_class,
                     strategy_family=spec.strategy_id,
                     instrument_ids=spec.universe.instrument_ids,
@@ -1059,7 +1248,7 @@ class StrategyService:
                         expression=spec.alpha.composite_expression,
                         clock=clock,
                         start_date=request.start_date,
-                        end_date=request.end_date,
+                        end_date=cutoff,
                         asset_class=spec.universe.asset_class,
                         instrument_ids=spec.universe.instrument_ids,
                         mask=spec_to_mask_config(spec),
@@ -1077,7 +1266,16 @@ class StrategyService:
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
             spec_hash=spec.spec_hash,
-            screen=screen,
+            screen=self._bind_screen(
+                screen,
+                spec,
+                clock=clock,
+                start=request.start_date,
+                end=request.end_date,
+                cutoff=cutoff,
+                cash=request.initial_cash,
+                generation=generation,
+            ),
             walk_forward=wf_out,
             capacity=cap_out,
             run_id=run_id,
