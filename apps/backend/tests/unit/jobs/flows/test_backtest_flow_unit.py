@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from ditto_application.contracts.core import CostConfig
-from ditto_application.exceptions import AppNotFoundError, AppProcessError
+from ditto_application.exceptions import AppError, AppNotFoundError, AppProcessError
 from ditto_application.processes.strategy.track2_runner import Track2RunRequest
 from ditto_application.queries.artifact_readers import compute_total_return
 from ditto_apps.jobs.flows.backtest import (
@@ -62,6 +62,31 @@ def _make_bundle(
     ctx.__enter__ = Mock(return_value=bundle)
     ctx.__exit__ = Mock(return_value=False)
     return ctx
+
+
+def test_saved_clock_is_checked_independently_of_the_request_digest() -> None:
+    saved: dict[str, object] = {
+        "run_id": "clock",
+        "strategy_id": "etf",
+        "start_date": "2025-01-01",
+        "requested_end_date": "2025-01-15",
+        "end_date": "2025-01-14",
+        "phase": "PRE_OPEN",
+        "workbench_code_version": "a" * 40,
+    }
+    request = BacktestFlowRequest.from_verified_inputs(saved, None)
+    assert request.as_of_date is None
+    assert request.end_date == "2025-01-15"
+    for field, invalid in (
+        ("phase", None),
+        ("phase", "not-a-phase"),
+        ("as_of_date", 123),
+        ("as_of_date", "20250115"),
+        ("requested_end_date", ""),
+        ("end_date", "2025-01-15"),
+    ):
+        with pytest.raises(AppError):
+            BacktestFlowRequest.from_verified_inputs({**saved, field: invalid}, None)
 
 
 class TestRunBacktestFlow:

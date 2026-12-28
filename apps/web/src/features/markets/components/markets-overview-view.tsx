@@ -98,7 +98,14 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		};
 	}, [macroQuery.data]);
 
-	if (!macroQuery.isEnabled) return <p role="status">等待业务时钟 · 暂停读取市场总览</p>;
+	if (!macroQuery.isEnabled) {
+		return (
+			<div data-testid="markets-overview-view" className="flex min-h-0 flex-1 flex-col bg-(--surface-panel-base)">
+				<p role="status">等待业务时钟 · 暂停读取市场总览</p>
+				<MarketsLiveGlobalBoard key="live" />
+			</div>
+		);
+	}
 	const verdict = buildVerdict(context, currentIndustry?.trade_date, advancingCount, formalCount);
 
 	return (
@@ -190,7 +197,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 			/>
 
 			{/* Band 1.5: Tier 2 6-Group Live Global Macro / Crypto Matrix */}
-			<MarketsLiveGlobalBoard />
+			<MarketsLiveGlobalBoard key="live" />
 
 			{/* Band 2: 58/42 Cross-Asset Normalized Trend + Core ETF Rotation */}
 			<div className="grid grid-cols-1 divide-y divide-(--border-subtle) border-b border-(--border-subtle) lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:divide-x lg:divide-y-0">

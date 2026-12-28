@@ -250,10 +250,14 @@ class BacktestAsgiEnv:
         register_application_routes(app, include_debug=False)
         configure_exception_handlers(app)
 
-        def _tracked_submit(run_id: str) -> None:
-            loop = asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
+
+        def _start_job(run_id: str) -> None:
             fut = loop.run_in_executor(None, execute_workbench_backtest, run_id)
             self._pending_flows.append(fut)
+
+        def _tracked_submit(run_id: str) -> None:
+            loop.call_soon_threadsafe(_start_job, run_id)
 
         self._monkeypatch.setattr(
             backtest_run_routes, "submit_backtest_flow", _tracked_submit

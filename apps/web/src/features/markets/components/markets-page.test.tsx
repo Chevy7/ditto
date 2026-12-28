@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { QueryProvider } from "@/providers/query-provider";
 import { server } from "@/test/setup-msw";
 import { MarketsPage } from "@/workflows/market-pages";
 
@@ -68,12 +69,14 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		try {
 			render(<MarketsPage />, { wrapper: wrapper() });
 			await screen.findByText("5 个标的");
+			const liveRow = await screen.findByTestId("live-quote-row-US10Y");
 			expect(calls).toEqual([]);
 			expect(screen.queryByText(/均衡/)).toBeNull();
 			act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-26", "PRE_OPEN"));
 			const live = endpoints.map((k) => `${k}/2026-12-26/PRE_OPEN`);
 			await waitFor(() => expect(calls.toSorted()).toEqual(live.toSorted()));
 			await screen.findByTestId("markets-overview-hero");
+			expect(screen.getByTestId("live-quote-row-US10Y")).toBe(liveRow);
 			act(() => useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE"));
 			await waitFor(() =>
 				expect(calls.toSorted()).toEqual([...live, ...endpoints.map((k) => `${k}/2026-05-20/POST_CLOSE`)].toSorted()),
@@ -215,8 +218,8 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 				}),
 			);
 			try {
-				render(<MarketsPage />, { wrapper: wrapper() });
-				const retry = await screen.findByRole("button", { name: `重试${name}` });
+				render(<MarketsPage />, { wrapper: QueryProvider });
+				const retry = await screen.findByRole("button", { name: `重试${name}` }, { timeout: 3000 });
 				expect(screen.queryByText(empty)).toBeNull();
 				await waitFor(() => expect(calls).toHaveLength(3));
 				failed = false;

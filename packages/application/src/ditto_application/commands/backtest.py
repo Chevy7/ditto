@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from typing import Literal, cast
 
@@ -20,6 +20,7 @@ from ditto_platform.foundation import json_dumps
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.runs.artifact_evidence import RerunVersions, saved_execution_version
 from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.store import (
     StrategySpecStorePort,
     serialize_strategy_spec,
@@ -38,7 +39,7 @@ from ditto_application.processes.execution.strategy_types import RunLifecycleSer
 from ditto_application.processes.strategy.rerun import (
     SavedRerun,
     Track2RerunEvidence,
-    child_request_digest,
+    workbench_request_digest,
 )
 from ditto_application.processes.strategy.spec_resolution import (
     canonical_spec_hex64,
@@ -46,6 +47,7 @@ from ditto_application.processes.strategy.spec_resolution import (
     resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
 )
+from ditto_application.processes.strategy.track2_reference import AcceptedBacktestInputs
 from ditto_application.runtime.mutation_idempotency import (
     MutationIdempotency,
     canonical_request_hash,
@@ -64,10 +66,16 @@ __all__ = [
     "CostConfig",
     "RetryRunCommand",
     "RetryRunHandler",
+    "idempotent_run_id",
 ]
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WORKER_SUBMIT_FAILURE_PREFIX = "Failed to submit backtest worker:"
+
+
+def idempotent_run_id(identity: MutationIdempotency) -> str:
+    """Use the receipt identity for both dispatch admission and durable lookup."""
+    return canonical_request_hash(mutation_event_id(identity))
 
 
 def _recover_submission_status(
@@ -127,18 +135,31 @@ class BacktestRunHandler:
         *,
         strategy_store: StrategySpecStorePort,
         run_service: RunLifecycleService,
+        capture_inputs: Callable[[StrategySpec, date, date], AcceptedBacktestInputs]
+        | None = None,
     ) -> None:
         self._strategy_store = strategy_store
         self._run_service = run_service
+        self._capture_inputs = capture_inputs
 
     def mark_submission_failed(self, run_id: str, error_message: str) -> None:
         """Mark a newly accepted PENDING run failed if worker dispatch fails."""
         self._run_service.mark_pending_failed(run_id, error_message)
 
+    def _validated_inputs(
+        self, command: BacktestRunCommand, spec: StrategySpec, start: date, cutoff: date
+    ) -> AcceptedBacktestInputs | None:
+        if command.workbench_code_version is None:
+            precompile_strategy_spec_alpha(spec)
+            return None
+        if self._capture_inputs is None:
+            raise AppConflictError("工作站回测未配置输入核实服务。")
+        return self._capture_inputs(spec, start, cutoff)
+
     def handle(self, command: BacktestRunCommand) -> BacktestRunResult:
         """Validate submission, resolve 5-block spec, and persist backtest_run."""
         run_id = (
-            canonical_request_hash(mutation_event_id(command.idempotency))
+            idempotent_run_id(command.idempotency)
             if command.idempotency is not None
             else uuid.uuid4().hex[:8]
         )
@@ -147,7 +168,7 @@ class BacktestRunHandler:
             return replay
 
         self._validate_lineage(command)
-        start_d, end_d, as_of_d, cutoff = self._validate_dates(
+        start_d, end_d, as_of_d, cutoff = self.validate_dates(
             command.start_date,
             command.end_date,
             as_of_date=command.as_of_date,
@@ -182,7 +203,7 @@ class BacktestRunHandler:
             strategy_version=command.strategy_version,
             expected_spec_hash=command.expected_spec_hash,
         )
-        precompile_strategy_spec_alpha(spec)
+        accepted = self._validated_inputs(command, spec, start_d, cutoff)
 
         canonical_hex = canonical_spec_hex64(spec.spec_hash)
         param_hash = canonical_parameter_hash(())
@@ -236,9 +257,14 @@ class BacktestRunHandler:
                 "max_adv_participation": command.cost_config.max_adv_participation,
                 "price_mode": command.cost_config.price_mode,
             }
-        if command.parent_run_id:
-            config_data["child_request_digest"] = child_request_digest(
-                config_data, run_id=run_id, parent_run_id=command.parent_run_id
+        if accepted is not None:
+            config_data["accepted_inputs"] = asdict(accepted)
+        if command.parent_run_id or accepted is not None:
+            key = (
+                "child_request_digest" if command.parent_run_id else "submission_digest"
+            )
+            config_data[key] = workbench_request_digest(
+                config_data, run_id=run_id, parent_run_id=command.parent_run_id or ""
             )
         if command.idempotency is not None:
             config_data = mutation_receipt_detail(
@@ -357,6 +383,10 @@ class BacktestRunHandler:
             or record.mode != "backtest"
         ):
             raise AppConflictError("Invalid backtest submission receipt")
+        if command.workbench_code_version is not None:
+            SavedRerun.parse(config, record)
+            if "accepted_inputs" in config or record.status != RunStatus.COMPLETED:
+                AcceptedBacktestInputs.parse(config.get("accepted_inputs"))
         status = _recover_submission_status(self._run_service, record)
         frequency = config.get("rebalance_freq")
         return BacktestRunResult(
@@ -398,7 +428,7 @@ class BacktestRunHandler:
             ) from None
 
     @classmethod
-    def _validate_dates(
+    def validate_dates(
         cls,
         start_date: str,
         end_date: str,
@@ -564,6 +594,8 @@ class RetryRunHandler:
         child = without_validated_mutation_receipt(config)
         child.pop("execution_code_version", None)
         child.pop("child_request_digest", None)
+        child.pop("submission_digest", None)
+        child.pop("accepted_inputs", None)
         child["rerun_mode"] = decision.mode
         child["expected_generation"] = decision.current
         child["expected_input_digest"] = decision.input_digest
@@ -617,7 +649,7 @@ class RetryRunHandler:
             )
 
         new_run_id = (
-            canonical_request_hash(mutation_event_id(command.idempotency))
+            idempotent_run_id(command.idempotency)
             if command.idempotency is not None
             else uuid.uuid4().hex[:8]
         )
@@ -655,7 +687,8 @@ class RetryRunHandler:
                     owned_config, command.workbench_code_version
                 )
             owned_config["workbench_code_version"] = command.workbench_code_version
-        owned_config["child_request_digest"] = child_request_digest(
+        owned_config.pop("submission_digest", None)
+        owned_config["child_request_digest"] = workbench_request_digest(
             owned_config, run_id=new_run_id, parent_run_id=run_id
         )
         if command.idempotency is not None:
@@ -701,6 +734,7 @@ class RetryRunHandler:
             != expected
         ):
             raise AppConflictError("Invalid backtest retry receipt")
+        SavedRerun.parse(cast("dict[str, object]", saved), child)
         _recover_submission_status(self._run_service, child)
 
     def mark_submission_failed(self, run_id: str, error_message: str) -> None:

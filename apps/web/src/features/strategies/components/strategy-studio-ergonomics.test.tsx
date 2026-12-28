@@ -5,12 +5,13 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
+import { studioValidation } from "@/features/backtests/model/studio-validation";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { serveStudioRun } from "@/test/studio-validation";
 import { StrategyStudioSession as StrategyStudioPage } from "@/workflows/strategy-studio";
 import * as strategyV3Api from "../api/strategy";
-import { bindStudioResult } from "../model/studio-result";
+import { bindStudioResult, bindValidationResult, studioValidationInputs } from "../model/studio-result";
 
 const mockNavigate = vi.fn();
 
@@ -424,6 +425,64 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		});
 		return serveStudioRun(full, options);
 	}
+	const ticketSlot = "ditto.studio.validation.v1.strat-n1c";
+	const priorTicket = {
+		strategyId: "strat-n1c",
+		key: "original-validation",
+		runId: null,
+		strategy_version: 1,
+		expected_spec_hash: "hash-v1-25pct",
+		start_date: "2025-12-26",
+		end_date: "2026-12-26",
+		as_of_date: "2026-12-26",
+		phase: "POST_CLOSE",
+		initial_cash: 1_000_000,
+	};
+	it("recovers a v1 validation with its exact key and writes only the normalized ticket on acceptance", async () => {
+		const { submitted, reports } = installedRun({});
+		window.localStorage.setItem(ticketSlot, JSON.stringify(priorTicket));
+		renderWithClient(<StrategyStudioPage strategyId={BASE_SPEC.strategy_id} />);
+		const retry = await screen.findByRole("button", { name: "核对原终验" });
+		expect(submitted).not.toHaveBeenCalled();
+		fireEvent.click(retry);
+		expect(await screen.findByTestId("strategy-v3-backtest-results")).toHaveTextContent("18.00%");
+		expect(submitted).toHaveBeenCalledExactlyOnceWith("original-validation", {
+			strategy_id: "strat-n1c",
+			studio_validation: true,
+			strategy_version: 1,
+			expected_spec_hash: "hash-v1-25pct",
+			start_date: "2025-12-26",
+			end_date: "2026-12-26",
+			as_of_date: "2026-12-26",
+			phase: "POST_CLOSE",
+			initial_cash: 1_000_000,
+		});
+		expect(reports).toHaveBeenCalledOnce();
+		expect(JSON.parse(window.localStorage.getItem(ticketSlot) ?? "null")).toEqual({
+			strategyId: "strat-n1c",
+			key: "original-validation",
+			runId: "bt-run-track2-999",
+			strategyVersion: 1,
+			expectedSpecHash: "hash-v1-25pct",
+			startDate: "2025-12-26",
+			endDate: "2026-12-26",
+			asOfDate: "2026-12-26",
+			phase: "POST_CLOSE",
+			initialCash: 1_000_000,
+		});
+	});
+	it("rejects a conflicting mixed validation record without overwriting it", async () => {
+		const { submitted, reads } = installedRun({});
+		const ambiguous = JSON.stringify({ ...priorTicket, initialCash: 50_000 });
+		window.localStorage.setItem(ticketSlot, ambiguous);
+		renderWithClient(<StrategyStudioPage strategyId={BASE_SPEC.strategy_id} />);
+		await screen.findByTestId("studio-validation-run");
+		expect(screen.getByTestId("studio-validation-run")).toHaveTextContent("无法读取上次终验记录");
+		expect(screen.getByTestId("strategy-v3-full-backtest")).toBeDisabled();
+		expect(submitted).not.toHaveBeenCalled();
+		expect(reads).not.toHaveBeenCalled();
+		expect(window.localStorage.getItem(ticketSlot)).toBe(ambiguous);
+	});
 	it.each(["loseReceipt", "wrongReceipt"] as const)(
 		"recovers %s with the original request even after a remount",
 		async (issue) => {
@@ -605,7 +664,15 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		});
 		const inputs = result.screen.inputs;
 		if (!inputs || !result.walk_forward) throw new Error("missing test inputs");
-		const withGap = bindStudioResult(BASE_SPEC, inputs, "full", {
+		const request = studioValidationInputs(BASE_SPEC, inputs);
+		function bind(report: strategyV3Api.StrategyFullBacktestResponse) {
+			const projection = studioValidation({ run_id: "bt-run-track2-999", studio_result: report });
+			if (!projection) throw new Error("missing validation projection");
+			expect(projection).not.toHaveProperty("screen");
+			expect(projection.inputs).not.toHaveProperty("spec_hash");
+			return bindValidationResult(BASE_SPEC, request, projection);
+		}
+		const withGap = bind({
 			...result,
 			walk_forward: { ...result.walk_forward, observed_days: null, required_min_days: null },
 		});
@@ -613,7 +680,7 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		expect(withGap.walkForward?.notice).not.toMatch(/0 个交易日|180|null/);
 		expect(withGap.metrics).toContainEqual(["年化收益", "18.00%"]);
 		expect(withGap.chart?.identity.snapshotId).toContain(inputs.cost_hash);
-		const measured = bindStudioResult(BASE_SPEC, inputs, "full", {
+		const measured = bind({
 			...result,
 			walk_forward: { ...result.walk_forward, observed_days: 0 },
 		});
@@ -628,30 +695,39 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		});
 		const request = result.screen.inputs;
 		if (!request) throw new Error("missing test request");
-		expect(() => bindStudioResult(BASE_SPEC, request, "fast", result)).toThrow();
-		expect(() => bindStudioResult(BASE_SPEC, request, "full", result.screen)).toThrow();
-		for (const track of [undefined, "other", null]) {
+		const wrongMode = { ...result.screen, screen: result.screen };
+		expect(() => bindStudioResult(BASE_SPEC, request, wrongMode)).toThrow();
+		for (const track of [undefined, "other", null, "track1"]) {
 			const reply = structuredClone(result);
 			Object.defineProperty(reply, "engine_track", { value: track });
-			expect(() => bindStudioResult(BASE_SPEC, request, "full", reply)).toThrow();
+			expect(studioValidation({ run_id: "bt-run-track2-999", studio_result: reply })).toBeNull();
 		}
-		expect(bindStudioResult(BASE_SPEC, request, "full", { ...result, engine_track: "track1" }).full).toBeNull();
-		expect(() => bindStudioResult(BASE_SPEC, request, "full", { ...result, verified_spec_hash: null })).toThrow();
+		for (const stale of [
+			{ verified_spec_hash: null },
+			{ strategy_version: 2 },
+			{ strategy_id: "different" },
+			{ spec_hash: "changed" },
+		]) {
+			expect(studioValidation({ run_id: "bt-run-track2-999", studio_result: { ...result, ...stale } })).toBeNull();
+		}
+		const validation = studioValidation({ run_id: "bt-run-track2-999", studio_result: result });
+		if (!validation) throw new Error("missing test report");
+		const intent = studioValidationInputs(BASE_SPEC, request);
+		expect(() => bindValidationResult(BASE_SPEC, { ...intent, initialCash: 600_000 }, validation)).toThrow();
+		expect(() => bindValidationResult(BASE_SPEC, { ...intent, expectedSpecHash: "wrong" }, validation)).toThrow();
 		expect(() =>
-			bindStudioResult(BASE_SPEC, request, "fast", {
+			bindStudioResult(BASE_SPEC, request, {
 				...result.screen,
 				inputs: { ...request, price_mode: "next_vwap" },
 			}),
 		).toThrow();
 		expect(() =>
-			bindStudioResult(BASE_SPEC, request, "fast", { ...result.screen, inputs: { ...request, data_generation: 0 } }),
+			bindStudioResult(BASE_SPEC, request, { ...result.screen, inputs: { ...request, data_generation: 0 } }),
 		).toThrow();
 		expect(() =>
-			bindStudioResult(BASE_SPEC, request, "fast", { ...result.screen, inputs: { ...request, strategy_version: 2 } }),
+			bindStudioResult(BASE_SPEC, request, { ...result.screen, inputs: { ...request, strategy_version: 2 } }),
 		).toThrow();
-		expect(() =>
-			bindStudioResult(BASE_SPEC, request, "fast", { ...result.screen, nav_series: [["2026-12-27", 1]] }),
-		).toThrow();
+		expect(() => bindStudioResult(BASE_SPEC, request, { ...result.screen, nav_series: [["2026-12-27", 1]] })).toThrow();
 	});
 
 	it("skips computation on a failed save, retaining the dirty strategy", async () => {
@@ -770,7 +846,7 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 				throw new Error("missing original submission");
 			const { as_of_date, phase, initial_cash, start_date, end_date } = firstRequest;
 			expect(() =>
-				bindStudioResult(BASE_SPEC, { as_of_date, phase, initial_cash, start_date, end_date }, "fast", original),
+				bindStudioResult(BASE_SPEC, { as_of_date, phase, initial_cash, start_date, end_date }, original),
 			).not.toThrow();
 			didRun.resolve(original);
 			await didRun.promise;

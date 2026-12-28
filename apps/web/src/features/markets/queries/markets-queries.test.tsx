@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { expect, it } from "vitest";
+import { QueryProvider } from "@/providers/query-provider";
 import { server } from "@/test/setup-msw";
 import { marketsQueries } from "./markets-queries";
 
@@ -12,7 +13,10 @@ function Reader({ lookback = 10 }: { lookback?: number }) {
 	const industry = useQuery(marketsQueries.industry(clock));
 	const etf = useQuery(marketsQueries.etf(clock));
 	const env = useQuery(marketsQueries.currentContext(undefined, clock));
-	return <output>{[macro, industry, etf, env].filter((q) => q.isSuccess).length}</output>;
+	const queries = [macro, industry, etf, env];
+	return (
+		<output data-errors={queries.filter((q) => q.isError).length}>{queries.filter((q) => q.isSuccess).length}</output>
+	);
 }
 it.each([true, false])("shares each market read until its last observer leaves (finish %s)", async (finish) => {
 	const hits: string[] = [];
@@ -86,4 +90,19 @@ it("rejects a response for another projection before it enters the cache", async
 			.filter((q) => q.state.data !== undefined),
 	).toHaveLength(0);
 	client.clear();
+});
+
+it("surfaces market failures once under the application retry policy", async () => {
+	const hits: string[] = [];
+	server.use(
+		...endpoints.map((name, index) =>
+			http.get(`/api/v1/markets/${name}`, () => {
+				hits.push(name);
+				return HttpResponse.json({ detail: "unavailable" }, { status: [403, 409, 422, 504][index] ?? 500 });
+			}),
+		),
+	);
+	render(<Reader />, { wrapper: QueryProvider });
+	await waitFor(() => expect(screen.getByRole("status")).toHaveAttribute("data-errors", "4"), { timeout: 3000 });
+	expect(hits.toSorted()).toEqual(endpoints.toSorted());
 });

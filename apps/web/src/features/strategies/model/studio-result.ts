@@ -1,6 +1,6 @@
 import { formatPct } from "@/lib/format-market";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import type { FastScreenResponse, StrategyFullBacktestResponse, StrategySpecResponse } from "../api/strategy";
+import type { FastScreenResponse, StrategySpecResponse } from "../api/strategy";
 
 type Inputs = NonNullable<FastScreenResponse["inputs"]>;
 
@@ -12,22 +12,31 @@ export interface StudioWindow {
 	readonly initial_cash: number;
 }
 
-export interface StudioValidationInputs extends StudioWindow {
-	readonly strategy_version: number;
-	readonly expected_spec_hash: string;
+export interface StudioValidationInputs {
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly asOfDate: string;
+	readonly phase: Inputs["phase"];
+	readonly initialCash: number;
+	readonly strategyVersion: number;
+	readonly expectedSpecHash: string;
+}
+
+export function studioValidationInputs(spec: StrategySpecResponse, request: StudioWindow): StudioValidationInputs {
+	return {
+		startDate: request.start_date,
+		endDate: request.end_date,
+		asOfDate: request.as_of_date,
+		phase: request.phase,
+		initialCash: request.initial_cash,
+		strategyVersion: spec.version,
+		expectedSpecHash: spec.spec_hash,
+	};
 }
 
 export type StudioResult = ReturnType<typeof bindStudioResult>;
 
 function resultInputs(raw: Inputs) {
-	if (
-		raw.data_generation == null ||
-		!Number.isSafeInteger(raw.data_generation) ||
-		raw.data_generation <= 0 ||
-		!raw.cost_hash.trim()
-	) {
-		throw new Error("数据代际或成本依据无效，请重新计算。");
-	}
 	return {
 		strategyId: raw.strategy_id,
 		version: raw.strategy_version,
@@ -107,108 +116,121 @@ function navChart(inputs: ResultInputs, nav: FastScreenResponse["nav_series"], n
 	};
 }
 
-function walkForwardSummary(wf: StrategyFullBacktestResponse["walk_forward"]) {
-	if (!wf) return null;
-	if (wf.verification_status === "verified") {
-		return {
-			notice: null,
-			sharpe: wf.oos_sharpe_mean.toFixed(2),
-			positiveRatio: formatPct(wf.oos_positive_fold_ratio, 0),
-		};
-	}
-	const details = [
-		wf.observed_days == null ? null : `已观测 ${wf.observed_days} 个交易日`,
-		wf.required_min_days == null ? null : `至少需要 ${wf.required_min_days} 个交易日方可滚动样本外检验`,
-	]
-		.filter(Boolean)
-		.join("，");
-	const reason = wf.verification_status === "insufficient_window" ? "样本不足 · 未验证" : "缺少验证状态";
-	return { notice: `Walk-Forward：${reason}${details ? `（${details}）` : ""}`, sharpe: null, positiveRatio: null };
+function fastScreen(screen: FastScreenResponse) {
+	if (!screen.inputs || screen.strategy_family !== screen.inputs.strategy_id || "screen" in screen)
+		throw new Error("返回的计算模式或策略与本次请求不符，请重新核对。");
+	return {
+		inputs: resultInputs(screen.inputs),
+		annualReturn: screen.annual_return_rate,
+		sharpe: screen.sharpe,
+		drawdown: screen.max_drawdown_rate,
+		totalReturn: screen.total_return_rate,
+		turnover: screen.total_turnover,
+		significant: screen.dsr.is_statistically_significant,
+		probability: screen.dsr.deflated_sharpe_prob,
+		trials: screen.dsr.n_trials,
+		trialNote: screen.dsr.trial_note,
+		trialIncremented: screen.dsr.trial_incremented,
+		nav: screen.nav_series,
+	} as const;
 }
 
-function ruleLabels(rules: StrategyFullBacktestResponse["rule_triggers"]) {
-	if (!rules) return null;
-	return [
-		`单票裁剪 ${rules.single_weight_cap_clips}`,
-		`宽度降仓 ${rules.breadth_de_risk_days} 天`,
-		`四月空仓 ${rules.april_empty_days} 天`,
-		`一字拦截 ${rules.one_word_limit_blocks}`,
-		`涨跌停拦截 ${rules.limit_blocks}`,
-		`停牌顺延 ${rules.suspension_deferrals}`,
-		`移动止损 ${rules.trailing_stop_exits}`,
-		`目标波动降仓 ${rules.vol_target_de_risk_days ?? "—"} 天`,
-		`ADV限流 ${rules.adv_capped_orders}`,
-	];
+type Screen = ReturnType<typeof fastScreen>;
+
+export interface StudioValidationResult extends Screen {
+	readonly runId: string;
+	readonly trades: number;
+	readonly rules: readonly string[] | null;
+	readonly walkForward: {
+		readonly notice: string | null;
+		readonly sharpe: string | null;
+		readonly positiveRatio: string | null;
+	} | null;
+	readonly capacity: string | undefined;
 }
 
-function performance(screen: FastScreenResponse, full: StrategyFullBacktestResponse | null) {
-	const annual = formatPct(screen.annual_return_rate);
+function performance(screen: Screen, mode: string) {
+	const annual = formatPct(screen.annualReturn);
 	const sharpe = screen.sharpe.toFixed(2);
-	const drawdown = formatPct(screen.max_drawdown_rate);
-	const mode = full
-		? `Track 2 写实终验完成（成交 ${full.total_trades} 笔）`
-		: `极速初筛完成（${screen.elapsed_ms.toFixed(0)}ms）`;
-	const dsr = screen.dsr;
+	const drawdown = formatPct(screen.drawdown);
 	return {
 		feedback: `${mode} · 年化 ${annual} · Sharpe ${sharpe} · 回撤 ${drawdown}`,
 		metrics: [
-			["累计收益", formatPct(screen.total_return_rate)],
+			["累计收益", formatPct(screen.totalReturn)],
 			["年化收益", annual],
 			["夏普比率", sharpe],
 			["最大回撤", drawdown],
-			["总换手", `${screen.total_turnover.toFixed(2)}x`],
+			["总换手", `${screen.turnover.toFixed(2)}x`],
 		] as const,
 		dsr: {
-			significant: dsr.is_statistically_significant,
-			probability: formatPct(dsr.deflated_sharpe_prob, 1),
-			trials: dsr.n_trials,
+			significant: screen.significant,
+			probability: formatPct(screen.probability, 1),
+			trials: screen.trials,
 			note:
-				dsr.trial_note ??
-				(dsr.trial_incremented === undefined
+				screen.trialNote ??
+				(screen.trialIncremented === undefined
 					? "试验计数变化未知"
-					: dsr.trial_incremented
+					: screen.trialIncremented
 						? "新参数假设 · 试验计数 +1"
 						: "同参数复跑 · 计数不变"),
 		},
 	};
 }
 
-export function bindStudioResult(
+function bindResult(
 	spec: StrategySpecResponse,
 	request: StudioWindow,
-	submitted: "fast" | "full",
-	response: FastScreenResponse | StrategyFullBacktestResponse,
+	screen: StudioValidationResult | (Screen & { readonly elapsedMs: number }),
 ) {
-	if ((submitted === "full") !== "screen" in response) {
-		throw new Error("返回的计算模式与本次请求不符，请重新核对。");
-	}
-	const full = "screen" in response ? response : null;
-	const screen = "screen" in response ? response.screen : response;
-	const inputs = screen.inputs && resultInputs(screen.inputs);
+	const { inputs } = screen;
 	if (
-		!inputs ||
-		!matchesStudioInputs(inputs, spec, request) ||
-		screen.strategy_family !== spec.strategy_id ||
-		(full &&
-			((full.engine_track !== "track1" && full.engine_track !== "track2") ||
-				full.strategy_id !== spec.strategy_id ||
-				full.strategy_version !== spec.version ||
-				full.spec_hash !== spec.spec_hash ||
-				(full.engine_track === "track2" && full.verified_spec_hash !== spec.spec_hash)))
+		inputs.generation == null ||
+		!Number.isSafeInteger(inputs.generation) ||
+		inputs.generation <= 0 ||
+		!inputs.costHash.trim()
 	) {
+		throw new Error("数据代际或成本依据无效，请重新计算。");
+	}
+	if (!matchesStudioInputs(inputs, spec, request)) {
 		throw new Error("无法核对策略版本或运行条件，请重新读取策略后计算。");
 	}
-	const report = full?.engine_track === "track2" ? full : null;
+	const report = "runId" in screen ? screen : null;
+	const mode =
+		"runId" in screen
+			? `Track 2 写实终验完成（成交 ${screen.trades} 笔）`
+			: `极速初筛完成（${screen.elapsedMs.toFixed(0)}ms）`;
 	return {
 		name: spec.name,
 		inputs,
-		full: report ? { runId: report.run_id, trades: report.total_trades } : null,
-		...performance(screen, report),
-		rules: ruleLabels(report?.rule_triggers),
-		walkForward: walkForwardSummary(report?.walk_forward ?? null),
-		capacity: report?.capacity?.points
-			.map((pt) => `${(pt.capital_cny / 10_000).toFixed(0)}万→${formatPct(pt.annual_return_rate, 1)}`)
-			.join(" / "),
-		chart: navChart(inputs, screen.nav_series, spec.name, report?.run_id ?? (report ? "track2" : "track1")),
+		full: report ? { runId: report.runId, trades: report.trades } : null,
+		...performance(screen, mode),
+		rules: report?.rules ?? null,
+		walkForward: report?.walkForward ?? null,
+		capacity: report?.capacity,
+		chart: navChart(inputs, screen.nav, spec.name, report?.runId ?? "track1"),
 	} as const;
+}
+
+export function bindStudioResult(spec: StrategySpecResponse, request: StudioWindow, screen: FastScreenResponse) {
+	return bindResult(spec, request, { ...fastScreen(screen), elapsedMs: screen.elapsed_ms });
+}
+
+export function bindValidationResult(
+	spec: StrategySpecResponse,
+	inputs: StudioValidationInputs,
+	report: StudioValidationResult,
+) {
+	if (spec.version !== inputs.strategyVersion || spec.spec_hash !== inputs.expectedSpecHash)
+		throw new Error("该终验属于其他策略版本，请打开原任务核对。");
+	return bindResult(
+		spec,
+		{
+			start_date: inputs.startDate,
+			end_date: inputs.endDate,
+			as_of_date: inputs.asOfDate,
+			phase: inputs.phase,
+			initial_cash: inputs.initialCash,
+		},
+		report,
+	);
 }

@@ -24,7 +24,6 @@ import {
 	matchesActivationReceipt,
 	matchesArchiveReceipt,
 	runStrategyFastScreen,
-	type StrategyFullBacktestResponse,
 	type StrategySpecResponse,
 	strategyKeys,
 	type UpdateStrategyRequest,
@@ -41,10 +40,13 @@ import {
 } from "../model/studio-draft";
 import {
 	bindStudioResult,
+	bindValidationResult,
 	matchesStudioInputs,
 	type StudioResult,
 	type StudioValidationInputs,
+	type StudioValidationResult,
 	type StudioWindow,
+	studioValidationInputs,
 } from "../model/studio-result";
 import {
 	strategyDetailQueryOptions,
@@ -72,7 +74,7 @@ export interface StrategyStudioPageProps {
 		readonly start: (input: StudioValidationInputs) => string | null;
 		readonly completion: {
 			readonly request: PersistedValidation;
-			readonly report: StrategyFullBacktestResponse;
+			readonly report: StudioValidationResult;
 		} | null;
 	};
 	readonly strategyId: string;
@@ -220,11 +222,9 @@ export function StrategyStudioPage({
 	const [pendingStoredDraft, setPendingStoredDraft] = useState<PendingDraft | null>(null);
 	const [confirmingArchive, setConfirmingArchive] = useState(false);
 	const initial =
-		validation.initial?.as_of_date === anchorDate && validation.initial.phase === clockPhase
-			? validation.initial
-			: null;
-	const [explicitStart, setStartDate] = useState<string | null>(initial?.start_date ?? null);
-	const [explicitEnd, setEndDate] = useState<string | null>(initial?.end_date ?? null);
+		validation.initial?.asOfDate === anchorDate && validation.initial.phase === clockPhase ? validation.initial : null;
+	const [explicitStart, setStartDate] = useState<string | null>(initial?.startDate ?? null);
+	const [explicitEnd, setEndDate] = useState<string | null>(initial?.endDate ?? null);
 	const startDate = explicitStart ?? (anchorDate ? isoDateOffset(anchorDate, -365) : "");
 	const endDate = explicitEnd ?? anchorDate;
 	const [paperPriceMode, setPaperPriceMode] = useState<"next_open" | "next_vwap">("next_open");
@@ -240,7 +240,7 @@ export function StrategyStudioPage({
 	const [runningKind, setRunningKind] = useState<"fast" | "full" | null>(null);
 	const followKey = useRef(initial?.key ?? null);
 	const [selection, setSelection] = useState<StudioResult | null>(null);
-	const [initialCash, setInitialCash] = useState(() => String(initial?.initial_cash ?? 1000000));
+	const [initialCash, setInitialCash] = useState(() => String(initial?.initialCash ?? 1000000));
 	const request: StudioWindow = {
 		start_date: startDate,
 		end_date: endDate,
@@ -541,12 +541,8 @@ export function StrategyStudioPage({
 		if (!completion || !draft || dirty || followKey.current !== completion.request.key) return;
 		followKey.current = null;
 		const { request: submitted, report } = completion;
-		if (draft.version !== submitted.strategy_version || draft.spec_hash !== submitted.expected_spec_hash) {
-			setFeedback({ kind: "error", text: "该终验属于其他策略版本，请打开原任务核对。" });
-			return;
-		}
 		try {
-			const result = bindStudioResult(draft, submitted, "full", report);
+			const result = bindValidationResult(draft, submitted, report);
 			setSelection(result);
 			setFeedback({ kind: "result", text: result.feedback });
 		} catch (cause) {
@@ -571,11 +567,11 @@ export function StrategyStudioPage({
 				if (!saved || abortRef.current !== controller || controller.signal.aborted) return;
 				activeSpec = saved;
 			}
-			const body = { ...request, strategy_version: activeSpec.version, expected_spec_hash: activeSpec.spec_hash };
 			if (kind === "full") {
-				followKey.current = validation.start(body);
+				followKey.current = validation.start(studioValidationInputs(activeSpec, request));
 				return;
 			}
+			const body = { ...request, strategy_version: activeSpec.version, expected_spec_hash: activeSpec.spec_hash };
 			const response = await runStrategyFastScreen(strategyId, { ...body, record_trial: true }, controller.signal);
 			if (abortRef.current !== controller || controller.signal.aborted) return;
 			const latest = queryClient.getQueryData<StrategySpecResponse>(strategyKeys.detail(strategyId));
@@ -588,7 +584,7 @@ export function StrategyStudioPage({
 				setFeedback({ kind: "error", text: "计算期间策略版本已更新，请核对当前草稿后重新计算。" });
 				return;
 			}
-			const selected = bindStudioResult(activeSpec, request, kind, response);
+			const selected = bindStudioResult(activeSpec, request, response);
 			setSelection(selected);
 			setFeedback({ kind: "result", text: selected.feedback });
 		} catch (err) {

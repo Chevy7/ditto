@@ -25,6 +25,7 @@ import httpx
 import polars as pl
 import pytest
 from dishka.integrations.fastapi import setup_dishka
+from ditto_application.exceptions import AppCommandError, AppErrorCategory
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.processes.strategy.rerun import SavedRerun, Track2RerunEvidence
 from ditto_apps.api.app_metadata import BuildMetadata
@@ -306,13 +307,17 @@ async def _open_z3_env(
         observability=ObservabilitySettings(),
     )
 
-    def _tracked_submit(run_id: str) -> None:
-        loop = asyncio.get_running_loop()
+    loop = asyncio.get_running_loop()
+
+    def _start_job(run_id: str) -> None:
         fut = loop.run_in_executor(
             None,
             lambda: execute_workbench_backtest(run_id, in_subprocess=False),
         )
         pending.append(fut)
+
+    def _tracked_submit(run_id: str) -> None:
+        loop.call_soon_threadsafe(_start_job, run_id)
 
     monkeypatch.setattr(backtest_run_routes, "submit_backtest_flow", _tracked_submit)
     try:
@@ -1394,6 +1399,174 @@ def _check_recovery_ownership(state: Path, workbench: str, studio: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        "queue",
+        "crash",
+        "same_generation",
+        "settlement",
+        "external",
+        "during",
+        "index",
+        "unchanged",
+    ],
+)
+async def test_z3_first_submission_keeps_accepted_market_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    async with _open_z3_env(tmp_path, monkeypatch) as (client, days, state, _pending):
+        signal = None
+        if change == "external":
+            assert (await client.get("/api/v1/strategies")).status_code == 200
+            signal = await asyncio.to_thread(_register_external_alpha, state, days)
+        created = await client.post(
+            "/api/v1/strategies",
+            json=_etf_strategy_payload(
+                "queued", name="受理代际", external=signal is not None
+            ),
+        )
+        spec = created.json()["data"]
+        held: list[str] = []
+        monkeypatch.setattr(backtest_run_routes, "submit_backtest_flow", held.append)
+        path = "/api/v1/backtests/runs"
+        headers = {"Idempotency-Key": "accepted-once"}
+        body: dict[str, object] = {
+            "strategy_id": "queued",
+            "start_date": days[15].isoformat(),
+            "end_date": days[-1].isoformat(),
+            "phase": "PRE_OPEN",
+        }
+        if change in ("crash", "same_generation", "unchanged"):
+            body.update(
+                studio_validation=True,
+                strategy_version=spec["version"],
+                expected_spec_hash=spec["spec_hash"],
+            )
+        submitted = await client.post(path, json=body, headers=headers)
+        assert submitted.status_code == 202, submitted.text
+        run_id = submitted.json()["data"]["run_id"]
+        target = f"{path}/{run_id}"
+        if change in ("crash", "unchanged"):
+
+            def crash(*_args: object, **_kwargs: object) -> None:
+                raise SystemExit(73)
+
+            with monkeypatch.context() as context:
+                context.setattr(backtest_flow, "run_strategy_track2", crash)
+                with pytest.raises(SystemExit):
+                    execute_workbench_backtest(run_id, in_subprocess=False)
+            assert (await client.get(target)).json()["data"]["status"] == "running"
+        if change in ("queue", "crash"):
+            await asyncio.to_thread(_advance_catalog, state)
+        elif change == "same_generation":
+            generation = LakeCatalogStore(state).latest_generation_id()
+            await asyncio.to_thread(
+                _replace_lake_same_generation, state, tmp_path, days, generation
+            )
+        elif change == "settlement":
+            await asyncio.to_thread(_change_rules, state)
+        elif change == "index":
+            index = get_lake_dataset_spec("idx_bar_daily").partition_path(
+                state / "lake", "2024"
+            )
+            await asyncio.to_thread(index.rename, tmp_path / "hidden.parquet")
+        elif signal is not None:
+            signal.write_text(signal.read_text().replace("1.0000", "4.0000"))
+        elif change == "during":
+            execute = BacktestService._execute_backtest
+
+            def publish_changed(service: BacktestService, run_id: str) -> Any:
+                _change_rules(state)
+                return execute(service, run_id)
+
+            monkeypatch.setattr(BacktestService, "_execute_backtest", publish_changed)
+        repeated = await client.post(path, json=body, headers=headers)
+        assert repeated.status_code == 202, repeated.text
+        assert repeated.json()["data"]["run_id"] == run_id
+        assert set(held) == {run_id}
+        await asyncio.to_thread(
+            execute_workbench_backtest,
+            run_id,
+            in_subprocess=False,
+            recovering=change in ("crash", "unchanged"),
+        )
+        receipt = (await client.get(target)).json()["data"]
+        if change == "unchanged":
+            assert receipt["status"] == "completed", receipt
+            assert (await client.get(target + "/report")).status_code == 200
+            return
+        assert receipt["status"] == "failed", receipt
+        assert (await client.get(target + "/report")).status_code != 200
+        with closing(sqlite3.connect(state / "workstation/workstation.sqlite")) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM strategy_trial_dedup"
+            ).fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_z3_first_submission_rejects_corrupt_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _open_z3_env(tmp_path, monkeypatch) as (client, days, state, _pending):
+        created = await client.post(
+            "/api/v1/strategies", json=_etf_strategy_payload("clock", name="受理时钟")
+        )
+        assert created.status_code == 201
+        held: list[str] = []
+        monkeypatch.setattr(backtest_run_routes, "submit_backtest_flow", held.append)
+        path = "/api/v1/backtests/runs"
+        body = {
+            "strategy_id": "clock",
+            "start_date": days[15].isoformat(),
+            "end_date": days[-1].isoformat(),
+            "phase": "PRE_OPEN",
+        }
+        for n, (key, value) in enumerate(
+            (
+                ("phase", "omit"),
+                ("phase", "typo"),
+                ("as_of_date", 1),
+                ("as_of_date", days[-1].strftime("%Y%m%d")),
+                ("end_date", days[-1].isoformat()),
+                ("accepted_inputs", "omit"),
+                ("accepted_inputs", {"generation": True}),
+                ("submission_digest", "omit"),
+            )
+        ):
+            headers = {"Idempotency-Key": f"clock-{n}"}
+            submitted = await client.post(path, json=body, headers=headers)
+            assert submitted.status_code == 202, submitted.text
+            run_id = held.pop()
+            with closing(
+                sqlite3.connect(state / "workstation/workstation.sqlite")
+            ) as conn:
+                saved = json.loads(
+                    conn.execute(
+                        "SELECT config_json FROM backtest_run WHERE run_id=?", (run_id,)
+                    ).fetchone()[0]
+                )
+                if value == "omit":
+                    del saved[key]
+                else:
+                    saved[key] = value
+                conn.execute(
+                    "UPDATE backtest_run SET config_json=? WHERE run_id=?",
+                    (json.dumps(saved), run_id),
+                )
+                conn.commit()
+            await asyncio.to_thread(
+                execute_workbench_backtest, run_id, in_subprocess=False
+            )
+            receipt = (await client.get(f"{path}/{run_id}")).json()["data"]
+            assert receipt["status"] == "failed", (key, value, receipt)
+            assert (
+                await client.post(path, json=body, headers=headers)
+            ).status_code == 409
+            assert held == []
+
+
+@pytest.mark.asyncio
 async def test_z3_default_pre_open_clock_and_async_recovery_ownership(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2063,6 +2236,86 @@ async def test_retry_while_failed_worker_is_settling_cannot_orphan_a_job(
         assert (await client.get(f"{path}/{run_id}")).json()["data"][
             "status"
         ] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry_child", [False, True])
+async def test_same_key_replay_cannot_overtake_refusal_writeback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry_child: bool
+) -> None:
+    writing, release = threading.Event(), threading.Event()
+    submitted: list[str] = []
+    refused: list[str] = []
+    mark_failed = StrategyRunLifecycleStore.mark_pending_failed
+
+    def delayed_mark(
+        self: StrategyRunLifecycleStore, run_id: str, error_message: str = ""
+    ) -> bool:
+        writing.set()
+        assert release.wait(timeout=8)
+        return mark_failed(self, run_id, error_message)
+
+    def dispatch(run_id: str) -> None:
+        if not refused:
+            refused.append(run_id)
+            raise AppCommandError(
+                "队列已满",
+                category=AppErrorCategory.UNAVAILABLE,
+                error_code="BACKTEST_QUEUE_FULL",
+            )
+        submitted.append(run_id)
+
+    async with _open_z3_env(tmp_path, monkeypatch) as (client, days, _state, _pending):
+        path = "/api/v1/backtests/runs"
+        strategy = "etf_dispatch_race"
+        created = await client.post(
+            "/api/v1/strategies", json=_etf_strategy_payload(strategy, name="提交收尾")
+        )
+        assert created.status_code == 201, created.text
+        payload = {
+            "strategy_id": strategy,
+            "start_date": days[15].isoformat(),
+            "end_date": days[-1].isoformat(),
+            "phase": "PRE_OPEN",
+        }
+        target = path
+        if retry_child:
+            monkeypatch.setattr(
+                backtest_run_routes, "submit_backtest_flow", lambda _: None
+            )
+            parent = (await client.post(path, json=payload)).json()["data"]["run_id"]
+            assert (await client.post(f"{path}/{parent}/cancel")).status_code == 200
+            target = f"{path}/{parent}/retry"
+        monkeypatch.setattr(
+            StrategyRunLifecycleStore, "mark_pending_failed", delayed_mark
+        )
+        monkeypatch.setattr(backtest_run_routes, "submit_backtest_flow", dispatch)
+
+        async def submit() -> httpx.Response:
+            return await client.post(
+                target,
+                json=None if retry_child else payload,
+                headers={"Idempotency-Key": "retry-during-refusal"},
+            )
+
+        first = asyncio.create_task(submit())
+        try:
+            assert await asyncio.to_thread(writing.wait, 5)
+            concurrent = await asyncio.wait_for(submit(), timeout=3)
+        finally:
+            release.set()
+            failure = await first
+        assert failure.status_code == 503
+        assert failure.json()["error_code"] == "BACKTEST_QUEUE_FULL"
+        assert concurrent.status_code == 503, concurrent.text
+        assert concurrent.json()["error_code"] == "BACKTEST_WORKER_SETTLING"
+        assert not submitted
+        accepted = await submit()
+        assert accepted.status_code == 202, accepted.text
+        assert submitted == refused == [accepted.json()["data"]["run_id"]]
+        assert (await client.get(f"{path}/{submitted[0]}")).json()["data"][
+            "status"
+        ] == "pending"
 
 
 @pytest.mark.asyncio

@@ -16,52 +16,54 @@ function record(input: unknown): input is Record<string, unknown> {
 function parse(raw: string, id: string): StudioTicket {
 	const item: unknown = JSON.parse(raw);
 	if (!record(item)) throw new Error("终验记录格式无效");
-	const {
-		strategyId,
-		key,
-		runId,
-		strategy_version,
-		expected_spec_hash,
-		start_date,
-		end_date,
-		as_of_date,
-		phase,
-		initial_cash,
-	} = item;
+	const { strategyId, key, runId, phase } = item;
+	// Early v1 records used the request body spelling. Never combine two
+	// versions of a submission, even when one of their values is invalid.
+	const legacy = "strategy_version" in item;
+	const field = (current: string, prior: string) => {
+		if ((legacy ? current : prior) in item) throw new Error("终验记录字段冲突");
+		return item[legacy ? prior : current];
+	};
+	const strategyVersion = field("strategyVersion", "strategy_version");
+	const expectedSpecHash = field("expectedSpecHash", "expected_spec_hash");
+	const startDate = field("startDate", "start_date");
+	const endDate = field("endDate", "end_date");
+	const asOfDate = field("asOfDate", "as_of_date");
+	const initialCash = field("initialCash", "initial_cash");
 	if (
 		strategyId !== id ||
 		typeof key !== "string" ||
 		!key.trim() ||
 		!(runId === null || (typeof runId === "string" && /^[a-zA-Z0-9_-]+$/.test(runId))) ||
-		typeof strategy_version !== "number" ||
-		!Number.isSafeInteger(strategy_version) ||
-		strategy_version <= 0 ||
-		typeof expected_spec_hash !== "string" ||
-		!expected_spec_hash.trim() ||
-		typeof start_date !== "string" ||
-		!isValidIsoCalendarDate(start_date) ||
-		typeof end_date !== "string" ||
-		!isValidIsoCalendarDate(end_date) ||
-		start_date > end_date ||
-		typeof as_of_date !== "string" ||
-		!isValidIsoCalendarDate(as_of_date) ||
+		typeof strategyVersion !== "number" ||
+		!Number.isSafeInteger(strategyVersion) ||
+		strategyVersion <= 0 ||
+		typeof expectedSpecHash !== "string" ||
+		!expectedSpecHash.trim() ||
+		typeof startDate !== "string" ||
+		!isValidIsoCalendarDate(startDate) ||
+		typeof endDate !== "string" ||
+		!isValidIsoCalendarDate(endDate) ||
+		startDate > endDate ||
+		typeof asOfDate !== "string" ||
+		!isValidIsoCalendarDate(asOfDate) ||
 		!(phase === "PRE_OPEN" || phase === "POST_CLOSE") ||
-		typeof initial_cash !== "number" ||
-		!Number.isFinite(initial_cash) ||
-		initial_cash <= 0
+		typeof initialCash !== "number" ||
+		!Number.isFinite(initialCash) ||
+		initialCash <= 0
 	)
 		throw new Error("终验记录与策略不符");
 	return {
 		strategyId,
 		key,
 		runId,
-		strategy_version,
-		expected_spec_hash,
-		start_date,
-		end_date,
-		as_of_date,
+		strategyVersion,
+		expectedSpecHash,
+		startDate,
+		endDate,
+		asOfDate,
 		phase,
-		initial_cash,
+		initialCash,
 	};
 }
 

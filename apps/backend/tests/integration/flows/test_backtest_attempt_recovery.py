@@ -13,6 +13,7 @@ from time import monotonic, sleep
 
 import polars as pl
 import pytest
+from ditto_application.processes.execution import backtest_audit
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_apps.jobs.flows.backtest import (
@@ -27,7 +28,8 @@ from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_platform.foundation import ConfigInitCoordinator, InitScope
+from ditto_platform.foundation import ConfigInitCoordinator, InitScope, SQLitePool
+from ditto_strategy.services.strategy_artifact_service import StrategyArtifactService
 from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
@@ -238,11 +240,15 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
     reached = Event()
     release = Event()
     duplicate_finished = Event()
-    persist = BacktestService._persist_artifact
+    persist = (
+        backtest_audit._publish_report_directory
+        if fault.startswith("worker_")
+        else BacktestService._persist_artifact
+    )
 
-    def interrupt(self, *args, **kwargs):
-        if fault == "after_install":
-            persist(self, *args, **kwargs)
+    def interrupt(*args, **kwargs):
+        if fault.endswith("after_install"):
+            persist(*args, **kwargs)
         reached.set()
         assert release.wait(35)
         os._exit(73)
@@ -252,7 +258,10 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
         duplicate_finished.set()
 
     with pytest.MonkeyPatch.context() as patch, TestClient(app) as client:
-        patch.setattr(BacktestService, "_persist_artifact", interrupt)
+        if fault.startswith("worker_"):
+            patch.setattr(backtest_audit, "_publish_report_directory", interrupt)
+        else:
+            patch.setattr(BacktestService, "_persist_artifact", interrupt)
         patch.setattr(
             backtest_run_routes,
             "submit_backtest_flow",
@@ -286,29 +295,98 @@ def _submit_workbench_and_interrupt(version: str, receipt: Path, fault: str) -> 
         Event().wait(5)  # A different thread exits the entire process.
 
 
-def _read_resumed_workbench(run_id: str, expected: str) -> None:
-    from ditto_apps.main import app
+def _publication_counts(run_id: str) -> tuple[int, int]:
+    with closing(make_app_container()) as container:
+        db = container.get(SQLitePool).get_connection()
+        trials = db.execute("SELECT COUNT(*) FROM strategy_trial_dedup").fetchone()[0]
+        reports = db.execute(
+            "SELECT COUNT(*) FROM backtest_artifact WHERE run_id = ? "
+            "AND artifact_type = 'backtest_report'",
+            (run_id,),
+        ).fetchone()[0]
+        return trials, reports
+
+
+def _recover_interrupted_publication(client, patch, run_id: str, fault: str) -> None:
+    from ditto_apps.api.routes import backtest_run_routes
+    from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
+
+    path = f"/api/v1/backtests/runs/{run_id}"
+    assert client.get(path).json()["data"]["status"] == "failed"
+    assert _publication_counts(run_id) == (1, 0)
+    # Explicit retry owns a separate, still cancellable child.
+    queued: list[str] = []
+    patch.setattr(backtest_run_routes, "submit_backtest_flow", queued.append)
+    retry = client.post(path + "/retry")
+    assert retry.status_code == 202, retry.text
+    child = retry.json()["data"]["run_id"]
+    assert queued == [child]
+    assert child != run_id
+    assert client.post(f"/api/v1/backtests/runs/{child}/cancel").status_code == 200
+
+    # Interrupt the resumed owner before it can register the installed report
+    # or reserve publication again when the previous trial had no files yet.
+    receipts: list[int] = []
+
+    def race_cancellation(original):
+        def interrupt(*args, **kwargs):
+            receipts.append(client.post(path + "/cancel").status_code)
+            result = original(*args, **kwargs)
+            receipts.append(client.post(path + "/cancel").status_code)
+            return result
+
+        return interrupt
+
+    if fault == "worker_after_install":
+        patch.setattr(
+            StrategyArtifactService,
+            "save_artifact",
+            race_cancellation(StrategyArtifactService.save_artifact),
+        )
+    else:
+        patch.setattr(
+            BacktestService,
+            "_persist_artifact",
+            race_cancellation(BacktestService._persist_artifact),
+        )
+    assert recover_workbench_backtests(use_subprocess=False) == [run_id]
+    assert receipts == [409, 409], receipts
+    assert _publication_counts(run_id) == (1, 1)
+
+
+def _read_resumed_workbench(run_id: str, fault: str) -> None:
+    from ditto_apps import main
+    from ditto_apps.jobs.flows import backtest
     from fastapi.testclient import TestClient
 
-    with TestClient(app) as client:
-        deadline = monotonic() + 45
-        while True:
-            response = client.get(f"/api/v1/backtests/runs/{run_id}")
-            assert response.is_success, response.text
-            status = response.json()["data"]["status"]
-            if status not in ("running", "pending"):
-                break
-            assert monotonic() < deadline, response.text
-            sleep(0.05)
-        assert status == expected, response.text
-        report = client.get(f"/api/v1/backtests/runs/{run_id}/report")
-        assert report.status_code == (200 if status == "completed" else 404), (
-            report.text
-        )
-        if status == "completed":
-            nav = client.get(f"/api/v1/backtests/runs/{run_id}/nav?require_report=true")
-            assert nav.is_success, nav.text
-            assert nav.json()["data"]
+    expected = "cancelled" if fault == "cancel" else "completed"
+    with pytest.MonkeyPatch.context() as patch:
+        if fault.startswith("worker_"):
+            backtest._reconcile_lost_worker(run_id, "BrokenProcessPool")
+            patch.setattr(main, "recover_workbench_backtests", lambda **kwargs: [])
+        with TestClient(main.app) as client:
+            if fault.startswith("worker_"):
+                _recover_interrupted_publication(client, patch, run_id, fault)
+            _check_terminal_report(client, run_id, expected)
+
+
+def _check_terminal_report(client, run_id: str, expected: str) -> None:
+    deadline = monotonic() + 45
+    while True:
+        response = client.get(f"/api/v1/backtests/runs/{run_id}")
+        assert response.is_success, response.text
+        status = response.json()["data"]["status"]
+        if status not in ("running", "pending"):
+            break
+        assert monotonic() < deadline, response.text
+        sleep(0.05)
+    assert status == expected, response.text
+    report = client.get(f"/api/v1/backtests/runs/{run_id}/report")
+    assert report.status_code == (200 if status == "completed" else 404), report.text
+    if status == "completed":
+        nav = client.get(f"/api/v1/backtests/runs/{run_id}/nav?require_report=true")
+        assert nav.is_success, nav.text
+        assert nav.json()["data"]
 
 
 def _finish_workbench_process(worker, *, exitcode: int) -> None:
@@ -326,7 +404,16 @@ def _workbench_attempt(run_id: str):
         return bundle.backtest_attempts.latest_backtest_attempt(run_id)
 
 
-@pytest.mark.parametrize("fault", ["before_install", "after_install", "cancel"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "before_install",
+        "after_install",
+        "cancel",
+        "worker_after_trial",
+        "worker_after_install",
+    ],
+)
 def test_workbench_http_restart_takes_over_the_same_frozen_run(
     monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
@@ -360,7 +447,7 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
         expected = "cancelled" if fault == "cancel" else "completed"
         # Simulate two restarts racing to recover the same interrupted run.
         workers = [
-            context.Process(target=_read_resumed_workbench, args=(run_id, expected))
+            context.Process(target=_read_resumed_workbench, args=(run_id, fault))
             for _ in range(2 if fault == "before_install" else 1)
         ]
         for worker in workers:
@@ -369,7 +456,7 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
             _finish_workbench_process(worker, exitcode=0)
         final = _workbench_attempt(run_id)
         assert final is not None
-        if fault == "before_install":
+        if fault in ("before_install", "worker_after_trial"):
             assert final.previous_state_id == first.running_state_id
             assert final.previous_state_type == "LOCK_RELEASED"
         else:

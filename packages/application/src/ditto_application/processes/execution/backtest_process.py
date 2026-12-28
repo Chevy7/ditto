@@ -936,7 +936,9 @@ class BacktestService:
         # or enter the factory that records a completed strategy trial.
         if terminal_status == "cancelled":
             return
-        if runs is not None and not runs.reserve_report(run_id):
+        if runs is not None and not runs.reserve_report(
+            run_id, replay=self._options.replay_frozen_inputs
+        ):
             latest = runs.get_run(run_id)
             if latest is not None and latest.status == "cancelled":
                 self._last_run_cancelled = True

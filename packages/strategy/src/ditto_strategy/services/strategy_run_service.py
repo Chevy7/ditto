@@ -97,8 +97,12 @@ class StrategyRunWriterProtocol(BacktestAttemptStore, Protocol):
         """CAS 恢复 failed run，成功返回 True."""
         ...
 
-    def reserve_report(self, run_id: str) -> bool:
+    def reserve_report(self, run_id: str, *, replay: bool = False) -> bool:
         """Exclude cancellation before recording a trial and installing its report."""
+        ...
+
+    def resume_report(self, run: StrategyRunRecord) -> bool:
+        """Reclaim a validated installation for the same saved run."""
         ...
 
     def mark_pending_failed(self, run_id: str, error_message: str = "") -> bool:
@@ -267,9 +271,13 @@ class StrategyRunLifecycleStore:
         """只允许 failed run 以同一身份进入一次新的 pending 尝试。"""
         return self._writer.retry_failed(run_id, config_json=config_json)
 
-    def reserve_report(self, run_id: str) -> bool:
+    def reserve_report(self, run_id: str, *, replay: bool = False) -> bool:
         """Exclude cancellation before recording a trial and installing its report."""
-        return self._writer.reserve_report(run_id)
+        return self._writer.reserve_report(run_id, replay=replay)
+
+    def resume_report(self, run: StrategyRunRecord) -> bool:
+        """Reclaim a validated installation for the same saved run."""
+        return self._writer.resume_report(run)
 
     def mark_completed(self, run_id: str) -> bool:
         """标记为已完成."""

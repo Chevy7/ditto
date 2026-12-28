@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from functools import partial
 
 import polars as pl
 from dishka import Provider, Scope, provide
@@ -21,8 +22,10 @@ from ditto_data.quality.protocols import (
     SecondaryIdentityResolverProtocol,
     SecondaryIndexBarsSourceProtocol,
 )
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
+from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
@@ -43,6 +46,7 @@ from ditto_application.commands.universe import (
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_application.processes.strategy.rerun import Track2RerunEvidence
+from ditto_application.processes.strategy.track2_reference import AcceptedBacktestInputs
 
 __all__ = ["AppCommandProvider"]
 
@@ -249,11 +253,14 @@ class AppCommandProvider(Provider):
         self,
         strategy_store: StrategySpecStorePort,
         run_service: StrategyRunLifecycleStore,
+        market: LakeMarketReader,
+        panel: FactorPanelBuilder,
     ) -> BacktestRunHandler:
         """Single-track 5-block backtest trigger Handler."""
         return BacktestRunHandler(
             strategy_store=strategy_store,
             run_service=run_service,
+            capture_inputs=partial(AcceptedBacktestInputs.capture, market, panel),
         )
 
     @provide

@@ -97,8 +97,7 @@ LIMIT 1
 
 _CLAIM_BACKTEST_ATTEMPT_SQL = """
 UPDATE backtest_run
-SET status = 'running', completed_at = NULL, error_message = NULL,
-    progress_pct = 0.0, current_step = NULL, completed_days = 0, total_days = 0
+SET status = 'running', completed_at = NULL, error_message = NULL
 WHERE run_id = ? AND mode = 'backtest' AND status = ?
   AND COALESCE(config_json, '') = ?
   AND status IN ('pending', 'running', 'failed')
@@ -109,7 +108,7 @@ UPDATE backtest_run
 SET status = 'pending', started_at = ?, completed_at = NULL, error_message = NULL,
     progress_pct = 0.0, current_step = NULL, completed_days = 0,
     total_days = 0, config_json = ?
-WHERE run_id = ? AND status = 'failed'
+WHERE run_id = ? AND status = 'failed' AND current_step IS NOT ?
 """
 
 _UPDATE_TERMINAL_SQL = """
@@ -140,7 +139,15 @@ _REPORT_PUBLICATION = "publishing_report"
 _RESERVE_REPORT_SQL = """
 UPDATE backtest_run SET current_step = ?
 WHERE run_id = ? AND status = 'running'
-  AND current_step IS NOT ?
+  AND (? OR current_step IS NOT ?)
+"""
+
+_RESUME_REPORT_SQL = """
+UPDATE backtest_run
+SET status = 'running', current_step = ?, completed_at = NULL, error_message = NULL
+WHERE run_id = ? AND mode = 'backtest' AND status = ?
+  AND status IN ('pending', 'running', 'failed')
+  AND COALESCE(config_json, '') = ? AND COALESCE(error_message, '') = ?
 """
 
 _UPDATE_CANCELLED_SQL = """
@@ -365,6 +372,11 @@ class SQLiteStrategyRunWriter:
             )
             if not cursor.rowcount:
                 return False
+            # Reset computation progress only before the publication boundary.
+            # A stopped publisher may already have recorded its completed trial.
+            conn.execute(
+                _UPDATE_PROGRESS_SQL, (0.0, None, 0, 0, run_id, _REPORT_PUBLICATION)
+            )
             metadata = json_dumps(
                 {
                     "kind": "backtest_job_attempt",
@@ -420,10 +432,26 @@ class SQLiteStrategyRunWriter:
         )
         return cursor.rowcount > 0
 
-    def reserve_report(self, run_id: str) -> bool:
+    def reserve_report(self, run_id: str, *, replay: bool = False) -> bool:
         """Claim the publish step without closing the run before its files are ready."""
         cursor = self._pool.get_connection().execute(
-            _RESERVE_REPORT_SQL, (_REPORT_PUBLICATION, run_id, _REPORT_PUBLICATION)
+            _RESERVE_REPORT_SQL,
+            (_REPORT_PUBLICATION, run_id, replay, _REPORT_PUBLICATION),
+        )
+        self._pool.commit()
+        return cursor.rowcount > 0
+
+    def resume_report(self, run: StrategyRunRecord) -> bool:
+        """Reclaim the validated installation without opening a cancellation window."""
+        cursor = self._pool.get_connection().execute(
+            _RESUME_REPORT_SQL,
+            (
+                _REPORT_PUBLICATION,
+                run.run_id,
+                run.status,
+                run.config_json,
+                run.error_message,
+            ),
         )
         self._pool.commit()
         return cursor.rowcount > 0
@@ -467,7 +495,7 @@ class SQLiteStrategyRunWriter:
         conn = self._pool.get_connection()
         cursor = conn.execute(
             _RETRY_FAILED_SQL,
-            (utc_now(), _opt_text(config_json), run_id),
+            (utc_now(), _opt_text(config_json), run_id, _REPORT_PUBLICATION),
         )
         self._pool.commit()
         updated = cursor.rowcount

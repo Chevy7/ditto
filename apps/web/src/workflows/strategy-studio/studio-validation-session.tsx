@@ -34,13 +34,13 @@ function useSubmission(strategyId: string) {
 		try {
 			const receipt = await createBacktestRun({
 				strategyId,
-				strategyVersion: intent.strategy_version,
-				studioSpecHash: intent.expected_spec_hash,
-				startDate: intent.start_date,
-				endDate: intent.end_date,
-				asOfDate: intent.as_of_date,
+				strategyVersion: intent.strategyVersion,
+				studioSpecHash: intent.expectedSpecHash,
+				startDate: intent.startDate,
+				endDate: intent.endDate,
+				asOfDate: intent.asOfDate,
 				phase: intent.phase,
-				initialCash: intent.initial_cash,
+				initialCash: intent.initialCash,
 				idempotencyKey: intent.key,
 				signal: controller.signal,
 			});
@@ -94,13 +94,13 @@ function ValidationSession(props: Props) {
 	const mismatch =
 		run &&
 		(run.strategyId !== props.strategyId ||
-			run.specHash !== ticket?.expected_spec_hash ||
-			run.strategyVersion !== String(ticket?.strategy_version) ||
+			run.specHash !== ticket?.expectedSpecHash ||
+			run.strategyVersion !== String(ticket?.strategyVersion) ||
 			run.engineTrack !== "track2");
 	const ready = !mismatch && run?.status === "completed" && run.reportState !== "missing";
 	const report = useBacktestReport(ready ? id : "");
-	const result = report.data?.studioResult;
-	const verified = ready && result?.run_id === id && result.engine_track === "track2";
+	const result = report.data?.validation;
+	const verified = ready && result?.runId === id;
 	const progress = run && !mismatch ? runProgress(run) : null;
 	const deleted = detail.error instanceof ApiError && detail.error.status === 404;
 	const pending = !!ticket && !deleted && (!run || isBacktestInProgress(run.status) || (ready && report.isPending));
@@ -112,7 +112,7 @@ function ValidationSession(props: Props) {
 			>
 				{ticket && (
 					<span>
-						Track 2 · v{ticket.strategy_version} · {ticket.start_date} 至 {ticket.end_date}
+						Track 2 · v{ticket.strategyVersion} · {ticket.startDate} 至 {ticket.endDate}
 					</span>
 				)}
 				{error && (

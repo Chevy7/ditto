@@ -49,6 +49,20 @@ describe("single-track 5-block backtest submission transport", () => {
 	});
 });
 
+it("keeps the private studio bundle out of the backtest report view", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () =>
+			Response.json({ data: { ...mockBacktestReport, studio_result: { run_id: "bt-001", engine_track: "track2" } } }),
+		),
+	);
+	const report = await fetchBacktestReport("bt-001");
+	expect(report.runId).toBe("bt-001");
+	expect(report.validation).toBeNull();
+	expect(report).not.toHaveProperty("studioResult");
+	expect(report).not.toHaveProperty("studio_result");
+});
+
 it("reads a failed report's verified prefix and retains unknown fields in earlier reports", async () => {
 	const days = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
 	const coverage = {

@@ -138,7 +138,9 @@ from ditto_application.processes.strategy.track2_reference import (
     RISK_ON_MAX_WINDOW,
     RISK_PARITY_LOOKBACK,
     VOL_TARGET_WINDOW,
+    AcceptedBacktestInputs,
     Track2SignalPlan,
+    current_reference_inputs,
     shift_days_clamped,
     track2_asset_class,
     track2_calendar_bounds,
@@ -192,6 +194,7 @@ class Track2RunRequest:
     report_request_hash: str = ""
     expected_generation: int | None = None
     expected_input_digest: str | None = None
+    accepted_inputs: AcceptedBacktestInputs | None = None
     replay_frozen_inputs: bool = False
     paid_rights: tuple[PaidRightsTerms, ...] = ()
     paid_rights_policy: PaidRightsPolicy = PaidRightsPolicy.SUBSCRIBE_AFFORDABLE
@@ -1886,11 +1889,19 @@ def _run_with_evidence(
         phase=request.phase,
     )
 
+    accepted = request.accepted_inputs
+    expected = (
+        accepted.generation if accepted is not None else request.expected_generation
+    )
     generation = require_lake_generation(
-        lake_market.lake_query.latest_generation_id(), request.expected_generation
+        lake_market.lake_query.latest_generation_id(), expected
     )
 
     plan = track2_signal_plan(spec)
+
+    if accepted is not None:
+        bars = "etf_bar_daily" if track2_asset_class(spec) == "etf" else "eq_bar_daily"
+        accepted.verify_sources(lake_market, dual_speed.panel_builder, plan, (bars,))
     signal_reference = plan.reference_digest(
         lake_market, spec, request.start_date, cutoff
     )
@@ -1900,10 +1911,19 @@ def _run_with_evidence(
         nonlocal partitions
         if backtest_services.validate_inputs is not None:
             backtest_services.validate_inputs(stage)
-        if request.expected_generation is not None:
+        if expected is not None:
             require_lake_generation(
                 lake_market.lake_query.latest_generation_id(),
-                request.expected_generation,
+                expected,
+            )
+        if accepted is not None:
+            reference = env.reference_digest
+            if stage == "publish":
+                reference, _ = current_reference_inputs(
+                    lake_market, spec, request.start_date, cutoff, plan=plan
+                )
+            accepted.verify_observed(
+                lake_market, dual_speed.panel_builder, plan, reference
             )
 
         if stage == "publish":

@@ -19,7 +19,11 @@ from functools import partial
 from hashlib import sha256
 from typing import Literal, cast
 
-from ditto_application.commands.backtest import CostConfig
+from ditto_application.commands.backtest import (
+    BacktestRunHandler,
+    CostConfig,
+    idempotent_run_id,
+)
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import (
     AppCommandError,
@@ -38,6 +42,7 @@ from ditto_application.processes.strategy.spec_resolution import (
     resolve_backtest_clock_cutoff,
     resolve_strategy_spec,
 )
+from ditto_application.processes.strategy.track2_reference import AcceptedBacktestInputs
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunOutput,
     Track2RunRequest,
@@ -45,6 +50,7 @@ from ditto_application.processes.strategy.track2_runner import (
 )
 from ditto_application.processes.strategy.validation_report import validation_record
 from ditto_application.queries.artifact_readers import compute_total_return
+from ditto_application.runtime.mutation_idempotency import MutationIdempotency
 from ditto_kernel.strategy import ImpactModel, RunStatus
 from ditto_platform.foundation import (
     configure_worker_logging,
@@ -86,11 +92,14 @@ class BacktestFlowRequest:
     expected_spec_hash: str | None = None
     expected_generation: int | None = None
     expected_input_digest: str | None = None
+    accepted_inputs: AcceptedBacktestInputs | None = None
     studio_validation: bool = False
 
     def report_request_bytes(self) -> bytes:
         """Preserve report recovery keys for requests predating the optional flags."""
         fields = asdict(self)
+        if self.accepted_inputs is None:
+            fields.pop("accepted_inputs")
         if not self.studio_validation:
             fields.pop("studio_validation")
         if self.expected_generation is None:
@@ -120,6 +129,21 @@ class BacktestFlowRequest:
         end_raw = params.get("requested_end_date") or params.get("end_date")
         if end_raw is None:
             raise ValueError("Missing required backtest flow parameter: end_date")
+        if params.get("workbench_code_version") is not None:
+            start = params.get("start_date")
+            requested = params.get("requested_end_date")
+            if (
+                raw_phase not in ("PRE_OPEN", "POST_CLOSE")
+                or not isinstance(start, str)
+                or not isinstance(requested, str)
+                or (raw_as_of is not None and not isinstance(raw_as_of, str))
+            ):
+                raise AppProcessError("受理时的回测日期或时相无效。")
+            _, _, _, cutoff = BacktestRunHandler.validate_dates(
+                start, requested, as_of_date=raw_as_of, phase=phase
+            )
+            if params.get("end_date") != cutoff.isoformat():
+                raise AppProcessError("受理时的有效截止日与回测时钟不符。")
         raw_spec_json = params.get("strategy_spec_json")
         spec_json = (
             raw_spec_json
@@ -140,6 +164,11 @@ class BacktestFlowRequest:
         if not isinstance(studio, bool):
             raise ValueError("Invalid studio_validation")
         return cls(
+            accepted_inputs=(
+                AcceptedBacktestInputs.parse(params["accepted_inputs"])
+                if "accepted_inputs" in params
+                else None
+            ),
             expected_generation=replay.generation if replay else None,
             expected_input_digest=replay.digest if replay else None,
             studio_validation=studio,
@@ -181,12 +210,41 @@ def run_backtest_flow(
 _admission = threading.Condition()
 _dispatched: dict[str, Literal["submitted", "settling"]] = {}
 _deleting: set[str] = set()
+_submitting: set[str] = set()
+
+
+def _settling(run_id: str) -> AppCommandError:
+    return AppCommandError(
+        "正在核对回测状态。请稍后用原请求重试",
+        category=AppErrorCategory.UNAVAILABLE,
+        error_code="BACKTEST_WORKER_SETTLING",
+        details={"run_id": run_id},
+    )
+
+
+@contextmanager
+def workbench_submission(identity: MutationIdempotency | None) -> Generator[None]:
+    """Keep a replay from reopening a job before a refusal is durable."""
+    if identity is None:
+        yield
+        return
+    run_id = idempotent_run_id(identity)
+    with _admission:
+        if run_id in _submitting or run_id in _deleting:
+            raise _settling(run_id)
+        _submitting.add(run_id)
+    try:
+        yield
+    finally:
+        with _admission:
+            _submitting.remove(run_id)
+            _admission.notify_all()
 
 
 def delete_workbench_run(run_id: str, delete_terminal: Callable[[str], bool]) -> bool:
     """Keep the idempotent receipt until the last worker callback releases it."""
     with _admission:
-        if run_id in _dispatched or run_id in _deleting:
+        if run_id in _dispatched or run_id in _deleting or run_id in _submitting:
             raise AppConflictError(
                 "回测仍在执行或收尾。请稍后核对状态再删除。",
                 error_code="BACKTEST_RUN_STATE_CONFLICT",
@@ -277,16 +335,14 @@ def submit_workbench_backtest(
             if recovery_stop is None and (
                 _dispatched.get(run_id) == "settling" or run_id in _deleting
             ):
-                raise AppCommandError(
-                    "正在核对回测状态。请稍后用原请求重试",
-                    category=AppErrorCategory.UNAVAILABLE,
-                    error_code="BACKTEST_WORKER_SETTLING",
-                    details={"run_id": run_id},
-                )
+                raise _settling(run_id)
             if run_id in _dispatched or (
                 recovery_stop is not None and recovery_stop.is_set()
             ):
                 return False
+            if recovery_stop is not None and run_id in _submitting:
+                _admission.wait(timeout=0.25)
+                continue
             if run_id not in _deleting and len(_dispatched) < limit:
                 _dispatched[run_id] = "submitted"
                 break
@@ -512,6 +568,8 @@ def _execute_backtest(
 
     replay_frozen_inputs = False
     if workbench:
+        if replay is None and flow_request.accepted_inputs is None:
+            raise AppProcessError("无法核实受理时的回测输入。请重新提交。")
         claim_config = BacktestCatalogRequestConfig(
             strategy_id=flow_request.strategy_id,
             strategy_version=(
@@ -604,6 +662,7 @@ def _execute_backtest(
                 report_request_hash=request_hash,
                 expected_generation=flow_request.expected_generation,
                 expected_input_digest=flow_request.expected_input_digest,
+                accepted_inputs=flow_request.accepted_inputs,
                 replay_frozen_inputs=replay_frozen_inputs,
             ),
             lake_market=bundle.lake_market,

@@ -543,6 +543,27 @@ class FactorPanelBuilder:
             )
         return panel.sort(["instrument_id", "trade_date"])
 
+    def _signal_registry(self) -> ExternalSignalRegistryService:
+        if self._external_signal_store is None:
+            msg = "external_signal_store is required to resolve ext.* dependencies"
+            raise PanelDatasetNotReadyError(msg)
+        return ExternalSignalRegistryService(
+            self._external_signal_store,
+            allowed_dirs=self._external_signal_allowed_dirs,
+        )
+
+    def external_signal_revisions(
+        self, dependencies: Sequence[str]
+    ) -> dict[str, tuple[int, ...]]:
+        """Capture only local files used by the specified panel."""
+        names = [
+            dep.removeprefix("ext.") for dep in dependencies if dep.startswith("ext.")
+        ]
+        if not names:
+            return {}
+        registry = self._signal_registry()
+        return {name: registry.file_revision(name) for name in names}
+
     def _attach_external_signal_columns(
         self,
         panel: pl.DataFrame,
@@ -552,13 +573,7 @@ class FactorPanelBuilder:
         end_date: date,
         ext_deps: Sequence[str],
     ) -> pl.DataFrame:
-        if self._external_signal_store is None:
-            msg = "external_signal_store is required to resolve ext.* dependencies"
-            raise PanelDatasetNotReadyError(msg)
-        registry = ExternalSignalRegistryService(
-            self._external_signal_store,
-            allowed_dirs=self._external_signal_allowed_dirs,
-        )
+        registry = self._signal_registry()
         out = panel
         for dep in ext_deps:
             signal_name = dep.removeprefix("ext.")

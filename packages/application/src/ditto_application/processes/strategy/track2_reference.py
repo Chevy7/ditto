@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from typing import Literal
 
+from ditto_backtest.errors import BacktestError
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
     MaterializationProfile,
 )
+from ditto_features.errors import FeaturesError
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
     panel_history_start,
     panel_reference_inputs,
 )
@@ -28,7 +32,12 @@ from ditto_platform.foundation import json_dumps_bytes
 from ditto_strategy.macro_regime import macro_reference_ids
 from ditto_strategy.specs.models import StrategySpec
 
-from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.contracts.lake_generation import require_lake_generation
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppValidationError,
+)
 from ditto_application.processes.backtest_lake.lake_corporate_actions import (
     conversion_declaration_checksum,
     resolve_lake_benchmark,
@@ -226,6 +235,8 @@ def current_reference_inputs(
     spec: StrategySpec,
     start: date,
     cutoff: date,
+    *,
+    plan: Track2SignalPlan | None = None,
 ) -> tuple[str, list[int]]:
     roster = track2_roster(
         spec=spec, start_date=start, cutoff=cutoff, lake_market=market
@@ -238,8 +249,105 @@ def current_reference_inputs(
         [d.isoformat() for d in sessions],
         resolve_lake_benchmark(market, "000300.SH"),
         conversion_declaration_checksum(market) if roster.etf_ids else None,
-        track2_signal_plan(spec).reference_digest(market, spec, start, cutoff),
+        (plan or track2_signal_plan(spec)).reference_digest(
+            market, spec, start, cutoff
+        ),
     ), roster.eligible_ids
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedBacktestInputs:
+    """Admission evidence for an initial run, before its exact read set is known."""
+
+    generation: int
+    reference: str
+    sources: dict[str, str]
+
+    @classmethod
+    def parse(cls, raw: object) -> AcceptedBacktestInputs:
+        if isinstance(raw, dict):
+            generation = raw.get("generation")
+            reference = raw.get("reference")
+            sources = raw.get("sources")
+            if (
+                type(generation) is int
+                and generation > 0
+                and isinstance(reference, str)
+                and re.fullmatch("[0-9a-f]{64}", reference)
+                and isinstance(sources, dict)
+                and sources
+                and all(
+                    isinstance(key, str)
+                    and isinstance(value, str)
+                    and re.fullmatch("[0-9a-f]{64}", value)
+                    for key, value in sources.items()
+                )
+            ):
+                return cls(generation, reference, sources)
+        raise AppConflictError("受理时的回测输入凭证已损坏。")
+
+    @staticmethod
+    def _sources(
+        market: LakeMarketReader,
+        panel: FactorPanelBuilder,
+        plan: Track2SignalPlan,
+        keys: Iterable[str] | None = None,
+    ) -> dict[str, str]:
+        query = market.lake_query
+        sources = (
+            query.dataset_revisions() if keys is None else query.dataset_revisions(keys)
+        )
+        for name, revision in panel.external_signal_revisions(
+            plan.dependencies
+        ).items():
+            sources[f"ext.{name}"] = sha256(json_dumps_bytes(revision)).hexdigest()
+        return sources
+
+    def verify_sources(
+        self,
+        market: LakeMarketReader,
+        panel: FactorPanelBuilder,
+        plan: Track2SignalPlan,
+        keys: Iterable[str],
+    ) -> None:
+        current = self._sources(market, panel, plan, keys)
+        if any(self.sources.get(key) != value for key, value in current.items()):
+            raise AppConflictError("回测输入在受理后发生变化。请重新提交。")
+
+    def verify_observed(
+        self,
+        market: LakeMarketReader,
+        panel: FactorPanelBuilder,
+        plan: Track2SignalPlan,
+        reference: str,
+    ) -> None:
+        windows = market.lake_query.observed_partition_windows()
+        if reference != self.reference or not windows:
+            raise AppConflictError("实际读取的输入与受理时不一致。")
+        self.verify_sources(market, panel, plan, windows)
+
+    @classmethod
+    def capture(
+        cls,
+        market: LakeMarketReader,
+        panel: FactorPanelBuilder,
+        spec: StrategySpec,
+        start: date,
+        cutoff: date,
+    ) -> AcceptedBacktestInputs:
+        generation = market.lake_query.latest_generation_id()
+        if generation < 1:
+            raise AppConflictError("尚无可核实的行情代际。")
+        plan = track2_signal_plan(spec)
+        try:
+            reference, _ = current_reference_inputs(
+                market, spec, start, cutoff, plan=plan
+            )
+            sources = cls._sources(market, panel, plan)
+        except (BacktestError, FeaturesError, OSError) as exc:
+            raise AppConflictError("回测输入缺失或不可读。") from exc
+        require_lake_generation(market.lake_query.latest_generation_id(), generation)
+        return cls(generation, reference, sources)
 
 
 def track2_input_digest(

@@ -8,11 +8,13 @@ substituted.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+import json
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
+from hashlib import sha256
 from typing import Final
 
 import polars as pl
@@ -44,7 +46,11 @@ from ditto_data.lake._align import (
 )
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
-from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
+from ditto_data.lake.layout import (
+    LAKE_DATASET_SPECS,
+    LakeDatasetSpec,
+    get_lake_dataset_spec,
+)
 from ditto_data.lake.protocols import BarSpineDatasetKey
 from ditto_data.lake.reader import PartitionRevision
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
@@ -283,6 +289,21 @@ class LakeQueryService:
     def latest_generation_id(self) -> int:
         """Return the current global catalog watermark, including an empty lake (0)."""
         return self._cache.latest_generation_id()
+
+    def dataset_revisions(
+        self, keys: Iterable[str] = LAKE_DATASET_SPECS
+    ) -> dict[str, str]:
+        """Capture local file identities without reading the rows."""
+        reader = self._cache.reader
+        result: dict[str, str] = {}
+        for key in keys:
+            parts = [
+                (part, reader.partition_revision(key, part))
+                for part in reader.list_partitions(key)
+            ]
+            encoded = json.dumps(parts, separators=(",", ":")).encode()
+            result[key] = sha256(encoded).hexdigest()
+        return result
 
     def observed_partition_checksums(self) -> dict[str, dict[str, str]] | None:
         """Bind a receipt to the files seen by this job, including cache hits."""

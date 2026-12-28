@@ -72,7 +72,7 @@ function publicationPolicy(
 	clock: QueryClockKey,
 	observesDataset: (dataset: string, evidence: unknown) => boolean = () => true,
 ) {
-	return { meta: { observesDataset }, refetchOnReconnect: clock.mode !== "historical" };
+	return { meta: { observesDataset }, retry: false, refetchOnReconnect: clock.mode !== "historical" };
 }
 
 export const marketsQueries = {

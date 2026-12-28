@@ -71,14 +71,15 @@ def _invalid_replay() -> AppConflictError:
     )
 
 
-def child_request_digest(
+def workbench_request_digest(
     config: Mapping[str, object], *, run_id: str, parent_run_id: str
 ) -> str:
-    """Bind every workbench child, including plain retries, to its own request."""
+    """Bind each workbench run, including plain retries, to its own request."""
     # The worker hydrates IDs from the row on claim. The worker's separately
     # recorded execution version is not a submitted field.
     submitted = without_validated_mutation_receipt(config)
     for key in (
+        "submission_digest",
         "child_request_digest",
         "run_id",
         "strategy_id",
@@ -96,6 +97,8 @@ def _execution_terms(config: Mapping[str, object]) -> bytes:
     terms = without_validated_mutation_receipt(config)
     for key in (
         "input_diff",
+        "submission_digest",
+        "accepted_inputs",
         "child_request_digest",
         "rerun_mode",
         "workbench_code_version",
@@ -131,22 +134,33 @@ class SavedRerun:
         # of the editable payload. Replacing the entire payload must not turn a
         # child request into an ordinary root submission.
         parent = record.parent_run_id if record else config.get("parent_run_id")
-        if (
+        run_id = record.run_id if record else config.get("run_id")
+        root = "submission_digest" in config or (
+            not parent and "accepted_inputs" in config
+        )
+        child = (
             (parent and (record is not None or "workbench_code_version" in config))
             or "child_request_digest" in config
             or "input_diff" in config
             or "rerun_mode" in config
+        )
+        if root and (
+            parent
+            or not isinstance(run_id, str)
+            or not run_id
+            or config.get("submission_digest")
+            != workbench_request_digest(config, run_id=run_id, parent_run_id="")
         ):
-            run_id = record.run_id if record else config.get("run_id")
-            if (
-                not isinstance(run_id, str)
-                or not run_id
-                or not isinstance(parent, str)
-                or not parent
-                or config.get("child_request_digest")
-                != child_request_digest(config, run_id=run_id, parent_run_id=parent)
-            ):
-                raise _invalid_replay()
+            raise AppConflictError("受理时的回测请求已损坏。")
+        if child and (
+            not isinstance(run_id, str)
+            or not run_id
+            or not isinstance(parent, str)
+            or not parent
+            or config.get("child_request_digest")
+            != workbench_request_digest(config, run_id=run_id, parent_run_id=parent)
+        ):
+            raise _invalid_replay()
         if not RerunVersions.required(config):
             return None
         diff = config.get("input_diff")

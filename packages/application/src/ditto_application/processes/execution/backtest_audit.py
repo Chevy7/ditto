@@ -510,12 +510,18 @@ def _claim_report_completion(
     run: StrategyRunRecord,
     package: ReportInstallation,
 ) -> StrategyRunRecord:
-    if run.status == "failed" and run.error_message.startswith(REPORT_WRITE_FAILURE):
-        runs.retry_failed(run.run_id, config_json=run.config_json)
-    current = runs.get_run(run.run_id)
-    if current is not None and current.status == "pending":
-        runs.mark_running(run.run_id)
-        current = runs.get_run(run.run_id)
+    interrupted = run.status == "failed" and run.error_message.startswith(
+        REPORT_WRITE_FAILURE
+    )
+    if run.status == package.terminal_status and not interrupted:
+        return run
+    eligible = run.status in ("pending", "running") or interrupted
+    claimed = eligible and (
+        runs.mark_cancelled(run.run_id)
+        if package.terminal_status == "cancelled"
+        else runs.resume_report(run)
+    )
+    current = runs.get_run(run.run_id) if claimed else None
     if current is None or current.status not in ("running", package.terminal_status):
         raise AppProcessError(f"Backtest report retry could not claim {run.run_id}")
     return current

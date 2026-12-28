@@ -2,6 +2,8 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { isChildRun, isRerunFingerprint } from "../lib/recovery-intent";
+import { studioValidation } from "../model/studio-validation";
+import { readBacktestReport } from "./report";
 
 type BacktestSubmission = {
 	readonly signal?: AbortSignal;
@@ -266,7 +268,7 @@ function mapFinancialCoverage(
 	}));
 }
 
-type ReportWithValidation = BacktestReport & { readonly studioResult: BacktestReportResponse["studio_result"] | null };
+type ReportWithValidation = BacktestReport & { readonly validation: ReturnType<typeof studioValidation> };
 export function mapBacktestReport(dto: BacktestReportResponse): ReportWithValidation {
 	const alpha = dto.alpha_stats;
 	const trades = dto.aggregated_trade_stats;
@@ -281,7 +283,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): ReportWithValida
 	}
 	return {
 		runId: dto.run_id,
-		studioResult: dto.studio_result ?? null,
+		validation: studioValidation(dto),
 		artifactCreatedAt: dto.artifact_created_at ?? null,
 		benchmarkInstrumentId: dto.benchmark_instrument_id ?? null,
 		coverage: coverage
@@ -556,12 +558,7 @@ function mapYearlyPerformance(
 }
 
 export async function fetchBacktestReport(runId: string, signal?: AbortSignal): Promise<ReportWithValidation> {
-	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}/report", {
-		params: { path: { run_id: runId } },
-		...(signal ? { signal } : {}),
-	});
-	if (dto.run_id !== runId) throw new Error("报告运行身份不一致，请重新核对");
-	return mapBacktestReport(dto);
+	return mapBacktestReport(await readBacktestReport(runId, signal));
 }
 
 export async function fetchBacktestNav(runId: string): Promise<BacktestNavPoint[]> {
