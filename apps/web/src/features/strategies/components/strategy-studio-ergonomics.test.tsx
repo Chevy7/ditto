@@ -524,6 +524,46 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		expect(reports).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("strategy-v3-backtest-results")).toBeNull();
 	});
+	it.each(["BACKTEST_INPUTS_UNAVAILABLE", "CONFLICT"])(
+		"distinguishes a pre-admission refusal from an unresolved %s after remount",
+		async (code) => {
+			const { submitted } = installedRun({});
+			let key: string | null = null;
+			server.use(
+				http.post(
+					"/api/v1/backtests/runs",
+					({ request }) => {
+						key = request.headers.get("Idempotency-Key");
+						return HttpResponse.json({ error_code: code, detail: "核对输入" }, { status: 409 });
+					},
+					{ once: true },
+				),
+			);
+			const page = <StrategyStudioPage strategyId={BASE_SPEC.strategy_id} />;
+			const first = renderWithClient(page);
+			fireEvent.click(await screen.findByTestId("strategy-v3-full-backtest"));
+			const refused = code === "BACKTEST_INPUTS_UNAVAILABLE";
+			await screen.findByText(refused ? /终验未受理/ : /受理结果待核实/);
+			expect(key).toBeTruthy();
+			first.unmount();
+			renderWithClient(page);
+			const button = await screen.findByTestId("strategy-v3-full-backtest");
+			if (refused) {
+				expect(window.localStorage.getItem(ticketSlot)).toBeNull();
+				fireEvent.change(screen.getByLabelText("回测初始资金"), { target: { value: "500000" } });
+				expect(button).toBeEnabled();
+				fireEvent.click(button);
+				await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+				expect(submitted.mock.calls[0]?.[0]).not.toEqual(key);
+				expect(submitted.mock.calls[0]?.[1]).toMatchObject({ initial_cash: 500000 });
+			} else {
+				expect(button).toBeDisabled();
+				fireEvent.click(await screen.findByRole("button", { name: "核对原终验" }));
+				await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+				expect(submitted.mock.calls[0]?.[0]).toBe(key);
+			}
+		},
+	);
 	it("returns the editor to a usable state on definitive validation refusal", async () => {
 		const { reads } = installedRun({ rejected: true });
 		renderWithClient(<StrategyStudioPage strategyId={BASE_SPEC.strategy_id} />);

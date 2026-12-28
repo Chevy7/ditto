@@ -51,7 +51,10 @@ function useSubmission(strategyId: string) {
 			}
 		} catch (cause) {
 			if (controller.signal.aborted) return;
-			const rejected = cause instanceof ApiError && [400, 403, 404, 422].includes(cause.status);
+			const rejected =
+				cause instanceof ApiError &&
+				([400, 403, 404, 422].includes(cause.status) ||
+					(cause.status === 409 && cause.errorCode === "BACKTEST_INPUTS_UNAVAILABLE"));
 			if (rejected && saveStudioTicket(strategyId, intent, null)) {
 				setTicket(null);
 				setError(`终验未受理，${describeApiError(cause)}`);

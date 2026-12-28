@@ -447,11 +447,20 @@ def _run_workbench_backtest_body(run_id: str, *, recovering: bool) -> None:
             return
         saved = cast(dict[str, object], raw)
         code_version = saved.get("workbench_code_version")
-        if code_version is None:
+        # A damaged version must not erase ownership of a queued or claimed run.
+        # Synchronous jobs have neither a workbench version nor an admission receipt.
+        if not isinstance(code_version, str) and saved.keys().isdisjoint(
+            ("accepted_inputs", "submission_digest", "child_request_digest")
+        ):
             return
         if (
-            code_version == "" and (recovering or record.status != RunStatus.PENDING)
-        ) or code_version != os.getenv("DITTO_GIT_SHA", ""):
+            not isinstance(code_version, str)
+            or (
+                code_version == ""
+                and (recovering or record.status != RunStatus.PENDING)
+            )
+            or code_version != os.getenv("DITTO_GIT_SHA", "")
+        ):
             runs.mark_failed(
                 run_id, f"Workbench backtest requires original code for {run_id}"
             )
@@ -627,7 +636,7 @@ def _execute_backtest(
         )
 
         def studio_result(
-            result: Track2RunOutput, generation: int
+            finish_track2: Callable[[], Track2RunOutput], generation: int
         ) -> dict[str, object]:
             if bundle.strategy_service is None:
                 raise AppCommandError("工作室终验服务不可用。")
@@ -643,7 +652,7 @@ def _execute_backtest(
                     initial_cash=flow_request.initial_cash,
                 ),
                 generation=generation,
-                track2=result,
+                finish_track2=finish_track2,
             )
             return validation_record(validation)
 

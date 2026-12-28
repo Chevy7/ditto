@@ -1853,13 +1853,42 @@ def _make_post_metrics_evaluator(
     return _evaluate
 
 
+def _track2_report_partitions(
+    request: Track2RunRequest,
+    market: LakeMarketReader,
+    env: _Track2Env,
+    *,
+    stable_reference: bool,
+    external_signals: bool,
+) -> dict[str, dict[str, str]] | None:
+    """Bind the report and any replay authorization to the complete read set."""
+    partitions = (
+        market.lake_query.observed_partition_checksums() if stable_reference else None
+    )
+    if request.expected_generation is not None and (
+        not partitions
+        or external_signals
+        or track2_input_digest(
+            request.spec, env.reference_digest, env.window_dates, partitions
+        )
+        != request.expected_input_digest
+    ):
+        raise AppProcessError("实际读取的输入与复算凭证不一致。已停止发布。")
+    return partitions
+
+
+type _StudioValidation = Callable[
+    [Callable[[], Track2RunOutput], int], dict[str, object]
+]
+
+
 def run_strategy_track2(
     request: Track2RunRequest,
     *,
     lake_market: LakeMarketReader,
     dual_speed: DualSpeedBacktestService,
     backtest_services: BacktestServiceOptions,
-    studio_result: Callable[[Track2RunOutput, int], dict[str, object]] | None = None,
+    studio_result: _StudioValidation | None = None,
 ) -> Track2RunOutput:
     """Execute real Track 2 BacktestService for StrategySpec and persist artifacts."""
     with collect_query_partitions():
@@ -1878,7 +1907,7 @@ def _run_with_evidence(
     lake_market: LakeMarketReader,
     dual_speed: DualSpeedBacktestService,
     backtest_services: BacktestServiceOptions,
-    studio_result: Callable[[Track2RunOutput, int], dict[str, object]] | None,
+    studio_result: _StudioValidation | None,
 ) -> Track2RunOutput:
     t0 = time.perf_counter()
     spec = request.spec
@@ -1907,39 +1936,47 @@ def _run_with_evidence(
     )
     partitions: dict[str, dict[str, str]] | None = None
 
-    def validate_inputs(stage: Literal["start", "publish"]) -> None:
+    def validate_inputs(
+        stage: Literal["start", "publish"], *, studio_finished: bool = False
+    ) -> None:
         nonlocal partitions
+        # Studio reads more panels after the simulation. Its report is checked
+        # once, after those reads and before the candidate trial is recorded.
+        if (
+            stage == "publish"
+            and studio_result is not None
+            and backtest_services.artifact_service is not None
+            and not studio_finished
+        ):
+            return
         if backtest_services.validate_inputs is not None:
             backtest_services.validate_inputs(stage)
-        if expected is not None:
+        if expected is not None or studio_result is not None:
             require_lake_generation(
-                lake_market.lake_query.latest_generation_id(),
-                expected,
+                lake_market.lake_query.latest_generation_id(), generation
             )
         if accepted is not None:
-            reference = env.reference_digest
-            if stage == "publish":
-                reference, _ = current_reference_inputs(
+            # The accepted reference already includes the signal reference.
+            reference = (
+                env.reference_digest
+                if stage == "start"
+                else current_reference_inputs(
                     lake_market, spec, request.start_date, cutoff, plan=plan
-                )
+                )[0]
+            )
             accepted.verify_observed(
                 lake_market, dual_speed.panel_builder, plan, reference
             )
-
         if stage == "publish":
-            if signal_reference == plan.reference_digest(
-                lake_market, spec, request.start_date, cutoff
-            ):
-                partitions = lake_market.lake_query.observed_partition_checksums()
-            if request.expected_generation is not None and (
-                not partitions
-                or causal.external_signals
-                or track2_input_digest(
-                    spec, env.reference_digest, env.window_dates, partitions
-                )
-                != request.expected_input_digest
-            ):
-                raise AppProcessError("实际读取的输入与复算凭证不一致。已停止发布。")
+            partitions = _track2_report_partitions(
+                request,
+                lake_market,
+                env,
+                stable_reference=accepted is not None
+                or signal_reference
+                == plan.reference_digest(lake_market, spec, request.start_date, cutoff),
+                external_signals=causal.external_signals,
+            )
 
     causal = _build_causal_context(
         plan=plan,
@@ -2006,22 +2043,28 @@ def _run_with_evidence(
     published: Track2RunOutput | None = None
 
     def _extra_report_fields(report: BacktestReport) -> dict[str, object]:
-        nonlocal published
         is_completed = bool(
             service_ref and service_ref[0].last_terminal_status == "completed"
         )
+
+        def finish_track2() -> Track2RunOutput:
+            nonlocal published
+            validate_inputs("publish", studio_finished=True)
+            published = _track2_output(
+                request, run_id, report, compute_post(report, True), t0
+            )
+            return published
+
+        validation: dict[str, object] = {}
+        if studio_result is not None:
+            if is_completed:
+                validation["studio_result"] = studio_result(finish_track2, generation)
+                if published is None:
+                    raise AppProcessError("工作室终验未完成输入核对。")
+            else:
+                validate_inputs("publish", studio_finished=True)
         metrics = compute_post(report, is_completed)
         triggers, _, trial_count, dsr, incremented, trial_note = metrics
-        validation: dict[str, object] = {}
-        if is_completed and studio_result is not None:
-            require_lake_generation(
-                lake_market.lake_query.latest_generation_id(), generation
-            )
-            published = _track2_output(request, run_id, report, metrics, t0)
-            validation["studio_result"] = studio_result(published, generation)
-            require_lake_generation(
-                lake_market.lake_query.latest_generation_id(), generation
-            )
         return {
             **validation,
             "engine_track": "track2",

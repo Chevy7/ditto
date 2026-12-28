@@ -1159,7 +1159,9 @@ class StrategyService:
                 dual_speed=self._dual_speed,
                 backtest_services=self._backtest_services,
             )
-        return self.complete_validation(spec, request, generation=generation, track2=t2)
+        return self.complete_validation(
+            spec, request, generation=generation, finish_track2=lambda: t2
+        )
 
     def complete_validation(
         self,
@@ -1167,7 +1169,7 @@ class StrategyService:
         request: FullBacktestRequest,
         *,
         generation: int | None,
-        track2: Track2RunOutput | None,
+        finish_track2: Callable[[], Track2RunOutput | None],
     ) -> FullBacktestOutput:
         """Evaluate the same validation window without resubmitting the simulation."""
         clock, cutoff = resolve_backtest_clock_cutoff(
@@ -1177,47 +1179,6 @@ class StrategyService:
             phase=request.phase,
         )
         cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
-
-        run_id: str | None = None
-        engine_track: Literal["track1", "track2"] = "track2"
-        verified_spec_hash: str | None = spec.spec_hash
-        rule_triggers: RuleTriggerSummary | None = None
-        total_trades = 0
-        final_nav: float | None = None
-
-        if track2 is not None:
-            screen = track2.screen
-            run_id = track2.run_id
-            engine_track = track2.engine_track
-            verified_spec_hash = track2.verified_spec_hash
-            rule_triggers = track2.rule_triggers
-            total_trades = track2.total_trades
-            final_nav = track2.final_nav
-        else:
-            screen = self.run_fast_screen(
-                spec.strategy_id,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                as_of_date=request.as_of_date,
-                initial_cash=request.initial_cash,
-                record_trial=True,
-                phase=request.phase,
-                version=spec.version,
-                expected_spec_hash=spec.spec_hash,
-            )
-            res = screen.result
-            engine_track = "track1"
-            final_nav = res.nav[-1] if res.nav else request.initial_cash
-            rule_triggers = RuleTriggerSummary(
-                breadth_de_risk_days=res.breadth_de_risk_days,
-                macro_de_risk_days=res.macro_defensive_days,
-                benchmark_ma_de_risk_days=res.benchmark_ma_off_days,
-                april_empty_days=res.april_empty_days,
-                trailing_stop_exits=res.trailing_stop_exits,
-                single_weight_cap_clips=res.single_weight_cap_clips,
-                min_weight_drops=res.min_weight_drops,
-                adv_capped_orders=res.adv_capped_orders,
-            )
 
         wf_out: WalkForwardOutput | None = None
         if request.include_walk_forward:
@@ -1262,6 +1223,50 @@ class StrategyService:
                 )
             except (AppCommandError, ValueError):
                 cap_out = None
+
+        # The worker validates every observed input before committing the trial.
+        track2 = finish_track2()
+        run_id: str | None = None
+        engine_track: Literal["track1", "track2"] = "track2"
+        verified_spec_hash: str | None = spec.spec_hash
+        rule_triggers: RuleTriggerSummary | None = None
+        total_trades = 0
+        final_nav: float | None = None
+
+        if track2 is not None:
+            screen = track2.screen
+            run_id = track2.run_id
+            engine_track = track2.engine_track
+            verified_spec_hash = track2.verified_spec_hash
+            rule_triggers = track2.rule_triggers
+            total_trades = track2.total_trades
+            final_nav = track2.final_nav
+        else:
+            screen = self.run_fast_screen(
+                spec.strategy_id,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                as_of_date=request.as_of_date,
+                initial_cash=request.initial_cash,
+                record_trial=True,
+                phase=request.phase,
+                version=spec.version,
+                expected_spec_hash=spec.spec_hash,
+            )
+            res = screen.result
+            engine_track = "track1"
+            final_nav = res.nav[-1] if res.nav else request.initial_cash
+            rule_triggers = RuleTriggerSummary(
+                breadth_de_risk_days=res.breadth_de_risk_days,
+                macro_de_risk_days=res.macro_defensive_days,
+                benchmark_ma_de_risk_days=res.benchmark_ma_off_days,
+                april_empty_days=res.april_empty_days,
+                trailing_stop_exits=res.trailing_stop_exits,
+                single_weight_cap_clips=res.single_weight_cap_clips,
+                min_weight_drops=res.min_weight_drops,
+                adv_capped_orders=res.adv_capped_orders,
+            )
+
         return FullBacktestOutput(
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,

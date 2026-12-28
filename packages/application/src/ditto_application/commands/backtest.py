@@ -154,7 +154,14 @@ class BacktestRunHandler:
             return None
         if self._capture_inputs is None:
             raise AppConflictError("工作站回测未配置输入核实服务。")
-        return self._capture_inputs(spec, start, cutoff)
+        # No run exists yet. Other conflicts can mean a receipt was lost
+        # and must keep the original intent available for reconciliation.
+        try:
+            return self._capture_inputs(spec, start, cutoff)
+        except AppConflictError as exc:
+            raise AppConflictError(
+                str(exc), error_code="BACKTEST_INPUTS_UNAVAILABLE"
+            ) from exc
 
     def handle(self, command: BacktestRunCommand) -> BacktestRunResult:
         """Validate submission, resolve 5-block spec, and persist backtest_run."""

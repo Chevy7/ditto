@@ -39,6 +39,7 @@ from ditto_application.exceptions import (
 )
 from ditto_application.processes.strategy.spec_resolution import canonical_spec_hex64
 from ditto_application.processes.strategy.track2_reference import (
+    AcceptedBacktestInputs,
     current_reference_inputs,
     track2_asset_class,
     track2_input_digest,
@@ -185,6 +186,11 @@ class SavedRerun:
     def verify_source(
         self, source: StrategyRunRecord | None, child: StrategyRunRecord
     ) -> StrategyRunRecord:
+        return self.source_inputs(source, child)[0]
+
+    def source_inputs(
+        self, source: StrategyRunRecord | None, child: StrategyRunRecord
+    ) -> tuple[StrategyRunRecord, Mapping[str, object]]:
         if (
             source is None
             or source.run_id != self.source_id
@@ -214,7 +220,24 @@ class SavedRerun:
             or _execution_terms(before) != _execution_terms(after)
         ):
             raise _invalid_replay()
-        return source
+        return source, before
+
+    def matches_report(
+        self, spec: StrategySpec, report: Mapping[str, object], generation: int
+    ) -> bool:
+        # Compare the archived read set to the reviewed inputs. A later
+        # generation can legitimately have different partition checksums.
+        reference = report.get("reference_digest")
+        sessions = report.get("planned_sessions")
+        partitions = report.get("input_partitions")
+        return (
+            self.generation == generation
+            and isinstance(reference, str)
+            and isinstance(sessions, list)
+            and isinstance(partitions, dict)
+            and track2_input_digest(spec, reference, sessions, partitions)
+            == self.digest
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,8 +250,11 @@ class Track2RerunEvidence:
     read_run: Callable[[str], StrategyRunRecord | None]
 
     def _report(
-        self, record: StrategyRunRecord, spec_hash: object
-    ) -> tuple[dict[str, object], int] | None:
+        self,
+        record: StrategyRunRecord,
+        spec: StrategySpec,
+        config: Mapping[str, object],
+    ) -> tuple[dict[str, object], int, SavedRerun | None] | None:
         stored = self.artifacts.get_artifact(f"artifact-{record.run_id}")
         if (
             stored is None
@@ -252,9 +278,7 @@ class Track2RerunEvidence:
         if (
             not isinstance(payload, dict)
             or payload.get("run_id") != record.run_id
-            or not isinstance(spec_hash, str)
-            or not spec_hash
-            or payload.get("verified_spec_hash") != spec_hash
+            or payload.get("verified_spec_hash") != spec.spec_hash
             or payload.get("restricted_suspension_valuation", False) is not False
             or type(generation := payload.get("lake_generation_id")) is not int
             or generation <= 0
@@ -262,7 +286,16 @@ class Track2RerunEvidence:
             != sha256(record.config_json.encode()).hexdigest()
         ):
             return None
-        return payload, generation
+        replay = SavedRerun.parse(config, record)
+        if replay is not None and not replay.matches_report(spec, payload, generation):
+            return None
+        if "accepted_inputs" in config:
+            accepted = AcceptedBacktestInputs.parse(config["accepted_inputs"])
+            if accepted.generation != generation or accepted.reference != payload.get(
+                "reference_digest"
+            ):
+                return None
+        return payload, generation, replay
 
     def _input_digest(
         self,
@@ -396,16 +429,13 @@ class Track2RerunEvidence:
             "spec_hash"
         ):
             return RerunDecision("缺少可核对的策略快照、版本或运行条件。")
-        verified = self._report(record, spec.spec_hash)
-        if verified is None:
-            return RerunDecision("报告与运行条件的凭证缺失、受限或不匹配。")
-        report, generation = verified
         try:
-            replay = SavedRerun.parse(config, record)
+            verified = self._report(record, spec, config)
+            if verified is None:
+                return RerunDecision("报告与运行条件的凭证缺失、受限或不匹配。")
+            report, generation, replay = verified
             if replay is not None:
-                self._verify_origin(replay, record, config)
-                if replay.generation != generation:
-                    return RerunDecision("已保存的复算代际与报告不符。")
+                self._verify_origin(replay, record, spec)
         except AppCommandError:
             return RerunDecision("复算条件或原运行无法核实。保留原报告。")
         decision = self._current_inputs(spec, config, report, code_version, generation)
@@ -421,10 +451,10 @@ class Track2RerunEvidence:
         self,
         replay: SavedRerun,
         record: StrategyRunRecord,
-        config: Mapping[str, object],
+        spec: StrategySpec,
     ) -> None:
-        source = replay.verify_source(self.read_run(replay.source_id), record)
-        verified = self._report(source, config.get("verified_spec_hash"))
+        source, original = replay.source_inputs(self.read_run(replay.source_id), record)
+        verified = self._report(source, spec, original)
         if verified is None or verified[1] != replay.versions.original_generation:
             raise _invalid_replay()
 
@@ -439,7 +469,10 @@ class Track2RerunEvidence:
             replay = SavedRerun.parse(config, record)
             if replay is None:
                 return unknown
-            self._verify_origin(replay, record, config)
+            spec = saved_track2_spec(record, config)
+            if spec is None:
+                return unknown
+            self._verify_origin(replay, record, spec)
         except AppCommandError:
             return unknown
         return RerunDecision("", verified_origin="system")

@@ -316,7 +316,7 @@ class SQLiteStrategyRunWriter:
     def unfinished_workbench_backtests(
         self, report_error_prefix: str
     ) -> tuple[str, ...]:
-        """Find recoverable workbench runs with a pinned executable."""
+        """Find workbench runs, including active ones with damaged version pins."""
         rows = self._pool.get_connection().execute(
             """SELECT run_id FROM backtest_run
                WHERE mode = 'backtest'
@@ -327,10 +327,14 @@ class SQLiteStrategyRunWriter:
                          AND instr(COALESCE(error_message, ''), ?) = 1
                      )
                  )
-                 AND CASE WHEN config_json IS NOT NULL AND json_valid(config_json)
-                          THEN json_type(config_json, '$.workbench_code_version')
-                               = 'text'
-                          ELSE 0 END
+                 AND CASE WHEN json_valid(config_json) THEN
+                     json_type(config_json, '$.workbench_code_version') = 'text'
+                     OR (status IN ('pending', 'running') AND (
+                         json_type(config_json, '$.accepted_inputs') IS NOT NULL
+                         OR json_type(config_json, '$.submission_digest') IS NOT NULL
+                         OR json_type(config_json, '$.child_request_digest') IS NOT NULL
+                     ))
+                 ELSE 0 END
                ORDER BY started_at, run_id""",
             (report_error_prefix,),
         )
