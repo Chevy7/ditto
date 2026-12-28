@@ -7,7 +7,9 @@ import math
 import sqlite3
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Final
 
@@ -24,6 +26,7 @@ from ditto_strategy.trial_counter import (
     StrategyTrialCounterRow,
     TrialCounterResetAudit,
     TrialDedupEntry,
+    TrialPublicationError,
     TrialRecordBatchResult,
     TrialScope,
 )
@@ -126,6 +129,114 @@ def _upsert_counter_in_conn(
         best_sharpe=new_best,
         updated_at=now,
     )
+
+
+def _candidate_entries(
+    entries: Sequence[TrialDedupEntry], scope: TrialScope
+) -> tuple[dict[str, TrialDedupEntry], str | None]:
+    unique: dict[str, TrialDedupEntry] = {}
+    run_id = None
+    for entry in entries:
+        key = entry.dedup_key.strip()
+        if not key:
+            raise ValueError("dedup_key must be non-empty")
+        if entry.publication_run_id is not None:
+            if len(entries) != 1 or scope != "candidate":
+                raise TrialPublicationError(
+                    "A studio report requires one candidate trial"
+                )
+            run_id = entry.publication_run_id
+        unique.setdefault(key, entry)
+    return unique, run_id
+
+
+def _read_publication(
+    conn: sqlite3.Connection, run_id: str, family: str, dedup_key: str
+) -> TrialRecordBatchResult | None:
+    """Resume the interrupted run, never a distinct run with the same hypothesis."""
+    row = conn.execute(
+        "SELECT run_id, strategy_id, artifact_type, metadata FROM backtest_artifact "
+        "WHERE artifact_id = ?",
+        (f"{run_id}:trial",),
+    ).fetchone()
+    if row is None:
+        return None
+    invalid = "Invalid studio trial receipt"
+    payload = json.loads(row["metadata"])
+    if not isinstance(payload, dict):
+        raise TrialPublicationError(invalid)
+    checksum = payload.pop("checksum", None)
+    if (
+        row["run_id"] != run_id
+        or row["strategy_id"] != family
+        or row["artifact_type"] != "diagnostics"
+        or checksum != sha256(json_dumps_bytes(payload)).hexdigest()
+        or payload.get("kind") != "studio_trial"
+        or payload.get("run_id") != run_id
+        or payload.get("dedup_key") != dedup_key
+        or type(payload.get("incremented")) is not bool
+    ):
+        raise TrialPublicationError(invalid)
+    data = payload.get("counter")
+    if not isinstance(data, dict) or data.get("strategy_family") != family:
+        raise TrialPublicationError(invalid)
+    samples = data.get("sharpe_samples")
+    count = data.get("trial_count")
+    best = data.get("best_sharpe")
+    updated = data.get("updated_at")
+    if (
+        type(count) is not int
+        or count < 1
+        or not isinstance(samples, list)
+        or len(samples) > _MAX_TRIAL_SHARPE_SAMPLES
+        or not all(type(v) in (int, float) and math.isfinite(v) for v in samples)
+        or (
+            best is not None
+            and (type(best) not in (int, float) or not math.isfinite(best))
+        )
+        or not isinstance(updated, str)
+    ):
+        raise TrialPublicationError(invalid)
+    original = int(payload["incremented"])
+    return TrialRecordBatchResult(
+        StrategyTrialCounterRow(family, count, tuple(samples), best, updated),
+        original,
+        1 - original,
+    )
+
+
+def _save_publication(
+    conn: sqlite3.Connection,
+    run_id: str,
+    dedup_key: str,
+    result: TrialRecordBatchResult,
+    now: str,
+) -> None:
+    # A worker can die after COMMIT but before the report directory is installed.
+    # Keep the bounded counter receipt with the trial, inside the same transaction.
+    payload: dict[str, object] = {
+        "kind": "studio_trial",
+        "run_id": run_id,
+        "dedup_key": dedup_key,
+        "incremented": result.newly_recorded_count == 1,
+        "counter": asdict(result.counter),
+    }
+    payload["checksum"] = sha256(json_dumps_bytes(payload)).hexdigest()
+    inserted = conn.execute(
+        """INSERT INTO backtest_artifact
+           (artifact_id, strategy_id, run_id, artifact_type, metadata, created_at)
+           SELECT ?, strategy_id, run_id, 'diagnostics', ?, ?
+           FROM backtest_run WHERE run_id = ? AND strategy_id = ?""",
+        (
+            f"{run_id}:trial",
+            json_dumps(payload),
+            now,
+            run_id,
+            result.counter.strategy_family,
+        ),
+    )
+    if inserted.rowcount != 1:
+        raise TrialPublicationError("Studio trial has no matching backtest run")
 
 
 class SQLiteStrategyTrialCounterStore:
@@ -261,18 +372,13 @@ class SQLiteStrategyTrialCounterStore:
                 duplicate_count=0,
             )
 
-        deduped_batch: dict[str, TrialDedupEntry] = {}
-        in_batch_dupes = 0
-        for entry in entries:
-            key = entry.dedup_key.strip()
-            if not key:
-                raise ValueError("dedup_key must be non-empty")
-            if key in deduped_batch:
-                in_batch_dupes += 1
-            else:
-                deduped_batch[key] = entry
-
+        deduped_batch, run_id = _candidate_entries(entries, trial_scope)
+        in_batch_dupes = len(entries) - len(deduped_batch)
         with self._write_transaction() as conn:
+            if run_id is not None:
+                saved = _read_publication(conn, run_id, family, entries[0].dedup_key)
+                if saved is not None:
+                    return saved
             new_sharpes_raw: list[float | None] = []
             newly_recorded = 0
             persisted_dupes = 0
@@ -314,11 +420,14 @@ class SQLiteStrategyTrialCounterStore:
                     updated_at=now,
                 )
 
-        return TrialRecordBatchResult(
-            counter=counter,
-            newly_recorded_count=newly_recorded,
-            duplicate_count=in_batch_dupes + persisted_dupes,
-        )
+            result = TrialRecordBatchResult(
+                counter=counter,
+                newly_recorded_count=newly_recorded,
+                duplicate_count=in_batch_dupes + persisted_dupes,
+            )
+            if run_id is not None:
+                _save_publication(conn, run_id, entries[0].dedup_key, result, now)
+        return result
 
     def get_strategy_trial_counter(
         self,

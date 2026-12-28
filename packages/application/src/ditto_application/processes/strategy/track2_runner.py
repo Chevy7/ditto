@@ -1807,6 +1807,7 @@ def _make_post_metrics_evaluator(
     one_word_bars: frozenset[tuple[str, int]],
     dual_speed: DualSpeedBacktestService,
     prior_identical: bool,
+    publication_run_id: str | None,
 ) -> Callable[[BacktestReport, bool], _PostMetrics]:
     cached: dict[bool, _PostMetrics] = {}
     spec = request.spec
@@ -1832,6 +1833,7 @@ def _make_post_metrics_evaluator(
                 sharpe=vec_res.sharpe,
                 record=record_trial,
                 already_persisted=prior_identical,
+                publication_run_id=publication_run_id,
             )
         )
         trials = TrialSnapshot(spec.strategy_id, trial_count, trial_samples)
@@ -2033,6 +2035,7 @@ def _run_with_evidence(
         one_word_bars=causal.one_word_bars,
         dual_speed=dual_speed,
         prior_identical=prior_identical,
+        publication_run_id=request.run_id if studio_result is not None else None,
     )
     service_ref: list[BacktestService] = []
 

@@ -21,6 +21,7 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_kernel import DittoError
 
 EXPECTED_39_DATASETS: frozenset[str] = frozenset(
     {
@@ -368,7 +369,7 @@ def test_old_unlock_units_cannot_be_quoted_or_relabelled_by_incremental_writes(
         assert frame.item(0, "unlock_share_ratio") == 0.025
     assert reader.inspect_lake_files().schema_errors
     corrected = row.with_columns(pl.lit(50.0).alias("unlock_shares"))
-    with pytest.raises(ValueError, match="unlock_shares"):
+    with pytest.raises(DittoError, match="unlock_shares"):
         writer.write_partition(dataset, corrected, merge_existing=True)
     assert path.read_bytes() == before
     assert store.latest_partition_checksums(dataset) == {}

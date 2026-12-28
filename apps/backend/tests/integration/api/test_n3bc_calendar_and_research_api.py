@@ -2041,6 +2041,7 @@ def test_unlock_revisions_match_calendar_detail_and_instrument_risk(
         calendar = "/api/v1/markets/calendar"
         risk = "/api/v1/instruments/603501/risk-profile"
         generations = set()
+        previous: dict[str, str] = {}
         for d, shares in ((14, 75), (15, 50), (16, None)):
             clock = {"as_of_date": f"2026-12-{d}", "phase": "PRE_OPEN"}
             profile = client.get(risk, params=clock).json()["data"]
@@ -2059,6 +2060,15 @@ def test_unlock_revisions_match_calendar_detail_and_instrument_risk(
             if shares is None:
                 assert month["events"] == profile["share_float_events"] == []
                 assert "SHARE_UNLOCK" not in flags
+                withdrawn = client.get(
+                    calendar + "/detail",
+                    params={
+                        **clock,
+                        "lake_generation_id": month["lake_generation_id"],
+                        **previous,
+                    },
+                )
+                assert withdrawn.status_code == 404, withdrawn.text
                 continue
             [event] = month["events"]
             [mine] = profile["share_float_events"]
@@ -2068,12 +2078,13 @@ def test_unlock_revisions_match_calendar_detail_and_instrument_risk(
             assert "SHARE_UNLOCK" in flags
             assert event["holding_alert_active"]
             assert event["importance"] == "high"
+            previous = {k: event[k] for k in ("event_id", "event_date", "category")}
             detail = client.get(
                 calendar + "/detail",
                 params={
                     **clock,
                     "lake_generation_id": month["lake_generation_id"],
-                    **{k: event[k] for k in ("event_id", "event_date", "category")},
+                    **previous,
                 },
             ).json()["data"]
             assert detail["summary"] == event["summary"]

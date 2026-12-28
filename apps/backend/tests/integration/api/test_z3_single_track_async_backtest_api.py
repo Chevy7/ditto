@@ -3446,6 +3446,45 @@ async def test_z3_studio_rechecks_inputs_after_additional_panel_reads(
         assert not list(state.rglob(".completion.json"))
 
 
+async def _studio_trial_request(
+    client: httpx.AsyncClient, days: Sequence[date], sid: str
+) -> dict[str, Any]:
+    created = await client.post(
+        "/api/v1/strategies", json=_etf_strategy_payload(sid, name=sid)
+    )
+    assert created.status_code == 201, created.text
+    spec = created.json()["data"]
+    return {
+        "strategy_version": spec["version"],
+        "expected_spec_hash": spec["spec_hash"],
+        "start_date": days[15].isoformat(),
+        "end_date": days[-1].isoformat(),
+        "as_of_date": days[-1].isoformat(),
+        "phase": "PRE_OPEN",
+        "initial_cash": 500_000.0,
+    }
+
+
+async def _sync_trial(
+    client: httpx.AsyncClient, sid: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    response = await client.post(
+        f"/api/v1/strategies/{sid}/full-backtest", json=request
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+async def _read_studio_trial(client: httpx.AsyncClient, run: str) -> dict[str, Any]:
+    response = await client.get(f"/api/v1/backtests/runs/{run}/report")
+    assert response.status_code == 200, response.text
+    report = response.json()["data"]
+    screen = report["studio_result"]["screen"]
+    assert report["trial_count"] == screen["trial_count"]
+    assert report["dsr"] == screen["dsr"]["deflated_sharpe_prob"]
+    return report["studio_result"]
+
+
 def _assert_trial_calibration(result: dict[str, Any], samples: list[float]) -> None:
     """Compute the expected maximum and tail probability from the frozen family."""
     count = len(samples)
@@ -3484,6 +3523,7 @@ def _assert_trial_calibration(result: dict[str, Any], samples: list[float]) -> N
         ("async", False, 355),
         ("async", True, 355),
         ("finish_a_first", False, 355),
+        ("recover", True, 355),
         ("other_family", False, 355),
         ("sync", False, 65),
     ],
@@ -3517,6 +3557,8 @@ async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
         if record and strategy_family == family and trial_scope == "candidate":
             if not committed.is_set():
                 committed.set()
+                if second == "recover":
+                    raise SystemExit(73)
                 assert release.wait(25), "A was not released"
             else:
                 b_committed.set()
@@ -3531,29 +3573,6 @@ async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
         pending,
     ):
 
-        async def request_for(sid: str) -> dict[str, Any]:
-            created = await client.post(
-                "/api/v1/strategies", json=_etf_strategy_payload(sid, name=sid)
-            )
-            assert created.status_code == 201, created.text
-            spec = created.json()["data"]
-            return {
-                "strategy_version": spec["version"],
-                "expected_spec_hash": spec["spec_hash"],
-                "start_date": days[15].isoformat(),
-                "end_date": days[-1].isoformat(),
-                "as_of_date": days[-1].isoformat(),
-                "phase": "PRE_OPEN",
-                "initial_cash": 500_000.0,
-            }
-
-        async def sync(sid: str, request: dict[str, Any]) -> dict[str, Any]:
-            response = await client.post(
-                f"/api/v1/strategies/{sid}/full-backtest", json=request
-            )
-            assert response.status_code == 200, response.text
-            return response.json()["data"]
-
         async def submit(request: dict[str, Any], key: str) -> str:
             response = await client.post(
                 path,
@@ -3563,24 +3582,19 @@ async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
             assert response.status_code == 202, response.text
             return response.json()["data"]["run_id"]
 
-        async def reopen(run: str) -> dict[str, Any]:
-            response = await client.get(f"{path}/{run}/report")
-            assert response.status_code == 200, response.text
-            report = response.json()["data"]
-            screen = report["studio_result"]["screen"]
-            assert report["trial_count"] == screen["trial_count"]
-            assert report["dsr"] == screen["dsr"]["deflated_sharpe_prob"]
-            return report["studio_result"]
-
-        request = await request_for(family)
+        request = await _studio_trial_request(client, days, family)
         historical: list[float] = []
         if prior:
-            previous = await sync(
-                family, {**request, "start_date": days[-12].isoformat()}
+            previous = await _sync_trial(
+                client, family, {**request, "start_date": days[-12].isoformat()}
             )
             historical.append(previous["screen"]["sharpe"])
         request_b = {
-            **(await request_for(other) if other != family else request),
+            **(
+                await _studio_trial_request(client, days, other)
+                if other != family
+                else request
+            ),
             "start_date": days[16].isoformat(),
         }
         monkeypatch.setattr(
@@ -3590,7 +3604,17 @@ async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
         )
         b = None
         try:
+            held: list[str] = []
+            if second == "recover":
+                monkeypatch.setattr(
+                    backtest_run_routes, "submit_backtest_flow", held.append
+                )
             run = await submit(request, "first-trial")
+            if second == "recover":
+                assert held == [run]
+                with pytest.raises(SystemExit):
+                    execute_workbench_backtest(run, in_subprocess=False)
+                assert (await client.get(f"{path}/{run}/report")).status_code != 200
             assert await asyncio.to_thread(committed.wait, 15)
             async with asyncio.timeout(18):
                 if second in ("async", "finish_a_first"):
@@ -3602,27 +3626,35 @@ async def test_studio_uses_one_trial_snapshot_across_concurrent_reports(
                         await pending[0]
                         finish_b.set()
                     await pending[1]
-                    b = await reopen(run_b)
+                    b = await _read_studio_trial(client, run_b)
                 elif second != "none":
-                    b = await sync(other, request_b)
+                    b = await _sync_trial(client, other, request_b)
+                    if second == "recover":
+                        await asyncio.to_thread(
+                            execute_workbench_backtest,
+                            run,
+                            in_subprocess=False,
+                            recovering=True,
+                        )
         finally:
             release.set()
             finish_b.set()
         await asyncio.gather(*pending)
-        a = await reopen(run)
+        a = await _read_studio_trial(client, run)
         samples = [*historical, a["screen"]["sharpe"]]
         if prior:
             assert stdev(samples) > math.sqrt(
                 244 / a["walk_forward"]["dsr"]["n_observations"]
             ), samples
         _assert_trial_calibration(a, samples)
+        assert a["screen"]["dsr"]["trial_incremented"]
         assert bool(a["walk_forward"]["folds"]) is (day_count == 355)
         if b is not None:
             _assert_trial_calibration(
                 b, [*(samples if other == family else []), b["screen"]["sharpe"]]
             )
         assert await submit(request, "first-trial") == run
-        assert await reopen(run) == a
+        assert await _read_studio_trial(client, run) == a
         _assert_runs_and_trials(
             state, family, len(samples) + int(b is not None and other == family)
         )

@@ -26,6 +26,7 @@ from ditto_data.lake._align.spine_context import (
     map_dates_strictly_after,
 )
 from ditto_data.lake.corporate_events import (
+    latest_unlock_disclosures,
     sessionize_repurchase_events,
     unlock_event_key,
 )
@@ -155,6 +156,10 @@ def _dedup_event_versions(
     spec: LakeDatasetSpec,
     enriched: pl.DataFrame,
 ) -> pl.DataFrame:
+    if spec.dataset_key == "corp_share_unlock_events":
+        # The PK makes the winning announcement unique per holder and share
+        # type. Preserve its cancellation until we have closed the prior interval.
+        return latest_unlock_disclosures(enriched).sort(["event_key", "available_date"])
     working = enriched
     sort_cols: list[str] = ["event_key", "available_date"]
     if "stage" in working.columns:

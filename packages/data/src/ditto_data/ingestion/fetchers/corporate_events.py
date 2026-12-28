@@ -21,6 +21,7 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.errors.network import OffsetLimitExceededError
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _attach_available_date_offset,
     _collect_daily_parts,
@@ -435,6 +436,23 @@ class ShareFloatFetchOptions:
     max_ann_date: date | None = None
 
 
+def _unlock_measure(frame: pl.DataFrame, name: str) -> pl.Expr:
+    contract = get_lake_field_contract("corp_share_unlock_events", name)
+    field = contract.vendor_field
+    if field not in frame.columns:
+        return pl.lit(None, dtype=pl.Float64).alias(name)
+    source = frame.get_column(field)
+    if source.dtype == pl.Boolean:
+        raise ValidationError(f"Invalid share_float.{field} measure")
+    try:
+        values = source.cast(pl.Float64, strict=True) * contract.vendor_scale
+    except pl.exceptions.InvalidOperationError:
+        raise ValidationError(f"Invalid share_float.{field} measure") from None
+    if not values.is_finite().all():
+        raise ValidationError(f"Non-finite share_float.{field} measure")
+    return pl.lit(values).alias(name)
+
+
 def fetch_smart_share_float_range(
     *,
     client: TushareClient,
@@ -487,18 +505,12 @@ def fetch_smart_share_float_range(
         merged = merged.filter(pl.col("ann_date") <= opts.max_ann_date)
     if merged.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
-    shares = get_lake_field_contract("corp_share_unlock_events", "unlock_shares")
-    ratio = get_lake_field_contract("corp_share_unlock_events", "unlock_share_ratio")
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("ann_date").cast(pl.Date),
         pl.col("unlock_date").cast(pl.Date),
-        _opt_float(merged, shares.vendor_field, shares.vendor_scale).alias(
-            "unlock_shares"
-        ),
-        _opt_float(merged, ratio.vendor_field, ratio.vendor_scale).alias(
-            "unlock_share_ratio"
-        ),
+        _unlock_measure(merged, "unlock_shares"),
+        _unlock_measure(merged, "unlock_share_ratio"),
         _opt_str(merged, "holder_name", "").alias("holder_name"),
         _opt_str(merged, "share_type", "").alias("share_type"),
     )

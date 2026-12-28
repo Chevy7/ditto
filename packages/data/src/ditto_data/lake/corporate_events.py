@@ -19,6 +19,7 @@ __all__ = [
     "classify_and_dedup_repurchases",
     "enrich_event_lifecycle_columns",
     "filter_implemented_etf_dividends",
+    "latest_unlock_disclosures",
     "sessionize_repurchase_events",
     "unlock_event_key",
     "unlock_total",
@@ -62,13 +63,18 @@ def active_event_versions(frame: pl.DataFrame, *, as_of: date) -> pl.DataFrame:
 
 def active_unlock_versions(frame: pl.DataFrame, *, as_of: date) -> pl.DataFrame:
     """Resolve disclosures already visible at the clock, including weekend revisions."""
+    return active_event_versions(latest_unlock_disclosures(frame), as_of=as_of)
+
+
+def latest_unlock_disclosures(frame: pl.DataFrame) -> pl.DataFrame:
+    """Keep the last announcement per open, retaining cancellations for alignment."""
     # Two announcement days can have the same next open. In that case the
     # supersession interval alone cannot distinguish them. Select the latest
     # announcement before removing cancellations so an old row never reappears.
     batch = ["event_key", "share_type", "available_date"]
     if {"ann_date", *batch}.issubset(frame.columns):
         frame = frame.filter(pl.col("ann_date") == pl.col("ann_date").max().over(batch))
-    return active_event_versions(frame, as_of=as_of)
+    return frame
 
 
 def unlock_event_key() -> pl.Expr:
@@ -89,9 +95,7 @@ def unlock_total(column: str) -> pl.Expr:
     # Source ratios have up to eight observed decimal places. Keep extra digits
     # through split rows, batches and days, independent of parallel sum order.
     amounts = (
-        values.cast(pl.Decimal(38, 16), strict=False)
-        if column == "unlock_share_ratio"
-        else values
+        values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
     )
     return (
         pl.when(amounts.is_not_null().all())

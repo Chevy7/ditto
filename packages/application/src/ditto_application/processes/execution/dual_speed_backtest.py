@@ -1325,6 +1325,7 @@ class DualSpeedBacktestService:
         sharpe: float,
         record: bool = True,
         already_persisted: bool = False,
+        publication_run_id: str | None = None,
     ) -> tuple[int, tuple[float, ...], bool, str]:
         """Record a candidate trial atomically once per (family, spec, window)."""
         dedup_key = make_dedup_key(
@@ -1338,6 +1339,7 @@ class DualSpeedBacktestService:
             dedup_key=dedup_key,
             spec_fingerprint=spec_fingerprint,
             sharpe=sharpe,
+            publication_run_id=publication_run_id,
         )
         if not record:
             count, samples, _ = self._record_entries_idempotent(
