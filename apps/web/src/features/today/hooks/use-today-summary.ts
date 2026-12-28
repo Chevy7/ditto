@@ -7,7 +7,11 @@ import { todayQueries, todaySummaryKeys } from "../queries/today-queries";
 
 export { todaySummaryKeys };
 
-export function useTodaySummary(defaultHomeAccount: string, availableAccounts: readonly HomeAccountOption[] = []) {
+export function useTodaySummary(
+	defaultHomeAccount: string,
+	availableAccounts: readonly HomeAccountOption[] = [],
+	accountsReady = true,
+) {
 	const mode = useQueryClockStore((state) => state.mode);
 	const asOfDate = useQueryClockStore((state) => state.asOfDate);
 	const phase = useQueryClockStore((state) => state.phase);
@@ -27,11 +31,13 @@ export function useTodaySummary(defaultHomeAccount: string, availableAccounts: r
 		[defaultHomeAccount, availableAccounts],
 	);
 
-	return useQuery(
+	const summaryQuery = useQuery(
 		todayQueries.summary({
+			enabled: accountsReady && !watchlistQuery.isPending,
 			accountId,
 			watchlistIds,
 			clock,
 		}),
 	);
+	return { summaryQuery, watchlistQuery };
 }

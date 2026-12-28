@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -16,13 +16,13 @@ from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.artifact_evidence import (
     ArtifactFileLayout,
     ParticipationEvidenceError,
+    RerunDecision,
     backtest_report_file,
     backtest_report_source,
-    is_track2_rerun_pinned,
+    has_track2_spec_pin,
     participation_page,
     participation_summary,
     resolve_artifact,
-    workbench_rerun_pin,
 )
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.backtest_artifact_reader import (
@@ -331,6 +331,18 @@ class BacktestQueryEvidence:
 
     lake_market: LakeMarketReader | None = None
     artifacts: ArtifactFileLayout | None = None
+    reruns: (
+        Callable[
+            [
+                StrategyRunRecord,
+                Mapping[str, object],
+                StrategyArtifactRecord | None,
+                str | None,
+            ],
+            RerunDecision,
+        ]
+        | None
+    ) = None
 
 
 class BacktestQueryFacade:
@@ -358,6 +370,7 @@ class BacktestQueryFacade:
         self._market = market
         self._lake_market = evidence.lake_market
         self._evidence_layout = evidence.artifacts
+        self._reruns = evidence.reruns
 
     # ------------------------------------------------------------------
     # 运行记录查询
@@ -648,7 +661,9 @@ class BacktestQueryFacade:
             rerun_mode=self._extract_rerun_mode(record.config_json),
         )
 
-    def get_request(self, run_id: str) -> dict[str, object] | None:
+    def get_request(
+        self, run_id: str, *, code_version: str | None = None
+    ) -> dict[str, object] | None:
         """Read a saved request and immutable preflight without rerunning."""
         record = self._run_model.get_run(run_id)
         if record is None:
@@ -683,7 +698,7 @@ class BacktestQueryFacade:
                     metadata.update(input_status="restricted", reason=exc_msg)
                     limitations.append(exc_msg)
         summary = self._request_participation(record, evidence, limitations)
-        track2_pinned = is_track2_rerun_pinned(record, config)
+        track2_pinned = has_track2_spec_pin(record, config)
         purpose = (
             "ordinary_backtest" if track2_pinned else "limited_historical_research"
         )
@@ -693,38 +708,43 @@ class BacktestQueryFacade:
             purpose = "strict_snapshot_replay"
         if not config:
             purpose = "unclassified"
-        default_input_status = (
-            "ready"
-            if track2_pinned and record.status == "completed"
-            else (
-                "pending"
-                if track2_pinned and record.status in {"pending", "running"}
-                else "unrecorded"
-            )
+        decision, effective_input_status = self._rerun_decision(
+            record, config, evidence, metadata, limitations, code_version
         )
-        effective_input_status = metadata.get("input_status", default_input_status)
+        as_of = config.get("as_of_date")
+        if as_of is None and config.get("phase") in ("PRE_OPEN", "POST_CLOSE"):
+            as_of = config.get("requested_end_date")
         return {
             "run_id": run_id,
             "purpose": purpose,
             "start_date": config.get("requested_start_date", config.get("start_date")),
             "end_date": config.get("requested_end_date", config.get("end_date")),
+            "as_of_date": as_of,
+            "phase": config.get("phase")
+            if config.get("phase") in ("PRE_OPEN", "POST_CLOSE")
+            else None,
             "discarded_sessions": config.get("discarded_sessions"),
-            "effective_start_date": metadata.get(
+            "effective_start_date": decision.window[0]
+            if decision.window
+            else metadata.get(
                 "effective_start_date", config.get("effective_start_date")
             ),
-            "effective_end_date": metadata.get(
-                "effective_end_date", config.get("effective_end_date")
-            ),
+            "effective_end_date": decision.window[1]
+            if decision.window
+            else metadata.get("effective_end_date", config.get("effective_end_date")),
             "initial_cash": config.get("initial_cash"),
             "universe": config.get("universe", ""),
             "input_status": effective_input_status,
             "frozen_at": metadata.get("frozen_at", ""),
             "data_version_id": version_id,
-            "rerun_available": effective_input_status == "ready"
-            and (
-                (track2_pinned and record.status == "completed")
-                or workbench_rerun_pin(record, config, evidence) is not None
-            ),
+            "rerun_available": decision.mode == "reproduce"
+            and effective_input_status == "ready",
+            "available_rerun_mode": decision.mode,
+            "rerun_reason": decision.reason,
+            "data_generation": decision.original,
+            "current_generation": decision.current,
+            "rerun_fingerprint": decision.fingerprint(record, code_version),
+            "input_diff": self._input_difference(record, config, decision),
             "rebalance_freq": metadata.get("rebalance_freq")
             or config.get("rebalance_freq"),
             "decision_dates": metadata.get(
@@ -737,6 +757,59 @@ class BacktestQueryFacade:
             "limitations": limitations,
             "participation_summary": summary,
         }
+
+    @staticmethod
+    def _input_difference(
+        record: StrategyRunRecord, config: Mapping[str, object], decision: RerunDecision
+    ) -> dict[str, object] | None:
+        diff = config.get("input_diff")
+        if not isinstance(diff, dict):
+            return None
+        if decision.verified_origin is None:
+            # The record links the previous attempt. Neither the asserted
+            # source nor a reconstructed reason is trustworthy without proof.
+            return {"parent_run_id": record.parent_run_id, "origin": "unverified"}
+        return {**diff, "origin": decision.verified_origin}
+
+    def _rerun_decision(
+        self,
+        record: StrategyRunRecord,
+        config: Mapping[str, object],
+        evidence: StrategyArtifactRecord | None,
+        metadata: Mapping[str, object],
+        limitations: list[object],
+        code_version: str | None,
+    ) -> tuple[RerunDecision, object]:
+        decision = RerunDecision("")
+        is_track2 = config.get("engine_track") == "track2"
+        if record.status == "completed":
+            if is_track2:
+                if self._reruns is None or (not evidence and limitations):
+                    decision = RerunDecision("原始输入凭证无法读取。")
+                elif metadata.get("input_status") == "restricted":
+                    decision = RerunDecision("历史输入受限。保留原报告。")
+                else:
+                    decision = self._reruns(record, config, evidence, code_version)
+            else:
+                decision = RerunDecision(
+                    "旧版运行缺少当前执行器可读取的原始输入。保留原报告。"
+                )
+        elif (
+            is_track2
+            and record.status in {"failed", "cancelled"}
+            and self._reruns is not None
+            and "input_diff" in config
+        ):
+            decision = self._reruns(record, config, evidence, code_version)
+        effective_input_status = metadata.get("input_status", "unrecorded")
+        if is_track2:
+            if record.status in {"pending", "running"}:
+                effective_input_status = "pending"
+            elif record.status == "completed":
+                effective_input_status = (
+                    "ready" if decision.mode == "reproduce" else "restricted"
+                )
+        return decision, effective_input_status
 
     def _saved_run_artifact(
         self, run: StrategyRunRecord, kind: ArtifactKind

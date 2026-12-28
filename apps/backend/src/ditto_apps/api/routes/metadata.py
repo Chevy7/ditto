@@ -15,15 +15,17 @@ from ditto_kernel.instrument import AssetClass
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import Field
 
-from ditto_apps.api.deps import paginate, pagination_params
+from ditto_apps.api.deps import pagination_params
 from ditto_apps.api.query_clock import clock_daily_end_bound, clock_to_shanghai_cutoff
 from ditto_apps.errors import BadRequestError, NotFoundError
 from ditto_apps.models._iso_dates import format_utc_timestamp
 from ditto_apps.models.envelope import (
     APIResponse,
     PaginationRequest,
+    PaginationResponse,
 )
 from ditto_apps.models.metadata import (
+    _NON_HTTP_REFERENCE_ASSET_CLASSES,
     ETFCandidateQueryParams,
     ETFCandidateResponse,
     Instrument,
@@ -114,6 +116,7 @@ async def get_instruments_summary(
     asset_class_str = asset_class.value if asset_class else None
     total, counts = await asyncio.to_thread(
         facade.summarize_instruments,
+        excluded_asset_classes=_NON_HTTP_REFERENCE_ASSET_CLASSES,
         asset_class=asset_class_str,
         exchange=exchange,
         is_active=is_active,
@@ -171,12 +174,17 @@ async def list_instruments(
     asset_class_str = asset_class.value if asset_class else None
     df = await asyncio.to_thread(
         facade.find_securities,
+        excluded_asset_classes=_NON_HTTP_REFERENCE_ASSET_CLASSES,
         instrument_ids=instrument_ids,
         asset_class=asset_class_str,
         exchange=exchange,
         is_active=is_active,
         search=search,
     )
-    all_instruments = to_instrument_list(df)
-    resp = paginate(all_instruments, pagination)
-    return resp.model_copy(update={"read_semantics": "latest_available"})
+    return APIResponse(
+        data=to_instrument_list(df.slice(pagination.offset, pagination.limit)),
+        pagination=PaginationResponse(
+            total=df.height, offset=pagination.offset, limit=pagination.limit
+        ),
+        read_semantics="latest_available",
+    )

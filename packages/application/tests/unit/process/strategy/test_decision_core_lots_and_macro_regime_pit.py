@@ -219,6 +219,7 @@ def test_three_end_weight_parity_under_constraints(
     # 2) Track 2 runner
     day_s = signal_date.isoformat()
     causal = _CausalContextData(
+        external_signals=False,
         scores_by_date={day_s: scores},
         vol20_by_date={
             day_s: {iid: float(vol_mat[-1, c_i]) for c_i, iid in enumerate(iids)}

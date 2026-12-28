@@ -5,6 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
+from ditto_application.contracts.markets_calendar import (
+    CalendarGap,
+    CorporateCategory,
+    DisclosureStatus,
+)
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
@@ -12,8 +18,11 @@ from ditto_apps.models.today import OptionalQueryClockParams
 
 __all__ = [
     "CalendarCustomEventResponse",
+    "CalendarDetailQueryParams",
+    "CalendarDetailResponse",
     "CalendarEventItemResponse",
     "CalendarPlanProgressResponse",
+    "CalendarUnlockBatchResponse",
     "CreateCalendarCustomEventRequest",
     "MarketsCalendarQueryParams",
     "MarketsCalendarResponse",
@@ -32,6 +41,39 @@ class MarketsCalendarQueryParams(OptionalQueryClockParams):
     account_id: str | None = Field(default=None, min_length=1)
     category: list[str] | None = None
     holdings_only: bool = False
+
+
+class CalendarDetailQueryParams(BaseModel):
+    """Identity of a single disclosure from a specific visible month."""
+
+    model_config = ConfigDict(extra="forbid")
+    as_of_date: date
+    phase: QueryPhase
+    event_date: date
+    category: CorporateCategory
+    event_id: str = Field(min_length=1, max_length=56)
+    lake_generation_id: int = Field(ge=0)
+
+
+class CalendarUnlockBatchResponse(BaseModel):
+    """Source records grouped by announcement and share type."""
+
+    model_config = _RESPONSE_CONFIG
+    batch_id: str
+    ann_date: date | None
+    share_type: str | None
+    record_count: int
+    float_ratio: float | None
+
+
+class CalendarDetailResponse(BaseModel):
+    """Full text for the selected publication."""
+
+    model_config = _RESPONSE_CONFIG
+    event_id: str
+    summary: str
+    lake_generation_id: int
+    unlock_batches: tuple[CalendarUnlockBatchResponse, ...]
 
 
 class CalendarPlanProgressResponse(BaseModel):
@@ -67,9 +109,11 @@ class CalendarEventItemResponse(BaseModel):
     ticker: str | None = None
     instrument_name: str | None = None
     ann_date: date | None = Field(default=None, strict=False)
-    holding_alert_status: Literal["holding", "exiting", "exited", "none"] = "none"
-    holding_alert_active: bool = False
-    current_shares: int = 0
+    holding_alert_status: Literal["holding", "exiting", "exited", "none", "unknown"] = (
+        "none"
+    )
+    holding_alert_active: bool | None = False
+    current_shares: int | None = 0
     cash_div_per_share: float | None = None
     estimated_dividend_payout: float | None = None
     float_share: float | None = None
@@ -78,6 +122,9 @@ class CalendarEventItemResponse(BaseModel):
     plan_progress: CalendarPlanProgressResponse | None = None
     notes: str = ""
     editable: bool = False
+    source_group: str | None = None
+    disclosure_status: DisclosureStatus = "disclosure"
+    has_full_summary: bool = False
 
 
 class MarketsCalendarResponse(BaseModel):
@@ -89,8 +136,10 @@ class MarketsCalendarResponse(BaseModel):
     end_date: date = Field(strict=False)
     clock: QueryClockBoundaryResponse
     events: tuple[CalendarEventItemResponse, ...]
-    active_holding_alert_count: int
-    exited_holding_event_count: int
+    active_holding_alert_count: int | None
+    exited_holding_event_count: int | None
+    unavailable_sources: tuple[CalendarGap, ...]
+    lake_generation_id: int
 
 
 class CreateCalendarCustomEventRequest(BaseModel):

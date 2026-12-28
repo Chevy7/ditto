@@ -4,7 +4,7 @@ import type { QueryClockPhase } from "@/features/shell";
 import { assertQueryClockPair } from "@/lib/format-market";
 
 export type MacroOverviewResponse = components["schemas"]["MacroOverviewResponse"];
-export type MarketProjection = "full" | "overview";
+export type MarketProjection = IndustryHeatmapResponse["projection"];
 export type MacroQuadrantsResponse = components["schemas"]["MacroQuadrantsResponse"];
 export type IndustryHeatmapResponse = components["schemas"]["IndustryHeatmapResponse"];
 export type IndustryHeatmapGroupResponse = components["schemas"]["IndustryHeatmapGroupResponse"];
@@ -92,31 +92,37 @@ export async function fetchMacroOverview(
 }
 
 export async function fetchIndustryHeatmap(
-	request: MarketsClockRequest = {},
+	request: MarketsClockRequest & { readonly projection?: MarketProjection } = {},
 	signal?: AbortSignal,
 ): Promise<IndustryHeatmapResponse> {
 	const clockQuery = assertQueryClockPair({
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
-	return apiClient.get("/api/v1/markets/industry-heatmap", {
+	const projection = request.projection ?? "full";
+	const data = await apiClient.get("/api/v1/markets/industry-heatmap", {
 		...(signal ? { signal } : {}),
-		params: { query: clockQuery },
+		params: { query: { ...clockQuery, projection } },
 	});
+	if (data.projection !== projection) throw new Error("市场数据视图不匹配，请重新加载。");
+	return data;
 }
 
 export async function fetchEtfRotation(
-	request: MarketsClockRequest = {},
+	request: MarketsClockRequest & { readonly projection?: MarketProjection } = {},
 	signal?: AbortSignal,
 ): Promise<ETFRotationResponse> {
 	const clockQuery = assertQueryClockPair({
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
-	return apiClient.get("/api/v1/markets/etf-rotation", {
+	const projection = request.projection ?? "full";
+	const data = await apiClient.get("/api/v1/markets/etf-rotation", {
 		...(signal ? { signal } : {}),
-		params: { query: clockQuery },
+		params: { query: { ...clockQuery, projection } },
 	});
+	if (data.projection !== projection) throw new Error("市场数据视图不匹配，请重新加载。");
+	return data;
 }
 
 export function fetchLiveMarketOverview(): Promise<LiveMarketOverviewResponse> {

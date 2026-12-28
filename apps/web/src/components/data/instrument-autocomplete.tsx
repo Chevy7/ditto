@@ -3,6 +3,8 @@ import { toPinyinInitials } from "@/lib/pinyin";
 
 export interface InstrumentAutocompleteOption {
 	readonly instrumentId: number;
+	readonly matchedQuery?: string;
+	readonly isActive?: boolean;
 	readonly tsCode: string;
 	readonly name: string;
 	readonly exchange?: string | undefined;
@@ -15,6 +17,7 @@ export interface InstrumentAutocompleteProps {
 	readonly onSelect: (option: InstrumentAutocompleteOption | null) => void;
 	readonly onQueryChange?: ((query: string) => void) | undefined;
 	readonly isLoading?: boolean | undefined;
+	readonly onRetry?: (() => void) | undefined;
 	readonly label?: string | undefined;
 	readonly placeholder?: string | undefined;
 	readonly disabled?: boolean | undefined;
@@ -31,6 +34,7 @@ export function InstrumentAutocomplete({
 	onSelect,
 	onQueryChange,
 	isLoading = false,
+	onRetry,
 	label = "标的",
 	placeholder = "输入代码、中文名或拼音首字母（如 600519 / 茅台 / gzmt）",
 	disabled = false,
@@ -39,6 +43,7 @@ export function InstrumentAutocomplete({
 	const inputId = useId();
 	const listId = useId();
 	const committedLabel = value ? `${value.tsCode} ${value.name}` : "";
+	const [composing, setComposing] = useState(false);
 	const [query, setQuery] = useState(committedLabel);
 	const [open, setOpen] = useState(false);
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -66,10 +71,12 @@ export function InstrumentAutocomplete({
 	}, [value]);
 
 	const filtered = useMemo(() => {
+		if (composing || isLoading || onRetry) return [];
 		const trimmed = query.trim().toLowerCase();
 		if (!trimmed) return options.slice(0, 12);
 		return options
 			.filter((opt) => {
+				if (opt.matchedQuery !== undefined) return opt.matchedQuery.toLowerCase() === trimmed;
 				const code = opt.tsCode.toLowerCase();
 				const name = opt.name.toLowerCase();
 				const pinyin = toPinyinInitials(opt.name);
@@ -81,7 +88,7 @@ export function InstrumentAutocomplete({
 				);
 			})
 			.slice(0, 12);
-	}, [options, query]);
+	}, [options, query, composing, isLoading, onRetry]);
 
 	const safeIndex = filtered.length > 0 ? Math.min(highlightedIndex, filtered.length - 1) : -1;
 
@@ -119,19 +126,25 @@ export function InstrumentAutocomplete({
 							setOpen(false);
 						}, 120);
 					}}
+					onCompositionStart={() => setComposing(true)}
+					onCompositionEnd={(event) => {
+						setComposing(false);
+						onQueryChange?.(event.currentTarget.value);
+					}}
 					onChange={(event) => {
 						cancelBlurTimer();
 						const next = event.currentTarget.value;
 						setQuery(next);
 						setOpen(true);
 						setHighlightedIndex(0);
-						onQueryChange?.(next);
+						if (!composing) onQueryChange?.(next);
 						if (value !== null && next !== committedLabel) {
 							userClearedRef.current = true;
 							onSelect(null);
 						}
 					}}
 					onKeyDown={(event) => {
+						if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
 						if (event.key === "ArrowDown") {
 							event.preventDefault();
 							setOpen(true);
@@ -174,8 +187,20 @@ export function InstrumentAutocomplete({
 					role="listbox"
 					className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-1 shadow-md"
 				>
-					{isLoading ? (
+					{composing ? null : isLoading ? (
 						<div className="px-2.5 py-2 text-xs text-(--color-foreground-secondary)">正在检索标的…</div>
+					) : onRetry ? (
+						<div role="alert" className="px-2.5 py-2 text-xs">
+							标的检索失败{" "}
+							<button
+								type="button"
+								className="underline"
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={onRetry}
+							>
+								重试检索
+							</button>
+						</div>
 					) : filtered.length === 0 ? (
 						<div className="px-2.5 py-2 text-xs text-(--color-foreground-secondary)">
 							未匹配到标的，请检查代码或拼音
@@ -207,6 +232,7 @@ export function InstrumentAutocomplete({
 									<span className="text-xs text-(--color-foreground-secondary)">
 										{opt.assetClass === "etf" ? "ETF" : "A股"}
 										{opt.exchange ? ` · ${opt.exchange}` : ""}
+										{opt.isActive === false ? " · 已退出" : ""}
 									</span>
 								</div>
 							);

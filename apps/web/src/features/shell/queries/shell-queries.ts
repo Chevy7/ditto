@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { verifyBackendCompatibility } from "@/api/bootstrap";
+import { getLatestCompatibilityResult, lastConnectionCheck, verifyBackendCompatibility } from "@/api/bootstrap";
 
 export const shellQueries = {
 	apiConnection: (params: { readonly mock: boolean }) =>
@@ -9,9 +9,11 @@ export const shellQueries = {
 			enabled: !params.mock,
 			retry: false,
 			networkMode: "always",
-			staleTime: 0,
+			initialData: () => (lastConnectionCheck() === undefined ? undefined : getLatestCompatibilityResult()),
+			initialDataUpdatedAt: lastConnectionCheck,
+			staleTime: 30_000,
 			refetchInterval: 30_000,
-			refetchOnWindowFocus: true,
-			refetchOnReconnect: true,
+			refetchOnWindowFocus: "always",
+			refetchOnReconnect: "always",
 		}),
 };

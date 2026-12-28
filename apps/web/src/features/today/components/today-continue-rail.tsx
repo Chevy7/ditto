@@ -74,6 +74,7 @@ export interface TodayContinueRailProps {
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
 	readonly queue?: TodaySignalQueue | undefined;
 	readonly dataAvailable?: boolean | undefined;
+	readonly alertsVerified?: boolean | undefined;
 	readonly asOfDate?: string | null | undefined;
 	readonly onFocusInstrument?: (instrumentId: number) => void;
 	readonly onToggleQuickChart?: (
@@ -99,7 +100,8 @@ export function TodayContinueRail({
 	studyDrafts,
 	watchlistAlerts = [],
 	queue,
-	dataAvailable = true,
+	dataAvailable,
+	alertsVerified = false,
 	asOfDate = null,
 	onFocusInstrument,
 	onToggleQuickChart,
@@ -261,7 +263,9 @@ export function TodayContinueRail({
 						<DittoIcon name="arrow-right" size={12} />
 					</Link>
 				</div>
-				{watchlistAlerts.length > 0 ? (
+				{!alertsVerified ? (
+					<p className="text-(--text-tertiary)">自选提醒待核实</p>
+				) : watchlistAlerts.length > 0 ? (
 					<ul aria-label="自选提醒" className="space-y-1.5">
 						{watchlistAlerts.slice(0, 5).map((alert) => (
 							<li key={alert.instrument_id}>
@@ -332,7 +336,11 @@ export function TodayContinueRail({
 						className={`inline-block size-1.5 rounded-full ${dataAvailable ? "bg-(--status-ok-fg)" : "bg-(--status-warn-fg)"}`}
 					/>
 					<span className="font-tabular">
-						{dataAvailable ? `数据湖就绪 · ${asOfDate ?? "实时"}` : "当日快照待补齐"}
+						{dataAvailable === undefined
+							? "今日摘要待核实"
+							: dataAvailable
+								? `摘要已读取${asOfDate ? ` · ${asOfDate}` : ""}`
+								: "当日快照待补齐"}
 					</span>
 				</span>
 				<Link to="/system" className="text-(--text-link) hover:underline">

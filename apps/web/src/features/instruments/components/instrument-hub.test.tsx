@@ -212,6 +212,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 
 	it("collapses an instrument missing from the master table into one recovery state and starts no secondary request", async () => {
 		mockRouteId = "1000009";
+		const measure = vi.spyOn(performance, "measure");
 		const paths: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			paths.push(new URL(request.url).pathname);
@@ -225,6 +226,16 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			expect(missing).toHaveTextContent("#1000009");
 			// Every dependent view would have fetched on mount, before identity resolved.
 			expect(paths).toEqual(["/api/v1/instruments/1000009"]);
+			expect(measure).toHaveBeenCalledWith(
+				"ditto.instrument",
+				expect.objectContaining({
+					detail: expect.objectContaining({
+						business: "expected_missing",
+						page: "empty",
+						attempts: [expect.objectContaining({ status: 404 })],
+					}),
+				}),
+			);
 			expect(screen.getAllByTestId("instrument-missing")).toHaveLength(1);
 			expect(screen.queryAllByTestId("error-state-icon")).toHaveLength(0);
 			expect(screen.queryByTestId("cockpit-stub")).toBeNull();
@@ -257,12 +268,14 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			fireEvent.keyDown(window, { key: "w" });
 			expect(window.localStorage.getItem("ditto.market-watchlist.v1")).toBeNull();
 		} finally {
+			measure.mockRestore();
 			server.events.removeListener("request:start", onRequest);
 		}
 	});
 
 	it("shows one retryable error while the identity lookup itself fails", async () => {
 		let failIdentity = true;
+		const measure = vi.spyOn(performance, "measure");
 		const paths: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			paths.push(new URL(request.url).pathname);
@@ -294,7 +307,22 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			failIdentity = false;
 			fireEvent.click(screen.getByRole("button", { name: "重试" }));
 			expect(await screen.findByTestId("cockpit-stub")).toBeInTheDocument();
+			expect(measure).toHaveBeenCalledWith(
+				"ditto.instrument",
+				expect.objectContaining({
+					detail: expect.objectContaining({
+						business: "ready",
+						page: "usable",
+						recoveredMs: expect.any(Number),
+						attempts: [
+							expect.objectContaining({ status: 500, retry: "initial" }),
+							expect.objectContaining({ status: 200, retry: "user" }),
+						],
+					}),
+				}),
+			);
 		} finally {
+			measure.mockRestore();
 			server.events.removeListener("request:start", onRequest);
 		}
 	});

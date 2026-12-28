@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -294,8 +294,11 @@ def _to_macro_quadrants_response(
 
 def _to_industry_heatmap_response(
     view: IndustryHeatmapView,
+    projection: Literal["full", "overview"],
 ) -> IndustryHeatmapResponse:
     return IndustryHeatmapResponse(
+        projection=projection,
+        formal_industry_count=view.formal_industry_count,
         lake_generation_id=view.lake_generation_id,
         clock=(
             QueryClockBoundaryResponse(
@@ -363,8 +366,11 @@ def _to_industry_heatmap_response(
     )
 
 
-def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
+def _to_etf_rotation_response(
+    view: ETFRotationView, projection: Literal["full", "overview"]
+) -> ETFRotationResponse:
     return ETFRotationResponse(
+        projection=projection,
         lake_generation_id=view.lake_generation_id,
         clock=(
             QueryClockBoundaryResponse(
@@ -465,9 +471,10 @@ async def get_markets_industry_heatmap(
     view = await asyncio.to_thread(
         service.get_industry_heatmap,
         clock=query.to_query_clock(),
+        overview=query.projection == "overview",
     )
     return APIResponse(
-        data=_to_industry_heatmap_response(view),
+        data=_to_industry_heatmap_response(view, query.projection),
         read_semantics="pit_asof",
     )
 
@@ -486,9 +493,10 @@ async def get_markets_etf_rotation(
     view = await asyncio.to_thread(
         service.get_etf_rotation,
         clock=query.to_query_clock(),
+        overview=query.projection == "overview",
     )
     return APIResponse(
-        data=_to_etf_rotation_response(view),
+        data=_to_etf_rotation_response(view, query.projection),
         read_semantics="pit_asof",
     )
 

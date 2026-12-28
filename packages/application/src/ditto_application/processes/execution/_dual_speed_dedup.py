@@ -238,6 +238,7 @@ class _InFlightCall:
     done: threading.Event = field(default_factory=threading.Event)
     value: object = None
     error: BaseException | None = None
+    draining: bool = False
     caller_events: list[threading.Event | None] = field(default_factory=list)
 
 
@@ -251,9 +252,13 @@ class _FlightCancelToken:
     def is_set(self) -> bool:
         with self._cond:
             events = self._flight.caller_events
-            if not events:
-                return True
-            return all(ev is not None and ev.is_set() for ev in events)
+            # Once the worker has observed cancellation a new request must
+            # wait for cleanup, never rejoin a computation that is stopping.
+            if not self._flight.draining:
+                self._flight.draining = all(
+                    ev is not None and ev.is_set() for ev in events
+                )
+            return self._flight.draining
 
 
 class SingleflightBoundedGate:
@@ -292,40 +297,42 @@ class SingleflightBoundedGate:
         cancel_event: threading.Event | None,
         on_queued: Callable[[], None] | None,
     ) -> tuple[_InFlightCall, bool]:
+        queued = False
         with self._cond:
-            if (existing := self._inflight.get(key)) is not None:
-                check_cancel(cancel_event)
-                existing.caller_events.append(cancel_event)
-                return existing, False
-            if self._active >= self._max_in_flight:
-                check_cancel(cancel_event)
-                if self._waiting >= self._max_waiters:
-                    raise AppCommandError(
-                        "Interactive backtest queue is full; retry shortly",
-                        category=AppErrorCategory.BAD_REQUEST,
-                        code="COMPUTATION_QUEUE_FULL",
+            try:
+                while True:
+                    check_cancel(cancel_event)
+                    existing = self._inflight.get(key)
+                    if existing is not None and not existing.draining:
+                        existing.caller_events.append(cancel_event)
+                        return existing, False
+                    if existing is None and self._active < self._max_in_flight:
+                        flight = _InFlightCall(caller_events=[cancel_event])
+                        self._inflight[key] = flight
+                        self._active += 1
+                        # Others queued for this same key may now join, even
+                        # though this start just consumed the last slot.
+                        self._cond.notify_all()
+                        return flight, True
+                    if not queued:
+                        if self._waiting >= self._max_waiters:
+                            raise AppCommandError(
+                                "Interactive backtest queue is full; retry shortly",
+                                category=AppErrorCategory.BAD_REQUEST,
+                                code="COMPUTATION_QUEUE_FULL",
+                            )
+                        self._waiting += 1
+                        queued = True
+                        if on_queued is not None:
+                            on_queued()
+                    self._cond.wait(
+                        timeout=_CANCEL_POLL_INTERVAL_SECONDS
+                        if cancel_event is not None
+                        else None
                     )
-                self._waiting += 1
-                if on_queued is not None:
-                    on_queued()
-                try:
-                    while self._active >= self._max_in_flight:
-                        check_cancel(cancel_event)
-                        if cancel_event is not None:
-                            self._cond.wait(timeout=_CANCEL_POLL_INTERVAL_SECONDS)
-                        else:
-                            self._cond.wait()
-                finally:
+            finally:
+                if queued:
                     self._waiting -= 1
-                check_cancel(cancel_event)
-                if (existing := self._inflight.get(key)) is not None:
-                    existing.caller_events.append(cancel_event)
-                    return existing, False
-            check_cancel(cancel_event)
-            flight = _InFlightCall(caller_events=[cancel_event])
-            self._inflight[key] = flight
-            self._active += 1
-            return flight, True
 
     def _wait_follower(
         self,
@@ -367,8 +374,6 @@ class SingleflightBoundedGate:
         try:
             result = fn(token)
             flight.value = result
-            check_cancel(cancel_event)
-            return result
         except BaseException as exc:
             flight.error = exc
             raise
@@ -378,3 +383,7 @@ class SingleflightBoundedGate:
                 self._active -= 1
                 flight.done.set()
                 self._cond.notify_all()
+        # Publish only the computation outcome. This caller's cancellation
+        # belongs to this return path, just like a follower's cancellation.
+        check_cancel(cancel_event)
+        return result

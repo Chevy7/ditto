@@ -11,7 +11,7 @@ export interface TodayHeroBandProps {
 	readonly csi300ChangeRate: number | null;
 	readonly queue: TodaySignalQueue;
 	readonly onRetry: () => void;
-	readonly triggerCount: number;
+	readonly triggerCount: number | null;
 	readonly liveQuotesActive: boolean;
 	readonly liveQuotesFetching: boolean;
 	readonly reconcileOpen: boolean;
@@ -165,7 +165,7 @@ export function TodayHeroBand({
 				<div className="space-y-1">
 					<div className="flex items-baseline gap-2">
 						<span data-testid="today-alerts-count" className="ditto-figure-md text-(--text-primary)">
-							{triggerCount}
+							{triggerCount ?? "—"}
 						</span>
 						<span className="text-sm text-(--text-tertiary)">只触发</span>
 					</div>

@@ -43,3 +43,18 @@ export class ApiError extends Error {
 		this.name = "ApiError";
 	}
 }
+
+/** A timeout cannot prove that the server rejected a write. */
+export function isRejectedWrite(error: unknown): boolean {
+	return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
+/** Only canonical server correlation IDs belong in user-visible diagnostics. */
+export function validCorrelationId(value: string | undefined | null) {
+	return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value)
+		? value
+		: null;
+}
+export function diagnosticRequestId(error: unknown) {
+	return error instanceof ApiError ? validCorrelationId(error.requestId) : null;
+}

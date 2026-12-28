@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import polars as pl
 import pytest
@@ -18,6 +19,8 @@ from ditto_application.commands.account_ledger import (
     ManualEventInput,
     RecordManualEventCommand,
 )
+from ditto_application.exceptions import AppConflictError, AppNotFoundError
+from ditto_application.processes.markets import calendar_workspace
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
     MarketsCalendarService,
@@ -1675,6 +1678,330 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         assert sess_5m.entry_bar_index == 5
         assert sess_5m.step_view.current_step == 5
         assert len(sess_5m.step_view.visible_bars) == 6
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.integration
+def test_calendar_retains_source_disclosures_and_reads_only_selected_long_detail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _seed_workspace(tmp_path)
+    ann = date(2026, 12, 14)
+    avail = date(2026, 12, 15)
+    unlock = date(2027, 1, 4)
+    holder = "独立持有人、" * 55000
+    common = {
+        "instrument_id": 688981,
+        "ann_date": ann,
+        "available_date": avail,
+        "is_cancelled": False,
+    }
+    earn = {
+        "event_key": "company:forecast:2026-12-31",
+        "period_end_date": date(2026, 12, 31),
+        "event_type": "forecast",
+        **common,
+    }
+    first = {**earn, "update_flag": 0, "summary": "首次"}
+    revised = {**earn, "update_flag": 1, "summary": "同日更新"}
+    buyback = {**common, "stage": "完成", "expiration_date": None}
+    plan = {**common, "stage": "预案", "cutoff_date": None, "event_key": "unresolved"}
+    frames = {
+        "fin_earnings_events": pl.DataFrame(
+            [
+                first,
+                first,
+                revised,
+                {
+                    **first,
+                    "event_key": "other-quarter",
+                    "period_end_date": date(2026, 9, 30),
+                    "summary": "同日其他报告期",
+                },
+            ]
+        ),
+        "corp_repurchase_events": pl.DataFrame(
+            [
+                {**buyback, "event_key": "one", "cutoff_date": date(2026, 11, 30)},
+                {**buyback, "event_key": "two", "cutoff_date": date(2026, 12, 12)},
+                {**plan, "expiration_date": None, "amount": None},
+                {**plan, "expiration_date": date(2027, 11, 30), "amount": 12700.0},
+            ]
+        ),
+        "corp_share_unlock_events": pl.DataFrame(
+            [
+                {
+                    **common,
+                    "event_key": "unlock",
+                    "unlock_date": unlock,
+                    "unlock_shares": 123.0,
+                    "holder_name": holder,
+                    "share_type": "定增",
+                }
+            ]
+        ),
+    }
+    generation = 7
+
+    def read(
+        _lake: object, key: str, *, clock: QueryClock, **_args: object
+    ) -> pl.DataFrame:
+        frame = frames.get(key)
+        if frame is None:
+            return pl.DataFrame()
+        return frame.filter(pl.col("available_date") <= clock.as_of_date)
+
+    monkeypatch.setattr(type(ctx["lake_query"]), "query", read)
+    monkeypatch.setattr(
+        type(ctx["lake_query"]), "latest_generation_id", lambda _lake: generation
+    )
+    svc = MarketsCalendarService(
+        lake_query=ctx["lake_query"],
+        reference_store=ctx["reference_store"],
+        account_journal=ctx["journal"],
+        plan_store=ctx["plan_store"],
+        market_store=ctx["market_store"],
+    )
+    clock = QueryClock.pre_open(avail)
+
+    def events(day: date):
+        return [
+            e
+            for e in svc.get_calendar(start_date=day, end_date=day, clock=clock).events
+            if e.source == "lake_corporate"
+        ]
+
+    try:
+        rows = events(ann)
+        assert len(rows) == 7
+        assert len({e.event_id for e in rows}) == 7
+        assert all(len(e.event_id) <= 56 for e in rows)
+        forecasts = [e for e in rows if e.category == "earnings"]
+        assert len({e.source_group for e in forecasts}) == 2
+        assert {e.disclosure_status for e in forecasts} == {
+            "superseded",
+            "revision",
+            "disclosure",
+        }
+        assert sum(e.disclosure_status == "unresolved" for e in rows) == 2
+        assert len({e.summary for e in rows if e.category == "repurchase"}) == 4
+        for key, frame in frames.items():
+            frames[key] = frame.reverse()
+        assert {e.summary: e.event_id for e in events(ann)} == {
+            e.summary: e.event_id for e in rows
+        }
+        frames["fin_earnings_events"] = frames["fin_earnings_events"].with_columns(
+            pl.lit("译文").alias("summary")
+        )
+        assert {e.event_id for e in events(ann)} == {e.event_id for e in rows}
+        [item] = events(unlock)
+        assert len(item.summary) <= 96
+        assert len(item.event_id) <= 56
+        assert item.has_full_summary
+        assert item.float_share == 123
+
+        def read_detail(key: str):
+            return svc.get_calendar_detail(
+                event_id=key,
+                category="share_unlock",
+                event_date=unlock,
+                clock=clock,
+                lake_generation_id=7,
+            )
+
+        assert read_detail(item.event_id).summary == "定增 · " + holder
+        with pytest.raises(AppNotFoundError):
+            read_detail("lake:share_unlock:688981:2027-01-04:old-link")
+        generation = 8
+        with pytest.raises(AppConflictError):
+            read_detail(item.event_id)
+        frames["corp_share_unlock_events"] = frames[
+            "corp_share_unlock_events"
+        ].with_columns(pl.lit("新名单").alias("holder_name"))
+        assert events(unlock)[0].event_id == item.event_id
+        # New notice visible after the intervening holiday, for a future economic day.
+        next_day = date(2026, 12, 21)
+        initial = frames["corp_share_unlock_events"].with_columns(
+            pl.lit(next_day).alias("superseded_date")
+        )
+        revision = initial.with_columns(
+            pl.lit(date(2026, 12, 18)).alias("ann_date"),
+            pl.lit(next_day).alias("available_date"),
+            pl.lit(date.max).alias("superseded_date"),
+            pl.lit(321.0).alias("unlock_shares"),
+        )
+        frames["corp_share_unlock_events"] = pl.concat([initial, revision])
+        clock = QueryClock.pre_open(date(2026, 12, 20))
+        assert events(unlock)[0].float_share == 123
+        clock = QueryClock.pre_open(next_day)
+        [corrected] = events(unlock)
+        assert corrected.float_share == 321
+        assert corrected.event_id == item.event_id
+        frames["corp_share_unlock_events"] = pl.concat(
+            [initial, revision.with_columns(pl.lit(True).alias("is_cancelled"))]
+        )
+        assert events(unlock) == []
+        conflicting = {
+            **common,
+            "stage": "实施",
+            "ex_date": unlock,
+            "event_key": "div1",
+            "imp_ann_date": ann,
+            "stock_div_per_share": 0.0,
+            "cash_div_per_share_pretax": 0.1,
+        }
+        frames["corp_dividend_events"] = pl.DataFrame(
+            [
+                conflicting,
+                {**conflicting, "event_key": "div2", "cash_div_per_share_pretax": 0.2},
+            ]
+        )
+        uncertain = svc.get_calendar(start_date=unlock, end_date=unlock, clock=clock)
+        assert uncertain.unavailable_sources == ("dividend",)
+        assert uncertain.active_holding_alert_count is None
+        assert not svc.get_calendar(
+            start_date=ann, end_date=ann, clock=clock
+        ).unavailable_sources
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.pit
+@pytest.mark.integration
+def test_calendar_limits_work_to_whole_disclosure_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trade siblings use their notice date. Dividends use their effective date."""
+    ctx = _seed_workspace(tmp_path)
+    ann = date(2026, 12, 14)
+    revised = date(2026, 12, 16)
+    target = date(2027, 1, 4)
+    old = date(2026, 11, 23)
+    trade = {
+        "instrument_id": 688981,
+        "ann_date": ann,
+        "available_date": date(2026, 12, 15),
+        "trade_direction": "减持",
+        "holder_name": "同一股东",
+        "event_key": "summary",
+        "begin_date": date(2026, 11, 1),
+        "close_date": date(2026, 12, 13),
+        "post_trade_shares": None,
+    }
+    div = {
+        "instrument_id": 688981,
+        "ann_date": ann,
+        "imp_ann_date": ann,
+        "available_date": date(2026, 12, 15),
+        "stage": "实施",
+        "ex_date": target,
+        "event_key": "div1",
+        "stock_div_per_share": 0.0,
+        "cash_div_per_share_pretax": 0.1,
+        "is_cancelled": False,
+        "superseded_date": revised,
+    }
+    all_rows = {
+        "corp_insider_trade_events": pl.DataFrame(
+            [
+                trade,
+                {
+                    **trade,
+                    "event_key": "one",
+                    "begin_date": old,
+                    "close_date": old,
+                    "post_trade_shares": 11,
+                },
+                {
+                    **trade,
+                    "event_key": "two",
+                    "begin_date": date(2026, 12, 3),
+                    "close_date": date(2026, 12, 3),
+                    "post_trade_shares": 10,
+                },
+                {
+                    **trade,
+                    "ann_date": old,
+                    "available_date": date(2026, 11, 24),
+                    "event_key": "outside",
+                    "close_date": old,
+                },
+            ]
+        ),
+        "corp_dividend_events": pl.DataFrame(
+            [
+                div,
+                {
+                    **div,
+                    "superseded_date": None,
+                    "available_date": revised,
+                    "cash_div_per_share_pretax": 0.2,
+                },
+                {
+                    **div,
+                    "superseded_date": None,
+                    "event_key": "other",
+                    "ex_date": date(2027, 2, 2),
+                },
+            ]
+        ),
+    }
+
+    def visible(
+        _lake: object, key: str, *, clock: QueryClock, **_options: object
+    ) -> pl.DataFrame:
+        frame = all_rows.get(key)
+        return (
+            pl.DataFrame()
+            if frame is None
+            else frame.filter(pl.col("available_date") <= clock.as_of_date)
+        )
+
+    monkeypatch.setattr(type(ctx["lake_query"]), "query", visible)
+    svc = MarketsCalendarService(
+        lake_query=ctx["lake_query"],
+        reference_store=ctx["reference_store"],
+        account_journal=ctx["journal"],
+        plan_store=ctx["plan_store"],
+        market_store=ctx["market_store"],
+    )
+
+    def events(day: date, asof: date, kind: str):
+        view = svc.get_calendar(
+            start_date=day, end_date=day, clock=QueryClock.pre_open(asof)
+        )
+        assert not view.unavailable_sources
+        return [evt for evt in view.events if evt.category == kind]
+
+    try:
+        with patch.object(
+            calendar_workspace,
+            "classify_holder_trade_stage",
+            wraps=calendar_workspace.classify_holder_trade_stage,
+        ) as classify:
+            trades = events(ann, revised, "holder_trade")
+        assert len(trades) == 3
+        assert sum("[汇总]" in e.summary for e in trades) == 1
+        assert classify.call_args.args[0].height == 3
+        with patch.object(
+            calendar_workspace,
+            "resolve_implemented_dividends",
+            wraps=calendar_workspace.resolve_implemented_dividends,
+        ) as resolve:
+            [prior] = events(target, date(2026, 12, 15), "dividend")
+            [changed] = events(target, revised, "dividend")
+        assert "0.1000" in prior.summary
+        assert "0.2000" in changed.summary
+        assert [call.args[0].height for call in resolve.call_args_list] == [1, 1]
+        all_rows["corp_dividend_events"] = all_rows[
+            "corp_dividend_events"
+        ].with_columns((pl.col("available_date") == revised).alias("is_cancelled"))
+        assert events(target, revised, "dividend") == []
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

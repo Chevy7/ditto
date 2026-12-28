@@ -1,4 +1,4 @@
-import type { components } from "@/api/generated/schema";
+import type { components, paths } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 export type MarketsCalendarResponse = components["schemas"]["MarketsCalendarResponse"];
@@ -24,8 +24,12 @@ export const marketsCalendarKeys = {
 	range: (params: FetchMarketsCalendarParams) => [...marketsCalendarKeys.all, "range", params] as const,
 };
 
-export async function fetchMarketsCalendar(params: FetchMarketsCalendarParams): Promise<MarketsCalendarResponse> {
+export async function fetchMarketsCalendar(
+	params: FetchMarketsCalendarParams,
+	signal?: AbortSignal,
+): Promise<MarketsCalendarResponse> {
 	return apiClient.get("/api/v1/markets/calendar", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				start_date: params.startDate,
@@ -38,6 +42,35 @@ export async function fetchMarketsCalendar(params: FetchMarketsCalendarParams): 
 			},
 		},
 	});
+}
+
+export type CalendarDetailParams = paths["/api/v1/markets/calendar/detail"]["get"]["parameters"]["query"];
+
+export function isCorporateCategory(value: string): value is CalendarDetailParams["category"] {
+	return (
+		value === "dividend" ||
+		value === "share_unlock" ||
+		value === "earnings" ||
+		value === "repurchase" ||
+		value === "holder_trade"
+	);
+}
+
+export async function fetchCalendarDetail(params: CalendarDetailParams, signal: AbortSignal) {
+	const detail = await apiClient.get("/api/v1/markets/calendar/detail", { params: { query: params }, signal });
+	if (detail.event_id !== params.event_id || detail.lake_generation_id !== params.lake_generation_id) {
+		throw new Error("披露版本已变，请刷新月历后重新选择。");
+	}
+	return {
+		summary: detail.summary,
+		batches: detail.unlock_batches.map((batch) => ({
+			id: batch.batch_id,
+			date: batch.ann_date,
+			shareType: batch.share_type,
+			records: batch.record_count,
+			ratio: batch.float_ratio,
+		})),
+	};
 }
 
 export async function createCalendarCustomEvent(

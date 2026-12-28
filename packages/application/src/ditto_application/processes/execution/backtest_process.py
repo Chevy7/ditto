@@ -323,7 +323,7 @@ class BacktestServiceOptions:
     portfolio_constructor: PortfolioConstructor | None = None
     risk_runtime: BacktestRiskRuntime | None = None
     frozen_inputs_release: Callable[[], None] | None = None
-    validate_inputs: Callable[[], None] | None = None
+    validate_inputs: Callable[[Literal["start", "publish"]], None] | None = None
     delisting_valuation: Callable[[AccountView, str], DelistingValuation] | None = None
     report_request_hash: str = ""
     replay_frozen_inputs: bool = False
@@ -522,7 +522,7 @@ class BacktestService:
 
         try:
             if self._options.validate_inputs is not None:
-                self._options.validate_inputs()
+                self._options.validate_inputs("start")
             return self._execute_backtest(run_id)
         except Exception as exc:
             mark_run_failed(run_svc, run_id, exc)
@@ -670,7 +670,7 @@ class BacktestService:
             )
 
         if self._options.validate_inputs is not None:
-            self._options.validate_inputs()
+            self._options.validate_inputs("publish")
         # 持久化 + 更新状态
         self._post_process(run_id, report, engine_result)
 
@@ -877,6 +877,11 @@ class BacktestService:
             terminal_error=valuation_failure.message if valuation_failure else "",
         )
 
+        if self._last_terminal_status == "cancelled":
+            if self._options.run_service is not None:
+                self._options.run_service.mark_cancelled(run_id)
+            return
+
         if valuation_failure is not None:
             raise AppProcessError(
                 valuation_failure.message,
@@ -888,13 +893,15 @@ class BacktestService:
 
         run_svc = self._options.run_service
         if run_svc is not None:
-            if engine_result.cancelled:
-                run_svc.mark_cancelled(run_id)
-            else:
-                try:
-                    run_svc.mark_completed(run_id)
-                except sqlite3.Error as error:
-                    raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {error}") from error
+            try:
+                if not run_svc.mark_completed(run_id):
+                    latest = run_svc.get_run(run_id)
+                    if latest is None or latest.status != "completed":
+                        raise AppProcessError(
+                            f"Backtest completion lost its claim for {run_id}"
+                        )
+            except sqlite3.Error as error:
+                raise AppProcessError(f"{REPORT_WRITE_FAILURE}: {error}") from error
 
     def _resolve_run_id(self) -> str:
         """在进入生命周期编排前固化 run_id。"""
@@ -924,11 +931,29 @@ class BacktestService:
         terminal_error: str,
     ) -> None:
         """持久化回测报告到磁盘 + StrategyArtifactService。"""
+        runs = self._options.run_service
+        # Cancellation keeps the execution audit but cannot publish a result
+        # or enter the factory that records a completed strategy trial.
+        if terminal_status == "cancelled":
+            return
+        if runs is not None and not runs.reserve_report(
+            run_id, replay=self._options.replay_frozen_inputs
+        ):
+            latest = runs.get_run(run_id)
+            if latest is not None and latest.status == "cancelled":
+                self._last_run_cancelled = True
+                self._last_terminal_status = "cancelled"
+                return
+            raise AppProcessError(f"Backtest could not reserve report for {run_id}")
         if self._options.artifact_service is None:
             return
         request_hash = self._options.report_request_hash
-        runs = self._options.run_service
-        run = runs.get_run(run_id) if request_hash and runs else None
+        run = (
+            runs.get_run(run_id)
+            if runs
+            and (request_hash or self._options.extra_report_fields_factory is not None)
+            else None
+        )
         if request_hash and run is None:
             raise AppProcessError("backtest report has no durable run identity")
         extra_fields: dict[str, object] = {}
@@ -936,6 +961,9 @@ class BacktestService:
             extra_fields.update(self._options.extra_report_fields)
         if self._options.extra_report_fields_factory is not None:
             extra_fields.update(self._options.extra_report_fields_factory(report))
+        config_hash = sha256(run.config_json.encode()).hexdigest() if run else ""
+        if config_hash:
+            extra_fields["run_config_hash"] = config_hash
         persist_artifact(
             ArtifactPersistContext(
                 run_id=run_id,
@@ -943,9 +971,7 @@ class BacktestService:
                 manifest=manifest,
                 resume_provenance=resume_provenance(self._config),
                 request_hash=request_hash,
-                run_config_hash=sha256(run.config_json.encode()).hexdigest()
-                if run
-                else "",
+                run_config_hash=config_hash,
                 terminal_status=terminal_status,
                 terminal_error=terminal_error,
                 extra_report_fields=extra_fields or None,

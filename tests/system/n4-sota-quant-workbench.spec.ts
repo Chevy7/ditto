@@ -237,7 +237,10 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await page.getByLabel(/行业集中度上限/).fill("0.35");
 
 		await page.getByTestId("strategy-v3-save").click();
+		// A navigation before acknowledgement deliberately leaves the local draft pending.
+		await expect(page.getByTestId("strategy-v3-feedback")).toContainText("已保存草稿 v1");
 		await page.reload({ waitUntil: "networkidle" });
+		await expect(page.getByTestId("strategy-v3-draft-restore-banner")).toHaveCount(0);
 		await expect(page.getByLabel("追踪止损模式")).toHaveValue("atr_multiple");
 		await expect(page.getByLabel("配权算法")).toHaveValue("cvxpy_turnover_penalized");
 		await expect(page.getByLabel(/防御替代资产/)).toHaveValue(/511010/);

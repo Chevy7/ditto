@@ -16,8 +16,9 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from math import isfinite
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import polars as pl
 from ditto_platform.foundation import (
@@ -28,9 +29,11 @@ from ditto_platform.foundation import (
 )
 from ditto_platform.foundation.primitives.io import sha256_file
 
-from ditto_strategy.errors import StrategyError
+from ditto_strategy.errors import StrategyError, StrategySpecError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.specs.models import StrategySpec
+from ditto_strategy.specs.store import deserialize_strategy_spec
 
 _ROSTER_FILE = "roster.json"
 _INTERVALS_FILE = "membership_intervals.json"
@@ -452,11 +455,11 @@ def _file_identity(path: Path, rows: int) -> dict[str, object]:
     return {"file": path.name, "rows": rows, "sha256": sha256_file(path)}
 
 
-def is_track2_rerun_pinned(
+def has_track2_spec_pin(
     record: StrategyRunRecord,
     config: Mapping[str, object],
 ) -> bool:
-    """Return whether a 5-block Track 2 backtest run carries an immutable rerun pin."""
+    """Identify a Track 2 spec pin. It does not prove that inputs are replayable."""
     spec_hash = config.get("spec_hash")
     return (
         record.mode == "backtest"
@@ -469,35 +472,203 @@ def is_track2_rerun_pinned(
     )
 
 
-def workbench_rerun_pin(
-    record: StrategyRunRecord,
-    config: Mapping[str, object],
-    inputs: StrategyArtifactRecord | None,
-) -> tuple[int, str] | None:
-    """Resolve the same original identity for the request view and rerun command."""
-    if (
-        record.mode != "backtest"
-        or record.status != "completed"
-        or inputs is None
-        or inputs.strategy_id != record.strategy_id
-        or inputs.metadata.get("input_status") != "ready"
-        or inputs.metadata.get("purpose") != "ordinary_backtest"
-        or config.get("resume_from_run_id")
-        or config.get("research_snapshot_id")
-        or "data_catalog_identities" in config
-        or not record.strategy_version.isdecimal()
-    ):
-        return None
-    version = int(record.strategy_version)
-    data_version = inputs.metadata.get("data_version_id")
-    if (
-        version <= 0
-        or not isinstance(data_version, str)
-        or (
-            re.fullmatch(r"[a-f0-9]{64}", data_version) is None
-            and re.fullmatch(r"lake:[a-z0-9_]+:gen-[0-9]+", data_version) is None
+def execution_version(version: object) -> str | None:
+    return (
+        version
+        if isinstance(version, str) and re.fullmatch(r"[0-9a-f]{40}", version)
+        else None
+    )
+
+
+def saved_execution_version(config: Mapping[str, object]) -> str | None:
+    return execution_version(
+        config.get("workbench_code_version", config.get("execution_code_version"))
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RerunVersions:
+    """The same facts define the reviewed action, the saved reason and its display."""
+
+    original_generation: int
+    generation: int
+    original_code: str
+    current_code: str
+
+    @property
+    def mode(self) -> Literal["modified_rerun", "reproduce"]:
+        if (
+            self.original_generation != self.generation
+            or self.original_code != self.current_code
+        ):
+            return "modified_rerun"
+        return "reproduce"
+
+    @property
+    def reason(self) -> str:
+        differences = []
+        if self.original_generation != self.generation:
+            differences.append(
+                f"数据代际从 {self.original_generation} 变更为 {self.generation}"
+            )
+        if self.original_code != self.current_code:
+            differences.append("执行程序版本已变更")
+        return (
+            "。".join(differences) or "策略、交易日、数据代际和执行程序均与原运行一致。"
         )
-        or config.get("data_version_id") not in (None, data_version)
+
+    @staticmethod
+    def has_system_fields(diff: Mapping[str, object]) -> bool:
+        return any(
+            key in diff
+            for key in (
+                "from_generation",
+                "to_generation",
+                "from_code",
+                "to_code",
+                "origin",
+            )
+        )
+
+    @classmethod
+    def required(cls, config: Mapping[str, object]) -> bool:
+        # A machine-authored difference still needs all its pins even if
+        # every top-level credential has been lost.
+        diff = config.get("input_diff")
+        if isinstance(diff, dict) and cls.has_system_fields(diff):
+            return True
+        if any(
+            key in config
+            for key in (
+                "expected_generation",
+                "expected_input_digest",
+                "reviewed_rerun_fingerprint",
+            )
+        ):
+            return True
+        if config.get("rerun_mode") is None and diff is None:
+            return False
+        return not (
+            config.get("rerun_mode") == "modified_rerun"
+            and isinstance(diff, dict)
+            and isinstance(parent := diff.get("parent_run_id"), str)
+            and parent.strip()
+            and isinstance(reason := diff.get("reason"), str)
+            and reason.strip()
+        )
+
+    @classmethod
+    def verified(cls, config: Mapping[str, object]) -> RerunVersions | None:
+        diff = config.get("input_diff")
+        if not isinstance(diff, dict):
+            return None
+        original = diff.get("from_generation")
+        current = config.get("expected_generation")
+        original_code = execution_version(diff.get("from_code"))
+        current_code = saved_execution_version(config)
+        if (
+            type(original) is not int
+            or original <= 0
+            or type(current) is not int
+            or current <= 0
+            or type(diff.get("to_generation")) is not int
+            or diff["to_generation"] != current
+            or original_code is None
+            or current_code is None
+            or diff.get("to_code") != current_code
+        ):
+            return None
+        versions = cls(original, current, original_code, current_code)
+        if (
+            config.get("rerun_mode") != versions.mode
+            or diff.get("reason") != versions.reason
+        ):
+            return None
+        return versions
+
+
+@dataclass(frozen=True, slots=True)
+class RerunDecision:
+    """The only allowed operation and the exact generation it would use."""
+
+    reason: str
+    mode: Literal["reproduce", "modified_rerun"] | None = None
+    original: int | None = None
+    current: int | None = None
+    window: tuple[str, str] | None = None
+    input_digest: str | None = None
+    # A verified request may still be cancelled, or ineligible for another run.
+    verified_origin: Literal["user", "system"] | None = None
+
+    def fingerprint(
+        self, record: StrategyRunRecord, code_version: str | None
+    ) -> str | None:
+        """Identify the exact reviewed operation, including same-generation changes."""
+        if self.mode is None or not code_version:
+            return None
+        return hashlib.sha256(
+            json_dumps_bytes(
+                (
+                    record.run_id,
+                    record.config_json,
+                    code_version,
+                    self.mode,
+                    self.original,
+                    self.current,
+                    self.input_digest,
+                )
+            )
+        ).hexdigest()
+
+    def __post_init__(self) -> None:
+        if self.mode is not None and (
+            not self.input_digest
+            or re.fullmatch(r"[0-9a-f]{64}", self.input_digest) is None
+            or type(self.original) is not int
+            or self.original <= 0
+            or type(self.current) is not int
+            or self.current <= 0
+            or (self.mode == "reproduce" and self.original != self.current)
+        ):
+            raise ValueError("A rerun needs the input digest and both data generations")
+
+
+def saved_track2_spec(
+    record: StrategyRunRecord, config: Mapping[str, object]
+) -> StrategySpec | None:
+    """Rebuild the saved strategy snapshot and verify its owner and terms."""
+    snapshot = config.get("strategy_spec_json")
+    cash = config.get("initial_cash")
+    if (
+        not has_track2_spec_pin(record, config)
+        or not isinstance(snapshot, str)
+        or not isinstance(cash, (int, float))
+        or isinstance(cash, bool)
+        or not isfinite(cash)
+        or cash <= 0
+        or config.get("phase") not in ("PRE_OPEN", "POST_CLOSE")
+        or not config.get("price_mode")
+        or not config.get("parameter_hash")
+        or config.get("execution_delay") != 1
+        or config.get("knowledge_lag_days") != 0
     ):
         return None
-    return version, data_version
+    try:
+        spec = deserialize_strategy_spec(snapshot)
+    except (
+        StrategySpecError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+    ):
+        return None
+    if (
+        spec.strategy_id != record.strategy_id
+        or str(spec.version) != record.strategy_version
+        or spec.version != config.get("strategy_version")
+        or spec.spec_hash != config.get("verified_spec_hash")
+    ):
+        return None
+    return spec

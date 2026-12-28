@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { PageAction } from "@/api/operation-result";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
@@ -10,6 +11,7 @@ import { refreshManualAccount, useSignalPlansProgress } from "@/entities/account
 import { useInstrumentLabels, useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	correctManualAccountEvent,
@@ -23,7 +25,7 @@ import {
 	renameManualAccount,
 	reverseManualAccountEvent,
 } from "../../api/manual-accounts";
-
+import { type ManualPostingOutcome, usePostingFeedback } from "../hooks/use-posting-feedback";
 import {
 	consolidatedManualRiskQueryOptions,
 	manualLedgerQueryOptions,
@@ -32,7 +34,7 @@ import {
 import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEntry } from "./manual-account-entry";
-import { ManualAccountEventComposer, type ManualPostingOutcome } from "./manual-account-event-composer";
+import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import {
 	buildLedgerChangeExplanation,
 	type LedgerChangeExplanation,
@@ -83,6 +85,7 @@ interface WorkspaceProps {
 	readonly onSwitchAccount?: (() => void) | undefined;
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
+	readonly onRetryInstrumentSearch?: (() => void) | undefined;
 	readonly onInstrumentSearchChange?: ((query: string) => void) | undefined;
 	readonly availableDataVersionIds?: readonly string[] | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
@@ -113,6 +116,7 @@ function AccountSession({
 	onSwitchAccount,
 	instrumentOptions = [],
 	isSearchingInstruments = false,
+	onRetryInstrumentSearch,
 	onInstrumentSearchChange,
 	availableDataVersionIds = [],
 	incomingPlanDraft,
@@ -121,12 +125,7 @@ function AccountSession({
 	const effectiveAsOf = asOf ?? localIsoDate();
 	const isConsolidated = isConsolidatedManualAccountId(accountId);
 	const queryClient = useQueryClient();
-	const [postedId, setPostedId] = useState<string>();
-	const [message, updateMessage] = useState<string | null>(null);
-	function setMessage(value: string, id?: string) {
-		setPostedId(id);
-		updateMessage(value);
-	}
+	const { message, beginPosting, showReceipt, showPostingFailure, setMessage } = usePostingFeedback();
 	const [renamingAccount, setRenamingAccount] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
@@ -225,56 +224,71 @@ function AccountSession({
 	const recordMutation = useMutation({
 		networkMode: "always",
 		retry: false,
-		mutationFn: (body: ManualEventRequest) => recordManualAccountEvent(accountId ?? "", body),
+		mutationFn: ({ body, action }: { body: ManualEventRequest; action: PageAction }) =>
+			recordManualAccountEvent(accountId ?? "", body, action),
 	});
 	const correctionMutation = useMutation({
 		networkMode: "always",
 		retry: false,
 		mutationFn: ({
+			action,
 			targetId,
 			body,
 			revision,
 		}: {
 			readonly targetId: string;
+			readonly action: PageAction;
 			readonly body: ManualEventRequest;
 			readonly revision: string;
 		}) =>
-			correctManualAccountEvent(accountId ?? "", {
-				corrects_event_id: targetId,
-				replacement: body,
-				expected_ledger_hash: revision,
-			}),
+			correctManualAccountEvent(
+				accountId ?? "",
+				{
+					corrects_event_id: targetId,
+					replacement: body,
+					expected_ledger_hash: revision,
+				},
+				action,
+			),
 	});
 	const reversalMutation = useMutation({
 		networkMode: "always",
 		retry: false,
 		mutationFn: ({
+			action,
 			targetId,
 			reason,
 			revision,
 			key,
 		}: {
 			readonly targetId: string;
+			readonly action: PageAction;
 			readonly reason: string;
 			readonly revision: string;
 			readonly key: string;
 		}) =>
-			reverseManualAccountEvent(accountId ?? "", {
-				actor: "local-user",
-				idempotency_key: key,
-				expected_ledger_hash: revision,
-				note: reason,
-				reverses_event_id: targetId,
-				settlement_date: effectiveAsOf,
-				trade_date: effectiveAsOf,
-			}),
+			reverseManualAccountEvent(
+				accountId ?? "",
+				{
+					actor: "local-user",
+					idempotency_key: key,
+					expected_ledger_hash: revision,
+					note: reason,
+					reverses_event_id: targetId,
+					settlement_date: effectiveAsOf,
+					trade_date: effectiveAsOf,
+				},
+				action,
+			),
 	});
-	const busy = recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
+	const busy =
+		ledgerQuery.isError || recordMutation.isPending || correctionMutation.isPending || reversalMutation.isPending;
 
 	const feedback = !isConsolidated && message && (
 		<div role="status" className="border-l-2 border-(--brand-accent) bg-(--surface-canvas) px-3 py-2 text-xs">
-			<span>{message}</span>
-			{postedId && <span className="ml-2 break-all">入账凭证 · {postedId}</span>}
+			<span>{message.text}</span>
+			{message.postedId && <span className="ml-2 break-all">入账凭证 · {message.postedId}</span>}
+			{message.failure && <ActionDiagnostic operation="posting" error={message.failure.error} />}
 		</div>
 	);
 	if (!accountId)
@@ -298,8 +312,8 @@ function AccountSession({
 			</div>
 		);
 	}
-	if (ledgerQuery.isError || !ledgerQuery.data) {
-		return (
+	const ledgerFailure =
+		ledgerQuery.isError || !ledgerQuery.data ? (
 			<div className="min-h-full bg-(--surface-panel-base)">
 				<AccountIdentityStrip kind="manual" accountId={accountId} />
 				{feedback}
@@ -307,7 +321,11 @@ function AccountSession({
 					role="alert"
 					className="m-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-(--status-danger-fg) pl-3 py-2 text-xs"
 				>
-					<span>MANUAL 账本加载失败：{errorMessage(ledgerQuery.error)}</span>
+					<span>
+						MANUAL 账本加载失败：{errorMessage(ledgerQuery.error)}
+						{ledgerQuery.data && !readOnly ? " 原输入已保留，重新核对账本后才能提交。" : ""}
+					</span>
+					<ActionDiagnostic operation="account" error={ledgerQuery.error} />
 					<div className="flex gap-2">
 						<Button type="button" size="xs" variant="outline" onClick={() => void ledgerQuery.refetch()}>
 							重试
@@ -320,10 +338,15 @@ function AccountSession({
 					</div>
 				</div>
 			</div>
-		);
-	}
-
+		) : null;
+	if (!ledgerQuery.data) return ledgerFailure;
 	const { account, events, snapshot } = ledgerQuery.data;
+
+	async function handlePostFailure(action: PageAction, error: unknown) {
+		const result = showPostingFailure(action, error);
+		if (result === "unknown" || (error instanceof ApiError && error.status === 409)) await refresh();
+		return result;
+	}
 
 	function recordExplanation(
 		action: "correction" | "reversal",
@@ -346,9 +369,11 @@ function AccountSession({
 		if (readOnly || !accountId || busy || useQueryClockStore.getState().mode === "historical") return "rejected";
 		const before = ledgerQuery.data;
 		const correction = activeCorrectionTarget;
+		const action = beginPosting(body.idempotency_key);
 		try {
 			if (correction && correctionTarget) {
 				const receipt = await correctionMutation.mutateAsync({
+					action,
 					targetId: correction.event_id,
 					body,
 					revision: correctionTarget.revision,
@@ -362,7 +387,9 @@ function AccountSession({
 					throw new Error("更正回执与原请求不符");
 
 				setCorrectionTarget(undefined);
-				setMessage(
+				showReceipt(
+					action,
+					receipt.status,
 					receipt.status === "replayed"
 						? "更正事件已重放（未重复入账）；原记录保持不变"
 						: "更正事件已追加；原记录保持不变",
@@ -374,10 +401,12 @@ function AccountSession({
 				const existing = before?.events.find((e) => matchesEvent(accountId, e, body));
 				const receipt = existing
 					? { account, event: existing, status: "replayed" as const }
-					: await recordMutation.mutateAsync(body);
+					: await recordMutation.mutateAsync({ body, action });
 				const event = postedEvent(accountId, receipt, body.idempotency_key);
 
-				setMessage(
+				showReceipt(
+					action,
+					receipt.status,
 					receipt.status === "replayed" ? "事件已重放（未重复入账）；原记录保持不变" : "事件已追加；原记录保持不变",
 					event.event_id,
 				);
@@ -386,11 +415,7 @@ function AccountSession({
 			}
 			return "confirmed";
 		} catch (error) {
-			setMessage(errorMessage(error));
-			await refresh();
-			return error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)
-				? "rejected"
-				: "unknown";
+			return handlePostFailure(action, error);
 		}
 	}
 
@@ -399,9 +424,11 @@ function AccountSession({
 		const draft = activeReversalDraft;
 		if (!draft?.reason.trim() || verifiedPreview?.can_reverse !== true || busy) return;
 		const before = ledgerQuery.data;
+		const action = beginPosting(draft.key);
 		try {
 			if (useQueryClockStore.getState().mode === "historical") return;
 			const receipt = await reversalMutation.mutateAsync({
+				action,
 				targetId: draft.target.event_id,
 				revision: verifiedPreview.ledger_hash,
 				reason: draft.reason.trim(),
@@ -410,7 +437,9 @@ function AccountSession({
 			const event = postedEvent(accountId, receipt, draft.key);
 
 			setReversalDraft(undefined);
-			setMessage(
+			showReceipt(
+				action,
+				receipt.status,
 				receipt.status === "replayed"
 					? "冲正事件已重放（未重复入账）；原记录仍可审计"
 					: "冲正事件已追加；原记录仍可审计",
@@ -419,8 +448,7 @@ function AccountSession({
 			await refresh();
 			recordExplanation("reversal", draft.target.event_id, before, receipt.status);
 		} catch (error) {
-			setMessage(errorMessage(error));
-			await refresh();
+			await handlePostFailure(action, error);
 		}
 	}
 
@@ -653,7 +681,7 @@ function AccountSession({
 			<WorkspaceSplitLayout
 				className="min-h-0 flex-1"
 				rightWidth="348px"
-				left={leftPane}
+				left={ledgerFailure ?? leftPane}
 				right={
 					!isConsolidated ? (
 						<div className="flex flex-col gap-3 bg-(--surface-canvas) p-4">
@@ -663,9 +691,10 @@ function AccountSession({
 								asOf={effectiveAsOf}
 								busy={busy}
 								isHistoricalReadOnly={clockMode === "historical"}
-								positions={snapshot.positions}
+								positions={ledgerQuery.isError ? [] : snapshot.positions}
 								instrumentOptions={instrumentOptions}
 								isSearchingInstruments={isSearchingInstruments}
+								onRetryInstrumentSearch={onRetryInstrumentSearch}
 								onInstrumentSearchChange={onInstrumentSearchChange}
 								correctionTarget={activeCorrectionTarget}
 								incomingPlanDraft={incomingPlanDraft}
@@ -673,7 +702,7 @@ function AccountSession({
 								onSubmit={submitEvent}
 								onCancelCorrection={() => setCorrectionTarget(undefined)}
 							/>
-							{!readOnly && (
+							{!readOnly && !ledgerQuery.isError && (
 								<div className="flex items-center gap-2 border-t border-(--border-subtle) pt-3">
 									<Button
 										type="button"
@@ -700,7 +729,7 @@ function AccountSession({
 				}
 			/>
 
-			{!readOnly && (
+			{!readOnly && !ledgerQuery.isError && (
 				<>
 					<Sheet open={importDrawerOpen} onOpenChange={setImportDrawerOpen}>
 						<SheetContent className="w-full max-w-2xl overflow-y-auto p-5">

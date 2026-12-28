@@ -1,3 +1,4 @@
+import { paperBindingKeys } from "@/entities/account";
 import type { ManualHistoryQueryIdentity } from "./account-models";
 export const DEFAULT_STRATEGY_ID = "seed_etf_industry_rotation";
 
@@ -114,7 +115,7 @@ export const tradingKeys = {
 	paperSignalSuggestions: (sessionId: string, signalDate: string) =>
 		[...tradingKeys.all, "paper-signal-suggestions", sessionId, signalDate] as const,
 	manualAccounts: () => [...tradingKeys.all, "manual-accounts"] as const,
-	paperAccounts: () => [...tradingKeys.all, "paper-accounts"] as const,
+	paperAccounts: () => paperBindingKeys.accounts,
 	paperSessions: (accountId: string) => [...tradingKeys.all, "paper-sessions", accountId] as const,
 	strategyOptions: () => [...tradingKeys.all, "strategy-options"] as const,
 	historyComparison: (identity: {

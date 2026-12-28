@@ -58,13 +58,22 @@ describe("InstrumentMetaStrip", () => {
 		await expect(screen.findByText("600519 · SSE")).resolves.toBeInTheDocument();
 	});
 
-	it("只显示公开 metadata 合同提供的身份字段", async () => {
-		const user = userEvent.setup();
-		render(<InstrumentMetaStrip id="1000001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("正常上市")).resolves.toBeInTheDocument();
-		await user.click(screen.getByTestId("instrument-master-popover-trigger"));
-		await expect(screen.findByText("2001-08-27")).resolves.toBeInTheDocument();
-		expect(screen.queryByText("白酒")).not.toBeInTheDocument();
+	it.each([
+		["09:20", "正常上市 · 盘中"],
+		["10:05", "正常上市 · 盘中"],
+		["16:00", "正常上市"],
+	] as const)("上海 %s 只显示公开 metadata 合同提供的身份字段", async (time, label) => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(`2026-03-10T${time}:00+08:00`));
+		try {
+			const user = userEvent.setup();
+			render(<InstrumentMetaStrip id="1000001" />, { wrapper: createWrapper() });
+			await expect(screen.findByText(label)).resolves.toBeInTheDocument();
+			await user.click(screen.getByTestId("instrument-master-popover-trigger"));
+			await expect(screen.findByText("2001-08-27")).resolves.toBeInTheDocument();
+			expect(screen.queryByText("白酒")).not.toBeInTheDocument();
+		} finally {
+			clock.mockRestore();
+		}
 	});
 });
 
@@ -392,14 +401,25 @@ describe("InstrumentChartView", () => {
 
 	it("ETF 净值不可得时显式提示而非隐藏（nav 开关存在）", async () => {
 		const user = userEvent.setup();
+		const requests: string[] = [];
+		server.use(
+			http.get("/api/v1/instruments/:id/etf-nav", ({ request }) => {
+				requests.push(request.url);
+			}),
+		);
+
 		render(<InstrumentChartView id="1000004" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 		await user.click(screen.getByTestId("chart-indicators-popover-trigger"));
+		expect(requests).toHaveLength(0);
 		await user.click(screen.getByTestId("indicator-toggle-nav"));
 		const badge = await screen.findByText("净值数据不可得", { exact: false });
 		expect(badge).toBeInTheDocument();
 		// #628：覆盖限制随数据传播——库尾测量窗口可见，空数据≠不覆盖
 		expect(badge.textContent).toContain("库内至 2026-10-26");
+		expect(requests).toHaveLength(1);
+		expect(requests[0]).toContain("/1000004/etf-nav");
+		expect(requests[0]).toContain("phase=POST_CLOSE");
 	});
 
 	it("支持 PA Swing / ICT FVG / RVOL / 主力净流开关（默认关闭）及 [ / ] 逐根推演回放", async () => {

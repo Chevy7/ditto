@@ -11,13 +11,7 @@ import type { MarketContext } from "../api/market-evidence";
 import { ETF_BUCKET_LABELS } from "../api/markets";
 import { useEtfRotation, useIndustryHeatmap, useMacroOverview } from "../hooks/use-markets";
 import { compareAssetPrices } from "../model/cross-asset-prices";
-import {
-	buildVerdict,
-	erpObservations,
-	marketObservations,
-	overviewEtfs,
-	overviewIndustries,
-} from "../model/market-observations";
+import { buildVerdict, erpObservations, marketObservations, overviewEtfs } from "../model/market-observations";
 import type { MarketsViewMode } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
@@ -69,13 +63,13 @@ function OverviewFailure({
 
 export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart }: MarketsOverviewViewProps) {
 	const macroQuery = useMacroOverview(10);
-	const industryQuery = useIndustryHeatmap();
-	const etfQuery = useEtfRotation();
+	const industryQuery = useIndustryHeatmap("overview");
+	const etfQuery = useEtfRotation("overview");
 
 	const currentIndustry = industryQuery.isError ? undefined : industryQuery.data;
 	const currentEtf = etfQuery.isError ? undefined : etfQuery.data;
 	const currentMacro = macroQuery.isError ? undefined : macroQuery.data;
-	const sortedIndustries = useMemo(() => overviewIndustries(industryQuery.data), [industryQuery.data]);
+	const sortedIndustries = industryQuery.data?.industries ?? [];
 	const advancingCount = currentIndustry?.advancing_formal_count ?? null;
 	const formalCount = currentIndustry?.effective_formal_count ?? 0;
 	const expectedFormalCount = currentIndustry?.expected_formal_count ?? 31;
@@ -104,7 +98,14 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		};
 	}, [macroQuery.data]);
 
-	if (!macroQuery.isEnabled) return <p role="status">等待业务时钟 · 暂停读取市场总览</p>;
+	if (!macroQuery.isEnabled) {
+		return (
+			<div data-testid="markets-overview-view" className="flex min-h-0 flex-1 flex-col bg-(--surface-panel-base)">
+				<p role="status">等待业务时钟 · 暂停读取市场总览</p>
+				<MarketsLiveGlobalBoard key="live" />
+			</div>
+		);
+	}
 	const verdict = buildVerdict(context, currentIndustry?.trade_date, advancingCount, formalCount);
 
 	return (
@@ -196,7 +197,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 			/>
 
 			{/* Band 1.5: Tier 2 6-Group Live Global Macro / Crypto Matrix */}
-			<MarketsLiveGlobalBoard />
+			<MarketsLiveGlobalBoard key="live" />
 
 			{/* Band 2: 58/42 Cross-Asset Normalized Trend + Core ETF Rotation */}
 			<div className="grid grid-cols-1 divide-y divide-(--border-subtle) border-b border-(--border-subtle) lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:divide-x lg:divide-y-0">
@@ -336,7 +337,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					<div className="flex items-baseline gap-2">
 						<h2 className="text-sm font-semibold text-(--text-primary)">申万一级行业动量扩散</h2>
 						<span className="text-sm text-(--text-tertiary)">
-							共 {sortedIndustries.length} 个行业 · 点击进入树图下钻成分股
+							共 {industryQuery.data?.formal_industry_count ?? "—"} 个行业 · 点击进入树图下钻成分股
 						</span>
 					</div>
 					<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("industry")}>
@@ -356,7 +357,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						data-testid="markets-overview-industry-heatmap"
 						className="grid grid-cols-3 gap-1 sm:grid-cols-5 lg:grid-cols-8"
 					>
-						{sortedIndustries.slice(0, 24).map((group) => (
+						{sortedIndustries.map((group) => (
 							<button
 								key={group.industry_code}
 								type="button"

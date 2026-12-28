@@ -26,8 +26,10 @@ from ditto_application.exceptions import (
     AppValidationError,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.processes.strategy.rerun import Track2RerunEvidence
 from ditto_application.runtime.mutation_idempotency import build_mutation_idempotency
 from ditto_kernel.strategy import ImpactModel
+from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
 from ditto_strategy.services.strategy_run_service import StrategyRunLifecycleStore
 from ditto_strategy.specs.models import (
@@ -183,6 +185,22 @@ def test_submission_replays_durable_run_and_rejects_changed_payload(
     assert handler.handle(command).run_id == first.run_id
     assert len(records) == 1
     assert json.loads(records[first.run_id].config_json)["strategy_version"] == 7
+    records[first.run_id] = replace(
+        records[first.run_id],
+        status="failed",
+        error_message="Failed to submit backtest worker: BrokenProcessPool",
+    )
+
+    def concurrent_retry(run_id: str, *, config_json: str) -> bool:
+        assert config_json == records[run_id].config_json
+        records[run_id] = replace(records[run_id], status="running", error_message="")
+        return False
+
+    service.retry_failed.side_effect = concurrent_retry
+    # A losing conditional reset must observe the worker owned by the winner.
+    assert handler.handle(command).status == "running"
+    service.retry_failed.assert_called_once()
+    assert len(records) == 1
     changed = build_mutation_idempotency(
         operation_id="backtests_trigger_backtest",
         resource_id="backtests",
@@ -298,15 +316,45 @@ class TestBacktestRunHandler:
         handler: BacktestRunHandler,
         mock_run_service: Mock,
     ) -> None:
+        mock_run_service.get_run.return_value = None
+        with pytest.raises(AppValidationError):
+            handler.handle(_make_command(rerun_mode="reproduce"))
+        with pytest.raises(AppValidationError):
+            handler.handle(
+                _make_command(
+                    rerun_mode="modified_rerun",
+                    parent_run_id="absent",
+                    input_diff={"cost_config": "changed", "reason": "降低佣金"},
+                )
+            )
+        mock_run_service.get_run.return_value = _make_run_record(
+            strategy_id="other", status="completed"
+        )
+        with pytest.raises(AppValidationError):
+            handler.handle(
+                _make_command(
+                    rerun_mode="modified_rerun",
+                    parent_run_id="abc123",
+                    input_diff={"reason": "other"},
+                )
+            )
+        mock_run_service.create_run.assert_not_called()
+        mock_run_service.get_run.return_value = _make_run_record(status="completed")
         handler.handle(
             _make_command(
+                parent_run_id="abc123",
                 rerun_mode="modified_rerun",
-                input_diff={"cost_config": "changed"},
+                input_diff={"cost_config": "changed", "reason": "降低佣金"},
             )
         )
         cfg = json.loads(mock_run_service.create_run.call_args.kwargs["config_json"])
         assert cfg["rerun_mode"] == "modified_rerun"
-        assert cfg["input_diff"] == {"cost_config": "changed"}
+        # The comparison source stays fixed if this attempt is later retried.
+        assert cfg["input_diff"] == {
+            "cost_config": "changed",
+            "reason": "降低佣金",
+            "parent_run_id": "abc123",
+        }
 
 
 class TestCancelRunHandler:
@@ -315,6 +363,30 @@ class TestCancelRunHandler:
         run_svc.get_run.return_value = _make_run_record(status="pending")
         CancelRunHandler(run_service=run_svc).handle(CancelRunCommand(run_id="abc123"))
         run_svc.mark_cancelled.assert_called_once_with("abc123")
+
+    @pytest.mark.parametrize(
+        "winner", ["completed", "failed", "running", "cancelled", None]
+    )
+    def test_cancel_rechecks_after_losing_update(self, winner: str | None) -> None:
+        runs = Mock(spec=StrategyRunLifecycleStore)
+        runs.get_run.side_effect = [
+            _make_run_record(status="running"),
+            _make_run_record(status=winner) if winner else None,
+        ]
+        runs.mark_cancelled.return_value = False
+        handle = CancelRunHandler(run_service=runs).handle
+        command = CancelRunCommand(run_id="abc123")
+        if winner == "cancelled":
+            handle(command)
+        elif winner is None:
+            with pytest.raises(AppNotFoundError):
+                handle(command)
+        else:
+            with pytest.raises(AppConflictError) as conflict:
+                handle(command)
+            assert conflict.value.details["status"] == winner
+        assert runs.get_run.call_count == 2
+        runs.mark_cancelled.assert_called_once_with("abc123")
 
     def test_cancel_completed_or_missing_rejected(self) -> None:
         run_svc = Mock(spec=StrategyRunLifecycleStore)
@@ -351,13 +423,10 @@ class TestRetryRunHandler:
                 f'"spec_hash":"{hex64}"}}'
             ),
         )
-        child_id = handler.handle(RetryRunCommand(run_id="abc123"))
-        assert child_id != "abc123"
-        kwargs_no_dv = run_svc.create_run.call_args.kwargs
-        assert kwargs_no_dv["strategy_version"] == "2"
-        assert '"rerun_mode":"modified_rerun"' in kwargs_no_dv["config_json"]
-
-        run_svc.reset_mock()
+        # An arbitrary hash, even combined with a syntactically valid dataset id,
+        # cannot stand in for the strategy, report and available input evidence.
+        with pytest.raises(AppConflictError):
+            handler.handle(RetryRunCommand(run_id="abc123"))
         run_svc.get_run.return_value = _make_run_record(
             status="completed",
             strategy_version="2",
@@ -366,12 +435,9 @@ class TestRetryRunHandler:
                 f'"spec_hash":"{hex64}","data_version_id":"lake:eq_bar_daily:gen-3"}}'
             ),
         )
-        child_id_rep = handler.handle(RetryRunCommand(run_id="abc123"))
-        assert child_id_rep != "abc123"
-        assert (
-            '"rerun_mode":"reproduce"'
-            in run_svc.create_run.call_args.kwargs["config_json"]
-        )
+        with pytest.raises(AppConflictError):
+            handler.handle(RetryRunCommand(run_id="abc123"))
+        run_svc.create_run.assert_not_called()
 
     def test_retry_pending_or_missing_rejected(self) -> None:
         run_svc = Mock(spec=StrategyRunLifecycleStore)
@@ -396,23 +462,31 @@ class TestRetryRunHandler:
                 f'"spec_hash":"{hex64}"}}'
             ),
         )
-        artifacts.get_artifact.return_value = Mock(metadata={"input_status": "missing"})
-        handler = RetryRunHandler(run_service=run_svc, artifacts=artifacts)
-        with pytest.raises(AppConflictError, match="restricted historical inputs"):
+        historical = Mock(
+            run_id="abc123",
+            strategy_id="momentum-etf",
+            artifact_type=ArtifactKind.HISTORICAL_INPUTS,
+            metadata={"input_status": "missing"},
+        )
+        artifacts.get_artifact.side_effect = {
+            "abc123:historical_inputs": historical
+        }.get
+        evidence = Track2RerunEvidence(
+            artifacts=artifacts, layout=Mock(), market=Mock(), read_run=run_svc.get_run
+        )
+        handler = RetryRunHandler(run_service=run_svc, reruns=evidence)
+        with pytest.raises(AppConflictError, match="历史输入受限"):
             handler.handle(RetryRunCommand(run_id="abc123"))
 
-        artifacts.get_artifact.return_value = Mock(
-            metadata={
-                "input_status": "ready",
-                "restricted_suspension_valuation": False,
-                "data_version_id": "lake:eq_bar_daily:gen-9",
-            }
-        )
-        child_id = handler.handle(RetryRunCommand(run_id="abc123"))
-        assert child_id != "abc123"
-        cfg_json = run_svc.create_run.call_args.kwargs["config_json"]
-        assert '"data_version_id":"lake:eq_bar_daily:gen-9"' in cfg_json
-        assert '"rerun_mode":"reproduce"' in cfg_json
+        historical.metadata = {
+            "input_status": "ready",
+            "restricted_suspension_valuation": False,
+            "data_version_id": "lake:eq_bar_daily:gen-9",
+        }
+        with pytest.raises(AppConflictError, match="旧版历史输入"):
+            handler.handle(RetryRunCommand(run_id="abc123"))
+        artifacts.get_artifact.side_effect = None
+        run_svc.create_run.assert_not_called()
 
         run_svc.get_run.return_value = _make_run_record(
             status="completed",

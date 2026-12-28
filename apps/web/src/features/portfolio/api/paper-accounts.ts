@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { RuntimeValidationError } from "@/api/validation";
 import type {
 	AccountCatalogEntry,
 	CreatePaperAccountRequest,
@@ -114,20 +115,69 @@ export async function fetchPaperAccountHistory(
 	});
 }
 
+export const paperSlippageLimit = 500;
+
+export function portfolioTarget(id: string) {
+	return `portfolio:${id}`;
+}
+export function paperBindingTarget(id: string) {
+	const prefix = portfolioTarget("");
+	return id.startsWith(prefix)
+		? { strategy_id: null, strategy_portfolio_id: id.slice(prefix.length) }
+		: { strategy_id: id, strategy_portfolio_id: null };
+}
+export function validPaperSlippage(value: number): boolean {
+	return Number.isFinite(value) && value >= 0 && value <= paperSlippageLimit;
+}
+
+function checkedBinding(
+	saved: PaperAutoFollowResponse,
+	accountId: string,
+	requested?: PaperAutoFollowRequest,
+): PaperAutoFollowResponse {
+	const target = saved?.strategy_id;
+	const portfolio = saved?.strategy_portfolio_id ?? null;
+	if (
+		saved?.account_id !== accountId ||
+		typeof saved.auto_follow !== "boolean" ||
+		(target === null ? saved.auto_follow : typeof target !== "string" || !target.trim()) ||
+		(portfolio !== null && (typeof portfolio !== "string" || !portfolio.trim())) ||
+		(target ? paperBindingTarget(target).strategy_portfolio_id !== portfolio : portfolio !== null) ||
+		(saved.price_mode !== "next_open" && saved.price_mode !== "next_vwap") ||
+		!validPaperSlippage(saved.slippage_bps)
+	) {
+		throw new RuntimeValidationError("paperBinding", "binding", "invalid account or binding");
+	}
+	if (
+		requested &&
+		(target !==
+			(requested.strategy_portfolio_id ? portfolioTarget(requested.strategy_portfolio_id) : requested.strategy_id) ||
+			portfolio !== (requested.strategy_portfolio_id ?? null) ||
+			saved.auto_follow !== requested.auto_follow ||
+			saved.price_mode !== requested.price_mode ||
+			saved.slippage_bps !== requested.slippage_bps)
+	) {
+		throw new RuntimeValidationError("paperBinding", "receipt", "binding differs from request");
+	}
+	return saved;
+}
+
 export async function fetchPaperAutoFollow(accountId: string): Promise<PaperAutoFollowResponse> {
-	return apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/auto-follow", {
+	const saved = await apiClient.get("/api/v1/portfolio/paper/accounts/{account_id}/auto-follow", {
 		params: { path: { account_id: accountId } },
 	});
+	return checkedBinding(saved, accountId);
 }
 
 export async function configurePaperAutoFollow(
 	accountId: string,
 	body: PaperAutoFollowRequest,
 ): Promise<PaperAutoFollowResponse> {
-	return apiClient.put("/api/v1/portfolio/paper/accounts/{account_id}/auto-follow", {
+	const saved = await apiClient.put("/api/v1/portfolio/paper/accounts/{account_id}/auto-follow", {
 		params: { path: { account_id: accountId } },
 		body,
 	});
+	return checkedBinding(saved, accountId, body);
 }
 
 export async function runPaperAutoFollow(accountId: string, tradeDate: string): Promise<PaperAutoFollowRunResponse> {
@@ -147,11 +197,20 @@ export async function fetchActiveStrategyPortfoliosForPaper(): Promise<readonly 
 	const data = await apiClient.get("/api/v1/strategy-portfolios", {
 		params: { query: { status: "active" } },
 	});
-	return (data.portfolios ?? []).map((p) => ({
-		portfolioId: p.portfolio_id,
-		name: p.name,
-		status: p.status,
-	}));
+	return data.portfolios
+		.filter(
+			(p) =>
+				p.status === "active" &&
+				typeof p.portfolio_id === "string" &&
+				p.portfolio_id.trim() &&
+				typeof p.name === "string" &&
+				p.name.trim(),
+		)
+		.map((p) => ({
+			portfolioId: p.portfolio_id,
+			name: p.name,
+			status: p.status,
+		}));
 }
 
 const PAPER_SESSION_ACTIONS = new Set(["create", "start", "pause"] as const);

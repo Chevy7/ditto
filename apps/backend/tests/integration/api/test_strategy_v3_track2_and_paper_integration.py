@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import AsyncGenerator, Iterator
-from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, closing
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from threading import Event
+from typing import Any
 
 import polars as pl
 import pytest
@@ -17,6 +21,11 @@ from ditto_apps.registry.container import make_async_app_container
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_execution.paper.session import (
+    PaperAutoFollowBinding,
+    PaperBindingExpectation,
+)
+from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
@@ -24,6 +33,8 @@ from ditto_platform.foundation import (
     Settings,
     SystemSettings,
 )
+from ditto_strategy.specs.models import StrategySpec
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -59,13 +70,7 @@ def _build_track2_equity_rows(
             is_susp = i == 6 and idx == halt_idx
             is_ow = i == 5 and idx == one_word_idx
 
-            if mutate_after_idx is not None and idx > mutate_after_idx:
-                close = round(pre_close * 1.09, 2)
-                open_p = round(pre_close * 1.08, 2)
-                high = up_limit
-                low = round(pre_close * 1.05, 2)
-                vol = 3_000_000.0
-            elif is_susp:
+            if is_susp:
                 close = open_p = high = low = pre_close
                 vol = 0.0
             elif is_ow:
@@ -77,6 +82,11 @@ def _build_track2_equity_rows(
                 high = min(up_limit, round(max(open_p, close) * 1.01, 2))
                 low = max(down_limit, round(min(open_p, close) * 0.99, 2))
                 vol = 2_000_000.0
+
+            if i == 6 and mutate_after_idx is not None and idx == mutate_after_idx + 1:
+                # Move just the leading stock below the other candidates on D.
+                close = round(pre_close * 0.91, 2)
+                low = min(low, close)
 
             eq_rows.append(
                 {
@@ -630,6 +640,68 @@ def test_strategy_v3_track2_future_sentinel_zero_lookahead(
     assert d1["screen"]["nav_series"] == d2["screen"]["nav_series"]
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize("mode", ["fast-screen", "full-backtest"])
+def test_studio_phase_caps_the_calculation_and_keeps_the_prior_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Only a post-close run ending on or after D may see the changed close."""
+    observed = {}
+    generations = set()
+    for scope, sentinel in (("base", None), ("mutated", 21), ("tomorrow", 22)):
+        client, days, _ = _make_asgi_client(
+            tmp_path / scope, monkeypatch, mutate_after_idx=sentinel
+        )
+        rows, _, _ = _build_track2_equity_rows(days, mutate_after_idx=sentinel)
+        prices = pl.DataFrame(rows).filter(
+            pl.col("trade_date").is_in([days[17], days[22]])
+        )
+        ranking = (
+            prices.group_by("instrument_id")
+            .agg((pl.col("close").last() / pl.col("close").first()).alias("growth"))
+            .sort("growth", descending=True)
+        )
+        assert ranking["instrument_id"][0] == (5 if scope == "mutated" else 6)
+        with client:
+            spec = client.post(
+                "/api/v1/strategies",
+                json=_strategy_payload("strat-phase", name="Phase sentinel"),
+            ).json()["data"]
+            for phase, idx in (("PRE_OPEN", 23), ("POST_CLOSE", 23), ("PRE_OPEN", 20)):
+                args = {
+                    "start_date": days[10].isoformat(),
+                    "end_date": days[idx].isoformat(),
+                    "as_of_date": days[22].isoformat(),
+                    "phase": phase,
+                    "initial_cash": 200_000.0,
+                }
+                if mode == "full-backtest":
+                    args.update(
+                        include_walk_forward=False, include_capacity_curve=False
+                    )
+                response = client.post(
+                    f"/api/v1/strategies/strat-phase/{mode}", json=args
+                )
+                assert response.status_code == 200, response.text
+                data = response.json()["data"]
+                screen = data.get("screen", data)
+                nav = screen["nav_series"]
+                cutoff = days[min(idx, 21 if phase == "PRE_OPEN" else 22)].isoformat()
+                assert nav[-1][0] == cutoff
+                identity = screen["inputs"]
+                assert identity["phase"] == phase
+                assert identity["effective_end_date"] == cutoff
+                assert identity["spec_hash"] == spec["spec_hash"]
+                assert identity["strategy_version"] == spec["version"]
+                assert identity["data_generation"] is not None
+                generations.add(identity["data_generation"])
+                observed[(scope, phase, idx)] = nav
+    assert len(generations) == 1
+    assert observed["base", "PRE_OPEN", 23] == observed["mutated", "PRE_OPEN", 23]
+    assert observed["base", "POST_CLOSE", 23] != observed["mutated", "POST_CLOSE", 23]
+    assert observed["base", "POST_CLOSE", 23] == observed["tomorrow", "POST_CLOSE", 23]
+
+
 def _assert_zero_raw_id_paper_ergonomics(
     client: TestClient,
     days: list[date],
@@ -678,6 +750,275 @@ def _assert_zero_raw_id_paper_ergonomics(
     assert hist["ledger_revision"]["event_count"] >= 1
     assert len(hist["points"]) > 0
     assert float(hist["points"][-1]["total_value"]) == pytest.approx(250_000.0)
+
+
+def test_clone_cannot_overwrite_an_existing_or_source_strategy(
+    track2_client: tuple[TestClient, list[date], Path],
+) -> None:
+    client, _, state = track2_client
+    base = "/api/v1/strategies"
+    for key in ("source", "target"):
+        created = client.post(base, json=_strategy_payload(key, name=key))
+        assert created.status_code == 201, created.text
+    active = client.post(
+        f"{base}/target/activate",
+        json={"paper_binding_mode": "none", "auto_follow_paper": False},
+    )
+    assert active.status_code == 200, active.text
+    path = f"{base}/source/clone"
+    db = state / "workstation" / "workstation.sqlite"
+    with closing(sqlite3.connect(db, timeout=3)) as conn:
+        query = "SELECT * FROM strategy_spec ORDER BY strategy_id, version"
+        original = conn.execute(query).fetchall()
+        assert len(original) == 2
+        for target in (" target ", " source ", "target", "source", "\ttarget\u3000"):
+            response = client.post(path, json={"new_strategy_id": target})
+            assert response.status_code == 409, response.text
+            assert conn.execute(query).fetchall() == original
+        for body in (
+            {"new_strategy_id": "  "},
+            {"new_name": "  "},
+            {"new_strategy_id": "\u001c", "new_name": "\u3000\t"},
+        ):
+            response = client.post(path, json=body)
+            assert response.status_code == 422, response.text
+            error = response.json()
+            assert error["error_code"] == "VALIDATION_ERROR"
+            assert {item["pointer"] for item in error["errors"]} == {
+                f"#/{field}" for field in body
+            }
+            assert len(error["errors"]) == len(body)
+            for issue in error["errors"]:
+                assert issue["code"] == "INVALID_VALUE"
+                assert issue["detail"].strip()
+            assert conn.execute(query).fetchall() == original
+        assert client.get(f"{base}/target").json()["data"]["state"] == "active"
+        other = client.post(path, json={"new_strategy_id": " fresh "})
+        assert other.status_code == 201, other.text
+        spec = other.json()["data"]
+        assert (spec["strategy_id"], spec["version"], spec["parent_version"]) == (
+            "fresh",
+            1,
+            None,
+        )
+        assert client.get(f"{base}/fresh").json()["data"] == spec
+        next_version = client.post(path, json={}).json()["data"]
+        assert (
+            next_version["strategy_id"],
+            next_version["version"],
+            next_version["parent_version"],
+        ) == ("source", 2, 1)
+        assert (
+            conn.execute(
+                "SELECT * FROM strategy_spec "
+                "WHERE strategy_id IN ('source','target') AND version=1 "
+                "ORDER BY strategy_id"
+            ).fetchall()
+            == original
+        )
+
+
+def test_draft_save_does_not_follow_a_payload_to_another_strategy(
+    track2_client: tuple[TestClient, list[date], Path],
+) -> None:
+    client, _, state = track2_client
+    base = "/api/v1/strategies"
+    first, other = (
+        client.post(base, json=_strategy_payload(key, name="同名同配置")).json()["data"]
+        for key in ("draft-a", "draft-b")
+    )
+    assert first["spec_hash"] == other["spec_hash"]
+    assert first["version"] == other["version"]
+    db = state / "workstation" / "workstation.sqlite"
+    with closing(sqlite3.connect(db, timeout=3)) as conn:
+        with conn:
+            conn.execute(
+                "UPDATE strategy_spec SET payload_json=("
+                "SELECT payload_json FROM strategy_spec WHERE strategy_id='draft-b'"
+                ") WHERE strategy_id='draft-a'"
+            )
+        query = "SELECT * FROM strategy_spec ORDER BY strategy_id, version"
+        original = conn.execute(query).fetchall()
+        assert len(original) == 2
+        identity = {
+            "strategy_version": first["version"],
+            "expected_spec_hash": first["spec_hash"],
+        }
+        for condition in (identity, {}):
+            denied = client.put(
+                f"{base}/draft-a", json={**condition, "name": "不能误写到另一份"}
+            )
+            assert denied.status_code == 409, denied.text
+            assert conn.execute(query).fetchall() == original
+        assert client.get(f"{base}/draft-a").status_code == 409
+        assert client.get(f"{base}/draft-b").json()["data"] == other
+
+
+@pytest.mark.parametrize("change", ["clone", "edit"])
+@pytest.mark.parametrize("timing", ["before", "during"])
+def test_draft_save_never_replaces_a_different_revision(
+    track2_client: tuple[TestClient, list[date], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    timing: str,
+) -> None:
+    client, _, _ = track2_client
+    base = "/api/v1/strategies"
+    path = f"{base}/local-draft"
+    initial = client.post(
+        base, json=_strategy_payload("local-draft", name="原稿")
+    ).json()["data"]
+    identity = {
+        "strategy_version": initial["version"],
+        "expected_spec_hash": initial["spec_hash"],
+    }
+
+    def advance() -> None:
+        result = (
+            client.post(f"{path}/clone", json={})
+            if change == "clone"
+            else client.put(path, json={"name": "另一份修改"})
+        )
+        assert result.status_code in {200, 201}, result.text
+
+    if timing == "before":
+        advance()
+    else:
+        write = SQLiteStrategySpecStore.update_draft
+
+        def interleaved(
+            self: SQLiteStrategySpecStore, spec: StrategySpec, **kwargs: Any
+        ) -> StrategySpec:
+            monkeypatch.setattr(SQLiteStrategySpecStore, "update_draft", write)
+            advance()
+            return write(self, spec, **kwargs)
+
+        monkeypatch.setattr(SQLiteStrategySpecStore, "update_draft", interleaved)
+    denied = client.put(path, json={**identity, "name": "本地未保存"})
+    assert denied.status_code == 409, denied.text
+    latest = client.get(path).json()["data"]
+    if change == "clone":
+        assert latest["version"] == 2
+        assert client.get(path, params={"version": 1}).json()["data"]["name"] == "原稿"
+    else:
+        assert latest["version"] == 1
+        assert latest["name"] == "另一份修改"
+    assert (
+        client.put(
+            path, json={"strategy_version": latest["version"], "name": "单边"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            path, json={"expected_spec_hash": latest["spec_hash"], "name": "单边"}
+        ).status_code
+        == 422
+    )
+    ok = client.put(
+        path,
+        json={
+            "strategy_version": latest["version"],
+            "expected_spec_hash": latest["spec_hash"],
+            "name": "核对后更新",
+        },
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["version"] == latest["version"]
+    assert client.get(path).json()["data"]["name"] == "核对后更新"
+
+
+@pytest.mark.parametrize("timing", ["before", "during"])
+def test_activating_a_verified_draft_checks_the_same_content_even_on_paper_rebind(
+    track2_client: tuple[TestClient, list[date], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    timing: str,
+) -> None:
+    client, days, _ = track2_client
+    base = "/api/v1/strategies"
+    for sid in ("current-paper", "challenger"):
+        created = client.post(base, json=_strategy_payload(sid, name=sid))
+        assert created.status_code == 201, created.text
+    started = client.post(
+        f"{base}/current-paper/activate",
+        json={"paper_binding_mode": "auto_create_dedicated"},
+    )
+    assert started.status_code == 200, started.text
+    target = started.json()["data"]["paper_binding"]["account_id"]
+    path = f"{base}/challenger"
+    report = client.post(
+        f"{path}/full-backtest",
+        json={
+            "start_date": days[10].isoformat(),
+            "end_date": days[22].isoformat(),
+            "include_walk_forward": False,
+            "include_capacity_curve": False,
+        },
+    )
+    assert report.status_code == 200, report.text
+    checked = report.json()["data"]
+    identity = {
+        "strategy_version": checked["strategy_version"],
+        "expected_spec_hash": checked["verified_spec_hash"],
+    }
+    assert identity["expected_spec_hash"]
+    binding = {
+        "paper_binding_mode": "bind_existing",
+        "target_paper_account_id": target,
+        "confirm_rebind": True,
+        "expected_bound_strategy_id": "current-paper",
+    }
+
+    def other_tab() -> None:
+        body = _strategy_payload("challenger", name="changed", max_single_weight=0.35)
+        changed = client.put(path, json={"allocation": body["allocation"]})
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["data"]["version"] == identity["strategy_version"]
+        assert changed.json()["data"]["spec_hash"] != identity["expected_spec_hash"]
+
+    if timing == "before":
+        other_tab()
+    else:
+        # Another connection changes the draft after binding preflight.
+        activate = SQLiteStrategySpecStore.activate_version
+
+        def interleaved(
+            self: SQLiteStrategySpecStore, strategy_id: str, **kwargs: Any
+        ) -> StrategySpec | None:
+            other_tab()
+            return activate(self, strategy_id, **kwargs)
+
+        monkeypatch.setattr(SQLiteStrategySpecStore, "activate_version", interleaved)
+    conflict = client.post(f"{path}/activate", json={**identity, **binding})
+    assert conflict.status_code == 409, conflict.text
+    assert "草稿" in conflict.text
+    latest = client.get(path).json()["data"]
+    assert latest["state"] == "draft"
+    assert latest["paper_binding"] is None
+    assert (
+        client.get(f"{base}/current-paper").json()["data"]["paper_binding"][
+            "account_id"
+        ]
+        == target
+    )
+    assert (
+        client.post(f"{path}/activate", json={"strategy_version": 1}).status_code == 422
+    )
+    assert (
+        client.post(
+            f"{path}/activate", json={**identity, "paper_binding_mode": "none"}
+        ).status_code
+        == 409
+    )
+    if timing == "before":
+        fresh = {
+            "strategy_version": latest["version"],
+            "expected_spec_hash": latest["spec_hash"],
+        }
+        assert (
+            client.post(f"{path}/activate", json={**fresh, **binding}).status_code
+            == 200
+        )
 
 
 def test_strategy_v3_dedicated_paper_activation_conflict_and_ergonomics(
@@ -761,3 +1102,295 @@ def test_strategy_v3_dedicated_paper_activation_conflict_and_ergonomics(
     assert act_b["paper_binding"]["rebound_from_strategy_name"] == "Alpha Core"
 
     _assert_zero_raw_id_paper_ergonomics(client, days)
+
+
+def _paper_rebind_case(client: TestClient, owner: str) -> tuple[str, dict[str, object]]:
+    base = "/api/v1/strategies"
+    for sid in (owner, "candidate"):
+        created = client.post(base, json=_strategy_payload(sid, name="同名策略"))
+        assert created.status_code == 201, created.text
+    first = client.post(
+        f"{base}/{owner}/activate", json={"paper_binding_mode": "auto_create_dedicated"}
+    )
+    assert first.status_code == 200, first.text
+    target = first.json()["data"]["paper_binding"]["account_id"]
+    draft = client.get(f"{base}/candidate").json()["data"]
+    return f"/api/v1/portfolio/paper/accounts/{target}/auto-follow", {
+        "paper_binding_mode": "bind_existing",
+        "target_paper_account_id": target,
+        "strategy_version": draft["version"],
+        "expected_spec_hash": draft["spec_hash"],
+    }
+
+
+def test_follow_directory_keeps_the_active_version_separate_from_newer_drafts(
+    track2_client: tuple[TestClient, list[date], Path],
+) -> None:
+    client, _, _ = track2_client
+    _paper_rebind_case(client, "alpha")
+    base = "/api/v1/strategies"
+    clone = client.post(f"{base}/alpha/clone", json={"new_name": "草稿二"})
+    assert clone.status_code == 201, clone.text
+    draft = clone.json()["data"]
+    assert (draft["strategy_id"], draft["version"], draft["state"]) == (
+        "alpha",
+        2,
+        "draft",
+    )
+
+    def read(
+        state: str | None = None, *, prior: bool = False
+    ) -> set[tuple[str, int, str, str]]:
+        params = {"state": state} if state else {}
+        if prior:
+            params["include_prior_active"] = "true"
+        response = client.get(base, params=params)
+        assert response.status_code == 200, response.text
+        return {
+            (item["strategy_id"], item["version"], item["name"], item["state"])
+            for item in response.json()["data"]["strategies"]
+            if item["strategy_id"] in {"alpha", "candidate"}
+        }
+
+    latest = {("alpha", 2, "草稿二", "draft"), ("candidate", 1, "同名策略", "draft")}
+    assert read() == read("draft") == latest
+    # The catalog's continuation and clone operations take only the strategy
+    # ID and therefore must never offer a non-latest version as their source.
+    assert read("active") == set()
+    assert read("active", prior=True) == {("alpha", 1, "同名策略", "active")}
+    for params in (
+        {"include_prior_active": "true"},
+        {"include_prior_active": "true", "state": "draft"},
+    ):
+        invalid = client.get(base, params=params)
+        assert invalid.status_code == 422
+        error = invalid.json()
+        assert error["error_code"] == "STRATEGY_INVALID"
+        assert len(error["errors"]) == 1
+        field = error["errors"][0]
+        assert field["pointer"] == "query.include_prior_active"
+        assert field["code"] == "STRATEGY_INVALID"
+        assert "state=active" in field["detail"]
+    assert client.get(f"{base}/alpha").json()["data"]["name"] == "草稿二"
+    next_draft = client.post(f"{base}/alpha/clone", json={"new_name": "草稿三"}).json()[
+        "data"
+    ]
+    assert next_draft["parent_version"] == 2
+    assert next_draft["version"] == 3
+    assert read("active") == set()
+    assert read("active", prior=True) == {("alpha", 1, "同名策略", "active")}
+    assert client.post(f"{base}/alpha/archive").status_code == 200
+    assert read("active") == read("active", prior=True) == set()
+
+
+@pytest.mark.parametrize("owner", ["owner", "o" * 128])
+def test_portfolio_rebind_accepts_full_length_ids_from_its_own_conflict(
+    track2_client: tuple[TestClient, list[date], Path], owner: str
+) -> None:
+    client, _, _ = track2_client
+    binding_url, reviewed = _paper_rebind_case(client, owner)
+    portfolio = "P" * 128
+    configured = client.put(
+        binding_url, json={"strategy_portfolio_id": portfolio, "auto_follow": True}
+    )
+    assert configured.status_code == 200, configured.text
+    path = "/api/v1/strategies/candidate/activate"
+    conflict = client.post(path, json=reviewed)
+    assert conflict.status_code == 409, conflict.text
+    prior = conflict.json()["details"]["bound_strategy_id"]
+    assert prior == f"portfolio:{portfolio}"
+    confirm = {**reviewed, "confirm_rebind": True}
+    invalid = client.post(
+        path, json={**confirm, "expected_bound_strategy_id": prior + "!"}
+    )
+    assert invalid.status_code == 422
+    activated = client.post(path, json={**confirm, "expected_bound_strategy_id": prior})
+    assert activated.status_code == 200, activated.text
+    assert (
+        activated.json()["data"]["paper_binding"]["rebound_from_strategy_id"] == prior
+    )
+
+
+def test_only_activation_releases_the_previous_revision_without_a_stale_receipt(
+    track2_client: tuple[TestClient, list[date], Path],
+) -> None:
+    client, _, _ = track2_client
+    binding_url, _ = _paper_rebind_case(client, "owner")
+    path = "/api/v1/strategies/owner"
+    clone = client.post(f"{path}/clone", json={})
+    assert clone.status_code in (200, 201), clone.text
+    draft = clone.json()["data"]
+    assert draft["version"] == 2
+    result = client.post(
+        f"{path}/activate",
+        json={
+            "strategy_version": draft["version"],
+            "expected_spec_hash": draft["spec_hash"],
+            "auto_follow_paper": False,
+            "paper_binding_mode": "none",
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert client.get(binding_url).json()["data"]["auto_follow"] is False
+    receipt = result.json()["data"]
+    assert receipt["state"] == "active"
+    assert receipt["version"] == 2
+    assert receipt["paper_binding"] is None
+    reopened = client.get(path).json()["data"]
+    assert reopened["auto_follow_paper"] is False
+    assert reopened["paper_binding"]["auto_follow"] is False
+    assert reopened["paper_binding"]["next_signal_date"] is None
+
+
+@pytest.mark.parametrize(
+    ("change", "account_choice"),
+    [
+        ("confirm", "later"),
+        ("confirm", "owner"),
+        ("archive", "later"),
+        ("archive", "owner"),
+        ("disable", "later"),
+        ("disable", "owner"),
+        ("confirm_first", "later"),
+    ],
+)
+def test_paper_binding_race_never_overwrites_a_later_account_choice(
+    track2_client: tuple[TestClient, list[date], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    account_choice: str,
+) -> None:
+    """Exercise both orders, keeping a later account edit authoritative."""
+    client, _, _ = track2_client
+    binding_url, reviewed = _paper_rebind_case(client, "owner")
+    base = "/api/v1/strategies"
+    if change in ("confirm", "confirm_first"):
+        path = f"{base}/candidate/activate"
+        conflict = client.post(path, json=reviewed)
+        assert conflict.status_code == 409
+        body = {
+            **reviewed,
+            "confirm_rebind": True,
+            "expected_bound_strategy_id": conflict.json()["details"][
+                "bound_strategy_id"
+            ],
+        }
+    elif change == "archive":
+        path, body = f"{base}/owner/archive", {}
+    else:
+        path, body = f"{base}/owner/activate", {"paper_binding_mode": "none"}
+    ready, release = Event(), Event()
+    write = SqlitePaperSessionStore.upsert_auto_follow_binding
+    disable = SqlitePaperSessionStore.disable_auto_follow_for_strategy
+
+    def interleave_release(
+        store: SqlitePaperSessionStore, strategy_id: str, now: datetime
+    ) -> None:
+        ready.set()
+        assert release.wait(timeout=10)
+        disable(store, strategy_id, now)
+
+    def interleave(
+        store: SqlitePaperSessionStore,
+        binding: PaperAutoFollowBinding,
+        *,
+        expected: PaperBindingExpectation = "any",
+    ) -> PaperAutoFollowBinding:
+        if change == "confirm_first" and not ready.is_set():
+            saved = write(store, binding, expected=expected)
+            ready.set()
+            assert release.wait(timeout=10)
+            return saved
+        if not ready.is_set():
+            ready.set()
+            assert release.wait(timeout=10)
+        return write(store, binding, expected=expected)
+
+    monkeypatch.setattr(
+        SqlitePaperSessionStore, "upsert_auto_follow_binding", interleave
+    )
+    monkeypatch.setattr(
+        SqlitePaperSessionStore, "disable_auto_follow_for_strategy", interleave_release
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, path, json=body)
+        try:
+            assert ready.wait(timeout=10)
+            later = client.put(
+                binding_url,
+                json={
+                    "strategy_id": account_choice,
+                    "auto_follow": True,
+                    "price_mode": "next_vwap",
+                },
+            )
+            assert later.status_code == 200, later.text
+        finally:
+            release.set()
+        result = pending.result(timeout=10)
+    actual = client.get(binding_url).json()["data"]
+    assert actual["strategy_id"] == account_choice
+    assert actual["auto_follow"] is (change == "confirm" or account_choice == "later")
+    assert actual["price_mode"] == "next_vwap"
+    if change == "confirm":
+        assert result.status_code == 409, result.text
+        assert result.json()["error_code"] == "PAPER_BINDING_CHANGED"
+        assert client.get(f"{base}/candidate").json()["data"]["state"] == "draft"
+    else:
+        assert result.status_code == 200, result.text
+        if change == "confirm_first":
+            assert result.json()["data"]["state"] == "active"
+            assert result.json()["data"]["paper_binding"] is None
+            assert (
+                client.get(f"{base}/candidate").json()["data"]["paper_binding"] is None
+            )
+
+
+def test_rebind_confirmation_is_only_for_the_displaced_strategy(
+    track2_client: tuple[TestClient, list[date], Path],
+) -> None:
+    client, _, _ = track2_client
+    base = "/api/v1/strategies"
+    for sid in ("owner", "replacement", "candidate"):
+        created = client.post(base, json=_strategy_payload(sid, name=sid))
+        assert created.status_code == 201, created.text
+    draft = client.get(f"{base}/candidate").json()["data"]
+    first = client.post(
+        f"{base}/owner/activate", json={"paper_binding_mode": "auto_create_dedicated"}
+    )
+    target = first.json()["data"]["paper_binding"]["account_id"]
+    mode = {"paper_binding_mode": "bind_existing", "target_paper_account_id": target}
+    reviewed = {
+        **mode,
+        "strategy_version": draft["version"],
+        "expected_spec_hash": draft["spec_hash"],
+    }
+    path = f"{base}/candidate/activate"
+    conflict = client.post(path, json=reviewed)
+    assert conflict.status_code == 409
+    prior = conflict.json()["details"]["bound_strategy_id"]
+    assert prior == "owner"
+    displaced = client.post(
+        f"{base}/replacement/activate", json={**mode, "confirm_rebind": True}
+    )
+    assert displaced.status_code == 200, displaced.text
+    confirm = {**reviewed, "confirm_rebind": True}
+    for bound in ({}, {"expected_bound_strategy_id": prior}):
+        stale = client.post(path, json={**confirm, **bound})
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["details"]["bound_strategy_id"] == "replacement"
+        assert client.get(f"{base}/candidate").json()["data"]["state"] == "draft"
+        assert (
+            client.get(f"{base}/replacement").json()["data"]["paper_binding"][
+                "account_id"
+            ]
+            == target
+        )
+    result = client.post(
+        path, json={**confirm, "expected_bound_strategy_id": "replacement"}
+    )
+    assert result.status_code == 200, result.text
+    assert (
+        result.json()["data"]["paper_binding"]["rebound_from_strategy_id"]
+        == "replacement"
+    )

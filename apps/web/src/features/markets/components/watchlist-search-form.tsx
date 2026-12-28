@@ -13,6 +13,7 @@ export function WatchlistSearchForm({
 	readonly savedIds: readonly number[];
 	readonly searchCatalog: WatchlistSearchFn;
 }) {
+	const [composing, setComposing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const [term, setTerm] = useState("");
 	const results = useInfiniteQuery(marketsQueries.watchlistSearch(term, searchCatalog));
@@ -22,6 +23,7 @@ export function WatchlistSearchForm({
 	function submit(event: React.FormEvent): void {
 		event.preventDefault();
 		const next = draft.trim();
+		if (composing || !next) return;
 		if (next === term) {
 			void results.refetch();
 			return;
@@ -37,14 +39,20 @@ export function WatchlistSearchForm({
 					<input
 						aria-label="搜索代码或名称"
 						value={draft}
-						onChange={(event) => setDraft(event.currentTarget.value)}
+						onCompositionStart={() => setComposing(true)}
+						onCompositionEnd={() => setComposing(false)}
+						onChange={(event) => {
+							const next = event.currentTarget.value;
+							setDraft(next);
+							if (next.trim() !== term) setTerm("");
+						}}
 						className="rounded-(--radius-3) border border-(--color-border-primary) bg-(--color-surface-1) px-3 py-2 text-sm text-(--color-foreground)"
 						placeholder="例如 贵州茅台 / 600519 / 510300.SH"
 					/>
 				</label>
 				<button
 					type="submit"
-					disabled={draft.trim().length === 0}
+					disabled={composing || draft.trim().length === 0}
 					className="w-full rounded-(--radius-3) bg-(--action-primary-bg) px-3 py-2 text-sm font-medium text-(--action-primary-fg) transition-colors hover:bg-(--action-primary-hover) disabled:opacity-50"
 				>
 					检索

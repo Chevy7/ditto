@@ -14,7 +14,7 @@ export function WatchlistOverlay({
 	readonly active: WatchlistOverlayId | null;
 	readonly addForm: ReactNode;
 	readonly count: number;
-	readonly onClear: () => void;
+	readonly onClear: (() => void) | undefined;
 	readonly onClose: () => void;
 }) {
 	if (!active) return null;
@@ -32,7 +32,7 @@ export function WatchlistOverlay({
 						<Button type="button" variant="outline" onClick={onClose}>
 							取消
 						</Button>
-						<Button type="button" variant="destructive" disabled={count === 0} onClick={onClear}>
+						<Button type="button" variant="destructive" disabled={count === 0 || !onClear} onClick={onClear}>
 							确认清空
 						</Button>
 					</>
@@ -43,7 +43,9 @@ export function WatchlistOverlay({
 				addForm
 			) : (
 				<p className="rounded-(--radius-md) border border-(--color-risk-warning)/40 bg-(--color-risk-warning)/5 p-3 text-xs leading-5 text-(--color-risk-warning-fg)">
-					此操作将清空本机自选清单（热备可恢复），不会删除标的目录或历史行情数据。
+					{onClear
+						? "此操作将清空本机自选清单（热备可恢复），不会删除标的目录或历史行情数据。"
+						: "清单正在更新或尚未核实。取消后请重新核对清单。"}
 				</p>
 			)}
 		</PageActionOverlay>

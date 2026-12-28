@@ -518,7 +518,10 @@ export function InstrumentChartView({
 		indicators: indicatorKinds,
 		startDate: effectiveStartDate,
 	});
-	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate: effectiveStartDate, endDate: effectiveEndDate });
+	const navQuery = useEtfNav(!chartAsOf && isEtf && toggles.nav ? id : "", {
+		startDate: effectiveStartDate,
+		endDate: effectiveEndDate,
+	});
 	const capitalQuery = useCapitalProfile(period === "daily" && toggles.smartMoney ? id : "", {
 		startDate: effectiveStartDate,
 		endDate: effectiveEndDate,

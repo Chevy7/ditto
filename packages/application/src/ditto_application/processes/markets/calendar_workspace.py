@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
+from sqlite3 import DatabaseError
 from typing import Literal
 from uuid import uuid4
 
 import polars as pl
 from ditto_data.lake.corporate_events import (
+    active_event_versions,
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
 )
@@ -23,22 +25,46 @@ from ditto_execution.contracts import (
     MarketWorkspaceStorePort,
     SignalExecutionPlanStorePort,
 )
+from ditto_execution.errors import ExecutionError
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.scalars import finite_float as _safe_float
-from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
+from ditto_portfolio.account_ledger import (
+    AccountEventJournalPort,
+    AccountKind,
+    AccountLedgerError,
+)
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     is_consolidated_manual_account_id,
 )
 from ditto_portfolio.signal_execution_plan import (
+    SignalExecutionPlanError,
     compute_plan_progress,
 )
 
+from ditto_application.contracts.lake_generation import require_lake_generation
+from ditto_application.contracts.markets_calendar import (
+    CalendarGap,
+    CorporateCategory,
+    DisclosureStatus,
+)
 from ditto_application.exceptions import (
     AppCommandError,
+    AppError,
+    AppErrorCategory,
     AppNotFoundError,
     AppQueryError,
+)
+from ditto_application.processes.markets.calendar_disclosures import (
+    UnlockBatch,
+    disclosure_id,
+    disclosure_status,
+    monthly_notices,
+    repurchase_summary,
+    source_group,
+    unlock_batches,
+    unlock_breakdown,
 )
 from ditto_application.processes.portfolio.signal_plans import (
     PlanLedger,
@@ -47,6 +73,7 @@ from ditto_application.processes.portfolio.signal_plans import (
 )
 
 __all__ = [
+    "CalendarDisclosureDetail",
     "CalendarEventItemView",
     "CalendarEventSource",
     "CalendarHoldingAlertStatus",
@@ -58,6 +85,16 @@ __all__ = [
 ]
 
 type CalendarEventSource = Literal["lake_corporate", "macro_calendar", "custom"]
+_SOURCE_FAILURES = (
+    OSError,
+    DatabaseError,
+    ExecutionError,
+    AppError,
+    AccountLedgerError,
+    SignalExecutionPlanError,
+    pl.exceptions.PolarsError,
+    LookupError,
+)
 _LARGE_UNLOCK_RATIO = 0.05
 
 
@@ -70,9 +107,13 @@ class _LakeCalendarContext:
     shares_by_iid: dict[int, int]
     ever_held: set[int]
     plan_by_iid: dict[int, CalendarPlanProgressSummary]
+    unavailable: set[CalendarGap] = field(default_factory=set)
+    detail: bool = False
 
 
-type CalendarHoldingAlertStatus = Literal["holding", "exiting", "exited", "none"]
+type CalendarHoldingAlertStatus = Literal[
+    "holding", "exiting", "exited", "none", "unknown"
+]
 
 _SOURCE_ORDER: dict[CalendarEventSource, int] = {
     "lake_corporate": 0,
@@ -113,8 +154,8 @@ class CalendarEventItemView:
     instrument_name: str | None = None
     ann_date: date | None = None
     holding_alert_status: CalendarHoldingAlertStatus = "none"
-    holding_alert_active: bool = False
-    current_shares: int = 0
+    holding_alert_active: bool | None = False
+    current_shares: int | None = 0
     cash_div_per_share: float | None = None
     estimated_dividend_payout: float | None = None
     float_share: float | None = None
@@ -123,6 +164,18 @@ class CalendarEventItemView:
     plan_progress: CalendarPlanProgressSummary | None = None
     notes: str = ""
     editable: bool = False
+    source_group: str | None = None
+    disclosure_status: DisclosureStatus = "disclosure"
+    has_full_summary: bool = False
+    unlock_batches: tuple[UnlockBatch, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarDisclosureDetail:
+    event_id: str
+    summary: str
+    lake_generation_id: int
+    unlock_batches: tuple[UnlockBatch, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +186,10 @@ class MarketsCalendarView:
     end_date: date
     clock: QueryClock
     events: tuple[CalendarEventItemView, ...]
-    active_holding_alert_count: int
-    exited_holding_event_count: int
+    lake_generation_id: int
+    active_holding_alert_count: int | None
+    exited_holding_event_count: int | None
+    unavailable_sources: tuple[CalendarGap, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,10 +283,11 @@ class MarketsCalendarService:
         ever_held: set[int] = set()
         ledgers: dict[str, PlanLedger] = {}
         consolidated_manual = is_consolidated_manual_account_id(account_id)
+        selected_account = None if consolidated_manual else account_id
         as_of_iso = clock.as_of_date.isoformat()
         for acct in self._journal.list_accounts():
-            if account_id is not None and not consolidated_manual:
-                if acct.account_id != account_id:
+            if selected_account is not None:
+                if acct.account_id != selected_account:
                     continue
             elif acct.kind is not AccountKind.MANUAL:
                 continue
@@ -255,9 +311,9 @@ class MarketsCalendarService:
                 qty = int(pos.quantity)
                 if qty > 0:
                     shares_by_iid[iid] = shares_by_iid.get(iid, 0) + qty
-        records = self._plans.list_plans(
-            account_id=None if consolidated_manual else account_id
-        )
+        if selected_account is not None and selected_account not in ledgers:
+            raise AppNotFoundError("无法核实日历所选账户")
+        records = self._plans.list_plans(account_id=selected_account)
         selected = unambiguous_plans(
             (
                 p
@@ -317,27 +373,22 @@ class MarketsCalendarService:
             return "exited", False, 0, plan_prog
         return "none", False, 0, None
 
-    def _safe_query_lake(self, dataset_key: str, *, clock: QueryClock) -> pl.DataFrame:
-        try:
-            return self._lake.query(dataset_key, clock=clock)
-        except (FileNotFoundError, LookupError, OSError):
-            return pl.DataFrame()
-
     def _load_latest_closes(
         self,
         instrument_ids: Sequence[int],
         *,
-        clock: QueryClock,
+        ctx: _LakeCalendarContext,
     ) -> dict[int, float]:
         if not instrument_ids:
             return {}
         try:
             df = self._lake.query(
                 "eq_bar_daily",
-                clock=clock,
+                clock=ctx.clock,
                 instrument_ids=list(dict.fromkeys(instrument_ids)),
             )
-        except (FileNotFoundError, LookupError, OSError):
+        except _SOURCE_FAILURES:
+            ctx.unavailable.add("prices")
             return {}
         if df.is_empty() or "close" not in df.columns:
             return {}
@@ -365,17 +416,33 @@ class MarketsCalendarService:
     def _collect_dividend_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        raw_div_df = self._safe_query_lake("corp_dividend_events", clock=ctx.clock)
-        div_df = resolve_implemented_dividends(
+        raw_div_df = self._lake.query(
+            "corp_dividend_events", clock=ctx.clock, require_partition=True
+        )
+        if not raw_div_df.is_empty():
+            # Each ruling covers one (instrument, ex-date). Apply it to whole
+            # groups after visibility and revisions, including prior-month notices.
+            raw_div_df = active_event_versions(
+                raw_div_df, as_of=ctx.clock.as_of_date
+            ).filter(pl.col("ex_date").is_between(ctx.start_date, ctx.end_date))
+        resolved = resolve_implemented_dividends(
             raw_div_df,
             clock=ctx.clock,
             reference_store=self._control,
-        ).frame
+        )
+        if any(
+            ctx.start_date <= c.ex_date <= ctx.end_date
+            for c in resolved.unresolved_conflicts
+        ):
+            ctx.unavailable.add("dividend")
+        div_df = resolved.frame
         if div_df.is_empty():
             return []
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
-        for row in div_df.to_dicts():
+        for row in div_df.filter(
+            pl.col("ex_date").is_between(ctx.start_date, ctx.end_date)
+        ).iter_rows(named=True):
             ev_date = _parse_date(row.get("ex_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
@@ -401,7 +468,7 @@ class MarketsCalendarService:
             )
             out.append(
                 CalendarEventItemView(
-                    event_id=f"lake:dividend:{iid}:{ev_date.isoformat()}",
+                    event_id=disclosure_id("dividend", row),
                     source="lake_corporate",
                     category="dividend",
                     event_date=ev_date,
@@ -428,20 +495,24 @@ class MarketsCalendarService:
     def _collect_share_unlock_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        flt_df = self._safe_query_lake("corp_share_unlock_events", clock=ctx.clock)
+        flt_df = self._lake.query(
+            "corp_share_unlock_events", clock=ctx.clock, require_partition=True
+        )
         if flt_df.is_empty():
             return []
-        flt_df = aggregate_share_float_by_unlock_date(flt_df)
-        flt_rows = [
-            r
-            for r in flt_df.to_dicts()
-            if (fd := _parse_date(r.get("unlock_date"))) is not None
-            and ctx.start_date <= fd <= ctx.end_date
-        ]
+        batches = unlock_batches(
+            flt_df, start=ctx.start_date, end=ctx.end_date, as_of=ctx.clock.as_of_date
+        )
+        breakdown = unlock_breakdown(batches)
+        flt_rows = aggregate_share_float_by_unlock_date(batches).to_dicts()
         if not flt_rows:
             return []
-        closes = self._load_latest_closes(
-            [int(r["instrument_id"]) for r in flt_rows], clock=ctx.clock
+        closes = (
+            {}
+            if ctx.detail
+            else self._load_latest_closes(
+                [int(r["instrument_id"]) for r in flt_rows], ctx=ctx
+            )
         )
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
@@ -478,7 +549,11 @@ class MarketsCalendarService:
             is_high = alert_active or (flt_ratio or 0.0) >= _LARGE_UNLOCK_RATIO
             out.append(
                 CalendarEventItemView(
-                    event_id=f"lake:share_unlock:{iid}:{ev_date.isoformat()}:{holder}",
+                    event_id=disclosure_id("share_unlock", row),
+                    has_full_summary=(iid, ev_date) in breakdown,
+                    unlock_batches=breakdown.get((iid, ev_date), ())
+                    if ctx.detail
+                    else (),
                     source="lake_corporate",
                     category="share_unlock",
                     event_date=ev_date,
@@ -505,12 +580,21 @@ class MarketsCalendarService:
     def _collect_earnings_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        earn_df = self._safe_query_lake("fin_earnings_events", clock=ctx.clock)
+        earn_df = self._lake.query(
+            "fin_earnings_events", clock=ctx.clock, require_partition=True
+        )
         if earn_df.is_empty():
             return []
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
-        for row in earn_df.to_dicts():
+        notices = monthly_notices(
+            earn_df,
+            start=ctx.start_date,
+            end=ctx.end_date,
+            as_of=ref_date,
+            earnings=True,
+        )
+        for row in notices.iter_rows(named=True):
             ev_date = _parse_date(row.get("ann_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
@@ -525,7 +609,9 @@ class MarketsCalendarService:
             )
             out.append(
                 CalendarEventItemView(
-                    event_id=f"lake:earnings:{iid}:{ev_type}:{ev_date.isoformat()}",
+                    event_id=disclosure_id("earnings", row),
+                    source_group=source_group("earnings", row),
+                    disclosure_status=disclosure_status(row),
                     source="lake_corporate",
                     category="earnings",
                     event_date=ev_date,
@@ -549,19 +635,27 @@ class MarketsCalendarService:
     def _collect_repurchase_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        rep_df = self._safe_query_lake("corp_repurchase_events", clock=ctx.clock)
+        rep_df = self._lake.query(
+            "corp_repurchase_events", clock=ctx.clock, require_partition=True
+        )
         if rep_df.is_empty():
             return []
         rep_df = classify_and_dedup_repurchases(rep_df)
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
-        for row in rep_df.to_dicts():
+        notices = monthly_notices(
+            rep_df,
+            start=ctx.start_date,
+            end=ctx.end_date,
+            as_of=ref_date,
+            earnings=False,
+        )
+        for row in notices.iter_rows(named=True):
             ev_date = _parse_date(row.get("ann_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
             iid = int(row["instrument_id"])
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
-            proc = str(row.get("stage") or "")
             status, alert_active, shares, plan_prog = self._resolve_holding_status(
                 instrument_id=iid,
                 shares_by_iid=ctx.shares_by_iid,
@@ -570,13 +664,15 @@ class MarketsCalendarService:
             )
             out.append(
                 CalendarEventItemView(
-                    event_id=f"lake:repurchase:{iid}:{ev_date.isoformat()}:{proc}",
+                    event_id=disclosure_id("repurchase", row),
+                    source_group=source_group("repurchase", row),
+                    disclosure_status=disclosure_status(row),
                     source="lake_corporate",
                     category="repurchase",
                     event_date=ev_date,
                     days_remaining=(ev_date - ref_date).days,
                     title=f"{name} 股份回购",
-                    summary=proc or "股份回购公告",
+                    summary=repurchase_summary(row),
                     country="CN",
                     importance="medium",
                     instrument_id=iid,
@@ -594,10 +690,17 @@ class MarketsCalendarService:
     def _collect_holder_trade_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        ht_df = self._safe_query_lake("corp_insider_trade_events", clock=ctx.clock)
+        ht_df = self._lake.query(
+            "corp_insider_trade_events", clock=ctx.clock, require_partition=True
+        )
         if ht_df.is_empty():
             return []
-        classified = classify_holder_trade_stage(ht_df)
+        # A classification group includes the disclosure day. Keep every sibling,
+        # including trades whose actual interval begins in a different month.
+        period = ht_df.filter(
+            pl.col("ann_date").is_between(ctx.start_date, ctx.end_date)
+        )
+        classified = classify_holder_trade_stage(period)
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
         stage_labels = {
@@ -605,7 +708,7 @@ class MarketsCalendarService:
             "plan_summary": "汇总",
             "actual": "实际",
         }
-        for row in classified.to_dicts():
+        for row in classified.unique(maintain_order=True).iter_rows(named=True):
             ev_date = _parse_date(row.get("ann_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
@@ -623,12 +726,6 @@ class MarketsCalendarService:
                 ever_held=ctx.ever_held,
                 plan_by_iid=ctx.plan_by_iid,
             )
-            begin_key = begin_d.isoformat() if begin_d is not None else "na"
-            close_key = close_d.isoformat() if close_d is not None else "na"
-            ev_id = (
-                f"holder_trade:{ts_code}:{ev_date.isoformat()}:{holder}:"
-                f"{in_de}:{begin_key}:{close_key}"
-            )
             interval_part = (
                 f"{begin_d.isoformat()}~{close_d.isoformat()}"
                 if begin_d is not None and close_d is not None
@@ -641,7 +738,7 @@ class MarketsCalendarService:
             ]
             out.append(
                 CalendarEventItemView(
-                    event_id=ev_id,
+                    event_id=disclosure_id("holder_trade", row),
                     source="lake_corporate",
                     category="holder_trade",
                     event_date=ev_date,
@@ -665,6 +762,8 @@ class MarketsCalendarService:
     def _collect_lake_events(
         self,
         *,
+        categories: set[str],
+        unavailable: set[CalendarGap],
         start_date: date,
         end_date: date,
         clock: QueryClock,
@@ -674,6 +773,7 @@ class MarketsCalendarService:
         plan_by_iid: dict[int, CalendarPlanProgressSummary],
     ) -> list[CalendarEventItemView]:
         ctx = _LakeCalendarContext(
+            unavailable=unavailable,
             start_date=start_date,
             end_date=end_date,
             clock=clock,
@@ -682,13 +782,79 @@ class MarketsCalendarService:
             ever_held=ever_held,
             plan_by_iid=plan_by_iid,
         )
-        return [
-            *self._collect_dividend_events(ctx),
-            *self._collect_share_unlock_events(ctx),
-            *self._collect_earnings_events(ctx),
-            *self._collect_repurchase_events(ctx),
-            *self._collect_holder_trade_events(ctx),
-        ]
+        events = []
+        for category, load in self._lake_sources().items():
+            if categories and category not in categories:
+                continue
+            try:
+                rows = load(ctx)
+            except _SOURCE_FAILURES:
+                unavailable.add(category)
+                continue
+            # A corrupt source cannot route two incompatible rows under one identity.
+            # Leave its source records intact and keep independent categories available.
+            if len({item.event_id for item in rows}) != len(rows):
+                unavailable.add(category)
+                continue
+            for item in rows:
+                events.append(
+                    replace(
+                        item, summary=item.summary[:95] + "…", has_full_summary=True
+                    )
+                    if len(item.summary) > 96
+                    else item
+                )
+        return events
+
+    def _lake_sources(
+        self,
+    ) -> dict[
+        CorporateCategory, Callable[[_LakeCalendarContext], list[CalendarEventItemView]]
+    ]:
+        return {
+            "dividend": self._collect_dividend_events,
+            "share_unlock": self._collect_share_unlock_events,
+            "earnings": self._collect_earnings_events,
+            "repurchase": self._collect_repurchase_events,
+            "holder_trade": self._collect_holder_trade_events,
+        }
+
+    def get_calendar_detail(
+        self,
+        *,
+        event_id: str,
+        event_date: date,
+        category: str,
+        clock: QueryClock,
+        lake_generation_id: int,
+    ) -> CalendarDisclosureDetail:
+        """Resolve only the original day, category, visible clock and lake version."""
+        require_lake_generation(self._lake.latest_generation_id(), lake_generation_id)
+        load = next(
+            (fn for key, fn in self._lake_sources().items() if key == category), None
+        )
+        if load is None:
+            raise AppNotFoundError("日历来源不存在")
+        ctx = _LakeCalendarContext(
+            event_date, event_date, clock, {}, {}, set(), {}, detail=True
+        )
+        try:
+            selected = [e for e in load(ctx) if e.event_id == event_id]
+        except _SOURCE_FAILURES as exc:
+            raise AppError(
+                "披露来源暂不可用",
+                category=AppErrorCategory.UNAVAILABLE,
+                error_code="CALENDAR_SOURCE_UNAVAILABLE",
+            ) from exc
+        require_lake_generation(self._lake.latest_generation_id(), lake_generation_id)
+        if len(selected) != 1:
+            raise AppNotFoundError("该披露已不可用。请重新选择")
+        return CalendarDisclosureDetail(
+            event_id,
+            selected[0].summary,
+            lake_generation_id,
+            selected[0].unlock_batches,
+        )
 
     def get_calendar(
         self,
@@ -707,19 +873,36 @@ class MarketsCalendarService:
                 code="CALENDAR_RANGE_INVALID",
             )
         resolved_clock = self._resolve_clock(clock=clock)
+        generation = self._lake.latest_generation_id()
         ref_date = resolved_clock.as_of_date
-        meta_by_id = {
-            row.instrument_id: row for row in self._control.list_instruments()
-        }
-        shares_by_iid, ever_held, plan_by_iid = self._collect_holding_and_plan_state(
-            clock=resolved_clock,
-            account_id=account_id,
-        )
+        unavailable: set[CalendarGap] = set()
+        allowed = {c.strip().lower() for c in categories or () if c.strip()}
+        if "unlock" in allowed:
+            allowed.add("share_unlock")
+        try:
+            meta_by_id = {
+                row.instrument_id: row for row in self._control.list_instruments()
+            }
+        except _SOURCE_FAILURES:
+            unavailable.add("instruments")
+            meta_by_id = {}
+        try:
+            shares_by_iid, ever_held, plan_by_iid = (
+                self._collect_holding_and_plan_state(
+                    clock=resolved_clock,
+                    account_id=account_id,
+                )
+            )
+        except _SOURCE_FAILURES:
+            unavailable.add("holdings")
+            shares_by_iid, ever_held, plan_by_iid = {}, set(), {}
 
         events: list[CalendarEventItemView] = []
         # Source 1: Lake v2 corporate events (strictly PIT via resolved_clock)
         events.extend(
             self._collect_lake_events(
+                categories=allowed,
+                unavailable=unavailable,
                 start_date=start_date,
                 end_date=end_date,
                 clock=resolved_clock,
@@ -745,10 +928,14 @@ class MarketsCalendarService:
                 )
             )
         # Source 3: Persisted user custom calendar events
-        custom_rows = self._market_store.list_calendar_custom_events(
-            start_date=start_date.isoformat(),
-            end_date=end_date.isoformat(),
-        )
+        try:
+            custom_rows = self._market_store.list_calendar_custom_events(
+                start_date=start_date.isoformat(),
+                end_date=end_date.isoformat(),
+            )
+        except _SOURCE_FAILURES:
+            unavailable.add("personal")
+            custom_rows = ()
         for row in custom_rows:
             ev_date = date.fromisoformat(row.event_date)
             meta = (
@@ -784,23 +971,37 @@ class MarketsCalendarService:
                 )
             )
 
-        if categories:
-            allowed = {c.strip().lower() for c in categories if c.strip()}
+        if allowed:
             expanded_cats = set(allowed)
             include_macro_source = "macro" in allowed
             include_custom_source = "personal" in allowed
             if include_macro_source:
                 expanded_cats.update({"fomc", "lpr", "cpi_ppi", "pmi"})
-            if "unlock" in allowed:
-                expanded_cats.add("share_unlock")
             events = [
                 ev
                 for ev in events
                 if ev.category.lower() in expanded_cats
-                or (include_macro_source and ev.source == "macro")
+                or (include_macro_source and ev.source == "macro_calendar")
                 or (include_custom_source and ev.source == "custom")
             ]
-        if holdings_only:
+        if "holdings" in unavailable:
+            events = (
+                []
+                if holdings_only
+                else [
+                    replace(
+                        e,
+                        holding_alert_status="unknown",
+                        holding_alert_active=None,
+                        current_shares=None,
+                        estimated_dividend_payout=None,
+                    )
+                    if e.instrument_id is not None
+                    else e
+                    for e in events
+                ]
+            )
+        elif holdings_only:
             events = [ev for ev in events if ev.holding_alert_status != "none"]
 
         events.sort(
@@ -810,15 +1011,19 @@ class MarketsCalendarService:
                 ev.event_id,
             )
         )
+        partial = bool(unavailable - {"prices", "instruments"})
         active_alerts = sum(1 for ev in events if ev.holding_alert_active)
         exited_events = sum(1 for ev in events if ev.holding_alert_status == "exited")
+        require_lake_generation(self._lake.latest_generation_id(), generation)
         return MarketsCalendarView(
+            lake_generation_id=generation,
             start_date=start_date,
             end_date=end_date,
             clock=resolved_clock,
             events=tuple(events),
-            active_holding_alert_count=active_alerts,
-            exited_holding_event_count=exited_events,
+            active_holding_alert_count=None if partial else active_alerts,
+            exited_holding_event_count=None if partial else exited_events,
+            unavailable_sources=tuple(sorted(unavailable)),
         )
 
     def create_custom_event(

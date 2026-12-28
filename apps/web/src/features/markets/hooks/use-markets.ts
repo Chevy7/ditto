@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { type QueryClockKey, selectQueryClockKey, useQueryClockStore } from "@/features/shell";
+import type { MarketProjection } from "../api/markets";
 import { liveMarketOverviewQueryOptions } from "../queries/live-overview";
 import { marketsKeys, marketsQueries } from "../queries/markets-queries";
 
@@ -59,12 +60,12 @@ export function useMacroQuadrants(lookbackYears = 10, enabled = true) {
 	return useQuery(marketsQueries.macro(lookbackYears, clock, enabled));
 }
 
-export function useIndustryHeatmap(enabled = true) {
+export function useIndustryHeatmap(projection: MarketProjection = "full") {
 	const clock = useActiveClockKey();
-	return useQuery(marketsQueries.industry(clock, enabled));
+	return useQuery(marketsQueries.industry(clock, true, projection));
 }
 
-export function useEtfRotation(enabled = true) {
+export function useEtfRotation(projection: MarketProjection = "full") {
 	const clock = useActiveClockKey();
-	return useQuery(marketsQueries.etf(clock, enabled));
+	return useQuery(marketsQueries.etf(clock, true, projection));
 }

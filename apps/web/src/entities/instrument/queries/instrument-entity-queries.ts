@@ -1,5 +1,11 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { fetchInstrumentById, readInstrumentLabels, searchInstrumentCatalog } from "../api/instrument-search";
+import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
+import type { PageAction } from "@/api/operation-result";
+import {
+	fetchInstrumentById,
+	type InstrumentLabel,
+	readInstrumentLabels,
+	searchInstrumentCatalog,
+} from "../api/instrument-search";
 import {
 	type ClockModeLiteral,
 	fetchIntradayBars,
@@ -32,6 +38,21 @@ export function chartMinuteClock(
 	};
 }
 
+const labelTtl = 5 * 60_000;
+const labelKey = (id: number) => ["instrument-labels", "id", id] as const;
+
+// The master identity is independent of the account and date of a review.
+// A new batch must not renew the freshness of reused labels.
+export function freshInstrumentLabels(client: QueryClient, ids: readonly number[]) {
+	const labels = new Map<number, InstrumentLabel>();
+	const cutoff = Date.now() - labelTtl;
+	for (const id of ids) {
+		const state = client.getQueryState<InstrumentLabel>(labelKey(id));
+		if (state?.data && !state.isInvalidated && state.dataUpdatedAt > cutoff) labels.set(id, state.data);
+	}
+	return labels;
+}
+
 export const instrumentEntityQueries = {
 	autocompleteSearch: (query: string, options?: { readonly enabled?: boolean | undefined }) =>
 		queryOptions({
@@ -43,9 +64,20 @@ export const instrumentEntityQueries = {
 	displayNames: (ids: readonly number[]) =>
 		queryOptions({
 			queryKey: ["instrument-labels", ids] as const,
-			queryFn: ({ signal }) => readInstrumentLabels(ids, signal),
+			queryFn: async ({ client, signal }) => {
+				const labels = freshInstrumentLabels(client, ids);
+				const missing = ids.filter((id) => !labels.has(id));
+				const fresh = await readInstrumentLabels(missing, signal);
+				signal.throwIfAborted();
+				for (const [id, label] of fresh) {
+					client.setQueryData(labelKey(id), label);
+					labels.set(id, label);
+				}
+				return labels;
+			},
 			enabled: ids.length > 0,
-			staleTime: 5 * 60 * 1000,
+			gcTime: 0,
+			staleTime: 0,
 			retry: 0,
 		}),
 	seedIdentity: (instrumentId: number, options?: { readonly enabled?: boolean | undefined }) =>
@@ -213,6 +245,7 @@ export const instrumentEntityQueries = {
 			retry: false,
 		}),
 	watchlistItems: (options?: {
+		readonly beginRead?: (signal: AbortSignal) => PageAction;
 		readonly accountId?: string | undefined;
 		readonly enabled?: boolean | undefined;
 		readonly staleTime?: number | undefined;
@@ -220,7 +253,7 @@ export const instrumentEntityQueries = {
 	}) =>
 		queryOptions({
 			queryKey: watchlistItemsKeys.list(options?.accountId),
-			queryFn: ({ signal }) => listWatchlistItems(options?.accountId, signal),
+			queryFn: ({ signal }) => listWatchlistItems(options?.accountId, signal, options?.beginRead?.(signal)),
 			...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
 			...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 			...(options?.retry !== undefined ? { retry: options.retry } : {}),

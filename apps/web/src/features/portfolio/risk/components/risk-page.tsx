@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { readFailure } from "@/api/operation-result";
 import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { FilterDrawerTrigger, HairlineBand, HairlineBandCell, WorkspaceSplitLayout } from "@/components/layout";
@@ -17,6 +18,7 @@ import {
 import { type DecisionContextAnomaly, type QueryClockPhase, useQueryClockStore } from "@/entities/query-clock";
 import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
 import type {
@@ -676,7 +678,16 @@ export function RiskPage({
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : (!restored && riskQuery.isError) || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
-					风险总览加载失败：{describeApiError(riskQuery.error, "请稍后重试")}
+					风险总览{readFailure(riskQuery.error)}{" "}
+					<button
+						type="button"
+						className="underline underline-offset-2 mr-2"
+						disabled={riskQuery.isFetching}
+						onClick={() => void riskQuery.refetch()}
+					>
+						重试风险总览
+					</button>
+					<ActionDiagnostic operation="risk" error={riskQuery.error} />
 				</div>
 			) : (
 				<>

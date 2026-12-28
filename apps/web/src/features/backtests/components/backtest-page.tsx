@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
@@ -17,7 +17,7 @@ import {
 	markIndependentCompareTab,
 	parseBacktestRouteSearch,
 } from "@/lib/recent-research";
-import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest, pollBacktestRun } from "../api/backtests";
+import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest } from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
 import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
@@ -104,7 +104,7 @@ function ReportWorkspace({
 	const isHistoricalMode = clockMode === "historical";
 	const [notesOpen, setNotesOpen] = useState(false);
 	const runId = id ?? "";
-	const runQuery = useBacktestRun(runId);
+	const runQuery = useBacktestRun(runId, "follow");
 	const isIndependentTab = routeSearch.compareTab === "1";
 	// Mark session isolation synchronously before child effects mount so ?compareTab=1 never overwrites primary Today snapshot.
 	if (isIndependentTab) {
@@ -146,29 +146,6 @@ function ReportWorkspace({
 		pinnedDate: routeSearch.pinnedDate ?? null,
 	});
 
-	const pollAbortRef = useRef<AbortController | null>(null);
-	const runStatus = runQuery.data?.status;
-	const runInProgress = isBacktestInProgress(runStatus);
-
-	// Track 2 live stage polling via pollBacktestRun (aborts cleanly on unmount without cancelling server run)
-	useEffect(() => {
-		if (!runId || !runInProgress) return;
-		const controller = new AbortController();
-		pollAbortRef.current = controller;
-		void pollBacktestRun(runId, {
-			signal: controller.signal,
-			intervalMs: 1500,
-			cancelOnAbort: false,
-			onProgress: (nextRun) => {
-				queryClient.setQueryData(backtestKeys.run(runId), nextRun);
-			},
-		}).catch(() => undefined);
-		return () => {
-			controller.abort();
-			if (pollAbortRef.current === controller) pollAbortRef.current = null;
-		};
-	}, [queryClient, runId, runInProgress]);
-
 	// Keep active tab synced when navigating via Today 一键续研 or Judgment reopen
 	useEffect(() => {
 		if (routeSearch.tab) setTab(routeSearch.tab);
@@ -176,7 +153,7 @@ function ReportWorkspace({
 
 	const compareRunQueries = useQueries({
 		queries: activeCompareIds.map((targetId) =>
-			backtestRunDetailQueryOptions(targetId, { enabled: tab === "compare" }),
+			backtestRunDetailQueryOptions(targetId, { enabled: tab === "compare" && targetId !== runId }),
 		),
 	});
 	const compareRuns = compareRunQueries.flatMap((q): BacktestRun[] => (q.data && !q.isError ? [q.data] : []));
@@ -184,12 +161,21 @@ function ReportWorkspace({
 
 	const exportMutation = useMutation({ mutationFn: exportReport });
 	const cancelMutation = useMutation({
-		mutationFn: async () => {
-			pollAbortRef.current?.abort();
-			return cancelBacktestRun(runId);
+		mutationFn: cancelBacktestRun,
+		retry: false,
+		onSettled: async (_result, _error, target) => {
+			// A lost receipt or 409 may mean publication won. Replace any old
+			// in-flight read before inspecting the durable winner.
+			const exact = { queryKey: backtestKeys.run(target), exact: true };
+			await queryClient.cancelQueries(exact);
+			await Promise.all([
+				queryClient.invalidateQueries(exact),
+				queryClient.invalidateQueries({ queryKey: backtestKeys.runs() }),
+			]);
 		},
-		onSuccess: () => void runQuery.refetch(),
 	});
+	const cancelledHere = cancelMutation.variables === runId;
+	const cancellationUnknown = cancelledHere && cancelMutation.isError;
 
 	if (runQuery.isLoading) {
 		return (
@@ -205,6 +191,8 @@ function ReportWorkspace({
 	if (runQuery.error || !runQuery.data) {
 		const error = runQuery.error;
 		const message = error ? describeApiError(error) : "回测运行不存在";
+		const last = runQuery.data;
+		const lastProgress = last ? runProgress(last) : null;
 		return (
 			<section
 				aria-label="回测结果工作台"
@@ -216,8 +204,17 @@ function ReportWorkspace({
 						{message}
 					</p>
 					<p className="text-xs text-(--color-foreground-secondary)">
-						运行身份未确认前，不展示绩效、净值、成交或审计数据。
+						{last ? (
+							<>
+								上次确认 {formatRunTime(new Date(runQuery.dataUpdatedAt).toISOString())} · {last.runId} ·{" "}
+								{lastProgress ? `${lastProgress.stage} · ${lastProgress.detail}` : runOutcome(last)}
+							</>
+						) : (
+							"运行身份未确认前，不展示绩效、净值、成交或审计数据。"
+						)}
 					</p>
+					{cancellationUnknown && <p role="status">取消结果待核实，请先重查原运行。</p>}
+					{lastProgress && <p className="text-xs">进度读取中断，任务可能仍在后台执行。</p>}
 					<Button size="sm" variant="outline" className="self-start" onClick={() => void runQuery.refetch()}>
 						重试回测运行
 					</Button>
@@ -446,11 +443,20 @@ function ReportWorkspace({
 										currentStage={run.currentStep || progress.stage}
 										progressPct={progress.percent}
 										detailText={`${progress.stage} · ${progress.detail}`}
-										cancellable
-										cancelling={cancelMutation.isPending}
-										onCancel={() => cancelMutation.mutate()}
+										cancellable={run.currentStep !== "publishing_report"}
+										cancelling={cancelledHere && cancelMutation.isPending}
+										onCancel={() => cancelMutation.mutate(runId)}
 										testId="backtest-live-progress"
 									/>
+									{cancelledHere && !cancelMutation.isIdle && (
+										<p role="status" className="text-xs">
+											{cancelMutation.isPending
+												? "已请求取消，正在核对原运行…"
+												: cancellationUnknown
+													? "取消结果待核实，当前运行仍未结束。"
+													: "已收到取消回执，正在核对最终状态。"}
+										</p>
+									)}
 								</div>
 							) : hasReport && run.status === "completed" ? (
 								<BacktestKpiStrip jobId={runId} />
@@ -581,6 +587,7 @@ function ReportWorkspace({
 										<BacktestTrades
 											key={runId}
 											jobId={runId}
+											runMode="snapshot"
 											{...(onOpenTradeQuickChart ? { onOpenQuickChart: onOpenTradeQuickChart } : {})}
 										/>
 									</div>

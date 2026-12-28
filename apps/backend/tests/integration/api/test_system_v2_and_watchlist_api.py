@@ -152,9 +152,15 @@ class _FakeMetadataFacade:
         exchange: str | None = None,
         is_active: bool | None = True,
         source_tickers: list[str] | None = None,
+        instrument_ids: list[int] | None = None,
         search: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> pl.DataFrame:
         df = self._frame
+        if instrument_ids is not None:
+            df = df.filter(pl.col("instrument_id").is_in(instrument_ids))
+        if excluded_asset_classes:
+            df = df.filter(~pl.col("asset_class").is_in(excluded_asset_classes))
         if asset_class is not None:
             df = df.filter(pl.col("asset_class") == asset_class)
         if exchange is not None:
@@ -175,8 +181,10 @@ class _FakeMetadataFacade:
         exchange: str | None = None,
         is_active: bool | None = None,
         search: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> tuple[int, dict[str, int]]:
         df = self.find_securities(
+            excluded_asset_classes=excluded_asset_classes,
             asset_class=asset_class,
             exchange=exchange,
             is_active=is_active,

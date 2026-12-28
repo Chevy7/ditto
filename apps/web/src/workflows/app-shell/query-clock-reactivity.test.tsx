@@ -479,7 +479,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		);
 
 		function LiveTodayProbe() {
-			const todayQuery = useTodaySummary("manual-a");
+			const { summaryQuery: todayQuery } = useTodaySummary("manual-a");
 			const probe = todayQuery.data?.market_breadth
 				? `snapshot-${todayQuery.data.market_breadth.trade_date}-g${todayQuery.data.market_breadth.up_count - 2500}`
 				: "loading";
@@ -641,7 +641,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		}
 
 		function MultiMountHarness({ showExtra }: { readonly showExtra: boolean }) {
-			const todayQuery = useTodaySummary("manual-a");
+			const { summaryQuery: todayQuery } = useTodaySummary("manual-a");
 			const probe = todayQuery.data?.market_breadth
 				? `snapshot-${todayQuery.data.market_breadth.trade_date}-g${todayQuery.data.market_breadth.up_count - 2500}`
 				: "loading";

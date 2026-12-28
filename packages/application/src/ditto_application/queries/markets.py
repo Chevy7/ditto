@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Final, Literal
 
@@ -367,6 +367,7 @@ class IndustryHeatmapView:
     total_amount: float
     total_circ_mv: float
     industries: tuple[IndustryHeatmapGroupView, ...]
+    formal_industry_count: int = 0
     advancing_formal_count: int = 0
     effective_formal_count: int = 0
     expected_formal_count: int = 31
@@ -431,6 +432,53 @@ class ETFRotationView:
     groups: tuple[ETFRotationGroupView, ...]
     current_quote_count: int = 0
     lake_generation_id: int | None = None
+
+
+def _leading_industries(
+    groups: tuple[IndustryHeatmapGroupView, ...],
+) -> tuple[IndustryHeatmapGroupView, ...]:
+    # Stable order keeps the full heatmap's amount/code order for tied returns.
+    ordered = sorted(
+        groups,
+        key=lambda g: (
+            g.weighted_pct_change
+            if g.weighted_pct_change is not None
+            else float("-inf")
+        ),
+        reverse=True,
+    )
+    return tuple(replace(g, constituents=()) for g in ordered[:24])
+
+
+def _quoted_on(item: ETFRotationItemView, day: date | None) -> bool:
+    return (
+        day is not None
+        and item.trade_date == day
+        and item.close is not None
+        and item.close > 0
+    )
+
+
+def _leading_etf_ids(
+    groups: Sequence[ETFRotationGroupView], day: date | None
+) -> set[int]:
+    ordered = sorted(
+        (item for group in groups for item in group.items if _quoted_on(item, day)),
+        key=lambda it: it.return_20d if it.return_20d is not None else float("-inf"),
+        reverse=True,
+    )
+    return {item.instrument_id for item in ordered[:6]}
+
+
+def _by_instrument(frame: pl.DataFrame) -> dict[int, pl.DataFrame]:
+    """Keep histories columnar until the single-instrument calculation."""
+    if frame.is_empty():
+        return {}
+    ordered = frame.sort(["instrument_id", "trade_date"], maintain_order=True)
+    return {
+        int(part.item(0, "instrument_id")): part
+        for part in ordered.partition_by("instrument_id")
+    }
 
 
 def _empty_macro_quadrants(lookback_years: int) -> MacroQuadrantsView:
@@ -1007,6 +1055,7 @@ class MarketsQueryFacade:
         self,
         *,
         clock: QueryClock | None = None,
+        overview: bool = False,
     ) -> IndustryHeatmapView:
         """Assemble SW L1 industry treemap with explicit missing/suspended statuses."""
         generation = self._lake.latest_generation_id()
@@ -1143,7 +1192,10 @@ class MarketsQueryFacade:
             trade_date=trade_date,
             total_amount=total_amount,
             total_circ_mv=total_circ_mv,
-            industries=formal_groups,
+            formal_industry_count=len(formal_groups),
+            industries=_leading_industries(formal_groups)
+            if overview
+            else formal_groups,
             advancing_formal_count=advancing_formal,
             effective_formal_count=effective_formal,
             expected_formal_count=31,
@@ -1401,10 +1453,34 @@ class MarketsQueryFacade:
     # View 3: ETF Asset-Class Rotation Board
     # ------------------------------------------------------------------
 
+    def _etf_nav_history(
+        self,
+        clock: QueryClock,
+        history_start: date,
+        instrument_ids: Sequence[int] | None = None,
+    ) -> dict[int, pl.DataFrame]:
+        return _by_instrument(
+            self._lake.query(
+                "etf_nav_daily",
+                clock=clock,
+                start_date=history_start,
+                instrument_ids=instrument_ids,
+                columns=(
+                    "instrument_id",
+                    "trade_date",
+                    "available_date",
+                    "unit_nav",
+                    "fund_shares",
+                    "share_available_date",
+                ),
+            )
+        )
+
     def get_etf_rotation(
         self,
         *,
         clock: QueryClock | None = None,
+        overview: bool = False,
     ) -> ETFRotationView:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
         generation = self._lake.latest_generation_id()
@@ -1448,71 +1524,65 @@ class MarketsQueryFacade:
             clock=resolved_clock,
             start_date=history_start,
             include_quarantined=True,
-        )
-        nav_df = self._lake.query(
-            "etf_nav_daily",
-            clock=resolved_clock,
-            start_date=history_start,
+            columns=(
+                "instrument_id",
+                "trade_date",
+                "close",
+                "pre_close",
+                "amount",
+                "adj_factor",
+                "adj_status",
+            ),
         )
         latest_trade_date = latest_visible_date(etf_df, "trade_date")
+        bars = _by_instrument(etf_df)
+        navs = {} if overview else self._etf_nav_history(resolved_clock, history_start)
+        all_etf_ids = sorted(set(meta_by_id) | set(bars))
 
-        rows_by_id: dict[int, list[dict[str, object]]] = defaultdict(list)
-        if not etf_df.is_empty():
-            for row in etf_df.sort(["instrument_id", "trade_date"]).to_dicts():
-                rows_by_id[int(row["instrument_id"])].append(row)
-        nav_rows_by_id: dict[int, list[dict[str, object]]] = defaultdict(list)
-        if not nav_df.is_empty():
-            for row in nav_df.sort(["instrument_id", "trade_date"]).to_dicts():
-                nav_rows_by_id[int(row["instrument_id"])].append(row)
+        def build_item(iid: int) -> ETFRotationItemView:
+            m = compute_etf_rotation_item_metrics(
+                instrument_id=iid,
+                meta=meta_by_id.get(iid),
+                history=bars[iid].to_dicts() if iid in bars else [],
+                nav_history=navs[iid].to_dicts() if iid in navs else [],
+                clock=resolved_clock,
+            )
+            return ETFRotationItemView(
+                instrument_id=m.instrument_id,
+                ticker=m.ticker,
+                name=m.name,
+                asset_class_group=m.asset_class_group,
+                raw_etf_category=m.raw_etf_category,
+                trade_date=m.trade_date,
+                close=m.close,
+                pct_change=m.daily_return_rate,
+                amount=m.amount,
+                return_5d=m.return_5d,
+                return_20d=m.return_20d,
+                return_60d=m.return_60d,
+                return_ytd=m.return_ytd,
+                slope_r2_20d=m.slope_r2_20d,
+                vol_20d=m.vol_20d,
+                net_flow_5d_cny=m.net_flow_5d_cny,
+                share_change_5d=m.share_change_5d,
+                nav_premium_rate=m.nav_premium_rate,
+                lagged_premium_rate=m.lagged_premium_rate,
+                nav_lag_days=m.nav_lag_days,
+                nav_as_of_date=m.nav_as_of_date,
+                settlement_cycle=m.settlement_cycle,
+                limit_pct=m.price_limit_rate,
+                adj_status=m.adj_status,
+            )
 
-        all_etf_ids = sorted(set(meta_by_id) | set(rows_by_id))
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
         current_quote_count = 0
         for iid in all_etf_ids:
-            m = compute_etf_rotation_item_metrics(
-                instrument_id=iid,
-                meta=meta_by_id.get(iid),
-                history=rows_by_id.get(iid, []),
-                nav_history=nav_rows_by_id.get(iid, []),
-                clock=resolved_clock,
-            )
-            if (
-                latest_trade_date is not None
-                and m.trade_date == latest_trade_date
-                and m.close is not None
-                and m.close > 0
-            ):
+            item = build_item(iid)
+            if _quoted_on(item, latest_trade_date):
                 current_quote_count += 1
-            bucketed[m.asset_class_group].append(
-                ETFRotationItemView(
-                    instrument_id=m.instrument_id,
-                    ticker=m.ticker,
-                    name=m.name,
-                    asset_class_group=m.asset_class_group,
-                    raw_etf_category=m.raw_etf_category,
-                    trade_date=m.trade_date,
-                    close=m.close,
-                    pct_change=m.daily_return_rate,
-                    amount=m.amount,
-                    return_5d=m.return_5d,
-                    return_20d=m.return_20d,
-                    return_60d=m.return_60d,
-                    return_ytd=m.return_ytd,
-                    slope_r2_20d=m.slope_r2_20d,
-                    vol_20d=m.vol_20d,
-                    net_flow_5d_cny=m.net_flow_5d_cny,
-                    share_change_5d=m.share_change_5d,
-                    nav_premium_rate=m.nav_premium_rate,
-                    lagged_premium_rate=m.lagged_premium_rate,
-                    nav_lag_days=m.nav_lag_days,
-                    nav_as_of_date=m.nav_as_of_date,
-                    settlement_cycle=m.settlement_cycle,
-                    limit_pct=m.price_limit_rate,
-                    adj_status=m.adj_status,
-                )
-            )
+            bucketed[item.asset_class_group].append(item)
 
         groups: list[ETFRotationGroupView] = []
         for grp in CANONICAL_ETF_ASSET_CLASSES:
@@ -1537,6 +1607,22 @@ class MarketsQueryFacade:
                     items=ordered,
                 )
             )
+
+        if overview and all_etf_ids:
+            # Neither momentum nor tie-break order uses NAV or fund shares.
+            leaders = _leading_etf_ids(groups, latest_trade_date)
+            navs = self._etf_nav_history(resolved_clock, history_start, sorted(leaders))
+            groups = [
+                replace(
+                    group,
+                    items=tuple(
+                        build_item(item.instrument_id)
+                        for item in group.items
+                        if item.instrument_id in leaders
+                    ),
+                )
+                for group in groups
+            ]
 
         return ETFRotationView(
             lake_generation_id=require_lake_generation(

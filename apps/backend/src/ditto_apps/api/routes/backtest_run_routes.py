@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -26,15 +26,19 @@ from ditto_application.commands.backtest import (
     RetryRunCommand,
     RetryRunHandler,
 )
+from ditto_application.exceptions import AppError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_kernel.strategy import RunStatus
 from ditto_platform.foundation import current_request_id
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 
 from ditto_apps.api.mutation_idempotency import mutation_idempotency
 from ditto_apps.errors import APIError, NotFoundError
-from ditto_apps.jobs.flows.backtest import execute_workbench_backtest
-from ditto_apps.jobs.subprocess_executor import get_subprocess_executor
+from ditto_apps.jobs.flows.backtest import (
+    delete_workbench_run,
+    submit_workbench_backtest,
+    workbench_submission,
+)
 from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
     CancelRunResponse,
@@ -43,7 +47,6 @@ from ditto_apps.models.backtest import (
 )
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 
-_DEFAULT_WORKBENCH_EXECUTOR = execute_workbench_backtest
 router = APIRouter()
 
 
@@ -73,19 +76,10 @@ def to_cost_config(body: CreateBacktestRunRequest) -> CostConfig | None:
 
 def submit_backtest_flow(run_id: str) -> None:
     """Dispatch an immutable workbench backtest to the bounded subprocess pool."""
-    req_id = current_request_id()
-    if execute_workbench_backtest is _DEFAULT_WORKBENCH_EXECUTOR:
-        get_subprocess_executor().submit(
-            execute_workbench_backtest,
-            run_id,
-            request_id=req_id,
-            in_subprocess=True,
-        )
-        return
-    asyncio.get_running_loop().run_in_executor(None, execute_workbench_backtest, run_id)
+    submit_workbench_backtest(run_id, request_id=current_request_id())
 
 
-async def _submit_backtest_with_rollback(
+def _submit_backtest_with_rollback(
     run_id: str,
     *,
     mark_submission_failed: Callable[[str, str], object],
@@ -94,10 +88,10 @@ async def _submit_backtest_with_rollback(
     try:
         submit_backtest_flow(run_id)
     except Exception as exc:
-        await run_blocking(
-            mark_submission_failed,
+        reason = exc.error_code if isinstance(exc, AppError) else type(exc).__name__
+        mark_submission_failed(
             run_id,
-            f"Failed to submit backtest worker: {type(exc).__name__}: {exc}",
+            f"Failed to submit backtest worker: {reason}",
         )
         raise
 
@@ -118,6 +112,8 @@ async def trigger_backtest(
     command = BacktestRunCommand(
         strategy_id=body.strategy_id,
         strategy_version=body.strategy_version,
+        expected_spec_hash=body.expected_spec_hash,
+        studio_validation=body.studio_validation,
         start_date=body.start_date,
         end_date=body.end_date,
         as_of_date=body.as_of_date.isoformat() if body.as_of_date is not None else None,
@@ -133,28 +129,36 @@ async def trigger_backtest(
                 operation_id="backtests_trigger_backtest",
                 resource_id="backtests",
                 raw_key=idempotency_key,
-                request_payload=body.model_dump(mode="json", exclude_none=True),
+                request_payload=body.model_dump(
+                    mode="json",
+                    exclude_none=True,
+                    exclude=None if body.studio_validation else {"studio_validation"},
+                ),
             )
             if idempotency_key is not None
             else None
         ),
     )
 
-    result = await run_blocking(handler.handle, command)
+    def accept() -> APIResponse[BacktestRunTriggerResponse]:
+        with workbench_submission(command.idempotency):
+            result = handler.handle(command)
 
-    if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        await _submit_backtest_with_rollback(
-            result.run_id,
-            mark_submission_failed=handler.mark_submission_failed,
-        )
+            if result.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                _submit_backtest_with_rollback(
+                    result.run_id,
+                    mark_submission_failed=handler.mark_submission_failed,
+                )
 
-    return APIResponse(
-        data=BacktestRunTriggerResponse(
-            run_id=result.run_id,
-            strategy_id=result.strategy_id,
-            status=result.status,
-        ),
-    )
+            return APIResponse(
+                data=BacktestRunTriggerResponse(
+                    run_id=result.run_id,
+                    strategy_id=result.strategy_id,
+                    status=result.status,
+                ),
+            )
+
+    return await run_blocking(accept)
 
 
 @router.post(
@@ -185,7 +189,7 @@ async def delete_terminal_run(
     handler: Annotated[CancelRunHandler, FromComponent()],
 ) -> APIResponse[DeleteReceipt]:
     """删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）."""
-    deleted = await run_blocking(handler.delete_terminal, run_id)
+    deleted = await run_blocking(delete_workbench_run, run_id, handler.delete_terminal)
     if not deleted:
         raise NotFoundError(f"Backtest run '{run_id}' not found")
     return APIResponse(data=DeleteReceipt(deleted_id=run_id))
@@ -202,45 +206,70 @@ async def retry_run(
     run_id: str,
     facade: Annotated[BacktestQueryFacade, FromComponent()],
     handler: Annotated[RetryRunHandler, FromComponent()],
+    mode: Literal["reproduce", "modified_rerun"] | None = None,
+    expected_generation: Annotated[int | None, Query(gt=0)] = None,
+    expected_rerun_fingerprint: Annotated[
+        str | None, Query(pattern=r"^[0-9a-f]{64}$")
+    ] = None,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> APIResponse[RetryRunResponse]:
     """重试回测运行 — 创建新子运行并提交子进程执行."""
-    new_run_id = await run_blocking(
-        handler.handle,
-        RetryRunCommand(
-            run_id=run_id,
-            workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
-            idempotency=(
-                mutation_idempotency(
-                    operation_id="backtests_retry_run",
-                    resource_id=run_id,
-                    raw_key=idempotency_key,
-                    request_payload={"run_id": run_id},
+    command = RetryRunCommand(
+        run_id=run_id,
+        mode=mode,
+        expected_generation=expected_generation,
+        expected_rerun_fingerprint=expected_rerun_fingerprint,
+        workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
+        idempotency=(
+            mutation_idempotency(
+                operation_id="backtests_retry_run",
+                resource_id=run_id,
+                raw_key=idempotency_key,
+                request_payload={
+                    "run_id": run_id,
+                    **({"mode": mode} if mode else {}),
+                    **(
+                        {"expected_rerun_fingerprint": expected_rerun_fingerprint}
+                        if expected_rerun_fingerprint is not None
+                        else {}
+                    ),
+                    **(
+                        {"expected_generation": expected_generation}
+                        if expected_generation is not None
+                        else {}
+                    ),
+                },
+            )
+            if idempotency_key is not None
+            else None
+        ),
+    )
+
+    def accept() -> APIResponse[RetryRunResponse]:
+        with workbench_submission(command.idempotency):
+            new_run_id = handler.handle(command)
+            record = facade.get_run(new_run_id)
+            if record is None:
+                raise APIError(
+                    f"Retry created run {new_run_id} but record not found",
+                    status_code=500,
+                    error_code="INTERNAL_ERROR",
                 )
-                if idempotency_key is not None
-                else None
-            ),
-        ),
-    )
 
-    record = await run_blocking(facade.get_run, new_run_id)
-    if record is None:
-        raise APIError(
-            f"Retry created run {new_run_id} but record not found",
-            status_code=500,
-            error_code="INTERNAL_ERROR",
-        )
+            if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                _submit_backtest_with_rollback(
+                    new_run_id,
+                    mark_submission_failed=handler.mark_submission_failed,
+                )
 
-    if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        await _submit_backtest_with_rollback(
-            new_run_id,
-            mark_submission_failed=handler.mark_submission_failed,
-        )
+            return APIResponse(
+                data=RetryRunResponse(
+                    run_id=new_run_id,
+                    parent_run_id=run_id,
+                    status=RunStatus(record.status)
+                    if record.status
+                    else RunStatus.PENDING,
+                ),
+            )
 
-    return APIResponse(
-        data=RetryRunResponse(
-            run_id=new_run_id,
-            parent_run_id=run_id,
-            status=RunStatus(record.status) if record.status else RunStatus.PENDING,
-        ),
-    )
+    return await run_blocking(accept)

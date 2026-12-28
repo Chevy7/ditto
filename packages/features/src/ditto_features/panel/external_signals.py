@@ -281,6 +281,26 @@ class ExternalSignalRegistryService:
             description=description,
         )
 
+    def _registered_file(self, clean_name: str) -> Path:
+        meta = self._store.get_external_signal(clean_name)
+        if meta is None:
+            raise FactorValidationError(
+                f"external alpha signal 'ext.{clean_name}' is not registered",
+                error_code="EXTERNAL_SIGNAL_NOT_FOUND",
+            )
+        return self._validate_allowed_path(meta.storage_path, require_exists=True)
+
+    def file_revision(self, signal_name: str) -> tuple[int, ...]:
+        """Bind queued work to this local file without reading signal values."""
+        stat = self._registered_file(validate_external_signal_name(signal_name)).stat()
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+
     def load_pit_signal(
         self,
         signal_name: str,
@@ -299,13 +319,7 @@ class ExternalSignalRegistryService:
         3. Deterministic deduplication per ``(instrument_id, trade_date)``.
         """
         clean_name = validate_external_signal_name(signal_name)
-        meta = self._store.get_external_signal(clean_name)
-        if meta is None:
-            raise FactorValidationError(
-                f"external alpha signal 'ext.{clean_name}' is not registered",
-                error_code="EXTERNAL_SIGNAL_NOT_FOUND",
-            )
-        path = self._validate_allowed_path(meta.storage_path, require_exists=True)
+        path = self._registered_file(clean_name)
         raw, _ = _read_signal_file(path)
         norm = normalize_external_signal_frame(raw)
 

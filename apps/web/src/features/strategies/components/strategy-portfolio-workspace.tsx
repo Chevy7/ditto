@@ -1,6 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { diagnosticRequestId, isRejectedWrite } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { paperBindingWrite, paperTargetWrite } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import {
@@ -19,13 +21,38 @@ import {
 	updateStrategyPortfolio,
 } from "../api/strategy-portfolios";
 import {
-	strategiesListQueryOptions,
+	portfolioMembersQueryOptions,
 	strategyPortfolioAnalyticsQueryOptions,
 	strategyPortfoliosListQueryOptions,
 } from "../queries/strategy-queries";
 import { StrategyPortfolioAnalyticsSection, WEIGHTING_LABELS } from "./strategy-portfolio-analytics-section";
 import { StrategyPortfolioEditorForm } from "./strategy-portfolio-editor-form";
 import { StrategyPortfolioNettingSection } from "./strategy-portfolio-netting-section";
+
+function portfolioWriteError(action: "保存" | "删除", err: unknown) {
+	if (isRejectedWrite(err)) return action + "组合失败：" + describeApiError(err);
+	const id = diagnosticRequestId(err);
+	return action + "组合结果待核对，请刷新目录确认后再操作。" + (id ? " 请求 ID " + id : "");
+}
+
+function portfolioMembers(
+	ids: readonly string[],
+	mode: PortfolioWeightingMode,
+	weights: Readonly<Record<string, string>>,
+	disabled: ReadonlyMap<string, number | null>,
+): PortfolioMemberRequest[] | null {
+	const rows: PortfolioMemberRequest[] = [];
+	for (const id of ids) {
+		if (disabled.has(id)) {
+			rows.push({ strategy_id: id, fixed_weight: disabled.get(id) ?? null, enabled: false });
+			continue;
+		}
+		const weight = mode === "fixed" ? Number(weights[id]) : null;
+		if (weight !== null && (!Number.isFinite(weight) || weight <= 0 || weight > 1)) return null;
+		rows.push({ strategy_id: id, fixed_weight: weight, enabled: true });
+	}
+	return rows;
+}
 
 const SYNC_LABELS: Readonly<Record<PortfolioRebalanceSyncMode, string>> = {
 	unified: "统一协同调仓",
@@ -39,10 +66,19 @@ export function StrategyPortfolioWorkspace() {
 	const effectiveAsOf = clockMode === "historical" ? clockAsOfDate : null;
 
 	const portfoliosQuery = useQuery(strategyPortfoliosListQueryOptions());
-	const activeStrategiesQuery = useQuery(strategiesListQueryOptions("active"));
+	const activeStrategiesQuery = useQuery(portfolioMembersQueryOptions());
 
 	const portfolios = portfoliosQuery.data ?? [];
-	const activeStrategies = activeStrategiesQuery.data ?? [];
+	const directory =
+		activeStrategiesQuery.isFetching || activeStrategiesQuery.isPending
+			? { state: "loading" as const }
+			: activeStrategiesQuery.isError
+				? {
+						state: "failed" as const,
+						requestId: diagnosticRequestId(activeStrategiesQuery.error),
+						retry: () => void activeStrategiesQuery.refetch(),
+					}
+				: { state: "ready" as const, strategies: activeStrategiesQuery.data };
 
 	const [selectedPortfolioId, setSelectedPortfolioId] = useState<string | null>(null);
 	const resolvedPortfolio = portfolios.find((p) => p.portfolio_id === selectedPortfolioId) ?? portfolios[0] ?? null;
@@ -54,6 +90,7 @@ export function StrategyPortfolioWorkspace() {
 	const [formSyncMode, setFormSyncMode] = useState<PortfolioRebalanceSyncMode>("unified");
 	const [formStatus, setFormStatus] = useState<PortfolioStatus>("active");
 	const [selectedMemberIds, setSelectedMemberIds] = useState<readonly string[]>([]);
+	const [inactive, setInactive] = useState<ReadonlyMap<string, number | null>>(new Map());
 	const [fixedWeights, setFixedWeights] = useState<Readonly<Record<string, string>>>({});
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
@@ -89,6 +126,7 @@ export function StrategyPortfolioWorkspace() {
 		setFormSyncMode("unified");
 		setFormStatus("active");
 		setSelectedMemberIds([]);
+		setInactive(new Map());
 		setFixedWeights({});
 		setFeedback(null);
 	};
@@ -101,6 +139,7 @@ export function StrategyPortfolioWorkspace() {
 		setFormSyncMode(portfolio.rebalance_sync_mode);
 		setFormStatus(portfolio.status);
 		setSelectedMemberIds(portfolio.members.map((m) => m.strategy_id));
+		setInactive(new Map(portfolio.members.filter((m) => !m.enabled).map((m) => [m.strategy_id, m.fixed_weight])));
 		setFixedWeights(
 			Object.fromEntries(
 				portfolio.members.map((m) => [m.strategy_id, m.fixed_weight !== null ? String(m.fixed_weight) : ""]),
@@ -117,27 +156,21 @@ export function StrategyPortfolioWorkspace() {
 		});
 	};
 
-	const buildMembersPayload = (): PortfolioMemberRequest[] => {
-		const equalWeight = Number((1 / Math.max(1, selectedMemberIds.length)).toFixed(4));
-		return selectedMemberIds.map((sid) => {
-			if (formWeightingMode !== "fixed") return { strategy_id: sid, fixed_weight: null, enabled: true };
-			const parsed = Number(fixedWeights[sid]);
-			return {
-				strategy_id: sid,
-				fixed_weight: Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : equalWeight,
-				enabled: true,
-			};
-		});
-	};
+	const enabledIds = selectedMemberIds.filter((id) => !inactive.has(id));
+	const members = portfolioMembers(selectedMemberIds, formWeightingMode, fixedWeights, inactive);
 
+	const bindingPending = useIsMutating(paperBindingWrite) > 0;
+	const refreshTargets = () => queryClient.resetQueries({ queryKey: strategyPortfolioKeys.all });
 	const saveMutation = useMutation({
+		...paperTargetWrite,
+		onSettled: refreshTargets,
 		mutationFn: async () => {
 			const trimmedName = formName.trim();
 			if (!trimmedName) throw new Error("请输入策略组合名称");
-			if (selectedMemberIds.length < 2 || selectedMemberIds.length > 5) {
+			if (enabledIds.length < 2 || selectedMemberIds.length > 5) {
 				throw new Error("请绑定 2–5 条 Active 策略组成多策略组合");
 			}
-			const members = buildMembersPayload();
+			if (!members) throw new Error("请为每个成员填写有效固定权重");
 			if (formMode === "edit" && editingId) {
 				return updateStrategyPortfolio(editingId, {
 					name: trimmedName,
@@ -159,12 +192,13 @@ export function StrategyPortfolioWorkspace() {
 			setEditingId(null);
 			setSelectedPortfolioId(saved.portfolio_id);
 			setFeedback({ kind: "ok", text: `已保存策略组合「${saved.name}」（${saved.members.length} 条策略）。` });
-			void queryClient.invalidateQueries({ queryKey: strategyPortfolioKeys.all });
 		},
-		onError: (err) => setFeedback({ kind: "error", text: `保存组合失败：${describeApiError(err)}` }),
+		onError: (err) => setFeedback({ kind: "error", text: portfolioWriteError("保存", err) }),
 	});
 
 	const deleteMutation = useMutation({
+		...paperTargetWrite,
+		onSettled: refreshTargets,
 		mutationFn: (portfolioId: string) => deleteStrategyPortfolio(portfolioId),
 		onSuccess: (receipt) => {
 			setConfirmDeleteId(null);
@@ -173,11 +207,10 @@ export function StrategyPortfolioWorkspace() {
 				setNettedResult(null);
 			}
 			setFeedback({ kind: "ok", text: `已删除策略组合 ${receipt.deleted_id}。` });
-			void queryClient.invalidateQueries({ queryKey: strategyPortfolioKeys.all });
 		},
 		onError: (err) => {
 			setConfirmDeleteId(null);
-			setFeedback({ kind: "error", text: `删除组合失败：${describeApiError(err)}` });
+			setFeedback({ kind: "error", text: portfolioWriteError("删除", err) });
 		},
 	});
 
@@ -272,16 +305,20 @@ export function StrategyPortfolioWorkspace() {
 					onFormSyncModeChange={setFormSyncMode}
 					formStatus={formStatus}
 					onFormStatusChange={setFormStatus}
-					activeStrategies={activeStrategies}
+					directory={directory}
 					selectedMemberIds={selectedMemberIds}
+					inactive={inactive}
+					enabledCount={enabledIds.length}
 					fixedWeights={fixedWeights}
 					onToggleMember={toggleMember}
 					onFixedWeightChange={(sid, val) => setFixedWeights((prev) => ({ ...prev, [sid]: val }))}
 					onEqualizeWeights={() => {
-						const eq = (1 / selectedMemberIds.length).toFixed(3);
-						setFixedWeights(Object.fromEntries(selectedMemberIds.map((id) => [id, eq])));
+						const eq = (1 / enabledIds.length).toFixed(6);
+						setFixedWeights(Object.fromEntries(enabledIds.map((id) => [id, eq])));
 					}}
 					isPending={saveMutation.isPending}
+					bindingPending={bindingPending}
+					weightsReady={members !== null}
 					onCancel={() => setFormMode("closed")}
 					onSubmit={() => saveMutation.mutate()}
 				/>
@@ -329,6 +366,7 @@ export function StrategyPortfolioWorkspace() {
 										{portfolio.members.map((m) => (
 											<span key={m.strategy_id} className="font-data">
 												{m.strategy_name}
+												{!m.enabled && " · 已停用"}
 												{m.fixed_weight !== null ? ` (${(m.fixed_weight * 100).toFixed(0)}%)` : ""}
 											</span>
 										))}
@@ -351,7 +389,7 @@ export function StrategyPortfolioWorkspace() {
 												type="button"
 												size="xs"
 												data-testid={`portfolio-delete-confirm-${portfolio.portfolio_id}`}
-												disabled={deleteMutation.isPending}
+												disabled={bindingPending}
 												onClick={() => deleteMutation.mutate(portfolio.portfolio_id)}
 											>
 												确认删除

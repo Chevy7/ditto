@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readFailure } from "@/api/operation-result";
 import { DataLineageCapsule, LiveMarketPulseBar } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { AlertRibbon, WorkspaceSplitLayout } from "@/components/layout";
@@ -21,8 +22,8 @@ import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useUIPreferences } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
-import { ErrorState } from "@/lib/error-boundary";
-import { formatSignedPct, pctDirectionClass, shanghaiTodayIso } from "@/lib/format-market";
+import { ActionDiagnostic, ErrorState } from "@/lib/error-boundary";
+import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
@@ -32,7 +33,7 @@ import {
 	resolveHomeAccountSelection,
 	runTodayPreOpenCheck,
 	type TodayPendingCorporateActionViewModel,
-	type TodayPreOpenSummaryViewModel,
+	type TodayPreOpenCheckRequest,
 } from "../api/today-summary";
 import { useTodaySummary } from "../hooks";
 import { buildSignalQueue } from "../model/today-signal-queue";
@@ -62,6 +63,11 @@ export interface HomePageProps {
 	readonly availableAccounts?: readonly HomeAccountOption[];
 	readonly accountsDegraded?: boolean;
 	readonly accountsLoading?: boolean;
+	readonly accountRecovery?: ReactNode;
+	readonly clockCheck?:
+		| "pending"
+		| { readonly error: unknown; readonly retry: () => void; readonly retrying: boolean }
+		| undefined;
 	readonly recentResearch?: RecentResearchSnapshot | null;
 	readonly initialSortMode?: TodayHoldingSortMode;
 	readonly onSortModeChange?: (mode: TodayHoldingSortMode) => void;
@@ -80,17 +86,34 @@ export function HomePage({
 	availableAccounts = [],
 	accountsDegraded = false,
 	accountsLoading = false,
+	clockCheck,
+	accountRecovery,
 	recentResearch,
 	initialSortMode = "risk",
 	onSortModeChange,
 	renderQuickChartSplit,
 }: HomePageProps) {
 	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
-	const accountSelection = useMemo(
-		() => resolveHomeAccountSelection(defaultHomeAccount, availableAccounts),
-		[availableAccounts, defaultHomeAccount],
+	// An incomplete catalog cannot prove the saved account is gone.
+	const resolvedAccounts = useMemo(
+		() =>
+			accountsDegraded
+				? availableAccounts.filter((a) => a.accountId === defaultHomeAccount || a.kind === defaultHomeAccount)
+				: availableAccounts,
+		[accountsDegraded, availableAccounts, defaultHomeAccount],
 	);
-	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const accountSelection = useMemo(
+		() => resolveHomeAccountSelection(defaultHomeAccount, resolvedAccounts),
+		[resolvedAccounts, defaultHomeAccount],
+	);
+	const { summaryQuery, watchlistQuery } = useTodaySummary(
+		defaultHomeAccount,
+		resolvedAccounts,
+		!accountsLoading && !clockCheck,
+	);
+	const alertsVerified =
+		!clockCheck && summaryQuery.isSuccess && summaryQuery.data.data_available && watchlistQuery.isSuccess;
+	const summaryWritable = !clockCheck && summaryQuery.isSuccess && !accountsDegraded && !accountsLoading;
 	const clockMode = useQueryClockStore((state) => state.mode);
 	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	const livePulse = useTodayLivePulse({ clockMode, asOfDate: clockAsOfDate });
@@ -121,19 +144,7 @@ export function HomePage({
 	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [quickChartTarget, setQuickChartTarget] = useState<TodayQuickChartTarget | null>(null);
-	const [todayPreOpenVm, setTodayPreOpenVm] = useState<TodayPreOpenSummaryViewModel | null>(null);
-	const [todayPreOpenError, setTodayPreOpenError] = useState<string | null>(null);
-	const todayPreOpenEpochRef = useRef(0);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
-
-	useEffect(() => {
-		void clockMode;
-		void clockAsOfDate;
-		void defaultHomeAccount;
-		todayPreOpenEpochRef.current += 1;
-		setTodayPreOpenVm(null);
-		setTodayPreOpenError(null);
-	}, [clockAsOfDate, clockMode, defaultHomeAccount]);
 
 	useEffect(() => {
 		setSortMode(initialSortMode);
@@ -167,7 +178,10 @@ export function HomePage({
 		[navigate],
 	);
 
-	const summary = summaryQuery.data;
+	const summary = useMemo(() => {
+		if (!summaryQuery.data || alertsVerified) return summaryQuery.data;
+		return { ...summaryQuery.data, watchlist_alerts: [] };
+	}, [summaryQuery.data, alertsVerified]);
 	const missingNames = useMemo(
 		() => (summary?.account_pnl?.contributions ?? []).filter((c) => !c.name || !c.ticker).map((c) => c.instrument_id),
 		[summary],
@@ -235,14 +249,16 @@ export function HomePage({
 		() => indexSignalPlans(packages.data?.signals ?? [], signalPlansProgress.plans),
 		[packages.data?.signals, signalPlansProgress.plans],
 	);
-	const accountNotice = vm?.accountPnl
-		? null
-		: accountGap(
-				accountsLoading,
-				accountsDegraded,
-				clockMode === "historical",
-				availableAccounts.length > 0 || Boolean(vm?.pendingCorporateActions.length),
-			);
+	const accountNotice = summaryQuery.isError
+		? { label: "账户估值待核", action: null }
+		: vm?.accountPnl
+			? null
+			: accountGap(
+					accountsLoading,
+					accountsDegraded,
+					clockMode === "historical",
+					availableAccounts.length > 0 || Boolean(vm?.pendingCorporateActions.length),
+				);
 	const queue = buildSignalQueue({
 		accountNotice: accountNotice?.label,
 		paper: vm?.accountPnl?.accountKind === "paper",
@@ -405,30 +421,28 @@ export function HomePage({
 		vm?.watchlistAlerts,
 	]);
 
+	const firstStrategyId = vm?.activeStrategySignals[0]?.strategy_id;
+	const preOpenRequest: TodayPreOpenCheckRequest | null =
+		clockMode === "live" && queueDate && summaryWritable && alertsVerified
+			? {
+					as_of_date: queueDate,
+					clock_mode: clockMode,
+					...(vm?.accountPnl?.accountId ? { account_id: vm.accountPnl.accountId } : {}),
+					...(firstStrategyId ? { strategy_id: firstStrategyId } : {}),
+					items: preOpenRequestItems,
+				}
+			: null;
+	// Detach the old observer on a clock, account or input change. Check the submitted
+	// identity at render too, before React Query applies the new mutation key.
+	const preOpenKey = preOpenRequest ? hashKey([defaultHomeAccount, phase, preOpenRequest]) : null;
 	const todayPreOpenMutation = useMutation({
-		mutationFn: async () => {
-			const epoch = ++todayPreOpenEpochRef.current;
-			setTodayPreOpenError(null);
-			const asOfDate =
-				clockMode === "live" ? shanghaiTodayIso() : (clockAsOfDate ?? vm?.asOfDate ?? shanghaiTodayIso());
-			const firstStrategyId = vm?.activeStrategySignals?.[0]?.strategy_id;
-			const dto = await runTodayPreOpenCheck({
-				as_of_date: asOfDate,
-				clock_mode: clockMode,
-				...(vm?.accountPnl?.accountId ? { account_id: vm.accountPnl.accountId } : {}),
-				...(firstStrategyId ? { strategy_id: firstStrategyId } : {}),
-				items: preOpenRequestItems,
-			});
-			return { epoch, vm: adaptTodayPreOpenCheck(dto) };
-		},
-		onSuccess: ({ epoch, vm: nextVm }) => {
-			if (epoch !== todayPreOpenEpochRef.current) return;
-			setTodayPreOpenVm(nextVm);
-		},
-		onError: (err) => {
-			setTodayPreOpenError(describeApiError(err));
-		},
+		mutationKey: ["today", "pre-open", preOpenKey],
+		mutationFn: async ({ request }: { key: string; request: TodayPreOpenCheckRequest }) =>
+			adaptTodayPreOpenCheck(await runTodayPreOpenCheck(request)),
 	});
+	const currentCheck = todayPreOpenMutation.variables?.key === preOpenKey ? todayPreOpenMutation : null;
+	const todayPreOpenVm = currentCheck?.data;
+	const todayPreOpenError = currentCheck?.error;
 
 	const leftPane = (
 		<div data-testid="today-canvas" className="day-sheet flex min-h-full flex-col bg-(--surface-panel-base)">
@@ -450,10 +464,13 @@ export function HomePage({
 							size="xs"
 							variant="outline"
 							data-testid="today-preopen-check-btn"
-							disabled={todayPreOpenMutation.isPending}
-							onClick={() => todayPreOpenMutation.mutate()}
+							disabled={!preOpenKey || currentCheck?.isPending}
+							onClick={() => {
+								if (preOpenKey && preOpenRequest)
+									todayPreOpenMutation.mutate({ key: preOpenKey, request: preOpenRequest });
+							}}
 						>
-							{todayPreOpenMutation.isPending ? "盘前复核中…" : "09:20 盘前复核"}
+							{currentCheck?.isPending ? "盘前复核中…" : "09:20 盘前复核"}
 						</Button>
 					)}
 					<Link to="/portfolio/review" className="hover:text-(--text-primary) hover:underline">
@@ -464,18 +481,72 @@ export function HomePage({
 					</Link>
 				</div>
 			</header>
-			{summaryQuery.isLoading ? (
+			{accountRecovery}
+			{watchlistQuery.isError && (
+				<div className="flex flex-wrap items-center gap-2 p-3 text-xs">
+					<span role="alert">自选清单{readFailure(watchlistQuery.error)}，暂不判断提醒数量。</span>
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						disabled={watchlistQuery.isFetching}
+						onClick={() => void watchlistQuery.refetch()}
+					>
+						重试读取自选
+					</Button>
+					<ActionDiagnostic operation="watchlist" error={watchlistQuery.error} />
+				</div>
+			)}
+			{summaryQuery.isError && summary && (
+				<div className="flex flex-wrap items-center gap-2 p-3 text-xs">
+					<span role="alert">
+						摘要刷新失败。上次读取于{" "}
+						{new Date(summaryQuery.dataUpdatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}
+						，暂不可入账。
+					</span>
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						disabled={!!clockCheck || summaryQuery.isFetching}
+						onClick={() => void summaryQuery.refetch()}
+					>
+						重试今日摘要
+					</Button>
+					<ActionDiagnostic operation="today" error={summaryQuery.error} />
+				</div>
+			)}
+			{clockCheck && clockCheck !== "pending" && (
+				<div className="flex flex-wrap items-center gap-2 p-(--density-panel-padding) text-sm">
+					<span role="alert" aria-label="业务时钟">
+						{summary
+							? "业务时钟刷新失败。当前显示上次核实的摘要，暂停盘前复核与入账。"
+							: "业务日期和时相尚未核实，暂缓读取今日摘要。"}
+					</span>
+					<Button type="button" variant="outline" size="sm" disabled={clockCheck.retrying} onClick={clockCheck.retry}>
+						重试业务时钟
+					</Button>
+					<ActionDiagnostic operation="health" error={clockCheck.error} />
+				</div>
+			)}
+			{clockCheck === "pending" || (!clockCheck && summaryQuery.isPending) ? (
 				<div className="space-y-4 p-(--density-panel-padding)">
+					{clockCheck === "pending" && (
+						<p role="status" className="text-sm">
+							正在核对业务日期和时相…
+						</p>
+					)}
 					<LoadingSkeleton variant="panel" rows={4} />
 					<LoadingSkeleton variant="table" rows={5} />
 				</div>
-			) : summaryQuery.isError ? (
+			) : !clockCheck && summaryQuery.isError && !summary ? (
 				<div className="space-y-3 p-(--density-panel-padding)">
 					<ErrorState
 						title="今日驾驶舱数据加载失败"
-						description={describeApiError(summaryQuery.error)}
+						description={readFailure(summaryQuery.error)}
 						onRetry={() => void summaryQuery.refetch()}
 					/>
+					<ActionDiagnostic operation="today" error={summaryQuery.error} />
 				</div>
 			) : summary && vm ? (
 				<>
@@ -489,7 +560,7 @@ export function HomePage({
 							void packages.refetch();
 							if (packageDate) void plans.refetch();
 						}}
-						triggerCount={vm.triggerCount}
+						triggerCount={alertsVerified ? vm.triggerCount : null}
 						liveQuotesActive={liveQuotes.isActive}
 						liveQuotesFetching={liveQuotes.isLiveFetching}
 						reconcileOpen={reconcileOpen}
@@ -505,7 +576,8 @@ export function HomePage({
 						>
 							{todayPreOpenError ? (
 								<span role="alert" className="text-(--risk-critical-fg)">
-									盘前复核失败：{todayPreOpenError}
+									盘前复核未完成，{readFailure(todayPreOpenError)}
+									<ActionDiagnostic operation="today" error={todayPreOpenError} />
 								</span>
 							) : (
 								todayPreOpenVm && (
@@ -651,7 +723,7 @@ export function HomePage({
 												size="xs"
 												variant="outline"
 												data-testid={`today-pending-ca-book-${item.actionId}`}
-												disabled={bookingActionId !== null}
+												disabled={!summaryWritable || bookingActionId !== null}
 												onClick={() => bookPendingActionMutation.mutate(item)}
 											>
 												{bookingActionId === item.actionId ? "入账中…" : "一键入账"}
@@ -811,7 +883,8 @@ export function HomePage({
 			studyDrafts={studyDraftsQuery.data?.drafts}
 			watchlistAlerts={vm?.watchlistAlerts}
 			queue={queue}
-			dataAvailable={vm?.dataAvailable}
+			alertsVerified={alertsVerified}
+			dataAvailable={!clockCheck && summaryQuery.isSuccess ? vm?.dataAvailable : undefined}
 			asOfDate={vm?.asOfDate}
 			onFocusInstrument={setActiveInstrumentId}
 			onToggleQuickChart={openQuickChartFor}

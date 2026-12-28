@@ -66,6 +66,7 @@ describe("BacktestCatalogPage", () => {
 			start_date: "2026-10-08",
 			end_date: "2026-11-06",
 			phase: "POST_CLOSE",
+			studio_validation: false,
 			initial_cash: 1000000,
 		});
 		expect(screen.getByRole("dialog")).toHaveTextContent("单轨 5 积木事件驱动异步回测");

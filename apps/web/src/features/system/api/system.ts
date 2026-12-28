@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
 export type SystemDataHealth = components["schemas"]["SystemDataHealthResponse"];
 export type UseReadinessEntry = components["schemas"]["UseReadinessEntryResponse"];
@@ -59,8 +60,17 @@ export type AlertPreferencesUpdateRequest = components["schemas"]["AlertPreferen
 export type TestAlertRequest = components["schemas"]["TestAlertRequest"];
 export type TestAlertReceipt = components["schemas"]["TestAlertResponse"];
 
-export function fetchSystemDataHealth(): Promise<SystemDataHealth> {
-	return apiClient.get("/api/v1/system/data-health");
+export async function fetchSystemDataHealth(): Promise<SystemDataHealth> {
+	const health = await apiClient.get("/api/v1/system/data-health");
+	const boundary = health?.current_clock;
+	if (
+		!boundary ||
+		!isValidIsoCalendarDate(boundary.as_of_date) ||
+		(boundary.phase !== "PRE_OPEN" && boundary.phase !== "POST_CLOSE")
+	) {
+		throw new Error("数据健康回执缺少有效的业务日期或时相。请重新读取。");
+	}
+	return health;
 }
 
 export function fetchSystemTradingCalendar(exchange = "SSE"): Promise<TradingCalendar> {

@@ -236,6 +236,27 @@ def _state_root_for_lake(lake_market: LakeBacktestMarketPort) -> Path:
     return root
 
 
+def rule_declaration_hashes(
+    lake_market: LakeBacktestMarketPort,
+) -> dict[str, str] | None:
+    """Identify optional rule overrides, including explicitly empty fixture roots."""
+    directory = _state_root_for_lake(lake_market) / "fixture_meta"
+    if not directory.is_dir():
+        return None
+    hashes: dict[str, str] = {}
+    for name in (
+        "etf_reference",
+        "stock_status",
+        "announced_halts",
+        "issuer_suspensions",
+    ):
+        path = directory / f"{name}.parquet"
+        if path.is_file():
+            with path.open("rb") as stream:
+                hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
 def _read_fixture_meta(
     lake_market: LakeBacktestMarketPort, name: str
 ) -> pl.DataFrame | None:
@@ -411,6 +432,22 @@ def _build_share_conversions_from_rows(
         raise BacktestError(str(exc)) from exc
 
 
+def _conversion_path(lake_market: LakeBacktestMarketPort) -> Path | None:
+    directory = _state_root_for_lake(lake_market) / "fixture_meta"
+    if directory.is_dir():
+        path = directory / "etf_share_conversions.parquet"
+        return path if path.is_file() else None
+    return _resolve_config_conversions_path()
+
+
+def conversion_declaration_checksum(lake_market: LakeBacktestMarketPort) -> str | None:
+    path = _conversion_path(lake_market)
+    if path is None:
+        return None
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def load_lake_etf_share_conversions(
     lake_market: LakeBacktestMarketPort,
     *,
@@ -427,18 +464,15 @@ def load_lake_etf_share_conversions(
     isolated fixture scenarios control repair/filtering explicitly. Otherwise
     production declarations load from ``config/default/etf_share_conversions.json``.
     """
-    meta_dir = _state_root_for_lake(lake_market) / "fixture_meta"
-    if meta_dir.is_dir():
-        parquet_path = meta_dir / "etf_share_conversions.parquet"
-        if not parquet_path.is_file():
-            return (), None
-        raw_bytes = parquet_path.read_bytes()
-        checksum = hashlib.sha256(raw_bytes).hexdigest()
-        snapshot_id = f"config:etf_share_conversions:{checksum[:16]}"
-        received_at = datetime.fromtimestamp(
-            parquet_path.stat().st_mtime, tz=UTC
-        ).isoformat()
-        frame = pl.read_parquet(parquet_path)
+    path = _conversion_path(lake_market)
+    if path is None:
+        return (), None
+    raw_bytes = path.read_bytes()
+    checksum = hashlib.sha256(raw_bytes).hexdigest()
+    snapshot_id = f"config:etf_share_conversions:{checksum[:16]}"
+    received_at = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+    if path.suffix == ".parquet":
+        frame = pl.read_parquet(raw_bytes)
         rows: list[dict[str, object]] = frame.to_dicts()
         conversions = _build_share_conversions_from_rows(
             rows,
@@ -458,15 +492,6 @@ def load_lake_etf_share_conversions(
             ),
         )
 
-    config_path = _resolve_config_conversions_path()
-    if config_path is None:
-        return (), None
-    raw_bytes = config_path.read_bytes()
-    checksum = hashlib.sha256(raw_bytes).hexdigest()
-    snapshot_id = f"config:etf_share_conversions:{checksum[:16]}"
-    received_at = datetime.fromtimestamp(
-        config_path.stat().st_mtime, tz=UTC
-    ).isoformat()
     payload: object = json.loads(raw_bytes)
     raw_entries: object = (
         cast(dict[str, object], payload).get("conversions", [])

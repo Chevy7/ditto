@@ -764,3 +764,52 @@ tr[data-selected="true"],
 	right: 50%;
 	border-radius: 9999px 0 0 9999px;
 }
+
+/* Also visible before React and the runtime config have loaded. */
+.ditto-start {
+	display: grid;
+	align-content: center;
+	justify-items: start;
+	gap: 0.75rem;
+	max-width: 34rem;
+	margin-inline: auto;
+	min-height: 100dvh;
+	padding: 1.5rem;
+	overflow-wrap: anywhere;
+	color: var(--text-secondary);
+}
+.ditto-start strong {
+	font-weight: 600;
+	color: var(--text-primary);
+}
+.ditto-start [role="status"],
+.ditto-start [role="alert"] {
+	font-size: 1.25rem;
+	color: var(--text-primary);
+	font-weight: 600;
+}
+.ditto-start details {
+	font-size: 0.875rem;
+	min-width: 0;
+	max-width: 100%;
+}
+.ditto-start summary {
+	cursor: pointer;
+}
+.ditto-start button {
+	cursor: pointer;
+	background: var(--surface-panel-base);
+	color: var(--text-primary);
+	border: 1px solid var(--border-subtle);
+	padding: 0.5rem 1rem;
+	border-radius: var(--radius-md);
+}
+.ditto-start button:focus-visible,
+.ditto-start summary:focus-visible {
+	outline: 2px solid var(--border-focus);
+	outline-offset: 2px;
+}
+.ditto-start details p {
+	margin: 0.5rem 0;
+	user-select: text;
+}

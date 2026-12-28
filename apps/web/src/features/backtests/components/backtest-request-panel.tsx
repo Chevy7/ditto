@@ -1,12 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { ApiError } from "@/api/errors";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { describeApiError } from "@/lib/api-error-text";
 import { retryBacktestRun } from "../api/backtests";
+import { type RecoveryIntent, readRecovery, saveRecovery } from "../lib/recovery-intent";
 import { backtestParticipationQueryOptions, backtestRequestQueryOptions } from "../queries/backtest-queries";
-import type { BacktestRequest, BacktestRun } from "../types";
+import type { BacktestRequest, BacktestRun, VerifiedRerun } from "../types";
 
 const RECEIPTS_PER_PAGE = 100;
 
@@ -45,39 +47,28 @@ const statuses: Readonly<Record<string, string>> = {
 
 export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 	const recoverable = run.status === "failed" || run.status === "cancelled";
+	const [conflict, setConflict] = useState<{ runId: string; message: string; source: string | null } | null>(null);
 	const [open, setOpen] = useState(
 		recoverable || run.reportState === "missing" || (!!run.reportAvailability && run.reportAvailability !== "ready"),
 	);
-	const [storageError, setStorageError] = useState("");
 	const [participationDate, setParticipationDate] = useState("");
 	const [showParticipation, setShowParticipation] = useState(false);
 	const [participationOffset, setParticipationOffset] = useState(0);
 	const [showReceipts, setShowReceipts] = useState(false);
 	const [receiptOffset, setReceiptOffset] = useState(0);
-	const storageKey = `ditto:backtest-recovery:${run.runId}`;
-	const [savedRun, setSavedRun] = useState(() => {
-		try {
-			return new URLSearchParams(sessionStorage.getItem(storageKey) ?? "").get("runId") ?? "";
-		} catch {
-			return "";
-		}
-	});
 	const query = useQuery(backtestRequestQueryOptions(run.runId, { open, status: run.status }));
-	const retry = useMutation({
-		mutationFn: retryBacktestRun,
-		onSuccess: ({ runId }) => {
-			setSavedRun(runId);
-			try {
-				const saved = new URLSearchParams(sessionStorage.getItem(storageKey) ?? "");
-				saved.set("runId", runId);
-				sessionStorage.setItem(storageKey, saved.toString());
-			} catch {
-				setStorageError("新运行已创建，但浏览器未保存入口；请保存下方链接。");
-			}
-		},
-	});
 	const request = query.data;
-	const canRerun = request?.rerunAvailable === true;
+	const rerun = run.status === "completed" ? (request?.rerun ?? null) : null;
+	const completed = run.status === "completed";
+	const storageKey = completed ? `ditto:backtest-replay:${run.runId}` : `ditto:backtest-recovery:${run.runId}`;
+	const comparedWith = request?.comparisonRunId ?? run.parentRunId;
+	const verifiedReplay = completed && request?.differenceOrigin === "system" && Boolean(request.inputDifference);
+	const manualChange = request?.differenceOrigin === "user" && run.rerunMode === "modified_rerun";
+	const blocked = recoverable && conflict?.runId === run.runId ? conflict : null;
+	const verifiedSource =
+		request?.differenceOrigin === "system" && !query.isFetching && !query.isError
+			? (request.comparisonRunId ?? null)
+			: null;
 	const summary = request?.participationSummary;
 	const selectedDate = participationDate || summary?.start || "";
 	const details = useQuery(
@@ -117,6 +108,11 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 							{request.initialCash?.toLocaleString("zh-CN") ?? "未记录"} 元（CNY）
 						</p>
 						<p>
+							{request.clock && (
+								<>
+									观察截止 {request.clock.asOfDate} {request.clock.phase === "PRE_OPEN" ? "盘前" : "盘后"} ·{" "}
+								</>
+							)}
 							已核交易窗口{" "}
 							{request.effectiveStartDate && request.effectiveEndDate
 								? `${request.effectiveStartDate} → ${request.effectiveEndDate}`
@@ -368,46 +364,185 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						) : (
 							request.issuerNotices.length === 0 && <p>尚无已保存的冻结来源。</p>
 						)}
-						{run.reportState === "missing" && !canRerun && <p>原运行缺少可用于原样重跑的固定输入。</p>}
-						{recoverable || canRerun ? (
-							<div className="space-y-2">
-								<p>
-									{canRerun
-										? "使用原策略与固定数据版本创建一条新运行，原报告保留。"
-										: "补齐上方证据后，沿原证券池、策略版本、日期和资金创建新运行；本次请求与报告保留。"}
-								</p>
-								{savedRun ? (
-									<a className="underline" href={`/research/backtests/${encodeURIComponent(savedRun)}`}>
-										打开补证后的新运行
-									</a>
-								) : (
-									<Button
-										size="sm"
-										disabled={retry.isPending}
-										onClick={() => {
-											try {
-												const saved = new URLSearchParams(sessionStorage.getItem(storageKey) ?? "");
-												const key = saved.get("key") || crypto.randomUUID();
-												saved.set("key", key);
-												sessionStorage.setItem(storageKey, saved.toString());
-												setStorageError("");
-												retry.mutate({ runId: run.runId, idempotencyKey: key });
-											} catch {
-												setStorageError("无法保存恢复请求，请恢复浏览器存储后重试。");
-											}
-										}}
-									>
-										{retry.isPending ? "正在提交…" : canRerun ? "用原版本重跑" : "补证后沿原配置新建运行"}
-									</Button>
+						{run.reportState === "missing" && rerun?.mode !== "reproduce" && (
+							<p>原运行缺少可用于原样重跑的固定输入。</p>
+						)}
+						{comparedWith && (run.rerunMode || request.comparisonRunId) && (
+							<div>
+								{completed && run.rerunMode === "modified_rerun" && (manualChange || verifiedReplay) && (
+									<strong>本次为修正重算</strong>
 								)}
-								{retry.error ? <p role="alert">{describeApiError(retry.error)}；再次点击将核对同一次恢复。</p> : null}
-								{storageError ? <p role="alert">{storageError}</p> : null}
+								{!completed && <strong>尚无可核实的复算结果</strong>}
+								{run.rerunMode === "reproduce" && verifiedReplay && <strong>本次为原样复现</strong>}
+								<p>
+									{request.differenceOrigin === "unverified" ? "关联运行" : "相对原运行"}{" "}
+									<span>
+										<IdentityText value={comparedWith} />
+									</span>
+								</p>
+								{request.inputDifference && (verifiedReplay || manualChange) ? (
+									<p>
+										<span>{request.differenceOrigin === "system" ? "复算依据" : "我的修改说明"}</span> ·{" "}
+										<span>{request.inputDifference}</span>
+									</p>
+								) : (
+									completed && <p>复算原因无法核实</p>
+								)}
 							</div>
+						)}
+						{request.dataGeneration != null && <p>运行数据代际 {request.dataGeneration}</p>}
+						{request.rerunReason && <p>{request.rerunReason}</p>}
+						{blocked ? (
+							<div>
+								<p role="alert">{blocked.message}</p>
+								{blocked.source && blocked.source === verifiedSource && (
+									<a className="underline" href={`/research/backtests/${encodeURIComponent(blocked.source)}`}>
+										回到原报告核对复算条件
+									</a>
+								)}
+							</div>
+						) : request.runId === run.runId && !query.isError && !query.isFetching && (recoverable || completed) ? (
+							<RerunAction
+								key={`${storageKey}:${rerun?.fingerprint ?? ""}`}
+								completed={completed}
+								storageKey={storageKey}
+								runId={run.runId}
+								rerun={rerun}
+								recheck={(message) => {
+									if (recoverable)
+										setConflict({
+											runId: run.runId,
+											message,
+											source: verifiedSource,
+										});
+									void query.refetch();
+								}}
+							/>
 						) : null}
 					</>
 				) : null}
 			</section>
 		</details>
+	);
+}
+
+function RerunAction({
+	runId,
+	completed,
+	rerun,
+	storageKey,
+	recheck,
+}: {
+	readonly runId: string;
+	readonly completed: boolean;
+	readonly rerun: VerifiedRerun | null;
+	readonly storageKey: string;
+	readonly recheck: (message: string) => void;
+}) {
+	const [storageError, setStorageError] = useState("");
+	const mode = rerun?.mode;
+	const [saved, setSaved] = useState<RecoveryIntent | null>(() => {
+		try {
+			return readRecovery(storageKey, runId, completed);
+		} catch {
+			return null;
+		}
+	});
+	const pending = saved && !saved.child ? saved : null;
+	const current = saved?.rerun?.fingerprint === rerun?.fingerprint;
+	const checkingOld = pending && !current;
+	const canSubmit = !!pending || ((!completed || !!rerun) && (!saved?.child || !current));
+	const retry = useMutation({
+		mutationFn: retryBacktestRun,
+		networkMode: "always",
+		retry: false,
+		onError: (error, attempted) => {
+			if (
+				error instanceof ApiError &&
+				error.status === 409 &&
+				(error.errorCode === "BACKTEST_RERUN_CHANGED" || error.errorCode === "BACKTEST_RERUN_UNSUPPORTED")
+			) {
+				try {
+					const currentIntent = readRecovery(storageKey, runId, completed);
+					if (currentIntent?.key === attempted.idempotencyKey && !currentIntent.child) {
+						sessionStorage.removeItem(storageKey);
+						setSaved(null);
+					}
+				} catch {
+					setStorageError("无法更新浏览器中的恢复请求。");
+				}
+				recheck(describeApiError(error));
+			}
+		},
+		onSuccess: ({ runId: child }, attempted) => {
+			const accepted = { key: attempted.idempotencyKey, rerun: attempted.rerun, child };
+			setSaved(accepted);
+			try {
+				if (readRecovery(storageKey, runId, completed)?.key === accepted.key) saveRecovery(storageKey, accepted);
+			} catch {
+				setStorageError("新运行已创建，但浏览器未保存入口；请保存下方链接。");
+			}
+		},
+	});
+
+	if (!canSubmit && !saved?.child) return null;
+	return (
+		<div className="space-y-2">
+			{saved?.child && (
+				<a className="underline" href={`/research/backtests/${encodeURIComponent(saved.child)}`}>
+					{!completed ? "打开补证后的新运行" : current ? "打开新运行" : "打开上次运行"}
+				</a>
+			)}
+			{canSubmit && (
+				<>
+					<p>
+						{checkingOld
+							? "当前条件已更新。先按上次提交的条件核对回执。"
+							: mode === "reproduce"
+								? "按原策略、输入和执行程序创建新运行，保留原报告。"
+								: mode === "modified_rerun"
+									? "按上面的差异重新计算并保留原报告。"
+									: "补齐证据后，沿原证券池、策略版本、日期和资金创建新运行。原请求与报告保留。"}
+					</p>
+					<Button
+						size="sm"
+						disabled={retry.isPending}
+						onClick={() => {
+							try {
+								const existing = readRecovery(storageKey, runId, completed);
+								if (existing?.child && existing.rerun?.fingerprint === rerun?.fingerprint) {
+									setSaved(existing);
+									return;
+								}
+								if (existing && !existing.child && existing.key !== pending?.key) {
+									setSaved(existing);
+									return;
+								}
+								const intent = pending ?? { key: crypto.randomUUID(), rerun, child: null };
+								saveRecovery(storageKey, intent);
+								setSaved(intent);
+								setStorageError("");
+								retry.mutate({ runId, idempotencyKey: intent.key, rerun: intent.rerun });
+							} catch {
+								setStorageError("无法保存恢复请求，请恢复浏览器存储后重试。");
+							}
+						}}
+					>
+						{retry.isPending
+							? "正在提交…"
+							: checkingOld
+								? "核对上次复算回执"
+								: mode === "reproduce"
+									? "原样复现"
+									: mode === "modified_rerun"
+										? "修正重算"
+										: "补证后沿原配置新建运行"}
+					</Button>
+				</>
+			)}
+			{retry.error ? <p role="alert">{describeApiError(retry.error)}；再次点击将核对同一次恢复。</p> : null}
+			{storageError ? <p role="alert">{storageError}</p> : null}
+		</div>
 	);
 }
 

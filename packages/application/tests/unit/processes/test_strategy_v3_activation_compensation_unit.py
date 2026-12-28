@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -17,7 +18,11 @@ from ditto_application.processes.strategy.service import (
     StrategyRuntimeDeps,
     StrategyService,
 )
-from ditto_execution.paper.session import InMemoryPaperSessionStore
+from ditto_execution.paper.session import (
+    InMemoryPaperSessionStore,
+    PaperAutoFollowBinding,
+    PaperSessionConflictError,
+)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_platform.foundation.db import SQLitePool
 from ditto_strategy.specs.models import PaperPriceModeV3
@@ -41,6 +46,29 @@ def _draft_input(strategy_id: str, name: str) -> StrategyCreateInput:
             top_k=5,
         ),
     )
+
+
+def test_release_is_owner_scoped_across_accounts_and_repeatable() -> None:
+    store = InMemoryPaperSessionStore()
+    a = PaperAutoFollowBinding(
+        account_id="paper:alpha",
+        strategy_id="owner",
+        auto_follow=True,
+        price_mode="next_vwap",
+        updated_at=NOW,
+    )
+    b = replace(a, account_id="paper:beta")
+    c = replace(a, account_id="paper:gamma", strategy_id="later")
+    for binding in (a, b, c):
+        store.upsert_auto_follow_binding(binding)
+    store.disable_auto_follow_for_strategy("owner", NOW)
+    store.disable_auto_follow_for_strategy("owner", NOW)
+    assert store.list_auto_follow_bindings() == (
+        replace(a, auto_follow=False),
+        replace(b, auto_follow=False),
+        c,
+    )
+    assert store.list_auto_follow_bindings(enabled_only=True) == (c,)
 
 
 def test_activation_compensates_new_binding_when_metadata_commit_fails(
@@ -88,7 +116,9 @@ def test_activation_compensates_new_binding_when_metadata_commit_fails(
     pool.close_all()
 
 
+@pytest.mark.parametrize("account_change", [False, True])
 def test_rebind_restores_prior_binding_when_metadata_commit_fails(
+    account_change: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -117,6 +147,12 @@ def test_rebind_restores_prior_binding_when_metadata_commit_fails(
     )
 
     def _boom(*args: object, **kwargs: object) -> object:
+        if account_change:
+            current = paper_store.get_auto_follow_binding("paper:strat-owner")
+            assert current is not None
+            paper_store.upsert_auto_follow_binding(
+                replace(current, price_mode="next_vwap")
+            )
         raise RuntimeError("metadata db locked")
 
     monkeypatch.setattr(store, "activate_version", _boom)
@@ -132,14 +168,26 @@ def test_rebind_restores_prior_binding_when_metadata_commit_fails(
     assert service.get_strategy("strat-challenger").state == "draft"
     restored = paper_store.get_auto_follow_binding("paper:strat-owner")
     assert restored is not None
-    assert restored.strategy_id == "strat-owner"
+    if account_change:
+        assert restored.strategy_id == "strat-challenger"
+        assert restored.price_mode == "next_vwap"
+    else:
+        assert restored.strategy_id == "strat-owner"
     assert restored.auto_follow is True
     journal.close()
     pool.close_all()
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("trading sqlite io error"),
+        PaperSessionConflictError("paper session store is closed"),
+    ],
+)
 def test_trading_db_failure_leaves_metadata_strategy_in_draft(
     tmp_path: Path,
+    failure: Exception,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If trading DB fails before metadata write, strategy stays untouched draft."""
@@ -161,10 +209,10 @@ def test_trading_db_failure_leaves_metadata_strategy_in_draft(
     service.create_from_input(_draft_input("strat-trading-err", "Trading Error"))
 
     def _boom_upsert(*args: object, **kwargs: object) -> object:
-        raise RuntimeError("trading sqlite io error")
+        raise failure
 
     monkeypatch.setattr(paper_store, "upsert_auto_follow_binding", _boom_upsert)
-    with pytest.raises(RuntimeError, match="trading sqlite io error"):
+    with pytest.raises(type(failure), match=str(failure)):
         service.activate_with_binding(
             "strat-trading-err",
             paper_binding_mode="auto_create_dedicated",
@@ -287,7 +335,6 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
 ) -> None:
     """Regression (#15): concurrent bind_existing serializes & preserves winner."""
     import threading
-    import time
 
     from ditto_portfolio.account_ledger import AccountDefinition, AccountKind
 
@@ -320,21 +367,27 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
 
     orig_activate = store.activate_version
     loser_entered = threading.Event()
+    winner_started = threading.Event()
 
     def _race_activate(
         strategy_id: str,
         *,
         now: datetime,
+        expected_revision: tuple[int, str],
         auto_follow_paper: bool | None = None,
         paper_price_mode: PaperPriceModeV3 | None = None,
     ) -> object:
+        draft = store.get(strategy_id)
+        assert draft is not None
+        assert expected_revision == draft.revision
         if strategy_id == "s-lose":
             loser_entered.set()
-            time.sleep(0.05)
+            assert winner_started.wait(timeout=5.0)
             raise RuntimeError("s-lose metadata commit failed")
         return orig_activate(
             strategy_id,
             now=now,
+            expected_revision=expected_revision,
             auto_follow_paper=auto_follow_paper,
             paper_price_mode=paper_price_mode,
         )
@@ -344,6 +397,8 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
     errors: list[tuple[str, Exception]] = []
 
     def _run(sid: str) -> None:
+        if sid == "s-win":
+            winner_started.set()
         try:
             service.activate_with_binding(
                 sid,
@@ -356,14 +411,17 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
 
     t2 = threading.Thread(target=_run, args=("s-lose",))
     t2.start()
-    assert loser_entered.wait(timeout=2.0)
+    assert loser_entered.wait(timeout=2.0), errors
     t1 = threading.Thread(target=_run, args=("s-win",))
     t1.start()
     t1.join(timeout=5)
     t2.join(timeout=5)
 
+    assert not t1.is_alive()
+    assert not t2.is_alive()
     assert len(errors) == 1
     assert errors[0][0] == "s-lose"
+    assert str(errors[0][1]) == "s-lose metadata commit failed"
     binding = paper_store.get_auto_follow_binding("paper:shared")
     assert binding is not None
     assert binding.strategy_id == "s-win"

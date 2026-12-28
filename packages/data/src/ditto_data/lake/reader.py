@@ -19,9 +19,17 @@ from ditto_data.lake.layout import (
 )
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
-__all__ = ["LakeFileInspection", "LakePartitionReader", "PartitionPhysicalStats"]
+__all__ = [
+    "LakeFileInspection",
+    "LakePartitionReader",
+    "PartitionPhysicalStats",
+    "PartitionRevision",
+]
 
 _YEAR_PARTITION_LEN: Final[int] = 4
+
+# A local change detector only. A replay still needs the committed checksum.
+type PartitionRevision = tuple[int, int, int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,25 @@ class LakePartitionReader:
             and len(item.stem) == _YEAR_PARTITION_LEN
         ]
         return tuple(sorted(keys))
+
+    def partition_revision(
+        self, dataset_key: str, partition_key: str
+    ) -> PartitionRevision | None:
+        """Track in-place edits and replacements without reading Parquet contents."""
+        path = get_lake_dataset_spec(dataset_key).partition_path(
+            self._lake_root, partition_key
+        )
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
 
     def read_partition(
         self,

@@ -42,6 +42,7 @@ __all__ = [
     "MacroRegimeSnapshot",
     "MacroRegimeState",
     "evaluate_macro_risk_off_map",
+    "macro_reference_ids",
 ]
 
 type MacroRegimeState = Literal["risk_on", "neutral", "risk_off"]
@@ -148,6 +149,16 @@ def _resolve_first_id(
         if iid is not None:
             return int(iid)
     return None
+
+
+def macro_reference_ids(
+    reference: MacroReferencePort,
+) -> tuple[int | None, int | None, int | None]:
+    return (
+        _resolve_first_id(reference, _CN10Y_ALIASES),
+        _resolve_first_id(reference, _US10Y_ALIASES),
+        _resolve_first_id(reference, _CSI300_ALIASES),
+    )
 
 
 def _safe_float(val: object) -> float | None:
@@ -431,9 +442,7 @@ class MacroRegimeEvaluator:
         warmup_start = start_date - timedelta(
             days=int(self._cfg.erp_lookback_days * 1.6) + 30
         )
-        cn10y_id = _resolve_first_id(self._ref, _CN10Y_ALIASES)
-        us10y_id = _resolve_first_id(self._ref, _US10Y_ALIASES)
-        csi300_id = _resolve_first_id(self._ref, _CSI300_ALIASES)
+        cn10y_id, us10y_id, csi300_id = macro_reference_ids(self._ref)
 
         # Fill every weekday through end_date so rolling 252d ERP percentile is
         # invariant to the sparsity of the caller's ``dates`` sequence.

@@ -1,8 +1,9 @@
 import createOpenApiClient, { type Client, type ClientPathsWithMethod, type MaybeOptionalInit } from "openapi-fetch";
 import { readWebBuildMetadata } from "./build-metadata";
-import { ApiError, type ApiValidationIssue } from "./errors";
+import { ApiError, type ApiValidationIssue, validCorrelationId } from "./errors";
 import { type OperationSuccessContract, operationSuccessContracts } from "./generated/operation-contracts";
 import type { paths } from "./generated/schema";
+import { PageAction } from "./operation-result";
 import { readRuntimeConfig, resolveApiBaseUrl } from "./runtime-config";
 
 type HttpMethod = "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace";
@@ -21,6 +22,7 @@ type OperationRequestShape<Method extends HttpMethod, Path extends ApiPath<Metho
 >;
 
 type SafeRequestControls = {
+	readonly action?: PageAction;
 	readonly signal?: AbortSignal;
 	/** Per-operation timeout override for long-running sync research/backtest calls (must be > 0). */
 	readonly timeoutMs?: number;
@@ -120,7 +122,7 @@ type UntypedRequest = (
 	init?: Readonly<Record<string, unknown>>,
 ) => Promise<ApiFetchResult>;
 
-const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "timeoutMs"]);
+const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "timeoutMs", "action"]);
 const REQUEST_PARAMETER_LOCATIONS = new Set(["cookie", "header", "path", "query"]);
 const TRANSPORT_CONTRACT_HEADER = "x-ditto-api-contract-version";
 const JSON_MEDIA_TYPES = Object.freeze(["application/json"] as const);
@@ -170,13 +172,18 @@ function rfc9457Issues(value: unknown): readonly ApiValidationIssue[] {
 	});
 }
 
+function correlationId(raw: unknown, header: string | null) {
+	const value = optionalString(raw);
+	return validCorrelationId(value) ?? validCorrelationId(header) ?? value ?? header ?? undefined;
+}
+
 function apiError(result: ApiFetchResult): ApiError {
 	const payload = record(result.error);
 	const detail = optionalString(payload?.["detail"]);
 	const issues = rfc9457Issues(payload?.["errors"]);
 	const error = optionalString(payload?.["error"]);
-	const requestId = optionalString(payload?.["request_id"]) ?? result.response.headers.get("X-Request-ID") ?? undefined;
-	const traceId = optionalString(payload?.["trace_id"]) ?? result.response.headers.get("X-Trace-ID") ?? undefined;
+	const requestId = correlationId(payload?.["request_id"], result.response.headers.get("X-Request-ID"));
+	const traceId = correlationId(payload?.["trace_id"], result.response.headers.get("X-Trace-ID"));
 	return new ApiError({
 		status: result.response.status,
 		message:
@@ -430,13 +437,15 @@ function validateOperationParams(value: unknown, method: HttpMethod, path: strin
 	return params;
 }
 
+type FetchPolicy = { readonly baseFetcher: (request: Request) => Promise<Response>; readonly timeoutMs: number };
+
 function sanitizedRequestInit(options: {
 	readonly init: Readonly<Record<string, unknown>> | undefined;
 	readonly method: HttpMethod;
 	readonly path: string;
-	readonly baseFetcher: (request: Request) => Promise<Response>;
+	readonly policy: FetchPolicy;
 }): Readonly<Record<string, unknown>> {
-	const { init, method, path, baseFetcher } = options;
+	const { init, method, path, policy } = options;
 	const operation = `${method} ${path}`;
 	if (operationSuccessContracts[operation] === undefined) {
 		throw new TypeError(`operation ${operation} is absent from the runtime contract`);
@@ -466,12 +475,21 @@ function sanitizedRequestInit(options: {
 		}
 		sanitized["signal"] = init["signal"];
 	}
-	if ("timeoutMs" in init && init["timeoutMs"] !== undefined) {
-		const timeoutMs = init["timeoutMs"];
-		if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-			throw new TypeError("API timeout must be a positive finite number");
-		}
-		sanitized["fetch"] = withTimeout(baseFetcher, timeoutMs);
+	const timeoutMs = init["timeoutMs"] === undefined ? policy.timeoutMs : init["timeoutMs"];
+	if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
+		throw new TypeError("API timeout must be a positive finite number");
+	const action = init["action"];
+	if (action !== undefined) {
+		if (!(action instanceof PageAction)) throw new TypeError("unsupported per-operation request option: action");
+		const headersSeen = action.beginAttempt();
+		sanitized["fetch"] = withTimeout(async (request) => {
+			const response = await policy.baseFetcher(request);
+			if (!request.signal.aborted)
+				headersSeen(response.status, response.headers.get("X-Request-ID"), response.headers.get("X-Trace-ID"));
+			return response;
+		}, timeoutMs);
+	} else if (timeoutMs !== policy.timeoutMs) {
+		sanitized["fetch"] = withTimeout(policy.baseFetcher, timeoutMs);
 	}
 	if ("body" in init && init["body"] !== undefined) {
 		sanitized["body"] = init["body"];
@@ -483,11 +501,11 @@ function typedMethod<Method extends HttpMethod>(
 	request: UntypedRequest,
 	method: Method,
 	unwrapEnvelope: boolean,
-	baseFetcher: (request: Request) => Promise<Response>,
+	policy: FetchPolicy,
 ): TypedMethod<Method> | TypedPayloadMethod<Method> {
 	const invoke = async (path: string, init?: Readonly<Record<string, unknown>>): Promise<unknown> =>
 		unwrap(
-			await request(method, path, sanitizedRequestInit({ init, method, path, baseFetcher })),
+			await request(method, path, sanitizedRequestInit({ init, method, path, policy })),
 			unwrapEnvelope,
 			method,
 			path,
@@ -611,7 +629,8 @@ export function createApiClient(options: {
 	readonly timeoutMs?: number;
 }): ApiClient {
 	const baseFetcher = options.fetcher ?? ((request) => fetch(request));
-	const fetcher = withTimeout(baseFetcher, options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
+	const policy = { baseFetcher, timeoutMs: options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS };
+	const fetcher = withTimeout(baseFetcher, policy.timeoutMs);
 	const openApiClient = createOpenApiClient<paths>({
 		baseUrl: options.apiBaseUrl,
 		headers: { "X-Ditto-API-Contract-Version": options.apiContractVersion },
@@ -620,12 +639,12 @@ export function createApiClient(options: {
 	});
 	const request = openApiClient.request as unknown as UntypedRequest;
 	return Object.freeze({
-		get: typedMethod(request, "get", true, baseFetcher) as TypedMethod<"get">,
-		getPayload: typedMethod(request, "get", false, baseFetcher) as TypedPayloadMethod<"get">,
-		post: typedMethod(request, "post", true, baseFetcher) as TypedMethod<"post">,
-		put: typedMethod(request, "put", true, baseFetcher) as TypedMethod<"put">,
-		patch: typedMethod(request, "patch", true, baseFetcher) as TypedMethod<"patch">,
-		delete: typedMethod(request, "delete", true, baseFetcher) as TypedMethod<"delete">,
+		get: typedMethod(request, "get", true, policy) as TypedMethod<"get">,
+		getPayload: typedMethod(request, "get", false, policy) as TypedPayloadMethod<"get">,
+		post: typedMethod(request, "post", true, policy) as TypedMethod<"post">,
+		put: typedMethod(request, "put", true, policy) as TypedMethod<"put">,
+		patch: typedMethod(request, "patch", true, policy) as TypedMethod<"patch">,
+		delete: typedMethod(request, "delete", true, policy) as TypedMethod<"delete">,
 	});
 }
 

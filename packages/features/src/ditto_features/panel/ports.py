@@ -43,6 +43,10 @@ class FactorWatermarkLike(Protocol):
 class FactorCatalogPort(Protocol):
     """Read-only catalog port for checking lake dataset readiness watermarks."""
 
+    def latest_generation_id(self) -> int:
+        """Return the global lake publication generation, or zero for an empty lake."""
+        ...
+
     def get_watermark(self, dataset_key: str) -> FactorWatermarkLike | None:
         """Return the latest watermark for ``dataset_key``, or ``None``."""
         ...

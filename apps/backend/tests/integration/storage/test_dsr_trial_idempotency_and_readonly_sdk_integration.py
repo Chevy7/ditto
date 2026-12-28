@@ -21,7 +21,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -29,13 +31,19 @@ from typing import NamedTuple
 import polars as pl
 import pytest
 from ditto_application.config.backup_spec import ditto_backup_layout
-from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppValidationError,
+)
 from ditto_application.processes.execution._dual_speed_dedup import (
     CancelToken,
     SingleflightBoundedGate,
+    _InFlightCall,
 )
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+    DualSpeedScreenConfig,
     FastScreenOutput,
     FastScreenRequest,
     ParameterSweepOutput,
@@ -911,5 +919,231 @@ def test_effective_cutoff_dedup_and_track2_post_reset_baseline(
         )
         assert t2_replay[0] == 1
         assert t2_replay[2] is False
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.parametrize("change", ["none", "capital", "generation"])
+def test_overlapping_studio_screens_keep_their_own_nav(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    days = _seed_h2_workstation(tmp_path, n_days=55)
+    svc, pool, store = _make_dual_speed_service(tmp_path)
+    first = FastScreenRequest(
+        expression="ts_pct_change(eq.close, 5)",
+        start_date=days[10],
+        end_date=days[-1],
+        clock=QueryClock.post_close(days[-1]),
+        strategy_family="studio",
+        spec_hash="a" * 64,
+        mask=TradableMaskConfig(min_listing_days=0, min_adv_20d=0.0),
+    )
+    second = (
+        replace(first, config=replace(first.config, initial_cash=500000.0))
+        if change == "capital"
+        else first
+    )
+    loaded, release = threading.Event(), threading.Event()
+    load = svc._load_evaluated_panel
+    wait = svc._compute_gate._wait_follower
+    owners: list[_PanelLoadSpec] = []
+
+    def blocking_load(spec: _PanelLoadSpec) -> object:
+        owners.append(spec)
+        panel = load(spec)
+        if len(owners) == 1:
+            loaded.set()
+            assert release.wait(30)
+        else:
+            release.set()
+        return panel
+
+    def joined(flight: _InFlightCall, cancel_event: threading.Event | None) -> object:
+        release.set()
+        return wait(flight, cancel_event)
+
+    try:
+        with (
+            monkeypatch.context() as patch,
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            patch.setattr(svc, "_load_evaluated_panel", blocking_load)
+            patch.setattr(svc._compute_gate, "_wait_follower", joined)
+            leader = workers.submit(svc.run_fast_screen, first)
+            try:
+                assert loaded.wait(30)
+                if change == "generation":
+                    catalog = LakeCatalogStore(tmp_path)
+                    before = catalog.latest_generation_id()
+                    bars = LakePartitionReader(tmp_path / "lake").read_dataset(
+                        "eq_bar_daily"
+                    )
+                    LakePartitionWriter(
+                        lake_root=tmp_path / "lake", catalog_store=catalog
+                    ).write_dataset_frame(
+                        "eq_bar_daily",
+                        bars.with_columns(
+                            pl.when(pl.col("trade_date") == days[-1])
+                            .then(pl.col("close") * 1.05)
+                            .otherwise(pl.col("close"))
+                            .alias("close")
+                        ),
+                    )
+                    assert catalog.latest_generation_id() > before
+                follower = workers.submit(svc.run_fast_screen, second)
+                if change == "generation":
+                    with pytest.raises(AppConflictError) as exc:
+                        leader.result(timeout=30)
+                    assert exc.value.details["code"] == "LAKE_GENERATION_CHANGED"
+                else:
+                    original = leader.result(timeout=30)
+                    assert original.result.nav[0] > 900000
+                observed = follower.result(timeout=30)
+            finally:
+                release.set()
+        serial = svc.run_fast_screen(second)
+        assert observed.result.nav == serial.result.nav
+        assert len(owners) == (1 if change == "none" else 2)
+        counter = store.get_strategy_trial_counter("studio")
+        assert counter is not None
+        assert counter.trial_count == 1
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.parametrize("walk_forward", [False, True], ids=["sweep", "walk_forward"])
+@pytest.mark.parametrize("scenario", ["owner_cancel", "repair", "cost", "read_only"])
+def test_interactive_callers_share_only_identical_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    walk_forward: bool,
+    scenario: str,
+) -> None:
+    days = _seed_h2_workstation(tmp_path, n_days=70)
+    svc, pool, store = _make_dual_speed_service(tmp_path)
+    first = threading.Event()
+    awaiting, release = threading.Event(), threading.Event()
+    loads: list[_PanelLoadSpec] = []
+    original = svc._load_evaluated_panel
+    wait = svc._compute_gate._wait_follower
+
+    def load(spec: _PanelLoadSpec) -> object:
+        loads.append(spec)
+        if len(loads) == 1:
+            awaiting.set()
+            assert release.wait(30)
+        else:
+            release.set()
+        return original(spec)
+
+    def notify(flight: _InFlightCall, cancel_event: threading.Event | None) -> object:
+        if scenario == "owner_cancel":
+            first.set()
+        release.set()
+        return wait(flight, cancel_event)
+
+    monkeypatch.setattr(svc, "_load_evaluated_panel", load)
+    monkeypatch.setattr(svc._compute_gate, "_wait_follower", notify)
+
+    def run(
+        cancel: threading.Event, *, second: bool = False
+    ) -> ParameterSweepOutput | WalkForwardOutput:
+        mask = TradableMaskConfig(min_listing_days=0, min_adv_20d=0.0)
+        clock = QueryClock.post_close(days[-1])
+        config = DualSpeedScreenConfig(top_k=2)
+        if second and scenario == "cost":
+            config = replace(config, commission_rate=0.001)
+        record = not (second and scenario == "read_only")
+        if walk_forward:
+            return svc.run_walk_forward(
+                WalkForwardRequest(
+                    expression_template="ts_pct_change(eq.close, {win})",
+                    start_date=days[10],
+                    end_date=days[-1],
+                    clock=clock,
+                    strategy_family="interactive",
+                    param_name="win",
+                    param_values=(3, 5),
+                    train_days=20,
+                    test_days=10,
+                    step_days=10,
+                    purge_days=1,
+                    embargo_days=1,
+                    mask=mask,
+                    base_config=config,
+                    record_trials=record,
+                ),
+                cancel_event=cancel,
+            )
+        return svc.run_parameter_sweep(
+            ParameterSweepRequest(
+                expression_template="ts_pct_change(eq.close, {win})",
+                start_date=days[10],
+                end_date=days[-1],
+                clock=clock,
+                strategy_family="interactive",
+                param_x_name="win",
+                param_x_values=(3, 5),
+                param_y_name="top_k",
+                param_y_values=(2, 3),
+                mask=mask,
+                base_config=config,
+                record_trials=record,
+            ),
+            cancel_event=cancel,
+        )
+
+    try:
+        with ThreadPoolExecutor(2) as workers:
+            a = workers.submit(run, first)
+            try:
+                assert awaiting.wait(30)
+                if scenario == "repair":
+                    catalog = LakeCatalogStore(tmp_path)
+                    before = catalog.latest_generation_id()
+                    bars = LakePartitionReader(tmp_path / "lake").read_dataset(
+                        "eq_bar_daily"
+                    )
+                    LakePartitionWriter(
+                        lake_root=tmp_path / "lake", catalog_store=catalog
+                    ).write_dataset_frame(
+                        "eq_bar_daily",
+                        pl.concat(
+                            [
+                                bars,
+                                bars.filter(
+                                    pl.col("trade_date") == days[-1]
+                                ).with_columns(
+                                    pl.lit(days[-1] + timedelta(days=1)).alias(
+                                        "trade_date"
+                                    )
+                                ),
+                            ]
+                        ),
+                    )
+                    assert catalog.latest_generation_id() > before
+                b = workers.submit(run, threading.Event(), second=True)
+                if scenario == "owner_cancel":
+                    with pytest.raises(AppCommandError) as exc:
+                        a.result(timeout=30)
+                    assert exc.value.details["code"] == "COMPUTATION_CANCELLED"
+                elif scenario == "repair":
+                    with pytest.raises(AppConflictError) as conflict:
+                        a.result(timeout=30)
+                    assert conflict.value.details["code"] == "LAKE_GENERATION_CHANGED"
+                else:
+                    assert a.result(timeout=30).trial_incremented
+                result = b.result(timeout=30)
+            finally:
+                release.set()
+        assert result.trial_incremented == (scenario != "read_only")
+        assert len(loads) == (1 if scenario == "owner_cancel" else 2)
+        counter = store.get_strategy_trial_counter("interactive")
+        assert counter is not None
+        assert counter.trial_count == (1 if walk_forward else 4) * (
+            2 if scenario == "cost" else 1
+        )
     finally:
         pool.close_all()

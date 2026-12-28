@@ -41,12 +41,13 @@ export async function fetchIndicatorSeries(
 	});
 }
 
-export async function fetchEtfNav(value: string, range: EtfNavRange): Promise<EtfNavResponse> {
+export async function fetchEtfNav(value: string, range: EtfNavRange, signal?: AbortSignal): Promise<EtfNavResponse> {
 	const instrumentId = parseInstrumentId(value);
 	if ((range.asOfDate !== undefined) !== (range.phase !== undefined)) {
 		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
 	}
 	return apiClient.get("/api/v1/instruments/{instrument_id}/etf-nav", {
+		...(signal ? { signal } : {}),
 		params: {
 			path: { instrument_id: instrumentId },
 			query: {

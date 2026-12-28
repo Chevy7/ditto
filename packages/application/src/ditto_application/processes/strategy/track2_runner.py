@@ -36,6 +36,7 @@ from ditto_backtest.vectorized.models import (
     TRADING_DAYS_PER_YEAR,
     VectorizedBacktestResult,
 )
+from ditto_data.lake.query_service import collect_query_partitions
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
 from ditto_execution.orders.book import OrderBook
@@ -43,17 +44,9 @@ from ditto_execution.orders.journal import InMemoryOrderEventJournal
 from ditto_execution.planner import SimpleExecutionPlanner
 from ditto_execution.reality.fee import AShareFeeModel
 from ditto_execution.rules import InMemoryRuleProvider
-from ditto_features.derived_types import (
-    DerivedRole,
-    DerivedSpec,
-    MaterializationProfile,
-)
-from ditto_features.expression.compiler import ExpressionCompiler
-from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_features.panel.panel_builder import PanelBuildRequest
 from ditto_features.panel.pipeline import (
     apply_factor_preprocessing,
-    wrap_compile_error,
 )
 from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
@@ -97,10 +90,10 @@ from ditto_strategy.specs.store import serialize_strategy_spec
 
 from ditto_application.contracts.core import CostConfig
 from ditto_application.contracts.drift_backtest import IsolatedTrack2Snapshot
+from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import (
     AppCommandError,
     AppProcessError,
-    AppValidationError,
 )
 from ditto_application.processes.backtest_lake import (
     LakeBacktestDataProvider,
@@ -112,7 +105,6 @@ from ditto_application.processes.backtest_lake import (
     load_lake_etf_share_conversions,
     load_lake_stock_status,
     resolve_lake_benchmark,
-    resolve_lake_roster,
 )
 from ditto_application.processes.execution.backtest_process import (
     BacktestService,
@@ -122,7 +114,6 @@ from ditto_application.processes.execution.backtest_process import (
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     FastScreenOutput,
-    extra_filter_dependencies,
     mask_ineligible_scores,
 )
 from ditto_application.processes.execution.eod_signal_overlays import (
@@ -137,6 +128,26 @@ from ditto_application.processes.strategy.inputs import RuleTriggerSummary
 from ditto_application.processes.strategy.spec_resolution import (
     canonical_spec_hex64,
     resolve_backtest_clock_cutoff,
+)
+from ditto_application.processes.strategy.track2_metrics import (
+    StrategyRuleCounters,
+    summarize_track2_report,
+)
+from ditto_application.processes.strategy.track2_reference import (
+    ATR_WINDOW,
+    RISK_ON_MAX_WINDOW,
+    RISK_PARITY_LOOKBACK,
+    VOL_TARGET_WINDOW,
+    AcceptedBacktestInputs,
+    Track2SignalPlan,
+    current_reference_inputs,
+    shift_days_clamped,
+    track2_asset_class,
+    track2_calendar_bounds,
+    track2_input_digest,
+    track2_reference_digest,
+    track2_roster,
+    track2_signal_plan,
 )
 
 __all__ = [
@@ -159,14 +170,9 @@ _STOCK_MIN_COMMISSION = 5.0
 _ETF_MIN_COMMISSION = 0.0
 _BREADTH_MA_WINDOW = 20
 _BREADTH_MIN_SAMPLES = 5
-_RISK_ON_MAX_WINDOW = 60
 _RISK_ON_MIN_SAMPLES = 5
-_RISK_PARITY_LOOKBACK = 60
-_ATR_WINDOW = 20
 _ATR_MIN_SAMPLES = 2
-_VOL_TARGET_WINDOW = 20
 _VOL_TARGET_MIN_OBS = 5
-_CALENDAR_BUFFER_DAYS = 31
 _SETTLEMENT_PAD_DAYS = 5
 _WEEKEND_WEEKDAY = 5
 
@@ -186,6 +192,9 @@ class Track2RunRequest:
     cost_config: CostConfig | None = None
     code_version: str = ""
     report_request_hash: str = ""
+    expected_generation: int | None = None
+    expected_input_digest: str | None = None
+    accepted_inputs: AcceptedBacktestInputs | None = None
     replay_frozen_inputs: bool = False
     paid_rights: tuple[PaidRightsTerms, ...] = ()
     paid_rights_policy: PaidRightsPolicy = PaidRightsPolicy.SUBSCRIBE_AFFORDABLE
@@ -214,20 +223,9 @@ class _RunListerProtocol(Protocol):
     ) -> list[StrategyRunRecord]: ...
 
 
-@dataclass(slots=True)
-class _StrategyRuleCounters:
-    breadth_de_risk_days: int = 0
-    macro_de_risk_days: int = 0
-    benchmark_ma_de_risk_days: int = 0
-    april_empty_days: int = 0
-    trailing_stop_exits: int = 0
-    vol_target_de_risk_days: int = 0
-    single_weight_cap_clips: int = 0
-    min_weight_drops: int = 0
-
-
 @dataclass(frozen=True, slots=True)
 class _CausalContextData:
+    external_signals: bool
     scores_by_date: dict[str, dict[int, float]]
     vol20_by_date: dict[str, dict[int, float]]
     atr20_by_date: dict[str, dict[int, float]]
@@ -253,6 +251,7 @@ class _Track2Env:
     display_map: dict[InstrumentId, str]
     window_dates: tuple[str, ...]
     next_session_map: dict[str, str]
+    reference_digest: str
     benchmark_id: InstrumentId | None = None
 
 
@@ -279,11 +278,6 @@ class _StrategyLakeProvider(LakeBacktestDataProvider):
             {"trade_date": [d.isoformat() for d in open_days]},
             schema={"trade_date": pl.String},
         )
-
-
-def _shift_days_clamped(anchor: date, delta_days: int) -> date:
-    max_ord = date.max.toordinal()
-    return date.fromordinal(max(1, min(max_ord, anchor.toordinal() + delta_days)))
 
 
 def _is_april_date(day_str: str) -> bool:
@@ -330,26 +324,6 @@ def _has_prior_identical_run(
     return False
 
 
-def _required_lookback(spec: StrategySpec, expr_lookback: int) -> int:
-    lookback = max(expr_lookback, 20)
-    if spec.regime.benchmark_ma_window is not None:
-        lookback = max(lookback, int(spec.regime.benchmark_ma_window) + 5)
-    if spec.regime.macro_regime_filter == "risk_on_only":
-        lookback = max(lookback, _RISK_ON_MAX_WINDOW + 5)
-    if spec.regime.trailing_stop_mode == "atr_multiple":
-        lookback = max(lookback, _ATR_WINDOW + 5)
-    if spec.regime.target_vol_annual is not None:
-        lookback = max(lookback, _VOL_TARGET_WINDOW + 5)
-    if spec.allocation.allocation_method in {
-        "risk_parity",
-        "cvxpy_turnover_penalized",
-        "cvxpy_cvar",
-        "cvxpy_risk_parity",
-    }:
-        lookback = max(lookback, _RISK_PARITY_LOOKBACK + 5)
-    return lookback
-
-
 def _build_causal_context(
     *,
     spec: StrategySpec,
@@ -357,40 +331,12 @@ def _build_causal_context(
     clock: QueryClock,
     start_date: date,
     cutoff: date,
+    plan: Track2SignalPlan | None = None,
 ) -> _CausalContextData:
-    compiler = ExpressionCompiler()
-    try:
-        compiled = compiler.get_or_compile(
-            DerivedSpec(
-                id=f"strategy_v3_track2.{spec.strategy_id}",
-                version=spec.version,
-                role=DerivedRole.FACTOR,
-                materialization_profile=MaterializationProfile.SERIES,
-                expression=spec.alpha.composite_expression,
-            ),
-            membership_column=TRADABLE_MASK_COL,
-        )
-    except ExpressionCompileError as exc:
-        err = wrap_compile_error(exc)
-        raise AppValidationError(
-            str(err),
-            error_code=err.error_code,
-            details=err.details,
-        ) from exc
-
+    signals = plan or track2_signal_plan(spec)
+    compiled = signals.compiled
+    deps = signals.dependencies
     mask_cfg = spec_to_mask_config(spec)
-    deps = tuple(
-        dict.fromkeys(
-            (
-                *compiled.analysis.dependencies,
-                *extra_filter_dependencies(
-                    min_market_cap=spec.universe.min_market_cap,
-                    max_market_cap=spec.universe.max_market_cap,
-                    filter_rules=spec.alpha.filter_rules,
-                ),
-            )
-        )
-    )
     panel = dual_speed.panel_builder.build_panel(
         PanelBuildRequest(
             clock=clock,
@@ -398,7 +344,7 @@ def _build_causal_context(
             end_date=cutoff,
             asset_class=spec.universe.asset_class,
             dependencies=deps,
-            lookback_days=_required_lookback(spec, compiled.analysis.lookback),
+            lookback_days=signals.lookback,
             instrument_ids=spec.universe.instrument_ids,
             mask_config=mask_cfg,
         )
@@ -455,8 +401,7 @@ def _build_causal_context(
     atr20_by_date = _extract_atr20_map(hist, close_col=close_col, start_date=start_date)
     industry_by_date = _extract_industry_by_date(in_win)
     breadth_by_date = _extract_breadth_map(hist, close_col=close_col)
-    lb_days = _required_lookback(spec, compiled.analysis.lookback)
-    bench_start = _shift_days_clamped(start_date, -(int(lb_days * 1.6) + 30))
+    bench_start = signals.benchmark_start(start_date)
     bench_map = dual_speed.panel_builder.load_benchmark_close_series(
         clock=clock,
         start_date=bench_start,
@@ -494,6 +439,7 @@ def _build_causal_context(
         if risk_off_map is not None:
             macro_off = {day.isoformat(): flag for day, flag in risk_off_map.items()}
     return _CausalContextData(
+        external_signals=any(dep.startswith("ext.") for dep in deps),
         scores_by_date=scores_by_date,
         vol20_by_date=vol20_by_date,
         atr20_by_date=atr20_by_date,
@@ -604,7 +550,7 @@ def _extract_atr20_map(
 
     with_atr = hist.with_columns(tr_expr.alias("__tr__")).with_columns(
         pl.col("__tr__")
-        .rolling_mean(window_size=_ATR_WINDOW, min_samples=_ATR_MIN_SAMPLES)
+        .rolling_mean(window_size=ATR_WINDOW, min_samples=_ATR_MIN_SAMPLES)
         .over("instrument_id")
         .alias("__atr20__")
     )
@@ -656,7 +602,7 @@ def _compute_portfolio_vol_annual_from_causal(
     t_idx = causal.close_history_idx.get(day_s)
     if t_idx is not None and all(i in causal.close_id_col for i in act_ids):
         cols = [causal.close_id_col[i] for i in act_ids]
-        start = max(0, t_idx - _VOL_TARGET_WINDOW)
+        start = max(0, t_idx - VOL_TARGET_WINDOW)
         close_win = causal.close_matrix[start : t_idx + 1, cols]
         if close_win.shape[0] >= _VOL_TARGET_MIN_OBS + 1:
             prev = close_win[:-1]
@@ -792,8 +738,8 @@ def _extract_index_regime_maps(
                 pl.col("close").cast(pl.Float64, strict=False).alias("__idx"),
             )
             .drop_nulls("__idx")
-            .sort("trade_date")
             .unique(subset=["trade_date"], keep="last")
+            .sort("trade_date")
         )
         idx_dates = [str(d) for d in bsorted["trade_date"].to_list()]
         idx_vals = bsorted["__idx"].to_numpy().astype(np.float64)
@@ -812,7 +758,7 @@ def _extract_index_regime_maps(
         macro_off = _rolling_below_ma_map(
             idx_dates,
             idx_vals,
-            window=_RISK_ON_MAX_WINDOW,
+            window=RISK_ON_MAX_WINDOW,
             min_samples=_RISK_ON_MIN_SAMPLES,
         )
     return bench_below, macro_off
@@ -861,7 +807,7 @@ def _solve_cvxpy_day_weights(
     scenario_returns: npt.NDArray[np.float64] | None = None
     if t_idx is not None and all(i in causal.close_id_col for i in selected_ids):
         cols = [causal.close_id_col[i] for i in selected_ids]
-        start = max(0, t_idx - _RISK_PARITY_LOOKBACK)
+        start = max(0, t_idx - RISK_PARITY_LOOKBACK)
         close_win = causal.close_matrix[start : t_idx + 1, cols]
         cov = estimate_causal_covariance(close_win, fallback_vol=fallback_v)
         if spec.allocation.allocation_method == "cvxpy_cvar":
@@ -946,14 +892,14 @@ def _compute_raw_weights_for_day(
         t_idx = causal.close_history_idx.get(day_s)
         if t_idx is not None and all(i in causal.close_id_col for i in selected_ids):
             cols = [causal.close_id_col[i] for i in selected_ids]
-            start = max(0, t_idx - _RISK_PARITY_LOOKBACK)
+            start = max(0, t_idx - RISK_PARITY_LOOKBACK)
             close_win = causal.close_matrix[start : t_idx + 1, cols]
     return compute_raw_allocation_weights(
         method=core_method,
         scores=score_arr,
         volatilities=vol_arr,
         close_window=close_win,
-        risk_parity_lookback=_RISK_PARITY_LOOKBACK,
+        risk_parity_lookback=RISK_PARITY_LOOKBACK,
     )
 
 
@@ -963,7 +909,7 @@ def _evaluate_regime_gate(
     decision_date: str,
     exec_date: str,
     causal: _CausalContextData,
-    counters: _StrategyRuleCounters,
+    counters: StrategyRuleCounters,
 ) -> bool:
     if spec.regime.macro_regime_filter == "defensive_cash":
         counters.macro_de_risk_days += 1
@@ -1006,7 +952,7 @@ class _StrategyBundlePlanner:
         window_dates: tuple[str, ...],
         next_session_map: Mapping[str, str],
         causal: _CausalContextData,
-        counters: _StrategyRuleCounters,
+        counters: StrategyRuleCounters,
     ) -> None:
         self._spec = spec
         self._run_id = run_id
@@ -1339,7 +1285,7 @@ def _extend_settlement_calendar(
     anchor = max(last_d, end_date)
     if anchor == date.max:
         return tuple(days)
-    cur = _shift_days_clamped(anchor, 1)
+    cur = shift_days_clamped(anchor, 1)
     added = 0
     while added < _SETTLEMENT_PAD_DAYS:
         if cur.weekday() < _WEEKEND_WEEKDAY:
@@ -1347,151 +1293,8 @@ def _extend_settlement_calendar(
             added += 1
         if cur == date.max:
             break
-        cur = _shift_days_clamped(cur, 1)
+        cur = shift_days_clamped(cur, 1)
     return tuple(days)
-
-
-def _classify_block_reason(
-    reason: str | None,
-    *,
-    is_one_word_bar: bool,
-) -> Literal["susp", "one_word", "limit", "adv", "none"]:
-    if not reason:
-        return "none"
-    if reason in {"suspended", "zero_volume"}:
-        return "susp"
-    if reason in {"one_word_limit_up_no_buy", "one_word_limit_down_no_sell"}:
-        return "one_word"
-    if reason in {"limit_up_no_buy", "limit_down_no_sell"}:
-        return "one_word" if is_one_word_bar else "limit"
-    if reason == "adv_participation_cap":
-        return "adv"
-    return "none"
-
-
-def _aggregate_rule_triggers(
-    *,
-    report: BacktestReport,
-    counters: _StrategyRuleCounters,
-    one_word_bars: frozenset[tuple[str, int]],
-) -> RuleTriggerSummary:
-    counts = {"susp": 0, "one_word": 0, "limit": 0, "adv": 0}
-    for rec in report.pre_trade_log:
-        if rec.decision != "rejected":
-            continue
-        kind = _classify_block_reason(
-            rec.reason,
-            is_one_word_bar=(rec.trade_date, int(rec.instrument_id)) in one_word_bars,
-        )
-        if kind != "none":
-            counts[kind] += 1
-
-    for gap in report.order_execution_gaps or ():
-        kind = _classify_block_reason(
-            gap.reason,
-            is_one_word_bar=(gap.trade_date, int(gap.instrument_id)) in one_word_bars,
-        )
-        if kind != "none":
-            counts[kind] += 1
-
-    return RuleTriggerSummary(
-        breadth_de_risk_days=counters.breadth_de_risk_days,
-        macro_de_risk_days=counters.macro_de_risk_days,
-        benchmark_ma_de_risk_days=counters.benchmark_ma_de_risk_days,
-        april_empty_days=counters.april_empty_days,
-        trailing_stop_exits=counters.trailing_stop_exits,
-        vol_target_de_risk_days=counters.vol_target_de_risk_days,
-        single_weight_cap_clips=counters.single_weight_cap_clips,
-        min_weight_drops=counters.min_weight_drops,
-        suspension_deferrals=counts["susp"],
-        one_word_limit_blocks=counts["one_word"],
-        limit_blocks=counts["limit"],
-        adv_capped_orders=counts["adv"],
-    )
-
-
-def _report_to_vectorized_result(
-    *,
-    report: BacktestReport,
-    initial_cash: float,
-    triggers: RuleTriggerSummary,
-    elapsed_ms: float,
-) -> VectorizedBacktestResult:
-    dates = tuple(day for day, _ in report.nav_series)
-    navs = tuple(float(v) for _, v in report.nav_series)
-    daily_rets: list[float] = []
-    prev = initial_cash
-    for nav_val in navs:
-        ret = (nav_val - prev) / prev if prev > _ZERO_TOL else 0.0
-        daily_rets.append(float(ret) if math.isfinite(ret) else 0.0)
-        prev = nav_val
-
-    alpha = report.alpha_stats
-    total_return = (
-        (report.final_nav / initial_cash - 1.0) if initial_cash > _ZERO_TOL else 0.0
-    )
-    blocked_total = (
-        triggers.suspension_deferrals
-        + triggers.one_word_limit_blocks
-        + triggers.limit_blocks
-    )
-    return VectorizedBacktestResult(
-        dates=dates,
-        nav=navs,
-        daily_returns=tuple(daily_rets),
-        total_return=total_return,
-        annual_return=alpha.annualized_return / 100.0,
-        annual_volatility=alpha.annualized_volatility / 100.0,
-        sharpe=alpha.sharpe_ratio,
-        max_drawdown=alpha.max_drawdown / 100.0,
-        calmar=alpha.calmar_ratio,
-        total_turnover=alpha.total_turnover,
-        total_fees=alpha.total_fees,
-        total_slippage=alpha.total_slippage,
-        cost_drag_rate=alpha.cost_drag / 100.0,
-        blocked_buys=blocked_total,
-        blocked_sells=0,
-        adv_capped_orders=triggers.adv_capped_orders,
-        elapsed_ms=elapsed_ms,
-        single_weight_cap_clips=triggers.single_weight_cap_clips,
-        min_weight_drops=triggers.min_weight_drops,
-        breadth_de_risk_days=triggers.breadth_de_risk_days,
-        april_empty_days=triggers.april_empty_days,
-        benchmark_ma_off_days=triggers.benchmark_ma_de_risk_days,
-        macro_defensive_days=triggers.macro_de_risk_days,
-        trailing_stop_exits=triggers.trailing_stop_exits,
-        vol_target_de_risk_days=triggers.vol_target_de_risk_days,
-    )
-
-
-def _resolve_track2_roster(
-    *,
-    spec: StrategySpec,
-    asset_class: Literal["stock", "etf"],
-    start_date: date,
-    cutoff: date,
-    lake_market: LakeMarketReader,
-) -> tuple[list[InstrumentMasterRow], list[int], list[int]]:
-    rows = list(
-        resolve_lake_roster(
-            lake_market,
-            asset_class=asset_class,
-            start=start_date,
-            end=cutoff,
-            instrument_ids=spec.universe.instrument_ids,
-        )
-    )
-    def_id = spec.regime.defensive_asset_instrument_id
-    if def_id is not None and all(row.instrument_id != def_id for row in rows):
-        def_row = lake_market.reference_store.get_instrument(def_id)
-        if def_row is None:
-            raise AppCommandError(
-                f"defensive_asset_instrument_id not in instrument master: {def_id}"
-            )
-        rows.append(def_row)
-    stock_ids = sorted(row.instrument_id for row in rows if row.asset_class != "etf")
-    etf_ids = sorted(row.instrument_id for row in rows if row.asset_class == "etf")
-    return rows, stock_ids, etf_ids
 
 
 def _build_track2_rule_provider(
@@ -1538,22 +1341,6 @@ def _build_track2_rule_provider(
         trading_days=all_trading_days,
         commission_rate=commission_rate,
     )
-
-
-def _resolve_track2_calendar_bounds(
-    lake_market: LakeMarketReader,
-    start_date: date,
-    cutoff: date,
-) -> tuple[date, str]:
-    cal_min, cal_max = lake_market.reference_store.calendar_bounds()
-    warmup_start_d = _shift_days_clamped(start_date, -45)
-    if cal_min is not None and warmup_start_d < cal_min:
-        warmup_start_d = cal_min
-    warmup_start_d = min(warmup_start_d, start_date)
-    calendar_end_d = _shift_days_clamped(cutoff, _CALENDAR_BUFFER_DAYS)
-    if cal_max is not None and calendar_end_d > cal_max:
-        calendar_end_d = cal_max
-    return warmup_start_d, max(calendar_end_d, cutoff).isoformat()
 
 
 def _build_track2_participation_frame(
@@ -1632,34 +1419,34 @@ def _build_track2_participation_frame(
 
 def _build_track2_env(
     *,
-    spec: StrategySpec,
-    start_date: date,
+    request: Track2RunRequest,
     cutoff: date,
     clock: QueryClock,
-    initial_cash: float,
     lake_market: LakeMarketReader,
-    cost_config: CostConfig | None = None,
-    paid_rights_bundle: tuple[tuple[PaidRightsTerms, ...], PaidRightsPolicy]
-    | None = None,
+    signal_reference: str | None = None,
     participation_scores: Mapping[str, Mapping[int, float]] | None = None,
 ) -> _Track2Env:
-    asset_class: Literal["stock", "etf"] = (
-        "etf" if spec.universe.asset_class == "etf" else "stock"
-    )
-    roster_rows, stock_ids, etf_ids = _resolve_track2_roster(
+    spec = request.spec
+    start_date = request.start_date
+    initial_cash = request.initial_cash
+    cost_config = request.cost_config
+    asset_class = track2_asset_class(spec)
+    roster = track2_roster(
         spec=spec,
-        asset_class=asset_class,
         start_date=start_date,
         cutoff=cutoff,
         lake_market=lake_market,
     )
+    roster_rows = roster.rows
+    stock_ids = roster.stock_ids
+    etf_ids = roster.etf_ids
     tickers = tuple(row.vendor_code for row in roster_rows)
     id_map = {row.vendor_code: InstrumentId(row.instrument_id) for row in roster_rows}
     display_map = {
         InstrumentId(row.instrument_id): f"{row.ticker}.{row.exchange}"
         for row in roster_rows
     }
-    warmup_start_d, calendar_end_s = _resolve_track2_calendar_bounds(
+    warmup_start_d, calendar_end_s = track2_calendar_bounds(
         lake_market, start_date, cutoff
     )
     warmup_start_s, start_s, cutoff_s = (
@@ -1848,16 +1635,16 @@ def _build_track2_env(
         else ()
     )
     dividends = (*stock_divs, *etf_divs)
-    conversions = (
+    conversions, conversion_meta = (
         load_lake_etf_share_conversions(
             lake_market,
             clock=clock,
             start=start_date,
             end=cutoff,
             id_map=id_map,
-        )[0]
+        )
         if etf_ids
-        else ()
+        else ((), None)
     )
     brokerage = BacktestBrokerage(
         account=Account(
@@ -1877,12 +1664,8 @@ def _build_track2_env(
             settlement_model=AShareSettlementModel(trading_calendar=settlement_days),
         ),
         rules_getter=_rules_getter,
-        paid_rights=paid_rights_bundle[0] if paid_rights_bundle else (),
-        paid_rights_policy=(
-            paid_rights_bundle[1]
-            if paid_rights_bundle and paid_rights_bundle[0]
-            else None
-        ),
+        paid_rights=request.paid_rights,
+        paid_rights_policy=request.paid_rights_policy if request.paid_rights else None,
         record_execution_gaps=True,
     )
     participation_df = (
@@ -1918,6 +1701,14 @@ def _build_track2_env(
         display_map=display_map,
         window_dates=window_dates,
         next_session_map=next_session_map,
+        reference_digest=track2_reference_digest(
+            lake_market,
+            roster_rows,
+            ext_days,
+            (cand_bench_id, cand_bench_ticker),
+            conversion_meta.checksum if conversion_meta else None,
+            signal_reference,
+        ),
         benchmark_id=bench_id,
     )
 
@@ -1928,6 +1719,7 @@ def _preregister_track2_run(
     run_id: str,
     request: Track2RunRequest,
     cutoff_s: str,
+    window: tuple[str, ...],
     canonical_hex: str,
     param_hash: str,
 ) -> None:
@@ -1941,11 +1733,11 @@ def _preregister_track2_run(
         {
             "start_date": request.start_date.isoformat(),
             "end_date": cutoff_s,
-            "as_of_date": (
-                request.as_of_date.isoformat()
-                if request.as_of_date is not None
-                else None
-            ),
+            "requested_end_date": request.end_date.isoformat(),
+            "effective_start_date": window[0],
+            "effective_end_date": window[-1],
+            "execution_code_version": request.code_version,
+            "as_of_date": (request.as_of_date or request.end_date).isoformat(),
             "phase": request.phase,
             "initial_cash": request.initial_cash,
             "strategy_version": spec.version,
@@ -2011,7 +1803,7 @@ def _make_post_metrics_evaluator(
     t0: float,
     request: Track2RunRequest,
     cutoff: date,
-    counters: _StrategyRuleCounters,
+    counters: StrategyRuleCounters,
     one_word_bars: frozenset[tuple[str, int]],
     dual_speed: DualSpeedBacktestService,
     prior_identical: bool,
@@ -2023,14 +1815,13 @@ def _make_post_metrics_evaluator(
         if record_trial in cached:
             return cached[record_trial]
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        triggers = _aggregate_rule_triggers(
-            report=report, counters=counters, one_word_bars=one_word_bars
-        )
-        vec_res = _report_to_vectorized_result(
+        triggers, vec_res = summarize_track2_report(
             report=report,
+            counters=counters,
+            one_word_bars=one_word_bars,
             initial_cash=request.initial_cash,
-            triggers=triggers,
             elapsed_ms=elapsed_ms,
+            zero_tol=_ZERO_TOL,
         )
         trial_count, trial_samples, incremented, trial_note = (
             dual_speed.record_or_dedup_trial(
@@ -2062,14 +1853,62 @@ def _make_post_metrics_evaluator(
     return _evaluate
 
 
+def _track2_report_partitions(
+    request: Track2RunRequest,
+    market: LakeMarketReader,
+    env: _Track2Env,
+    *,
+    stable_reference: bool,
+    external_signals: bool,
+) -> dict[str, dict[str, str]] | None:
+    """Bind the report and any replay authorization to the complete read set."""
+    partitions = (
+        market.lake_query.observed_partition_checksums() if stable_reference else None
+    )
+    if request.expected_generation is not None and (
+        not partitions
+        or external_signals
+        or track2_input_digest(
+            request.spec, env.reference_digest, env.window_dates, partitions
+        )
+        != request.expected_input_digest
+    ):
+        raise AppProcessError("实际读取的输入与复算凭证不一致。已停止发布。")
+    return partitions
+
+
+type _StudioValidation = Callable[
+    [Callable[[], Track2RunOutput], int], dict[str, object]
+]
+
+
 def run_strategy_track2(
     request: Track2RunRequest,
     *,
     lake_market: LakeMarketReader,
     dual_speed: DualSpeedBacktestService,
     backtest_services: BacktestServiceOptions,
+    studio_result: _StudioValidation | None = None,
 ) -> Track2RunOutput:
     """Execute real Track 2 BacktestService for StrategySpec and persist artifacts."""
+    with collect_query_partitions():
+        return _run_with_evidence(
+            request,
+            lake_market=lake_market,
+            dual_speed=dual_speed,
+            backtest_services=backtest_services,
+            studio_result=studio_result,
+        )
+
+
+def _run_with_evidence(
+    request: Track2RunRequest,
+    *,
+    lake_market: LakeMarketReader,
+    dual_speed: DualSpeedBacktestService,
+    backtest_services: BacktestServiceOptions,
+    studio_result: _StudioValidation | None,
+) -> Track2RunOutput:
     t0 = time.perf_counter()
     spec = request.spec
     clock, cutoff = resolve_backtest_clock_cutoff(
@@ -2079,8 +1918,68 @@ def run_strategy_track2(
         phase=request.phase,
     )
 
-    generation = lake_market.lake_query.latest_generation_id()
+    accepted = request.accepted_inputs
+    expected = (
+        accepted.generation if accepted is not None else request.expected_generation
+    )
+    generation = require_lake_generation(
+        lake_market.lake_query.latest_generation_id(), expected
+    )
+
+    plan = track2_signal_plan(spec)
+
+    if accepted is not None:
+        bars = "etf_bar_daily" if track2_asset_class(spec) == "etf" else "eq_bar_daily"
+        accepted.verify_sources(lake_market, dual_speed.panel_builder, plan, (bars,))
+    signal_reference = plan.reference_digest(
+        lake_market, spec, request.start_date, cutoff
+    )
+    partitions: dict[str, dict[str, str]] | None = None
+
+    def validate_inputs(
+        stage: Literal["start", "publish"], *, studio_finished: bool = False
+    ) -> None:
+        nonlocal partitions
+        # Studio reads more panels after the simulation. Its report is checked
+        # once, after those reads and before the candidate trial is recorded.
+        if (
+            stage == "publish"
+            and studio_result is not None
+            and backtest_services.artifact_service is not None
+            and not studio_finished
+        ):
+            return
+        if backtest_services.validate_inputs is not None:
+            backtest_services.validate_inputs(stage)
+        if expected is not None or studio_result is not None:
+            require_lake_generation(
+                lake_market.lake_query.latest_generation_id(), generation
+            )
+        if accepted is not None:
+            # The accepted reference already includes the signal reference.
+            reference = (
+                env.reference_digest
+                if stage == "start"
+                else current_reference_inputs(
+                    lake_market, spec, request.start_date, cutoff, plan=plan
+                )[0]
+            )
+            accepted.verify_observed(
+                lake_market, dual_speed.panel_builder, plan, reference
+            )
+        if stage == "publish":
+            partitions = _track2_report_partitions(
+                request,
+                lake_market,
+                env,
+                stable_reference=accepted is not None
+                or signal_reference
+                == plan.reference_digest(lake_market, spec, request.start_date, cutoff),
+                external_signals=causal.external_signals,
+            )
+
     causal = _build_causal_context(
+        plan=plan,
         spec=spec,
         dual_speed=dual_speed,
         clock=clock,
@@ -2092,18 +1991,11 @@ def run_strategy_track2(
         and backtest_services.evidence_layout is not None
     )
     env = _build_track2_env(
-        spec=spec,
-        start_date=request.start_date,
+        signal_reference=signal_reference,
+        request=request,
         cutoff=cutoff,
         clock=clock,
-        initial_cash=request.initial_cash,
         lake_market=lake_market,
-        cost_config=request.cost_config,
-        paid_rights_bundle=(
-            (request.paid_rights, request.paid_rights_policy)
-            if request.paid_rights
-            else None
-        ),
         participation_scores=(causal.scores_by_date if record_participation else None),
     )
 
@@ -2123,11 +2015,12 @@ def run_strategy_track2(
         run_id=run_id,
         request=request,
         cutoff_s=cutoff.isoformat(),
+        window=env.window_dates,
         canonical_hex=canonical_hex,
         param_hash=param_hash,
     )
 
-    counters = _StrategyRuleCounters()
+    counters = StrategyRuleCounters()
     bundle_planner = _StrategyBundlePlanner(
         spec=spec,
         run_id=run_id,
@@ -2147,19 +2040,44 @@ def run_strategy_track2(
     )
     service_ref: list[BacktestService] = []
 
+    published: Track2RunOutput | None = None
+
     def _extra_report_fields(report: BacktestReport) -> dict[str, object]:
         is_completed = bool(
             service_ref and service_ref[0].last_terminal_status == "completed"
         )
-        triggers, _, trial_count, dsr, incremented, trial_note = compute_post(
-            report, is_completed
-        )
+
+        def finish_track2() -> Track2RunOutput:
+            nonlocal published
+            validate_inputs("publish", studio_finished=True)
+            published = _track2_output(
+                request, run_id, report, compute_post(report, True), t0
+            )
+            return published
+
+        validation: dict[str, object] = {}
+        if studio_result is not None:
+            if is_completed:
+                validation["studio_result"] = studio_result(finish_track2, generation)
+                if published is None:
+                    raise AppProcessError("工作室终验未完成输入核对。")
+            else:
+                validate_inputs("publish", studio_finished=True)
+        metrics = compute_post(report, is_completed)
+        triggers, _, trial_count, dsr, incremented, trial_note = metrics
         return {
+            **validation,
             "engine_track": "track2",
             "rebalance_freq": spec.allocation.rebalance_freq,
             "verified_spec_hash": spec.spec_hash,
             "rule_triggers": triggers.to_dict(),
             "planned_sessions": list(env.window_dates),
+            "reference_digest": env.reference_digest,
+            "input_partitions": partitions,
+            "input_partition_windows": (
+                lake_market.lake_query.observed_partition_windows()
+            ),
+            "external_signals": causal.external_signals,
             "lake_generation_id": (
                 generation
                 if not request.replay_frozen_inputs
@@ -2206,6 +2124,7 @@ def run_strategy_track2(
         display_map=env.display_map,
         input_bundle_builder=bundle_planner,
         extra_report_fields_factory=_extra_report_fields,
+        validate_inputs=validate_inputs,
         report_request_hash=(
             request.report_request_hash or backtest_services.report_request_hash
         ),
@@ -2237,9 +2156,25 @@ def run_strategy_track2(
     service_ref.append(service)
     report = service.run()
 
-    triggers, vec_res, trial_count, dsr, incremented, trial_note = compute_post(
-        report, service.last_terminal_status == "completed"
+    if published is not None:
+        return published
+    return _track2_output(
+        request,
+        run_id,
+        report,
+        compute_post(report, service.last_terminal_status == "completed"),
+        t0,
     )
+
+
+def _track2_output(
+    request: Track2RunRequest,
+    run_id: str,
+    report: BacktestReport,
+    metrics: _PostMetrics,
+    t0: float,
+) -> Track2RunOutput:
+    triggers, vec_res, trial_count, dsr, incremented, trial_note = metrics
     tearsheet = build_tearsheet_analytics(
         report.nav_series,
         initial_cash=request.initial_cash,
@@ -2249,7 +2184,7 @@ def run_strategy_track2(
         tearsheet=tearsheet,
         dsr=dsr,
         trial_count=trial_count,
-        strategy_family=spec.strategy_id,
+        strategy_family=request.spec.strategy_id,
         elapsed_ms=(time.perf_counter() - t0) * 1000.0,
         trial_incremented=incremented,
         trial_note=trial_note,
@@ -2257,7 +2192,7 @@ def run_strategy_track2(
     return Track2RunOutput(
         run_id=run_id,
         engine_track="track2",
-        verified_spec_hash=spec.spec_hash,
+        verified_spec_hash=request.spec.spec_hash,
         screen=screen_out,
         rule_triggers=triggers,
         total_trades=len(report.fill_log),
@@ -2288,24 +2223,16 @@ def run_strategy_track2_isolated(
         cutoff=cutoff,
     )
     env = _build_track2_env(
-        spec=spec,
-        start_date=request.start_date,
+        request=request,
         cutoff=cutoff,
         clock=clock,
-        initial_cash=request.initial_cash,
         lake_market=lake_market,
-        cost_config=request.cost_config,
-        paid_rights_bundle=(
-            (request.paid_rights, request.paid_rights_policy)
-            if request.paid_rights
-            else None
-        ),
     )
 
     run_id = f"drift-iso-{uuid.uuid4().hex[:8]}"
     canonical_hex = canonical_spec_hex64(spec.spec_hash)
     param_hash = canonical_parameter_hash(())
-    counters = _StrategyRuleCounters()
+    counters = StrategyRuleCounters()
     bundle_planner = _StrategyBundlePlanner(
         spec=spec,
         run_id=run_id,

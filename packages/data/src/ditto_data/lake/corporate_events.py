@@ -13,6 +13,7 @@ from ditto_data.lake.holder_trade import classify_holder_trade_stage
 
 __all__ = [
     "OPEN_ENDED_EVENT_SENTINEL",
+    "active_event_versions",
     "aggregate_share_float_by_unlock_date",
     "classify_and_dedup_repurchases",
     "enrich_event_lifecycle_columns",
@@ -40,6 +41,20 @@ _REPURCHASE_CANCELLED_KEYWORDS: Final[tuple[str, ...]] = (
 )
 _NULL_EXP_ROUND_GAP_DAYS: Final[int] = 180
 _ETF_DIV_DEDUP_KEYS: Final[tuple[str, ...]] = ("instrument_id", "ann_date", "ex_date")
+
+
+def active_event_versions(frame: pl.DataFrame, *, as_of: date) -> pl.DataFrame:
+    """Select active versions from events already visible at the caller's clock."""
+    # PIT invariant: restrict to currently active (non-superseded) versions at
+    # clock BEFORE dropping cancelled rows so a T1 row cancelled/revised at T2
+    # never resurrects.
+    if "superseded_date" in frame.columns:
+        frame = frame.filter(
+            pl.col("superseded_date").is_null() | (pl.col("superseded_date") > as_of)
+        )
+    if "is_cancelled" in frame.columns:
+        frame = frame.filter(~pl.col("is_cancelled").fill_null(False))
+    return frame
 
 
 def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
@@ -106,7 +121,8 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
         ),
     ]
     return (
-        frame.sort(sort_cols)
+        # Keep ties in source order for matching month previews and day details.
+        frame.sort(sort_cols, maintain_order=True)
         .group_by(["instrument_id", "unlock_date"], maintain_order=True)
         .agg(aggs)
         .select(

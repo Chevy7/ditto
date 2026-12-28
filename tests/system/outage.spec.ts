@@ -25,7 +25,7 @@ test("production Web fails closed while the real API is offline", async ({
 	await page.goto("/");
 	const alert = page.getByRole("alert");
 	await expect(alert).toHaveText(
-		"Ditto 启动已阻断：运行配置或后端兼容性验证失败。",
+		"无法连接本地服务",
 	);
 	await expect(alert).toHaveAttribute("data-ditto-error-code", "BACKEND_UNREACHABLE");
 	await expect(alert).toHaveAttribute(

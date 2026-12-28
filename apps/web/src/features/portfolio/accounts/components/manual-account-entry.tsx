@@ -14,6 +14,7 @@ import {
 } from "../../api/manual-accounts";
 
 import { manualAccountsQueryOptions } from "../queries/accounts-queries";
+import { AccountDirectoryProblem } from "./account-directory-problem";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountOnboardingWizard } from "./manual-account-onboarding-wizard";
 
@@ -52,7 +53,7 @@ export function ManualAccountEntry({
 	const [identityCommitted, setIdentityCommitted] = useState(false);
 
 	async function create(): Promise<void> {
-		if (readOnly || !name.trim() || !openedAt) return;
+		if (readOnly || !accountsQuery.isSuccess || !name.trim() || !openedAt) return;
 		const cashText = openingCash.trim();
 		const cash = cashText === "" ? 0 : Number(cashText);
 		if (cashText !== "" && (!Number.isFinite(cash) || cash < 0)) {
@@ -103,7 +104,7 @@ export function ManualAccountEntry({
 		<div className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<AccountIdentityStrip kind="manual" />
 			{!readOnly && wizardOpen && (
-				<div className="border-b border-(--border-subtle)">
+				<fieldset className="border-b border-(--border-subtle)" disabled={!accountsQuery.isSuccess}>
 					<ManualAccountOnboardingWizard
 						defaultCutoffDate={asOf}
 						onCompleted={(createdId, openStatementImport) => {
@@ -111,7 +112,7 @@ export function ManualAccountEntry({
 							onAccountSelected?.(createdId, openStatementImport);
 						}}
 					/>
-				</div>
+				</fieldset>
 			)}
 			<WorkspaceSplitLayout
 				className="min-h-0 flex-1"
@@ -126,17 +127,14 @@ export function ManualAccountEntry({
 						</div>
 						{accountsQuery.isLoading && <LoadingSkeleton variant="table" rows={3} />}
 						{accountsQuery.isError && (
-							<div
-								role="alert"
-								className="flex items-center justify-between border-l-2 border-(--status-danger-fg) pl-3 py-1.5 text-xs"
-							>
-								<span>MANUAL 账户列表加载失败：{describeApiError(accountsQuery.error)}</span>
-								<Button type="button" variant="outline" size="xs" onClick={() => void accountsQuery.refetch()}>
-									重试
-								</Button>
-							</div>
+							<AccountDirectoryProblem
+								name="实盘"
+								error={accountsQuery.error}
+								pending={accountsQuery.isFetching}
+								retry={() => void accountsQuery.refetch()}
+							/>
 						)}
-						{accountsQuery.data && realAccounts.length === 0 && (
+						{accountsQuery.isSuccess && realAccounts.length === 0 && (
 							<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle) py-4 text-xs text-(--text-secondary)">
 								<p>{readOnly ? "还没有 MANUAL 账户。" : "还没有 MANUAL 账户；可在下方创建第一个。"}</p>
 								{!readOnly && !wizardOpen && (
@@ -251,7 +249,7 @@ export function ManualAccountEntry({
 								<Button
 									type="button"
 									size="sm"
-									disabled={busy || !name.trim() || !openedAt}
+									disabled={!accountsQuery.isSuccess || busy || !name.trim() || !openedAt}
 									onClick={() => void create()}
 								>
 									{busy ? "创建并入账中…" : "创建 MANUAL 账户并入账"}
@@ -261,6 +259,7 @@ export function ManualAccountEntry({
 									variant="outline"
 									size="xs"
 									data-testid="toggle-day0-onboarding-wizard"
+									disabled={!accountsQuery.isSuccess}
 									onClick={() => setWizardOpen((v) => !v)}
 								>
 									{wizardOpen ? "收起三步建账向导" : "打开三步存量建账向导"}

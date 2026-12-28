@@ -30,6 +30,7 @@ __all__ = [
     "ParameterSweepResponse",
     "RegimePerformanceRowResponse",
     "RollingMetricPointResponse",
+    "ScreenInputsResponse",
     "TearsheetAnalyticsResponse",
     "WalkForwardFoldResponse",
     "WalkForwardRequest",
@@ -228,11 +229,32 @@ class FastScreenRequest(BaseModel):
     record_trial: bool = True
 
 
+class ScreenInputsResponse(BaseModel):
+    """Exact calculation identity for a strategy screen or verification."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    strategy_id: str
+    strategy_version: int
+    spec_hash: str
+    start_date: date
+    end_date: date
+    as_of_date: date
+    phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    effective_start_date: date | None
+    effective_end_date: date | None
+    initial_cash: float
+    data_generation: int | None
+    cost_hash: str
+    price_mode: str
+
+
 class FastScreenResponse(BaseModel):
     """Track 1 vectorized fast-screen result with tearsheet and DSR."""
 
     model_config = ConfigDict(extra="forbid")
 
+    inputs: ScreenInputsResponse | None = None
     strategy_family: str
     trial_count: int
     elapsed_ms: float

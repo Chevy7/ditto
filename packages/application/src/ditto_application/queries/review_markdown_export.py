@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from ditto_analysis.review_cockpit.brinson import BrinsonAttributionReport
 from ditto_analysis.review_cockpit.tag_expectancy import TagExpectancyRow
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
@@ -81,6 +82,14 @@ def _fmt_num(val: float | None, digits: int = 2, *, suffix: str = "") -> str:
 _NO_ATTRIBUTION = "没有可供比较的归因时段"
 
 
+def _has_no_attribution(report: BrinsonAttributionReport) -> bool:
+    """Use the same missing-period rule in report metadata and its returns table."""
+    return (
+        report.periods_count == 0
+        or report.benchmark_fallback_reason == "no_active_portfolio_periods"
+    )
+
+
 def _render_metadata(
     cockpit: ReviewCockpitView,
     *,
@@ -89,7 +98,7 @@ def _render_metadata(
 ) -> list[str]:
     benchmark = (
         _NO_ATTRIBUTION
-        if cockpit.brinson.periods_count == 0
+        if _has_no_attribution(cockpit.brinson)
         else benchmark_description(
             cockpit.brinson.benchmark_caliber, cockpit.brinson.benchmark_fallback_reason
         )
@@ -196,7 +205,7 @@ def _render_waterfall(cockpit: ReviewCockpitView) -> list[str]:
 
 def _render_brinson_table(cockpit: ReviewCockpitView) -> list[str]:
     br = cockpit.brinson
-    if br.periods_count == 0:
+    if _has_no_attribution(br):
         return [f"> {_NO_ATTRIBUTION}", ""]
     lines = [
         "| 组合收益 | 基准收益 | 超额收益 | 行业配置 | 个股选择 | 交互项 | 残差 |",

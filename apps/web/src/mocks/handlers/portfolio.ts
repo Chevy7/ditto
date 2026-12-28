@@ -223,19 +223,24 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.put("/api/v1/portfolio/paper/accounts/:accountId/auto-follow", async ({ params, request }) => {
-		const body = (await request.json()) as Partial<components["schemas"]["PaperAutoFollowRequest"]>;
-		return HttpResponse.json({
-			data: {
-				account_id: String(params["accountId"]),
-				auto_follow: Boolean(body.auto_follow),
-				strategy_id: body.strategy_id ?? null,
-				price_mode: body.price_mode ?? "next_open",
-				slippage_bps: body.slippage_bps ?? 5,
-				updated_at: "2026-10-15T15:05:00Z",
-			} satisfies PaperAutoFollowResponse,
-		});
-	}),
+	http.put<{ accountId: string }, components["schemas"]["PaperAutoFollowRequest"]>(
+		"/api/v1/portfolio/paper/accounts/:accountId/auto-follow",
+		async ({ params, request }) => {
+			const body = await request.json();
+			const portfolio = body.strategy_portfolio_id ?? null;
+			return HttpResponse.json({
+				data: {
+					account_id: String(params["accountId"]),
+					auto_follow: body.auto_follow,
+					strategy_id: portfolio ? `portfolio:${portfolio}` : (body.strategy_id ?? null),
+					strategy_portfolio_id: portfolio,
+					price_mode: body.price_mode ?? "next_open",
+					slippage_bps: body.slippage_bps ?? 2,
+					updated_at: "2026-10-15T15:05:00Z",
+				} satisfies PaperAutoFollowResponse,
+			});
+		},
+	),
 
 	http.post("/api/v1/portfolio/paper/accounts/:accountId/auto-follow/run", ({ params }) => {
 		return HttpResponse.json({

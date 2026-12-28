@@ -8,6 +8,7 @@ import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
 import { server } from "@/test/setup-msw";
+import { todaySummaryKeys } from "../queries/today-queries";
 import { HomePage } from "./home-page";
 
 const mockNavigate = vi.fn();
@@ -61,6 +62,46 @@ describe("Today v2 (HomePage)", () => {
 		server.use(todaySummaryHandler);
 	});
 
+	it("摘要刷新失败保留同一时点读数，恢复只读摘要", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={qc}>
+				<HomePage />
+			</QueryClientProvider>,
+		);
+		const band = await screen.findByTestId("today-hero-band");
+		const today = screen.getByTestId("today-dateline").textContent;
+		let writes = 0;
+		server.use(
+			http.get("*/api/v1/today/summary", () => HttpResponse.json({ detail: "secret-phrase" }, { status: 503 })),
+			http.post("*/api/v1/portfolio/accounts/:id/events", () => {
+				writes++;
+				return HttpResponse.error();
+			}),
+		);
+		await act(() => qc.invalidateQueries({ queryKey: todaySummaryKeys.all }));
+		expect(await screen.findByText(/摘要刷新失败/)).toBeInTheDocument();
+		expect(band).toBeInTheDocument();
+		expect(screen.getByTestId("today-dateline").textContent).toEqual(today);
+		expect(screen.getByTestId("today-alerts-count")).toHaveTextContent("—");
+		expect(screen.queryByText(/数据湖就绪|无越线或排雷告警|secret-phrase/)).toBeNull();
+		server.use(todaySummaryHandler);
+		fireEvent.click(screen.getByRole("button", { name: "重试今日摘要" }));
+		await waitFor(() => expect(screen.queryByText(/摘要刷新失败/)).toBeNull());
+		expect(band).toBeInTheDocument();
+		expect(writes).toBe(0);
+	});
+	it("自选失败不影响账户独立读数，也不报零提醒", async () => {
+		server.use(http.get("*/api/v1/markets/watchlist/items", () => HttpResponse.json({}, { status: 503 })));
+		render(<HomePage />, { wrapper: createWrapper() });
+		expect(await screen.findByRole("button", { name: "重试读取自选" })).toBeInTheDocument();
+		expect(await screen.findByTestId("today-account-section")).toBeInTheDocument();
+		expect(screen.getByTestId("today-alerts-count")).toHaveTextContent("—");
+		expect(screen.queryByText(/无越线或排雷告警/)).toBeNull();
+		server.resetHandlers();
+		fireEvent.click(screen.getByRole("button", { name: "重试读取自选" }));
+		await waitFor(() => expect(screen.queryByRole("button", { name: "重试读取自选" })).toBeNull());
+	});
 	it("renders Today A continuous canvas with dual 24px readouts, macro pulse strip, and zero legacy clutter", async () => {
 		render(
 			<HomePage
@@ -420,7 +461,8 @@ describe("Today v2 (HomePage)", () => {
 		expect(await screen.findByTestId("today-data-unavailable")).toBeInTheDocument();
 		expect(screen.getByTestId("today-dateline")).toHaveTextContent("盘前 · 较前收");
 		expect(screen.getByText("当日该账户无持仓或成交贡献记录。")).toBeInTheDocument();
-		expect(screen.getByText("当前自选标的在此时点无越线或排雷告警。")).toBeInTheDocument();
+		expect(screen.queryByText(/无越线或排雷告警/)).toBeNull();
+		expect(screen.getByTestId("today-alerts-count")).toHaveTextContent("—");
 		expect(screen.getAllByText(/模拟账户 · 切换到手工账户核对信号/).length).toBeGreaterThan(0);
 		expect(screen.queryByTestId("today-primary-signals")).toBeNull();
 
@@ -475,6 +517,9 @@ describe("Today v2 (HomePage)", () => {
 		const view = render(<HomePage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByText("今日驾驶舱数据加载失败")).toBeInTheDocument();
+		expect(screen.queryByText(/数据湖就绪|无越线或排雷告警/)).toBeNull();
+		expect(screen.getByText("今日摘要待核实")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "复制今日摘要诊断" })).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
 		const band = await screen.findByTestId("today-hero-band");
 		expect(band).toHaveTextContent("待建账");
@@ -629,7 +674,110 @@ describe("Today v2 (HomePage)", () => {
 		expect(postedKeys).toHaveLength(2);
 	});
 
+	it.each([
+		["同日换相", "2026-12-11", "POST_CLOSE"],
+		["实时跨日", "2026-12-14", "PRE_OPEN"],
+	] as const)("盘前复核在%s后不沿用原结论", async (_, date, phase) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "PRE_OPEN");
+		render(<HomePage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("today-preopen-check-btn"));
+		expect(await screen.findByTestId("today-preopen-summary-strip")).toHaveTextContent("可执行 1");
+		act(() => useQueryClockStore.getState().setLiveBoundary(date, phase));
+		await screen.findByTestId("today-account-section");
+		expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull();
+	});
+
+	it("盘前复核使用业务日，时钟失联后重新核实才可继续", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "PRE_OPEN");
+		const requests: unknown[] = [];
+		server.use(
+			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				requests.push(await request.clone().json());
+				return undefined;
+			}),
+		);
+		const view = render(<HomePage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("today-preopen-check-btn"));
+		expect(await screen.findByTestId("today-preopen-summary-strip")).toHaveTextContent("可执行 1");
+		expect(requests).toEqual([expect.objectContaining({ as_of_date: "2026-12-11", account_id: "manual-main" })]);
+		view.rerender(<HomePage clockCheck={{ error: new Error(), retry: vi.fn(), retrying: false }} />);
+		expect(screen.getByTestId("today-preopen-check-btn")).toBeDisabled();
+		expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull();
+		view.rerender(<HomePage />);
+		expect(screen.getByTestId("today-preopen-check-btn")).toBeEnabled();
+		expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull();
+		expect(requests).toHaveLength(1);
+	});
+
+	it("盘前复核故障留在本账户，换户后只展示新请求", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "PRE_OPEN");
+		const requests: unknown[] = [];
+		server.use(
+			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				requests.push(await request.clone().json());
+				if (requests.length === 1) return HttpResponse.json({ detail: "private details" }, { status: 503 });
+				return undefined;
+			}),
+		);
+		render(<HomePage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("today-preopen-check-btn"));
+		const failure = await screen.findByTestId("today-preopen-summary-strip");
+		expect(failure).toHaveTextContent(/503/);
+		expect(failure).not.toHaveTextContent("private details");
+		expect(screen.getByRole("button", { name: "复制今日摘要诊断" })).toBeEnabled();
+		act(() => useUIPreferences.setState({ defaultHomeAccount: "paper-main" }));
+		const button = await screen.findByTestId("today-preopen-check-btn");
+		expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull();
+		fireEvent.click(button);
+		expect(await screen.findByTestId("today-preopen-summary-strip")).toHaveTextContent("可执行 1");
+		expect(requests).toEqual([
+			expect.objectContaining({ account_id: "manual-main" }),
+			expect.objectContaining({ account_id: "paper-main" }),
+		]);
+	});
+
+	it("盘前复核迟到的 503 不进入下一交易日", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "PRE_OPEN");
+		let release = () => {};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let checks = 0;
+		server.use(
+			http.post("/api/v1/portfolio/signals/pre-open-check", async () => {
+				checks++;
+				await pending;
+				return HttpResponse.json({ detail: "late error" }, { status: 503 });
+			}),
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<HomePage />
+			</QueryClientProvider>,
+		);
+		try {
+			fireEvent.click(await screen.findByTestId("today-preopen-check-btn"));
+			await waitFor(() => expect(checks).toBe(1));
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-14", "PRE_OPEN"));
+			await screen.findByTestId("today-account-section");
+		} finally {
+			release();
+		}
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(screen.getByTestId("today-preopen-check-btn")).toBeEnabled();
+		expect(screen.queryByTestId("today-preopen-summary-strip")).toBeNull();
+	});
+
+	it("盘前复核不能把摘要中的行情日当作未核实的实时时钟", async () => {
+		render(<HomePage />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("today-preopen-check-btn")).toBeDisabled();
+		act(() => useQueryClockStore.getState().setLiveBoundary("2026-12-11", "PRE_OPEN"));
+		expect(await screen.findByTestId("today-preopen-check-btn")).toBeEnabled();
+	});
+
 	it("runs 09:20 pre-open check on Today and renders amber Wave 4 pending badge and ready warnings", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "PRE_OPEN");
 		let callCount = 0;
 		server.use(
 			http.post("/api/v1/portfolio/signals/pre-open-check", () => {

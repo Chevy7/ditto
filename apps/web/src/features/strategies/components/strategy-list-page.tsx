@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState } from "react";
+import { readFailure } from "@/api/operation-result";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
@@ -15,16 +16,19 @@ import {
 } from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import {
 	CLASSIC_STRATEGY_RECIPES,
 	cloneStrategy,
 	createStrategy,
+	draftRevision,
 	type StrategyLifecycleState,
 	type StrategySpecResponse,
 	strategyKeys,
 	updateStrategy,
 } from "../api/strategy";
-import { priceRule, STRATEGY_STATE_NAMES } from "../model/strategy-identity";
+import { paperFollowView, STRATEGY_STATE_NAMES } from "../model/strategy-identity";
+import { draftWriteMessage } from "../model/studio-draft";
 import { strategiesListQueryOptions, studyDraftsQueryOptions } from "../queries/strategy-queries";
 
 const LazyStrategyPortfolioWorkspace = lazy(() =>
@@ -102,15 +106,19 @@ export function StrategyListPage() {
 
 	const togglePaperFollowMutation = useMutation({
 		mutationFn: (row: StrategySpecResponse) =>
-			updateStrategy(row.strategy_id, { auto_follow_paper: !row.auto_follow_paper }),
+			updateStrategy(row.strategy_id, { ...draftRevision(row), auto_follow_paper: !row.auto_follow_paper }),
 		onSuccess: () => {
 			setErrorMsg(null);
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
 		},
-		onError: (err) => setErrorMsg(describeApiError(err)),
+		onError: (err) => {
+			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
+			setErrorMsg(draftWriteMessage(err));
+		},
 	});
 
 	const rows = strategiesQuery.data ?? [];
+	const firstStrategy = strategiesQuery.isSuccess && stateFilter === "all" && rows.length === 0;
 	const [workspaceStrategyId, setWorkspaceStrategyId] = useState("");
 	const selectedStrategy = rows.find((row) => row.strategy_id === workspaceStrategyId);
 
@@ -187,29 +195,33 @@ export function StrategyListPage() {
 			{
 				id: "paper",
 				header: "Paper 自动跟跑",
-				render: (row) =>
-					row.state === "draft" ? (
-						<button
-							type="button"
-							role="switch"
-							aria-checked={row.auto_follow_paper}
-							aria-label={`切换 ${row.name} Paper 自动跟跑`}
-							disabled={togglePaperFollowMutation.isPending}
-							onClick={() => togglePaperFollowMutation.mutate(row)}
-							className={`rounded-(--radius-xs) border px-2 py-0.5 text-xs transition-colors ${
-								row.auto_follow_paper
-									? "border-(--chart-combo-paper)/50 bg-(--surface-canvas) text-(--chart-combo-paper)"
-									: "border-(--border-subtle) text-(--text-secondary) hover:text-(--text-primary)"
-							}`}
-						>
-							{row.auto_follow_paper ? `已开启（${priceRule(row.paper_price_mode)}）` : "未开启 · 点击开启"}
-						</button>
-					) : (
+				render: (row) => {
+					const { binding, label } = paperFollowView(row);
+					if (row.state === "draft")
+						return (
+							<button
+								type="button"
+								role="switch"
+								aria-checked={row.auto_follow_paper}
+								aria-label={`切换 ${row.name} Paper 自动跟跑`}
+								disabled={togglePaperFollowMutation.isPending}
+								onClick={() => togglePaperFollowMutation.mutate(row)}
+								className={`rounded-(--radius-xs) border px-2 py-0.5 text-xs transition-colors ${
+									row.auto_follow_paper
+										? "border-(--chart-combo-paper)/50 bg-(--surface-canvas) text-(--chart-combo-paper)"
+										: "border-(--border-subtle) text-(--text-secondary) hover:text-(--text-primary)"
+								}`}
+							>
+								{label}
+							</button>
+						);
+					if (!binding) return <span>{label}</span>;
+					return (
 						<Link
 							to="/portfolio/accounts"
 							search={{
 								tab: "paper",
-								account_id: undefined,
+								account_id: binding.accountId,
 								session_id: undefined,
 								return_to: undefined,
 								review_start: undefined,
@@ -219,14 +231,15 @@ export function StrategyListPage() {
 								review_plan_id: undefined,
 							}}
 							className={`inline-block rounded-(--radius-xs) border px-1.5 py-0.5 text-xs underline-offset-2 hover:underline ${
-								row.auto_follow_paper
+								binding.autoFollow
 									? "border-(--chart-combo-paper)/50 bg-(--surface-canvas) text-(--chart-combo-paper)"
 									: "border-(--border-subtle) text-(--text-secondary)"
 							}`}
 						>
-							{row.auto_follow_paper ? `已开启（${priceRule(row.paper_price_mode)}）` : "未开启"}
+							{label}
 						</Link>
-					),
+					);
+				},
 			},
 			{
 				id: "actions",
@@ -306,17 +319,17 @@ export function StrategyListPage() {
 								role="alert"
 								className="border-l-2 border-(--status-danger-fg) pl-3 py-1.5 text-xs text-(--status-danger-fg)"
 							>
-								操作失败：{errorMsg}
+								{errorMsg}
 							</div>
 						)}
 
 						<details
-							open={rows.length === 0}
+							open={firstStrategy}
 							data-testid="strategy-recipes-disclosure"
 							className="border-y border-(--border-subtle)"
 						>
 							<summary className="cursor-pointer list-none py-2 text-xs font-medium text-(--text-secondary) select-none hover:text-(--text-primary)">
-								{rows.length === 0 ? "入门经典策略配方" : `新建参考：经典策略配方 (${CLASSIC_STRATEGY_RECIPES.length})`}
+								{firstStrategy ? "入门经典策略配方" : `新建参考：经典策略配方 (${CLASSIC_STRATEGY_RECIPES.length})`}
 							</summary>
 							<section
 								aria-label="内置经典策略配方"
@@ -483,7 +496,16 @@ export function StrategyListPage() {
 									role="alert"
 									className="border-l-2 border-(--status-danger-fg) pl-3 py-2 text-xs text-(--status-danger-fg)"
 								>
-									加载策略列表失败：{describeApiError(strategiesQuery.error)}
+									策略目录{readFailure(strategiesQuery.error)}{" "}
+									<Button
+										size="xs"
+										variant="outline"
+										disabled={strategiesQuery.isFetching}
+										onClick={() => void strategiesQuery.refetch()}
+									>
+										重试策略目录
+									</Button>{" "}
+									<ActionDiagnostic operation="strategy" error={strategiesQuery.error} />
 								</div>
 							) : (
 								<DittoTable

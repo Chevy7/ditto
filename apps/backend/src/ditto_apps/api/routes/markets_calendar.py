@@ -12,12 +12,15 @@ from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
     UpdateCalendarCustomEventCommand,
 )
+from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.errors import NotFoundError
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,
+    CalendarDetailQueryParams,
+    CalendarDetailResponse,
     CalendarEventItemResponse,
     CalendarPlanProgressResponse,
     CreateCalendarCustomEventRequest,
@@ -64,6 +67,9 @@ async def get_markets_calendar(
             events=tuple(
                 CalendarEventItemResponse(
                     event_id=ev.event_id,
+                    disclosure_status=ev.disclosure_status,
+                    source_group=ev.source_group,
+                    has_full_summary=ev.has_full_summary,
                     source=ev.source,
                     category=ev.category,
                     event_date=ev.event_date,
@@ -94,10 +100,36 @@ async def get_markets_calendar(
                 )
                 for ev in view.events
             ),
+            lake_generation_id=view.lake_generation_id,
+            unavailable_sources=view.unavailable_sources,
             active_holding_alert_count=view.active_holding_alert_count,
             exited_holding_event_count=view.exited_holding_event_count,
         ),
         read_semantics="pit_asof",
+    )
+
+
+@router.get(
+    "/detail",
+    response_model=APIResponse[CalendarDetailResponse],
+    operation_id="markets_get_calendar_detail",
+)
+@inject
+async def get_calendar_detail(
+    query: Annotated[CalendarDetailQueryParams, Query()],
+    service: Annotated[MarketsCalendarService, FromComponent()],
+) -> APIResponse[CalendarDetailResponse]:
+    """Read one disclosure under its original clock and lake generation."""
+    detail = await asyncio.to_thread(
+        service.get_calendar_detail,
+        event_id=query.event_id,
+        event_date=query.event_date,
+        category=query.category,
+        clock=QueryClock(as_of_date=query.as_of_date, phase=query.phase),
+        lake_generation_id=query.lake_generation_id,
+    )
+    return APIResponse(
+        data=CalendarDetailResponse.model_validate(detail), read_semantics="pit_asof"
     )
 
 

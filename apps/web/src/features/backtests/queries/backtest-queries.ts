@@ -108,6 +108,16 @@ export function backtestRunDetailQueryOptions(
 	});
 }
 
+export function observedBacktestRunQueryOptions(runId: string, mode: "follow" | "snapshot") {
+	const follow = mode === "follow";
+	return queryOptions({
+		...backtestRunDetailQueryOptions(runId, { pollInProgress: follow, retry: "inherit" }),
+		refetchOnMount: follow ? "always" : false,
+		refetchOnWindowFocus: follow,
+		refetchOnReconnect: follow,
+	});
+}
+
 export function backtestNavQueryOptions(
 	runId: string,
 	options?: {
@@ -137,7 +147,7 @@ export function backtestReportQueryOptions(
 	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.report(runId),
-		queryFn: () => fetchBacktestReport(runId),
+		queryFn: ({ signal }) => fetchBacktestReport(runId, signal),
 		enabled: Boolean(runId),
 		...(options?.throwOnError !== undefined ? { throwOnError: options.throwOnError } : {}),
 		...(retry === "inherit" ? {} : { retry: retry ?? false }),
@@ -189,7 +199,9 @@ export function backtestRequestQueryOptions(
 	options: { readonly open: boolean; readonly status: string },
 ) {
 	return queryOptions({
-		queryKey: [...backtestKeys.run(runId), "request"] as const,
+		queryKey: [...backtestKeys.run(runId), "request", options.status] as const,
+		// Qualification can change when the run finishes or data is republished.
+		staleTime: 0,
 		queryFn: () => fetchBacktestRequest(runId),
 		enabled: options.open,
 		refetchInterval: options.open && ["pending", "running"].includes(options.status) ? 2000 : false,

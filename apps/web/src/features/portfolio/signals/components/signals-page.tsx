@@ -1,6 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readFailure } from "@/api/operation-result";
 import {
 	AuctionPrecheckBadge,
 	DittoTable,
@@ -20,7 +21,7 @@ import { formatPlanProgressShort, needsSignalReview } from "@/entities/account";
 import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
-import { describeApiError } from "@/lib/api-error-text";
+import { ActionDiagnostic } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { TodaySignalRowResponse } from "../../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
@@ -151,7 +152,8 @@ function SignalsPageSession({
 	const writesUnavailable =
 		isHistoricalReadOnly || wb.hypothetical || wb.factsPending || !!wb.factsError || !!wb.conflict;
 	const isSignalsError = signalsQuery.isError;
-	const hasSignals = !isSignalsError && baseSignals.length > 0;
+	const planCountsReady = signalsQuery.isSuccess && !wb.factsPending && !wb.factsError && !wb.conflict;
+	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
 	).length;
@@ -734,14 +736,16 @@ function SignalsPageSession({
 				>
 					<div>
 						<strong>信号接口读取失败（以下计数均标为未知，已保留当前日期与账户筛选）：</strong>
-						<span className="ml-1">{describeApiError(signalsQuery.error)}</span>
+						<span className="ml-1">{readFailure(signalsQuery.error)}</span>{" "}
+						<ActionDiagnostic operation="signal" error={signalsQuery.error} />
 					</div>
 					<Button
 						size="xs"
 						variant="secondary"
+						disabled={signalsQuery.isFetching}
 						onClick={() => {
 							void signalsQuery.refetch();
-							void vetoesQuery.refetch();
+							if (vetoesQuery.isError) void vetoesQuery.refetch();
 						}}
 					>
 						重试读取信号
@@ -1141,12 +1145,12 @@ function SignalsPageSession({
 				clockAsOfDate={wb.clockAsOfDate}
 				liveQuotesActive={liveQuotes.isActive}
 				liveQuotesFetching={liveQuotes.isLiveFetching}
-				isSignalsError={isSignalsError}
+				countsUnknown={!signalsQuery.isSuccess}
 				hasSignals={hasSignals}
 				activeStrategyCount={signalsQuery.data?.active_strategy_count ?? 0}
 				totalSignalsCount={baseSignals.length}
-				pendingReviewCount={pendingReviewCount}
-				bookedCount={bookedCount}
+				pendingReviewCount={planCountsReady ? pendingReviewCount : null}
+				bookedCount={planCountsReady ? bookedCount : null}
 				minefieldCount={minefieldCount}
 				vetoCount={vetoCount}
 				preOpenPending={wb.preOpenMutation.isPending}

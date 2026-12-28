@@ -15,7 +15,6 @@ import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
 import { describeApiError } from "@/lib/api-error-text";
-import { toPinyinInitials } from "@/lib/pinyin";
 
 const RECENT_VISITS_STORAGE = "ditto.recent-visits.v1";
 const MAX_RECENT_VISITS = 6;
@@ -93,17 +92,15 @@ export function CommandPaletteWorkflow({
 	const trimmedQuery = queryText.trim();
 	const isActionQuery = queryText.trimStart().startsWith(">");
 	const matchedMonthQuery = !isActionQuery ? parseMonthQueryToken(trimmedQuery) : null;
-	// Pure ASCII letters (e.g. "gzmt" / "payh") are matched client-side against pinyin initials
-	// because the backend search parameter matches ticker/name substrings only.
-	const isLikelyPinyinQuery = !isActionQuery && /^[a-zA-Z]{2,12}$/u.test(trimmedQuery);
-	const serverSearch = !isActionQuery && trimmedQuery && !isLikelyPinyinQuery ? trimmedQuery : undefined;
-
+	const canSearch = open && !isActionQuery && !matchedMonthQuery;
 	const catalogQuery = useQuery(
-		instrumentQueries.commandPaletteSearch({
-			serverSearch,
-			isLikelyPinyinQuery,
-			enabled: open && !isActionQuery && !matchedMonthQuery,
-		}),
+		instrumentQueries.catalog(
+			{ limit: 20, ...(trimmedQuery ? { search: trimmedQuery } : {}) },
+			{
+				enabled: canSearch,
+				retry: false,
+			},
+		),
 	);
 
 	const studyDraftsQuery = useQuery(
@@ -157,15 +154,17 @@ export function CommandPaletteWorkflow({
 			}
 		}
 
-		const instrumentItems = (catalogQuery.data?.items ?? []).map<CommandPaletteItem>((inst) => {
-			const pinyin = toPinyinInitials(inst.name);
+		const instrumentItems = (
+			canSearch && !catalogQuery.isError ? (catalogQuery.data?.items ?? []) : []
+		).map<CommandPaletteItem>((inst) => {
 			return {
 				id: `instrument-${inst.instrument_id}`,
 				kind: "instrument",
 				label: `${inst.ticker} ${inst.name}`,
-				badge: inst.exchange,
+				badge: inst.is_active === false ? `${inst.exchange} · 已退出` : inst.exchange,
 				description: inst.asset_class === "etf" ? "ETF · 打开行情工作台" : "A 股 · 打开行情工作台",
-				keywords: [inst.ticker, inst.name, inst.exchange, ...(pinyin ? [pinyin] : [])],
+				// Historical names and exchange aliases may differ from the current label.
+				keywords: [trimmedQuery],
 				onSelect: () => {
 					const path = `/instruments/${inst.instrument_id}`;
 					if (typeof window !== "undefined") {
@@ -332,6 +331,8 @@ export function CommandPaletteWorkflow({
 
 		return [...recents, ...studyItems, ...instrumentItems, ...routeItems, ...actionItems];
 	}, [
+		canSearch,
+		catalogQuery.isError,
 		catalogQuery.data,
 		marketRegion,
 		matchedMonthQuery,
@@ -348,5 +349,14 @@ export function CommandPaletteWorkflow({
 		trimmedQuery,
 	]);
 
-	return <CommandPalette open={open} onOpenChange={onOpenChange} items={items} onQueryChange={setQueryText} />;
+	return (
+		<CommandPalette
+			open={open}
+			onOpenChange={onOpenChange}
+			items={items}
+			onQueryChange={setQueryText}
+			isSearching={canSearch && catalogQuery.isFetching}
+			onRetry={canSearch && catalogQuery.isError ? () => void catalogQuery.refetch() : undefined}
+		/>
+	);
 }

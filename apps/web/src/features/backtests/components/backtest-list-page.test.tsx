@@ -121,10 +121,60 @@ describe("BacktestListPage", () => {
 		sessionStorage.clear();
 		useBacktestComparison.setState({ runIds: [], error: null });
 		server.use(
+			http.get("/api/v1/backtests/runs/status-counts", () => HttpResponse.json({ data: { completed: 1, running: 1 } })),
 			http.get("/api/v1/backtests/runs/:runId", ({ params }) =>
 				HttpResponse.json({ data: { ...LIVE_RUNS[0], run_id: params["runId"] } }),
 			),
 		);
+	});
+
+	it.each(["目录", "计数", "同时", "违约"])("故障来源%s只影响各自的内容，重试不新建回测", async (kind) => {
+		const user = userEvent.setup();
+		let listDown = kind === "目录" || kind === "同时";
+		let countDown = kind !== "目录";
+		let listReads = 0,
+			countReads = 0,
+			posts = 0;
+		const down = () => HttpResponse.json({ detail: "private-formula" }, { status: 503 });
+		server.use(
+			http.get("/api/v1/backtests/runs/status-counts", () => {
+				countReads++;
+				if (countDown) return kind === "违约" ? HttpResponse.json({ data: { completed: -3, running: "4" } }) : down();
+				return HttpResponse.json({ data: { completed: 77, pending: 2, running: 3 } });
+			}),
+			http.get("/api/v1/backtests/runs", () => {
+				listReads++;
+				return listDown ? down() : HttpResponse.json({ data: [LIVE_RUNS[1]] });
+			}),
+			http.post("/api/v1/backtests/runs", () => {
+				posts++;
+				return down();
+			}),
+		);
+		render(<BacktestListPage initialCompareRuns={["bt-live-001"]} />, { wrapper });
+		const count = screen.getByTestId("compare-selection-count");
+		await waitFor(() => expect(count).toHaveTextContent("1/8 对比"));
+		if (listDown) await screen.findByRole("button", { name: "重试回测目录" });
+		else await screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
+		if (countDown) {
+			const retry = await screen.findByRole("button", { name: "重试回测计数" });
+			expect(count).not.toHaveTextContent(/\d+ 已完成|\d+ 进行中/);
+			const before = listReads;
+			countDown = false;
+			await user.click(retry);
+			await waitFor(() => expect(count).toHaveTextContent("77 已完成 · 5 进行中"));
+			expect(listReads).toBe(before);
+		}
+		await waitFor(() => expect(count).toHaveTextContent("77 已完成 · 5 进行中"));
+		if (listDown) {
+			const before = countReads;
+			listDown = false;
+			await user.click(screen.getByRole("button", { name: "重试回测目录" }));
+			expect(await screen.findByRole("checkbox", { name: "加入对比 bt-live-001" })).toBeChecked();
+			expect(countReads).toBe(before);
+		}
+		expect(posts).toBe(0);
+		expect(screen.queryByText(/private-formula/)).toBeNull();
 	});
 	it("never publishes the snapshot selection to live URL or a different phase", async () => {
 		const user = userEvent.setup();

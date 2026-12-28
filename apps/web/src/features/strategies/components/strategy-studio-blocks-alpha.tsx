@@ -135,6 +135,8 @@ export function StrategyStudioAlphaBlocks({ draft, isDraft, diffBlocks, patchDra
 							minHeightPx={68}
 							placeholderText="示例：cs_zscore(ts_pct_change(eq.close, 20)) + cs_rank(fin.roe_ttm)"
 							onChange={(expr) => {
+								// CodeMirror also reports a programmatic replacement on refetch.
+								if (!isDraft || expr === draft.alpha.composite_expression) return;
 								patchDraft((p) => ({
 									...p,
 									alpha: {

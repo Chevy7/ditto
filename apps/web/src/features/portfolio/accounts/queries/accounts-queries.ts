@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { paperBindingKeys } from "@/entities/account";
 import { fetchAccountPerformanceSummary, fetchPendingCorporateActions } from "../../api/account-trust";
 import {
 	fetchManualAccountLedger,
@@ -178,7 +179,7 @@ export function paperSignalSuggestionsQueryOptions(sessionId: string, signalDate
 
 export function paperAutoFollowQueryOptions(accountId: string) {
 	return queryOptions({
-		queryKey: ["paper-auto-follow", accountId] as const,
+		queryKey: paperBindingKeys.settings(accountId),
 		queryFn: () => fetchPaperAutoFollow(accountId),
 		enabled: Boolean(accountId),
 	});
@@ -186,7 +187,7 @@ export function paperAutoFollowQueryOptions(accountId: string) {
 
 export function activeStrategyPortfoliosForPaperQueryOptions() {
 	return queryOptions({
-		queryKey: ["paper-strategy-portfolios-active"] as const,
+		queryKey: [...paperBindingKeys.portfolios, "paper-active"] as const,
 		queryFn: fetchActiveStrategyPortfoliosForPaper,
 		staleTime: 60_000,
 	});

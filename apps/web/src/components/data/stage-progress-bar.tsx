@@ -10,6 +10,7 @@ export const BACKTEST_EXECUTION_STAGES: readonly StageStep[] = [
 	{ id: "computing_signals", label: "计算信号" },
 	{ id: "simulating_days", label: "逐日撮合" },
 	{ id: "computing_tearsheet", label: "生成报告" },
+	{ id: "publishing_report", label: "保存报告" },
 ];
 
 export interface StageProgressBarProps {
@@ -93,8 +94,8 @@ export function StageProgressBar({
 
 			<ol className="mt-2 flex flex-wrap items-center gap-2 text-xs">
 				{stages.map((step, index) => {
-					const isDone = activeIndex > index || clampedPct === 100;
-					const isActive = activeIndex === index && clampedPct !== 100;
+					const isDone = activeIndex > index;
+					const isActive = activeIndex === index;
 					return (
 						<li
 							key={step.id}

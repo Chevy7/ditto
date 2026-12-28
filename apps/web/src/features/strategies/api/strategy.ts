@@ -1,6 +1,8 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import type { LotDiscretizationViewModel } from "@/components/data";
+import { paperBindingKeys } from "@/entities/account";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
 export type StrategySpecResponse = components["schemas"]["StrategySpecResponse"];
 export type StrategySpecListResponse = components["schemas"]["StrategySpecListResponse"];
@@ -227,10 +229,11 @@ export const CLASSIC_STRATEGY_RECIPES: readonly StrategyRecipe[] = [
 ];
 
 export const strategyKeys = {
-	all: ["strategies-v3"] as const,
-	list: (state?: StrategyLifecycleState) => [...strategyKeys.all, "list", state ?? "all"] as const,
+	all: paperBindingKeys.strategies,
+	signalProducers: [...paperBindingKeys.lists, "signal-producers"] as const,
+	list: (state?: StrategyLifecycleState) => [...paperBindingKeys.lists, state ?? "all"] as const,
 	detail: (strategyId: string, version?: number) =>
-		[...strategyKeys.all, "detail", strategyId, version ?? "latest"] as const,
+		[...paperBindingKeys.details, strategyId, version ?? "latest"] as const,
 	diff: (strategyId: string, version?: number) =>
 		[...strategyKeys.all, "diff", strategyId, version ?? "latest"] as const,
 };
@@ -238,6 +241,13 @@ export const strategyKeys = {
 export async function listStrategies(state?: StrategyLifecycleState): Promise<readonly StrategySpecResponse[]> {
 	const data = await apiClient.get("/api/v1/strategies", {
 		params: state ? { query: { state } } : {},
+	});
+	return data.strategies;
+}
+
+export async function listSignalStrategies(): Promise<readonly StrategySpecResponse[]> {
+	const data = await apiClient.get("/api/v1/strategies", {
+		params: { query: { state: "active", include_prior_active: true } },
 	});
 	return data.strategies;
 }
@@ -253,6 +263,21 @@ export async function getStrategy(strategyId: string, version?: number): Promise
 			...(version !== undefined ? { query: { version } } : {}),
 		},
 	});
+}
+
+export function hasDraftRevision(spec: StrategySpecResponse) {
+	return (
+		spec.state === "draft" &&
+		Number.isSafeInteger(spec.version) &&
+		spec.version > 0 &&
+		typeof spec.spec_hash === "string" &&
+		!!spec.spec_hash.trim()
+	);
+}
+
+export function draftRevision(spec: StrategySpecResponse) {
+	if (!hasDraftRevision(spec)) throw new Error("请重新读取并核对草稿版本及内容摘要。");
+	return { strategy_version: spec.version, expected_spec_hash: spec.spec_hash };
 }
 
 export async function updateStrategy(strategyId: string, body: UpdateStrategyRequest): Promise<StrategySpecResponse> {
@@ -322,6 +347,70 @@ export async function fetchStrategyPromotionPrecheck(
 	});
 }
 
+interface ReviewedActivation {
+	readonly strategyId: string;
+	readonly body: ActivateStrategyInput;
+}
+
+export function activationAccount({ strategyId, body }: ReviewedActivation): string | null {
+	if (body.paper_binding_mode === "auto_create_dedicated") return `paper:${strategyId}`;
+	return body.paper_binding_mode === "bind_existing" ? (body.target_paper_account_id ?? null) : null;
+}
+
+/** Recoverable strategy reads may carry a stale preference. Only the account receipt can confirm following. */
+export function confirmedPaperBinding(spec: StrategySpecResponse) {
+	const row = spec.paper_binding;
+	if (
+		spec.state !== "active" ||
+		!row ||
+		typeof row.account_id !== "string" ||
+		!row.account_id.trim() ||
+		typeof row.account_name !== "string" ||
+		!row.account_name.trim() ||
+		typeof row.auto_follow !== "boolean" ||
+		typeof row.account_created !== "boolean" ||
+		(row.price_mode !== "next_open" && row.price_mode !== "next_vwap") ||
+		(row.initial_cash != null && (!Number.isFinite(row.initial_cash) || row.initial_cash < 0)) ||
+		(row.account_created && (row.initial_cash == null || row.initial_cash <= 0)) ||
+		(row.next_signal_date != null &&
+			(typeof row.next_signal_date !== "string" || !isValidIsoCalendarDate(row.next_signal_date))) ||
+		(row.rebound_from_strategy_id != null && typeof row.rebound_from_strategy_id !== "string") ||
+		(row.rebound_from_strategy_name != null && typeof row.rebound_from_strategy_name !== "string")
+	)
+		return null;
+	return row;
+}
+
+export function matchesActivationReceipt(intent: ReviewedActivation, receipt: StrategySpecResponse): boolean {
+	const { strategyId, body } = intent;
+	if (
+		receipt.strategy_id !== strategyId ||
+		receipt.version !== body.strategy_version ||
+		receipt.spec_hash !== body.expected_spec_hash ||
+		receipt.state !== "active" ||
+		receipt.auto_follow_paper !== body.auto_follow_paper ||
+		receipt.paper_price_mode !== body.paper_price_mode
+	)
+		return false;
+	if (body.paper_binding_mode === "none") return receipt.paper_binding == null && !receipt.auto_follow_paper;
+	const binding = confirmedPaperBinding(receipt);
+	if (
+		!binding ||
+		binding.account_id !== activationAccount(intent) ||
+		binding.auto_follow !== body.auto_follow_paper ||
+		binding.price_mode !== body.paper_price_mode ||
+		(binding.rebound_from_strategy_id ?? null) !== (body.expected_bound_strategy_id ?? null)
+	)
+		return false;
+	if (binding.account_created === true)
+		return (
+			body.paper_binding_mode === "auto_create_dedicated" &&
+			!body.confirm_rebind &&
+			binding.initial_cash === body.initial_cash
+		);
+	return true;
+}
+
 export async function activateStrategy(
 	strategyId: string,
 	body: ActivateStrategyInput = {},
@@ -335,6 +424,19 @@ export async function activateStrategy(
 			confirm_rebind,
 		},
 	});
+}
+
+export function matchesArchiveReceipt(original: StrategySpecResponse, archived: StrategySpecResponse): boolean {
+	return (
+		archived?.strategy_id === original.strategy_id &&
+		archived.version === original.version &&
+		typeof original.spec_hash === "string" &&
+		original.spec_hash.trim().length > 0 &&
+		archived.spec_hash === original.spec_hash &&
+		archived.state === "archived" &&
+		archived.auto_follow_paper === false &&
+		archived.paper_binding == null
+	);
 }
 
 export async function archiveStrategy(strategyId: string): Promise<StrategySpecResponse> {

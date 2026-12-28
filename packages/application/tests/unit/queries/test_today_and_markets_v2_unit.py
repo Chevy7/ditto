@@ -943,6 +943,74 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
 
 @pytest.mark.unit
 @pytest.mark.pit
+def test_industry_overview_keeps_full_denominators_and_ties_at_24(
+    tmp_path: Path,
+) -> None:
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
+    day = date(2026, 6, 2)
+    _seed_weekdays_calendar(store, date(2026, 6, 1), day)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                i, f"{600000 + i}.SH", str(600000 + i), f"股票{i}", "stock", "SSE"
+            )
+            for i in range(1, 29)
+        ]
+    )
+    # 27 classified, 26 with quotes, one rising, 24 unchanged. 28 is unclassified.
+    writer.write_partition(
+        "ref_industry_intervals",
+        pl.DataFrame(
+            [
+                {
+                    "taxonomy": "sw_pit",
+                    "instrument_id": i,
+                    "l1_code": f"{801000 + i}.SI",
+                    "raw_effective_from": date(2020, 1, 1),
+                    "effective_from": date(2020, 1, 1),
+                    "effective_to": date.max,
+                    "available_date": date(2020, 1, 1),
+                }
+                for i in range(1, 28)
+            ]
+        ),
+    )
+    writer.write_partition(
+        "eq_bar_daily",
+        pl.DataFrame(
+            [
+                _eq_row(
+                    i,
+                    day,
+                    f"{600000 + i}.SH",
+                    {1: 11.0, 26: 9.0}.get(i, 10.0),
+                    10.0,
+                    amount=i * 1e6,
+                )
+                for i in range(1, 29)
+                if i != 27
+            ]
+        ),
+        partition_key="2026",
+    )
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
+    overview = svc.get_industry_heatmap(clock=QueryClock.post_close(day), overview=True)
+    assert overview.formal_industry_count == 27
+    assert overview.effective_formal_count == 26
+    assert overview.advancing_formal_count == 1
+    assert overview.unclassified_summary is not None
+    assert overview.unclassified_summary.stock_count == 1
+    assert [g.industry_code for g in overview.industries] == [
+        f"{801000 + i}.SI" for i in [1, *range(25, 2, -1)]
+    ]
+    assert overview.top_formal_pct_change == pytest.approx(0.10)
+    assert overview.total_amount == sum(range(1, 27)) * 1e6 + 28e6
+
+
+@pytest.mark.unit
+@pytest.mark.pit
 def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     tmp_path: Path,
 ) -> None:
@@ -1050,6 +1118,16 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     hm = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
+    hm_summary = svc.get_industry_heatmap(
+        clock=QueryClock.post_close(d2), overview=True
+    )
+    assert hm_summary.total_amount == hm.total_amount
+    assert hm_summary.top_formal_industry_code == hm.top_formal_industry_code
+    assert hm_summary.unclassified_summary == hm.unclassified_summary
+    assert hm_summary.advancing_formal_count == hm.advancing_formal_count
+    assert hm_summary.effective_formal_count == hm.effective_formal_count
+    assert hm_summary.formal_industry_count == len(hm.industries)
+    assert all(not g.constituents for g in hm_summary.industries)
     assert hm.data_available is True
     assert hm.trade_date == d2
 
@@ -1124,18 +1202,18 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 nav_lag_days=2,
             ),
             InstrumentMasterRow(
-                200004,
-                "510500.SH",
-                "510500",
+                200014,
+                "510504.SH",
+                "510504",
                 "未报价",
                 "etf",
                 "SSE",
                 etf_category="broad_equity",
             ),
             InstrumentMasterRow(
-                200005,
-                "510501.SH",
-                "510501",
+                200015,
+                "510505.SH",
+                "510505",
                 "仅旧报价",
                 "etf",
                 "SSE",
@@ -1259,7 +1337,27 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
         }
     )
 
-    bar_rows.append({**bar_rows[0], "instrument_id": 200005})
+    bar_rows.append({**bar_rows[0], "instrument_id": 200015})
+    # Seven identical momentum histories straddle rank six. Use group order,
+    # then the existing instrument tie break. The missing-return control stays out.
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                i,
+                f"{i + 310000}.SH",
+                str(i + 310000),
+                f"同收益{i}",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+            )
+            for i in range(200004, 200011)
+        ]
+    )
+    control = [row for row in bar_rows if row["instrument_id"] == 200001]
+    bar_rows.extend(
+        {**row, "instrument_id": i} for row in control for i in range(200004, 200010)
+    )
     writer.write_yearly_frame("etf_bar_daily", pl.DataFrame(bar_rows))
     writer.write_yearly_frame("etf_nav_daily", pl.DataFrame(nav_rows))
 
@@ -1267,9 +1365,33 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
+    overview = svc.get_etf_rotation(
+        clock=QueryClock.post_close(last_day), overview=True
+    )
+    assert [g.count for g in overview.groups] == [g.count for g in rot.groups]
+    assert overview.lake_generation_id == rot.lake_generation_id
+    all_items = [item for grp in rot.groups for item in grp.items]
+    top_items = sorted(
+        all_items,
+        key=lambda it: it.return_20d if it.return_20d is not None else -math.inf,
+        reverse=True,
+    )[:6]
+    winners = [it for group in overview.groups for it in group.items]
+    assert {it.instrument_id: it for it in winners} == {
+        it.instrument_id: it for it in top_items
+    }
+    assert [it.instrument_id for it in winners] == [
+        200001,
+        200004,
+        200005,
+        200006,
+        200007,
+        200008,
+    ]
+    assert len(all_items) == 12
     assert rot.data_available is True
-    assert sum(group.count for group in rot.groups) == 5
-    assert rot.current_quote_count == 3
+    assert sum(group.count for group in rot.groups) == 12
+    assert rot.current_quote_count == overview.current_quote_count == 9
     assert tuple(g.asset_class_group for g in rot.groups) == CANONICAL_ETF_ASSET_CLASSES
 
     items_by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}

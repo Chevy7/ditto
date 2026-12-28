@@ -2105,3 +2105,22 @@ def test_master_refresh_preserves_custom_par_value_and_dividends_use_lake_ref_st
     divs_by_id = {d.instrument_id: d for d in divs}
     assert divs_by_id[101].par_value == pytest.approx(0.1)
     assert divs_by_id[102].par_value == pytest.approx(0.5)
+
+
+def test_share_float_holders_keep_source_order_between_month_and_day() -> None:
+    """Filings tied on all dates must keep the same prefix when read separately."""
+    day = date(2026, 12, 1)
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [i % 3 for i in range(512)],
+            "ann_date": [date(2026, 11, 20)] * 512,
+            "unlock_date": [day + timedelta(days=i % 7) for i in range(512)],
+            "holder_name": [f"持有人{i}" for i in range(512)],
+        }
+    )
+    expected = "、".join(f"持有人{i}" for i in range(0, 512, 21))
+    for scope in (rows, rows.filter(pl.col("unlock_date") == day)):
+        item = aggregate_share_float_by_unlock_date(scope).filter(
+            (pl.col("instrument_id") == 0) & (pl.col("unlock_date") == day)
+        )
+        assert item.item(0, "holder_name") == expected

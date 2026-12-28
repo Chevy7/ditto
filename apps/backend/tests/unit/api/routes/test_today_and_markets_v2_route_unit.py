@@ -765,27 +765,43 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         )
         assert r_etf.status_code == 200
         etf_data = r_etf.json()["data"]
-        preview_params = {
-            "as_of_date": "2026-06-02",
-            "phase": "POST_CLOSE",
-            "projection": "overview",
-        }
-        preview_path = "/api/v1/markets/macro-quadrants"
-        response = client.get(preview_path, params=preview_params)
-        assert response.status_code == 200
-        preview = response.json()["data"]
-        assert preview["projection"] == "overview"
-        assert preview["clock"] == macro_data["clock"]
-        assert preview["lake_generation_id"] == macro_data["lake_generation_id"]
-        assert "q2_cn_us_spread" not in preview
-        assert "q4_futures_sentiment" not in preview
-        assert preview["q1_erp_bands"] == dict(macro_data["q1_erp_bands"], points=[])
-        assert (
-            client.get(
-                preview_path, params=dict(preview_params, projection="invalid")
-            ).status_code
-            == 422
-        )
+        for slug, detail in (
+            ("macro-quadrants", macro_data),
+            ("industry-heatmap", hm_data),
+            ("etf-rotation", etf_data),
+        ):
+            path = f"/api/v1/markets/{slug}"
+            args = {
+                "as_of_date": "2026-06-02",
+                "phase": "POST_CLOSE",
+                "projection": "overview",
+            }
+            response = client.get(path, params=args)
+            assert response.status_code == 200
+            preview = response.json()["data"]
+            assert preview["projection"] == "overview"
+            assert preview["clock"] == detail["clock"]
+            assert preview["lake_generation_id"] == detail["lake_generation_id"]
+            if slug == "macro-quadrants":
+                assert "q2_cn_us_spread" not in preview
+                assert "q4_futures_sentiment" not in preview
+                assert preview["q1_erp_bands"] == dict(
+                    detail["q1_erp_bands"], points=[]
+                )
+                assert "price_points" in preview
+            elif slug == "industry-heatmap":
+                assert preview["unclassified_summary"] == detail["unclassified_summary"]
+                assert all(not g["constituents"] for g in preview["industries"])
+                assert preview["formal_industry_count"] == len(detail["industries"])
+            else:
+                assert [g["count"] for g in preview["groups"]] == [
+                    g["count"] for g in detail["groups"]
+                ]
+                assert sum(len(g["items"]) for g in preview["groups"]) <= 6
+            assert (
+                client.get(path, params={**args, "projection": "invalid"}).status_code
+                == 422
+            )
         validated_etf = ETFRotationResponse.model_validate(etf_data)
         assert isinstance(validated_etf.groups[0], ETFRotationGroupResponse)
         assert len(etf_data["groups"]) == 6

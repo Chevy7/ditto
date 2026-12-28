@@ -699,7 +699,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 			),
 			http.post("*/api/v1/backtests/runs/run-progress/cancel", () => {
 				cancelled = true;
-				return HttpResponse.json({ data: { status: "cancelled" } });
+				return HttpResponse.json({ data: { run_id: "run-progress", status: "cancelled" } });
 			}),
 			http.get("*/api/v1/backtests/runs/run-progress/request", () =>
 				HttpResponse.json({ data: { run_id: "run-progress", request: {} } }),
@@ -850,4 +850,155 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		expect(JSON.parse(window.localStorage.getItem(RECENT_RESEARCH_STORAGE_KEY) ?? "{}").title).toBe("主标签受保护快照");
 		markIndependentCompareTab(false);
 	});
+});
+
+describe("运行进度只采信当前任务", () => {
+	const path = "*/api/v1/backtests/runs/run-progress";
+	function run(status: string, step: string, done: number, total: number) {
+		return HttpResponse.json({
+			data: {
+				run_id: "run-progress",
+				strategy_id: "etf_rot",
+				strategy_version: "2",
+				status,
+				progress_pct: 96,
+				current_step: step,
+				completed_days: done,
+				total_days: total,
+				started_at: "2024-11-16T00:00:00Z",
+				report_state: "missing",
+			},
+		});
+	}
+	function open() {
+		return render(<BacktestPage routeSearch={{ tab: "sweep" }} />, { wrapper: createWrapper() });
+	}
+	it.each([
+		["pending", "", 0, 30, "等待调度", "0%", 0],
+		["running", "", 0, 0, "阶段未记录", null, 0],
+		["running", "simulating_days", 15, 30, "逐日撮合", "50%", 2],
+		["running", "computing_tearsheet", 30, 30, "生成报告", null, 3],
+		["running", "publishing_report", 30, 30, "保存报告", null, 4],
+	] as const)("按回执呈现 %s %s", async (status, step, n, total, label, percent, done) => {
+		server.use(http.get(path, () => run(status, step, n, total)));
+		open();
+		const panel = await screen.findByTestId("backtest-live-progress");
+		expect(panel).toHaveTextContent(label);
+		expect(panel.querySelectorAll('[data-step-state="done"]')).toHaveLength(done);
+		if (percent) expect(panel).toHaveTextContent(percent);
+		else expect(panel).not.toHaveTextContent("%");
+	});
+
+	it.each([409, 0])("取消响应 %s 后复核同一运行，不自行重发", async (code) => {
+		let cancels = 0;
+		let afterCancel = 0;
+		server.use(
+			http.get(path, () => {
+				if (cancels) afterCancel++;
+				return cancels ? run("completed", "completed", 30, 30) : run("running", "computing_tearsheet", 30, 30);
+			}),
+			http.post(path + "/cancel", () => {
+				cancels++;
+				return code
+					? HttpResponse.json({ error_code: "RUN_COMPLETED", detail: "completed" }, { status: code })
+					: HttpResponse.error();
+			}),
+		);
+		open();
+		fireEvent.click(await screen.findByTestId("backtest-live-progress-cancel"));
+		await waitFor(() => expect(afterCancel).toBe(1));
+		await waitFor(() => expect(screen.queryByTestId("backtest-live-progress")).not.toBeInTheDocument());
+		expect(cancels).toBe(1);
+	});
+
+	it("刷新中断保留最近一次进度、时间和原地重查", async () => {
+		let disconnected = false;
+		server.use(
+			http.get(path, () =>
+				disconnected
+					? HttpResponse.json({ detail: "down" }, { status: 503 })
+					: run("running", "simulating_days", 15, 30),
+			),
+			http.post(path + "/cancel", () => {
+				disconnected = true;
+				return HttpResponse.error();
+			}),
+		);
+		open();
+		fireEvent.click(await screen.findByTestId("backtest-live-progress-cancel"));
+		expect(await screen.findByText(/上次确认/u)).toHaveTextContent("上海");
+		expect(screen.getByText(/取消结果待核实/u)).toBeInTheDocument();
+		expect(screen.getByText(/15 \/ 30 交易日/u)).toBeInTheDocument();
+		disconnected = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试回测运行" }));
+		await waitFor(() => expect(screen.queryByText(/上次确认/u)).not.toBeInTheDocument());
+	});
+
+	it("成交页签订阅详情已有进度，不启动额外请求", async () => {
+		let reads = 0;
+		server.use(
+			http.get(path, () => {
+				reads++;
+				return run("running", "simulating_days", 15, 30);
+			}),
+			http.get(path + "/audit", () => HttpResponse.json({ detail: "not ready" }, { status: 404 })),
+		);
+		render(<BacktestPage routeSearch={{ tab: "trades" }} />, { wrapper: createWrapper() });
+		await screen.findByTestId("backtest-live-progress");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(reads).toBe(1);
+	});
+
+	it("慢于轮询周期时仅有一个在途，离开停止读取，不发送取消", async () => {
+		let reads = 0,
+			active = 0,
+			peak = 0,
+			aborted = 0,
+			cancels = 0;
+		let firstFinished = 0;
+		let secondStarted = 0;
+		let release: () => void = () => undefined;
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.get(path, async ({ request }) => {
+				const index = ++reads;
+				peak = Math.max(peak, ++active);
+				request.signal.addEventListener(
+					"abort",
+					() => {
+						aborted++;
+					},
+					{ once: true },
+				);
+				if (index === 1) {
+					await new Promise((resolve) => setTimeout(resolve, 750));
+					firstFinished = performance.now();
+				} else {
+					if (index === 2) secondStarted = performance.now();
+					await pending;
+				}
+				active--;
+				return run("running", "simulating_days", 15, 30);
+			}),
+			http.post(path + "/cancel", () => {
+				cancels++;
+				return HttpResponse.error();
+			}),
+		);
+		const view = open();
+		try {
+			await screen.findByTestId("backtest-live-progress", {}, { timeout: 5000 });
+			await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+			await new Promise((resolve) => setTimeout(resolve, 2150));
+			expect([reads, peak]).toEqual([2, 1]);
+			expect(secondStarted - firstFinished).toBeGreaterThanOrEqual(1900);
+			view.unmount();
+			await waitFor(() => expect(aborted).toBeGreaterThan(0));
+			expect(cancels).toBe(0);
+		} finally {
+			release();
+		}
+	}, 15000);
 });

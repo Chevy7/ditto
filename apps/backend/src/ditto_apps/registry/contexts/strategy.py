@@ -15,6 +15,8 @@ from ditto_application.processes.execution.backtest_process import (
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
+from ditto_application.processes.strategy.rerun import Track2RerunEvidence
+from ditto_application.processes.strategy.service import StrategyService
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
@@ -51,6 +53,8 @@ def create_strategy_bundle() -> Generator[StrategyBundle]:
             dual_speed=container.get(DualSpeedBacktestService),
             backtest_services=container.get(BacktestServiceOptions),
             run_service=runs,
+            reruns=container.get(Track2RerunEvidence),
+            strategy_service=container.get(StrategyService),
             recover_report=container.get(BacktestReportRecovery),
             run_writer=writer,
             backtest_attempts=writer,

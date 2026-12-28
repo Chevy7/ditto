@@ -131,12 +131,3 @@ export function overviewEtfs(data: ETFRotationResponse | undefined) {
 	const leader = Number.isFinite(first?.return_20d) ? first : null;
 	return { items, leader, tied: leader != null && leader.return_20d === items[1]?.return_20d };
 }
-
-export function overviewIndustries(data: IndustryHeatmapResponse | undefined) {
-	return (data?.industries ?? [])
-		.filter((group) => group.industry_code !== "UNCLASSIFIED")
-		.sort(
-			(a, b) =>
-				(b.weighted_change_rate ?? Number.NEGATIVE_INFINITY) - (a.weighted_change_rate ?? Number.NEGATIVE_INFINITY),
-		);
-}

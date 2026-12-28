@@ -13,13 +13,14 @@ from __future__ import annotations
 import os
 import threading
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import polars as pl
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.layout import get_lake_dataset_spec
-from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.reader import LakePartitionReader, PartitionRevision
 from ditto_data.lake.schemas import empty_lake_frame
 
 __all__ = [
@@ -52,6 +53,7 @@ class CachedPartition:
     generation_id: int
     frame: pl.DataFrame
     estimated_bytes: int = 0
+    revision: PartitionRevision | None = None
 
 
 class LakeHotCache:
@@ -80,6 +82,35 @@ class LakeHotCache:
     def latest_generation_id(self) -> int:
         """Return the committed watermark across all partitions read by the cache."""
         return self._catalog_store.latest_generation_id()
+
+    def declared_partition_keys(self, dataset_key: str) -> frozenset[str]:
+        """The catalog may include temporarily absent backing files."""
+        return frozenset(self._catalog_store.partition_generations(dataset_key))
+
+    def verified_partition_checksums(
+        self, dataset_key: str, parts: Sequence[str]
+    ) -> dict[str, str] | None:
+        """Check the backing files without trusting the hot LRU or holding its lock."""
+        if not parts or not set(parts).issubset(
+            self._reader.list_partitions(dataset_key)
+        ):
+            return None
+        wm = self._catalog_store.get_watermark(dataset_key)
+        if wm is None or wm.status == "failed":
+            return None
+        verified: dict[str, str] = {}
+        for part in parts:
+            entry = self._catalog_store.latest_partition_generation(dataset_key, part)
+            if entry is None:
+                return None
+            actual = self._reader.scan_partition_metadata(dataset_key, part)
+            if (
+                actual.checksum_sha256 != entry.checksum_sha256
+                or actual.row_count != entry.row_count
+            ):
+                return None
+            verified[part] = actual.checksum_sha256
+        return verified
 
     @property
     def reader(self) -> LakePartitionReader:
@@ -151,7 +182,13 @@ class LakeHotCache:
             cache_key = (dataset_key, part_key)
             expected_gen = latest_gens.get(part_key, 0)
             existing = self._lru.get(cache_key)
-            if existing is None or existing.generation_id != expected_gen:
+            revision = self._reader.partition_revision(dataset_key, part_key)
+            if (
+                existing is None
+                or existing.generation_id != expected_gen
+                or revision is None
+                or existing.revision != revision
+            ):
                 if existing is not None:
                     self._pop_entry(cache_key)
                 loaded = self._reader.read_partition(dataset_key, part_key)
@@ -159,6 +196,7 @@ class LakeHotCache:
                 existing = CachedPartition(
                     partition_key=part_key,
                     generation_id=expected_gen,
+                    revision=revision,
                     frame=loaded,
                     estimated_bytes=est_bytes,
                 )

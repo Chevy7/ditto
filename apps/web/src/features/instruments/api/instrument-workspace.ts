@@ -1,4 +1,5 @@
 import type { components } from "@/api/generated/schema";
+import type { PageAction } from "@/api/operation-result";
 import { apiClient } from "@/api/transport";
 import type { QueryClockPhase } from "@/features/shell";
 
@@ -25,11 +26,16 @@ export function parseInstrumentId(value: string): number {
 	return instrumentId;
 }
 
-export function fetchInstrumentIdentity(value: string, signal?: AbortSignal): Promise<InstrumentIdentity> {
+export function fetchInstrumentIdentity(
+	value: string,
+	signal?: AbortSignal,
+	action?: PageAction,
+): Promise<InstrumentIdentity> {
 	const instrumentId = parseInstrumentId(value);
 	return apiClient.get("/api/v1/instruments/{instrument_id}", {
 		params: { path: { instrument_id: instrumentId } },
 		...(signal ? { signal } : {}),
+		...(action ? { action } : {}),
 	});
 }
 

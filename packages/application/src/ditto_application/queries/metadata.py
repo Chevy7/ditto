@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import polars as pl
@@ -234,17 +234,31 @@ class MetadataQueryFacade:
         instrument_ids: list[int] | None = None,
         search: str | None = None,
         asof: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> pl.DataFrame:
         """多维查询证券数据."""
-        return self._service.find_securities(
-            instrument_ids=instrument_ids,
-            source_tickers=source_tickers,
-            asset_class=asset_class,
-            exchange=exchange,
-            is_active=is_active,
-            search=search,
-            asof=asof,
-        )
+        if search and search.strip() and asof is None and source_tickers is None:
+            rows = self._service.instrument.search_catalog(
+                term=search,
+                clock=clock_from_cutoff(datetime.now(UTC)),
+                asset_class=asset_class,
+                exchange=exchange,
+                is_active=is_active,
+                instrument_ids=instrument_ids,
+            )
+        else:
+            rows = self._service.find_securities(
+                instrument_ids=instrument_ids,
+                source_tickers=source_tickers,
+                asset_class=asset_class,
+                exchange=exchange,
+                is_active=is_active,
+                search=search,
+                asof=asof,
+            )
+        if excluded_asset_classes and not rows.is_empty():
+            return rows.filter(~pl.col("asset_class").is_in(excluded_asset_classes))
+        return rows
 
     def resolve_instrument_identifier(
         self,
@@ -420,16 +434,19 @@ class MetadataQueryFacade:
         exchange: str | None = None,
         is_active: bool | None = None,
         search: str | None = None,
+        excluded_asset_classes: frozenset[str] = frozenset(),
     ) -> tuple[int, dict[str, int]]:
         """Return exact total and per-exchange instrument counts without page bias."""
-        if exchange is None:
+        if exchange is None and not search:
             counts = self._service.instrument.exchange_counts(
+                excluded_asset_classes=excluded_asset_classes,
                 asset_class=asset_class,
                 is_active=is_active,
                 search=search,
             )
             return sum(counts.values()), counts
         df = self.find_securities(
+            excluded_asset_classes=excluded_asset_classes,
             asset_class=asset_class,
             exchange=exchange,
             is_active=is_active,

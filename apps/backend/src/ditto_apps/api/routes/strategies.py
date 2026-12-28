@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import date
 from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.processes.execution.dual_speed_backtest import (
-    FastScreenOutput,
-    TearsheetAnalyticsView,
-    WalkForwardOutput,
-)
+from ditto_application.exceptions import AppFieldError, AppValidationError
 from ditto_application.processes.strategy.inputs import (
     AllocationRebalanceInput,
     ExecutionAssumptionsInput,
@@ -23,6 +20,10 @@ from ditto_application.processes.strategy.inputs import (
     StrategyUpdateInput,
 )
 from ditto_application.processes.strategy.service import StrategyService
+from ditto_application.processes.strategy.validation_report import (
+    screen_record,
+    validation_record,
+)
 from ditto_application.queries.lot_diagnostics import (
     LotSizeDiagnosticsQueryService,
 )
@@ -39,17 +40,7 @@ from ditto_apps.errors import (
     UnprocessableEntityError,
 )
 from ditto_apps.models.backtest_dual_speed import (
-    CapacityCurvePointResponse,
-    CapacityCurveResponse,
-    DeflatedSharpeResponse,
-    DrawdownAnatomyResponse,
     FastScreenResponse,
-    MonthlyReturnRowResponse,
-    RegimePerformanceRowResponse,
-    RollingMetricPointResponse,
-    TearsheetAnalyticsResponse,
-    WalkForwardFoldResponse,
-    WalkForwardResponse,
 )
 from ditto_apps.models.envelope import APIResponse, DeleteReceipt
 from ditto_apps.models.signals import StrategyPromotionPrecheckResponse
@@ -60,7 +51,6 @@ from ditto_apps.models.strategies import (
     CreateStrategyRequest,
     ExecutionAssumptionsBlockRequest,
     RegimeExitBlockRequest,
-    RuleTriggerSummaryResponse,
     RunStrategyFastScreenRequest,
     RunStrategyFullBacktestRequest,
     SpecFieldDiffResponse,
@@ -131,100 +121,6 @@ def _to_execution(body: ExecutionAssumptionsBlockRequest) -> ExecutionAssumption
     )
 
 
-def _to_tearsheet(ts: TearsheetAnalyticsView) -> TearsheetAnalyticsResponse:
-    return TearsheetAnalyticsResponse(
-        top_drawdowns=[
-            DrawdownAnatomyResponse.model_validate(d) for d in ts.top_drawdowns
-        ],
-        monthly_returns=[
-            MonthlyReturnRowResponse(
-                year=m.year,
-                months={str(k): v for k, v in m.months.items()},
-                ytd_rate=m.ytd_rate,
-            )
-            for m in ts.monthly_returns
-        ],
-        rolling_metrics=[
-            RollingMetricPointResponse.model_validate(r) for r in ts.rolling_metrics
-        ],
-        regime_performance=[
-            RegimePerformanceRowResponse.model_validate(g)
-            for g in ts.regime_performance
-        ],
-        capacity_curve=[
-            CapacityCurvePointResponse.model_validate(c) for c in ts.capacity_curve
-        ],
-    )
-
-
-def _to_fast_screen_response(out: FastScreenOutput) -> FastScreenResponse:
-    res = out.result
-    return FastScreenResponse(
-        strategy_family=out.strategy_family,
-        trial_count=out.trial_count,
-        elapsed_ms=out.elapsed_ms,
-        total_return_rate=res.total_return,
-        annual_return_rate=res.annual_return,
-        annual_volatility_rate=res.annual_volatility,
-        sharpe=res.sharpe,
-        calmar=res.calmar,
-        max_drawdown_rate=res.max_drawdown,
-        total_turnover=res.total_turnover,
-        total_fees=res.total_fees,
-        total_slippage=res.total_slippage,
-        cost_drag_rate=res.cost_drag_rate,
-        adv_capped_orders=res.adv_capped_orders,
-        blocked_orders=res.blocked_buys + res.blocked_sells,
-        nav_series=list(zip(res.dates, res.nav, strict=True)),
-        dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
-            update={
-                "trial_incremented": out.trial_incremented,
-                "trial_note": out.trial_note,
-            }
-        ),
-        tearsheet=_to_tearsheet(out.tearsheet),
-        trial_incremented=out.trial_incremented,
-        trial_note=out.trial_note,
-    )
-
-
-def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
-    s = out.summary
-    return WalkForwardResponse(
-        folds=tuple(
-            WalkForwardFoldResponse(
-                fold_index=f.fold_index,
-                train_start=f.train_start,
-                train_end=f.train_end,
-                test_start=f.test_start,
-                test_end=f.test_end,
-                in_sample_sharpe=f.in_sample_sharpe,
-                out_of_sample_sharpe=f.out_of_sample_sharpe,
-                out_of_sample_annual_return_rate=f.out_of_sample_annual_return_rate,
-                out_of_sample_max_drawdown_rate=f.out_of_sample_max_drawdown_rate,
-                best_params=dict(f.best_params),
-            )
-            for f in s.folds
-        ),
-        oos_sharpe_mean=s.oos_sharpe_mean,
-        oos_sharpe_median=s.oos_sharpe_median,
-        oos_positive_fold_ratio=s.oos_positive_fold_ratio,
-        is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
-        combined_oos_return_rate=s.combined_oos_return_rate,
-        combined_oos_sharpe=s.combined_oos_sharpe,
-        dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
-            update={
-                "trial_incremented": out.trial_incremented,
-                "trial_note": out.trial_note,
-            }
-        ),
-        elapsed_ms=out.elapsed_ms,
-        verification_status=out.verification_status,
-        required_min_days=out.required_min_days,
-        observed_days=out.observed_days,
-    )
-
-
 @router.get(
     "",
     response_model=APIResponse[StrategySpecListResponse],
@@ -234,9 +130,31 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
 async def list_strategies(
     service: Annotated[StrategyService, FromComponent()],
     state: Annotated[Literal["draft", "active", "archived"] | None, Query()] = None,
+    include_prior_active: Annotated[
+        bool,
+        Query(
+            description="Include active versions behind drafts. Requires state=active."
+        ),
+    ] = False,
 ) -> APIResponse[StrategySpecListResponse]:
-    """List latest StrategySpec records optionally filtered by lifecycle state."""
-    items = await asyncio.to_thread(service.list_strategies, state=state)
+    """List latest versions by state, or opt into actual active signal producers."""
+    if include_prior_active:
+        if state != "active":
+            detail = "include_prior_active requires state=active"
+            raise AppValidationError(
+                detail,
+                error_code="STRATEGY_INVALID",
+                field_errors=(
+                    AppFieldError(
+                        pointer="query.include_prior_active",
+                        code="STRATEGY_INVALID",
+                        detail=detail,
+                    ),
+                ),
+            )
+        items = await asyncio.to_thread(service.list_signal_strategies)
+    else:
+        items = await asyncio.to_thread(service.list_strategies, state=state)
     bindings = await asyncio.to_thread(service.list_paper_bindings)
     return APIResponse(
         read_semantics="latest_available",
@@ -335,6 +253,7 @@ async def update_strategy(
             auto_follow_paper=body.auto_follow_paper,
             paper_price_mode=body.paper_price_mode,
         ),
+        expected_revision=body.expected_revision,
     )
     return APIResponse(data=StrategySpecResponse.model_validate(updated))
 
@@ -417,6 +336,8 @@ async def activate_strategy(
         target_paper_account_id=body.target_paper_account_id,
         initial_cash=body.initial_cash,
         confirm_rebind=body.confirm_rebind,
+        expected_bound_strategy_id=body.expected_bound_strategy_id,
+        expected_revision=body.expected_revision,
     )
     return APIResponse(data=_to_strategy_response(outcome.spec, outcome.paper_binding))
 
@@ -498,10 +419,16 @@ async def fast_screen_strategy(
         start_date=body.start_date,
         end_date=body.end_date,
         as_of_date=body.as_of_date,
+        phase=body.phase,
+        version=body.strategy_version,
+        expected_spec_hash=body.expected_spec_hash,
         initial_cash=body.initial_cash,
         record_trial=body.record_trial,
     )
-    return APIResponse(data=_to_fast_screen_response(out), read_semantics="pit_asof")
+    return APIResponse(
+        data=FastScreenResponse.model_validate(screen_record(out)),
+        read_semantics="pit_asof",
+    )
 
 
 @router.post(
@@ -525,9 +452,13 @@ async def full_backtest_strategy(
         service.run_full_backtest,
         strategy_id,
         FullBacktestRequest(
+            code_version=os.getenv("DITTO_GIT_SHA", ""),
             start_date=body.start_date,
             end_date=body.end_date,
             as_of_date=body.as_of_date,
+            phase=body.phase,
+            strategy_version=body.strategy_version,
+            expected_spec_hash=body.expected_spec_hash,
             initial_cash=body.initial_cash,
             include_walk_forward=body.include_walk_forward,
             include_capacity_curve=body.include_capacity_curve,
@@ -535,37 +466,6 @@ async def full_backtest_strategy(
         ),
     )
     return APIResponse(
-        data=StrategyFullBacktestResponse(
-            strategy_id=out.strategy_id,
-            strategy_version=out.strategy_version,
-            spec_hash=out.spec_hash,
-            screen=_to_fast_screen_response(out.screen),
-            walk_forward=(
-                _to_walk_forward_response(out.walk_forward)
-                if out.walk_forward is not None
-                else None
-            ),
-            capacity=(
-                CapacityCurveResponse(
-                    points=tuple(
-                        CapacityCurvePointResponse.model_validate(p)
-                        for p in out.capacity.points
-                    ),
-                    elapsed_ms=out.capacity.elapsed_ms,
-                )
-                if out.capacity is not None
-                else None
-            ),
-            run_id=out.run_id,
-            engine_track=out.engine_track,
-            verified_spec_hash=out.verified_spec_hash,
-            rule_triggers=(
-                RuleTriggerSummaryResponse.model_validate(out.rule_triggers)
-                if out.rule_triggers is not None
-                else None
-            ),
-            total_trades=out.total_trades,
-            final_nav=out.final_nav,
-        ),
+        data=StrategyFullBacktestResponse.model_validate(validation_record(out)),
         read_semantics="pit_asof",
     )

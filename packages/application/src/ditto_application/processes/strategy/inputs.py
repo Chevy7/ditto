@@ -246,7 +246,11 @@ class FullBacktestRequest:
     start_date: date
     end_date: date
     as_of_date: date | None = None
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    strategy_version: int | None = None
+    expected_spec_hash: str | None = None
     initial_cash: float = 1_000_000.0
+    code_version: str = ""
     include_walk_forward: bool = True
     include_capacity_curve: bool = True
     capital_tiers: tuple[float, ...] = (500_000.0, 2_000_000.0, 10_000_000.0)

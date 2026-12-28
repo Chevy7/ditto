@@ -5,6 +5,7 @@ import {
 	diffStrategy,
 	fetchStrategyPromotionPrecheck,
 	getStrategy,
+	listSignalStrategies,
 	listStrategies,
 	type StrategyLifecycleState,
 	strategyKeys,
@@ -15,6 +16,8 @@ import {
 	strategyPortfolioKeys,
 } from "../api/strategy-portfolios";
 
+import { portfolioMemberOptions } from "../model/strategy-identity";
+
 export function strategiesListQueryOptions(
 	state?: StrategyLifecycleState,
 	options?: { readonly staleTime?: number | undefined },
@@ -24,6 +27,19 @@ export function strategiesListQueryOptions(
 		queryFn: () => listStrategies(state),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 	});
+}
+
+export function signalStrategiesQueryOptions(enabled: boolean) {
+	return queryOptions({
+		queryKey: strategyKeys.signalProducers,
+		queryFn: listSignalStrategies,
+		enabled,
+		staleTime: 60_000,
+	});
+}
+
+export function portfolioMembersQueryOptions() {
+	return queryOptions({ ...signalStrategiesQueryOptions(true), select: portfolioMemberOptions });
 }
 
 export function strategyDetailQueryOptions(strategyId: string) {
