@@ -1700,16 +1700,28 @@ def test_share_unlock_source_units_survive_both_fetches_and_pit(
     assert get_lake_field_contract(dataset, "unlock_shares").vendor_scale == 1
     assert get_lake_field_contract(dataset, "unlock_share_ratio").vendor_scale == 0.01
 
+    original = sample
     for field in ("float_share", "float_ratio"):
-        sample = sample.with_columns(pl.lit("oops").alias(field))
-        with pytest.raises(ValidationError, match=field):
-            fetch_smart_share_float_range(
-                client=cast(TushareClient, Source()),
-                reference_store=reference,
-                start_date=unlock,
-                end_date=unlock,
-            )
-        sample = sample.with_columns(pl.lit(None, dtype=pl.String).alias(field))
+        for invalid in ("oops", True, float("inf"), float("nan")):
+            sample = original.with_columns(pl.lit(invalid).alias(field))
+            with pytest.raises(ValidationError, match=field):
+                fetch_smart_share_float_range(
+                    client=cast(TushareClient, Source()),
+                    reference_store=reference,
+                    start_date=unlock,
+                    end_date=unlock,
+                )
+    sample = original.drop("float_share", "float_ratio")
+    missing = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=reference,
+        start_date=unlock,
+        end_date=unlock,
+    )
+    assert (
+        missing.select("unlock_shares", "unlock_share_ratio").rows()
+        == [(None, None)] * 3
+    )
 
 
 @pytest.mark.pit

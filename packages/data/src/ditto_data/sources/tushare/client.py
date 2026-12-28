@@ -503,7 +503,9 @@ class TushareClient:
                     response_json: object = response.json()
                 except ValueError:
                     raise invalid_response("响应无法解析为 JSON") from None
-                data = validate_tushare_response(response_json, token=self._token)
+                data = validate_tushare_response(
+                    response_json, token=self._token, api_name=api_name
+                )
                 self._check_omitted_fields(
                     api_name=api_name, requested_fields=fields, data=data
                 )

@@ -519,6 +519,56 @@ class TestTushareClientQuery:
             "is_open": [0, 1],
         }
 
+    @pytest.mark.parametrize(
+        ("field", "values", "paginated"),
+        [
+            ("float_ratio", [4.0, True], False),
+            ("float_share", [False, 50], False),
+            ("float_ratio", [4.0, 0.5, True, 0.1], True),
+            ("float_share", [0, 50, False, None], True),
+        ],
+    )
+    def test_share_float_rejects_boolean_before_numeric_inference(
+        self,
+        respx_mock,
+        monkeypatch: pytest.MonkeyPatch,
+        field: str,
+        values: list[object],
+        paginated: bool,
+    ) -> None:
+        monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "share_float", 2)
+
+        def response(request: httpx.Request) -> httpx.Response:
+            offset = json.loads(request.content)["params"]["offset"]
+            items = [
+                [str(i), v] for i, v in enumerate(values[offset : offset + 2], offset)
+            ]
+            data = {"fields": ["ts_code", field], "items": items}
+            return httpx.Response(200, json={"code": 0, "data": data})
+
+        route = respx_mock.post("http://api.tushare.pro").mock(side_effect=response)
+        params = {} if paginated else {"limit": 2, "offset": 0}
+        with TushareClient(token="test_token", settings=_settings()) as client:
+            with pytest.raises(SourceFetchError) as exc:
+                client.query("share_float", f"ts_code,{field}", **params)
+        assert exc.value.details["failure_code"] == "SOURCE_CONTRACT_ERROR"
+        assert exc.value.details["retryable"] is False
+        assert route.call_count == (2 if paginated else 1)
+
+    def test_share_float_preserves_zero_null_and_mixed_numbers(
+        self, respx_mock
+    ) -> None:
+        data = {
+            "fields": ["float_ratio", "float_share"],
+            "items": [[0, None], [None, 0], [2.5, 50]],
+        }
+        respx_mock.post("http://api.tushare.pro").mock(
+            return_value=httpx.Response(200, json={"code": 0, "data": data})
+        )
+        with TushareClient(token="test_token", settings=_settings()) as client:
+            frame = client.query("share_float", "float_ratio,float_share", limit=3)
+        assert frame.rows() == [(0.0, None), (None, 0), (2.5, 50)]
+
     def test_full_page_follows_offset_pagination(
         self,
         respx_mock,
