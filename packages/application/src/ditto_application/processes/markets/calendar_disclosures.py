@@ -8,7 +8,7 @@ from datetime import date
 from hashlib import sha256
 
 import polars as pl
-from ditto_data.lake.corporate_events import active_event_versions
+from ditto_data.lake.corporate_events import active_unlock_versions, unlock_total
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_kernel.scalars import finite_float
 from ditto_platform.foundation import json_dumps_bytes
@@ -97,10 +97,10 @@ def unlock_batches(
     frame: pl.DataFrame, *, start: date, end: date, as_of: date
 ) -> pl.DataFrame:
     """Apply visible revisions before selecting a month by economic date."""
-    frame = active_event_versions(frame, as_of=as_of)
-    return frame.filter(pl.col("unlock_date").is_between(start, end)).unique(
-        maintain_order=True
-    )
+    # The economic date is part of every version's identity. Restrict the
+    # potentially multi-million-row history before resolving same-open revisions.
+    window = frame.filter(pl.col("unlock_date").is_between(start, end))
+    return active_unlock_versions(window, as_of=as_of).unique(maintain_order=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,9 +122,8 @@ def unlock_breakdown(
         return {}
     group = ["instrument_id", "unlock_date"]
     fields = [*group, "ann_date", "share_type"]
-    ratio = pl.col("unlock_share_ratio")
     complete = (
-        pl.when(ratio.is_not_null().all()).then(ratio.sum())
+        unlock_total("unlock_share_ratio")
         if "unlock_share_ratio" in frame.columns
         else pl.lit(None, dtype=pl.Float64)
     )

@@ -1508,7 +1508,9 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
                         "ts_code": ["000001.SZ"],
                         "ann_date": ["20260601"],
                         "float_date": ["20260615"],
-                        "float_share": [50.0],  # Tushare 万股 -> 500_000 shares
+                        "float_share": [
+                            50.0
+                        ],  # Already shares (Tushare share_float, doc 160)
                         "float_ratio": [2.5],  # percent -> 0.025
                         "holder_name": ["股东甲"],
                         "share_type": ["首发原股东限售股份"],
@@ -1523,7 +1525,7 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
         end_date=date(2026, 6, 15),
     )
     assert sf.height == 1
-    assert sf.to_dicts()[0]["unlock_shares"] == pytest.approx(500_000.0)
+    assert sf.to_dicts()[0]["unlock_shares"] == pytest.approx(50.0)
     assert sf.to_dicts()[0]["unlock_share_ratio"] == pytest.approx(0.025)
 
     settings = DataSourceSettings(tushare_token="tok-empty")

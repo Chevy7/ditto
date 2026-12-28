@@ -1063,7 +1063,7 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
                         10.0,
                         5.0,
                         20.0,
-                    ],  # 万股 -> 150k + 200k = 350k shares
+                    ],  # shares
                     "float_ratio": [1.0, 0.5, 2.0],
                     "holder_name": ["股东A", "股东A", "股东B"],
                     "share_type": ["首发", "首发", "定增"],
@@ -1083,15 +1083,15 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
         ("20260601", "20260601"),
         ("20260602", "20260602"),
     ]
-    # Same-PK split rows for 股东A summed: (10+5)*10_000 = 150_000; 股东B = 200_000.
+    # Same-PK split rows for 股东A summed: 10+5 = 15, 股东B = 20.
     day1 = out.filter(pl.col("unlock_date") == date(2026, 6, 1)).sort("holder_name")
     assert day1.height == 2
-    assert day1["unlock_shares"].to_list() == pytest.approx([150_000.0, 200_000.0])
+    assert day1["unlock_shares"].to_list() == pytest.approx([15.0, 20.0])
 
     # Consumer aggregation collapses per (instrument_id, unlock_date) cleanly.
     agg = aggregate_share_float_by_unlock_date(out).sort("unlock_date")
     assert agg.height == 2
-    assert agg["unlock_shares"][0] == pytest.approx(350_000.0)
+    assert agg["unlock_shares"][0] == pytest.approx(35.0)
     assert agg["unlock_share_ratio"][0] == pytest.approx(0.035)
 
 
@@ -2124,3 +2124,34 @@ def test_share_float_holders_keep_source_order_between_month_and_day() -> None:
             (pl.col("instrument_id") == 0) & (pl.col("unlock_date") == day)
         )
         assert item.item(0, "holder_name") == expected
+
+
+@pytest.mark.unit
+def test_share_unlock_totals_do_not_depend_on_order_or_count_missing_as_zero() -> None:
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [101] * 1000,
+            "unlock_date": [date(2026, 12, 18)] * 1000,
+            "unlock_share_ratio": [0.00001, 0.00009] * 500,
+            "unlock_shares": [1.0] * 999 + [None],
+        }
+    )
+    for frame in (rows, rows.sort("unlock_share_ratio"), rows.reverse()):
+        day = aggregate_share_float_by_unlock_date(frame)
+        assert day.item(0, "unlock_share_ratio") == 0.05
+        assert day.item(0, "unlock_shares") is None
+
+
+@pytest.mark.unit
+def test_unlock_non_finite_inputs_do_not_produce_a_partial_amount() -> None:
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [101, 101],
+            "unlock_date": [date(2026, 12, 18)] * 2,
+            "unlock_share_ratio": [0.03, float("nan")],
+            "unlock_shares": [100.0, float("inf")],
+        }
+    )
+    day = aggregate_share_float_by_unlock_date(frame)
+    assert day.item(0, "unlock_share_ratio") is None
+    assert day.item(0, "unlock_shares") is None

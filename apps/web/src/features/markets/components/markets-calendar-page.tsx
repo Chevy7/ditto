@@ -11,7 +11,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { toQueryClockParams, useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
-import { shanghaiTodayIso } from "@/lib/format-market";
+import { formatDisclosurePct, shanghaiTodayIso } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type CalendarEventItemResponse,
@@ -759,12 +759,13 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 														: ""}
 												</span>
 											)}
-											{(ev.category === "share_unlock" || ev.category === "unlock") && ev.float_ratio != null && (
+											{(ev.category === "share_unlock" || ev.category === "unlock") && (
 												<span>
-													解禁占比 {(ev.float_ratio * 100).toFixed(2)}%
-													{ev.estimated_unlock_value_cny
+													解禁 {ev.float_share?.toLocaleString("zh-CN") ?? "—"} 股 · 解禁占比{" "}
+													{formatDisclosurePct(ev.float_ratio)}
+													{ev.estimated_unlock_value_cny != null
 														? ` · 约 ${formatCnyCompact(ev.estimated_unlock_value_cny)}`
-														: ""}
+														: " · 估值待核"}
 												</span>
 											)}
 											{progress && (

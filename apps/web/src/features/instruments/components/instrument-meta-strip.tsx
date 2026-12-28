@@ -8,6 +8,7 @@ import { resolvePricePrecision, useLiveQuotes } from "@/entities/instrument";
 import { ErrorState } from "@/lib/error-boundary";
 import {
 	formatCnyCompact,
+	formatDisclosurePct,
 	formatPct,
 	formatSignedPct,
 	pctDirectionClass,
@@ -78,7 +79,11 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 	const earningsEvents = risk?.earnings_events ?? [];
 	const openAnomalies = risk?.open_dq_anomalies ?? [];
 
-	const totalUnlockRatio = shareFloatEvents.reduce((sum, ev) => sum + (ev.float_ratio ?? 0), 0);
+	const peakUnlock = shareFloatEvents.reduce(
+		(peak, event) => ((event.float_ratio ?? 0) > (peak?.float_ratio ?? 0) ? event : peak),
+		shareFloatEvents[0],
+	);
+	const incompleteUnlocks = shareFloatEvents.some((event) => event.float_ratio == null);
 	const holderAndBuybackCount = holderTradeEvents.length + repurchaseEvents.length;
 	const hasAnyMinefield = shareFloatEvents.length > 0 || holderAndBuybackCount > 0 || earningsEvents.length > 0;
 
@@ -223,7 +228,13 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 							>
 								<span className="font-medium text-(--text-warning)">解禁 {shareFloatEvents.length}</span>
 								<span className="font-data text-(--color-foreground-secondary)">
-									占比 {formatPct(totalUnlockRatio)} · 公告 {shareFloatEvents[0]?.ann_date}
+									{incompleteUnlocks ? (
+										"占比待核"
+									) : (
+										<>
+											单日最高 {formatDisclosurePct(peakUnlock?.float_ratio)} · 解禁日 {peakUnlock?.float_date}
+										</>
+									)}
 								</span>
 							</button>
 						)}
@@ -326,7 +337,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 									</span>
 									<span className="font-data text-(--color-foreground-secondary)">
 										公告 {ev.ann_date} · 解禁日 {ev.float_date} · {formatCnyCompact(ev.float_share)} 股（
-										{formatPct(ev.float_ratio)}）
+										{formatDisclosurePct(ev.float_ratio)}）
 									</span>
 								</div>
 							))}

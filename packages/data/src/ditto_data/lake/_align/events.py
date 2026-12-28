@@ -25,7 +25,10 @@ from ditto_data.lake._align.spine_context import (
     finalize_aligned_output,
     map_dates_strictly_after,
 )
-from ditto_data.lake.corporate_events import sessionize_repurchase_events
+from ditto_data.lake.corporate_events import (
+    sessionize_repurchase_events,
+    unlock_event_key,
+)
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec
 
@@ -76,14 +79,7 @@ def _derive_event_key_and_cancelled(
                 separator=":",
             )
         elif spec.dataset_key == "corp_share_unlock_events":
-            key_expr = pl.concat_str(
-                [
-                    iid,
-                    pl.col("unlock_date").cast(pl.String).fill_null(""),
-                    pl.col("holder_name").cast(pl.String).fill_null(""),
-                ],
-                separator=":",
-            )
+            key_expr = unlock_event_key()
         elif spec.dataset_key in _DIVIDEND_CONFLICT_PRESERVE_DATASETS:
             period_cols = [
                 c

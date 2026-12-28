@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final
 
 import polars as pl
 
@@ -49,6 +50,14 @@ class LakeFileInspection:
     checked_files: int
     schema_errors: tuple[str, ...]
     checksum_errors: tuple[str, ...]
+
+
+def _unverified_unlock_shares(source: BinaryIO) -> bool:
+    # Pin the same file for its footer and its values, even when a restore
+    # replaces the pathname between planning a lazy scan and collecting it.
+    metadata = pl.read_parquet_metadata(source)
+    source.seek(0)
+    return bool(validate_parquet_lineage_metadata("corp_share_unlock_events", metadata))
 
 
 def _sha256_file(path: Path) -> str:
@@ -121,9 +130,17 @@ class LakePartitionReader:
         if not path.is_file():
             empty = empty_lake_frame(dataset_key)
             return empty.select(list(columns)) if columns is not None else empty
-        if columns is not None:
-            return pl.read_parquet(path, columns=list(columns))
-        return pl.read_parquet(path)
+        projection = list(columns) if columns is not None else None
+        if dataset_key != "corp_share_unlock_events":
+            return pl.read_parquet(path, columns=projection)
+        with path.open("rb") as source:
+            mask = _unverified_unlock_shares(source)
+            frame = pl.read_parquet(source, columns=projection)
+        if mask and "unlock_shares" in frame.columns:
+            return frame.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("unlock_shares")
+            )
+        return frame
 
     def read_dataset(
         self,
@@ -181,14 +198,23 @@ class LakePartitionReader:
                 valid = [col for col in columns if col in empty.columns]
                 return empty.select(valid).lazy()
             return empty.lazy()
-        lf = pl.scan_parquet(
-            paths,
-            schema=schema,
-            missing_columns="insert",
-            extra_columns="ignore",
-            use_statistics=True,
-            rechunk=False,
-        )
+        with ExitStack() as stack:
+            source: list[Path] | BinaryIO = paths
+            mask = False
+            if dataset_key == "corp_share_unlock_events":
+                # Single-file dataset. Polars keeps the open file for deferred IO.
+                source = stack.enter_context(paths[0].open("rb"))
+                mask = _unverified_unlock_shares(source)
+            lf = pl.scan_parquet(
+                source,
+                schema=schema,
+                missing_columns="insert",
+                extra_columns="ignore",
+                use_statistics=True,
+                rechunk=False,
+            )
+        if mask:
+            lf = lf.with_columns(pl.lit(None, dtype=pl.Float64).alias("unlock_shares"))
         if columns is not None:
             valid = [col for col in dict.fromkeys(columns) if col in schema]
             if valid:

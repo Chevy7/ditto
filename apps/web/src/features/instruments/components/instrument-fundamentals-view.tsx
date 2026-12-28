@@ -3,7 +3,13 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
-import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
+import {
+	formatCnyCompact,
+	formatDecimalPctNumber,
+	formatDisclosurePct,
+	formatPct,
+	formatSignedPct,
+} from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
 import { formatHolderTradeStageLabel, holderTradeEventKey } from "../lib/holder-trade-format";
 
@@ -159,7 +165,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 										>
 											<span className="text-(--color-foreground)">{ev.holder_name}</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												解禁 {ev.float_date} · {formatPct(ev.float_ratio)}
+												解禁 {ev.float_date} · {formatDisclosurePct(ev.float_ratio)}
 											</span>
 										</li>
 									))}

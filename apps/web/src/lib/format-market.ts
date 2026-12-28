@@ -43,6 +43,17 @@ export function formatPct(ratio: number | null | undefined, digits = 2): string 
 	return `${(ratio * 100).toFixed(digits)}%`;
 }
 
+const disclosurePercent = new Intl.NumberFormat("zh-CN", {
+	style: "percent",
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 6,
+});
+
+/** Retain source precision near thresholds such as a 4.9999% unlock. */
+export function formatDisclosurePct(ratio: number | null | undefined): string {
+	return ratio == null || !Number.isFinite(ratio) ? "—" : disclosurePercent.format(ratio);
+}
+
 /** Format decimal ratio (0.148 -> "+14.80%", -0.05 -> "−5.00%"). */
 export function formatSignedPct(ratio: number | null | undefined, digits = 2): string {
 	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";

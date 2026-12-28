@@ -33,6 +33,9 @@ from ditto_application.queries.backtest_divergence import (
     BacktestDivergenceQueryService,
 )
 from ditto_application.queries.backtest_trade import BacktestTradeQueryFacade
+from ditto_application.queries.instrument_risk_profile import (
+    InstrumentRiskProfileQueryService,
+)
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
 from ditto_apps.registry.container import make_async_app_container
@@ -41,6 +44,7 @@ from ditto_apps.registry.infra.workstation_storage import (
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
@@ -109,16 +113,22 @@ class _TestN3BCProvider(Provider):
     def __init__(
         self,
         *,
+        risk: InstrumentRiskProfileQueryService,
         calendar_service: MarketsCalendarService,
         market_ws: MarketWorkspaceService,
         research_ws: ResearchWorkspaceService,
         divergence_query: BacktestDivergenceQueryService,
     ) -> None:
         super().__init__()
+        self._risk = risk
         self._calendar = calendar_service
         self._market_ws = market_ws
         self._research_ws = research_ws
         self._divergence = divergence_query
+
+    @provide
+    def risk(self) -> InstrumentRiskProfileQueryService:
+        return self._risk
 
     @provide
     def calendar_service(self) -> MarketsCalendarService:
@@ -556,6 +566,11 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     app = create_openapi_app(include_debug=False)
     container = make_async_container(
         _TestN3BCProvider(
+            risk=InstrumentRiskProfileQueryService(
+                lake_query=lake_query,
+                reference_store=ref_store,
+                catalog_store=cat_store,
+            ),
             calendar_service=cal_svc,
             market_ws=market_ws,
             research_ws=research_ws,
@@ -567,6 +582,8 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         "trading_pool": trading_pool,
         "meta_pool": meta_pool,
         "manual_handler": manual_handler,
+        "writer": writer,
+        "reference": ref_store,
     }
 
 
@@ -1987,6 +2004,182 @@ def test_calendar_long_disclosure_requires_same_day_version_and_clock(
             ).status_code
             == 422
         )
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_unlock_revisions_match_calendar_detail_and_instrument_risk(
+    tmp_path: Path,
+) -> None:
+    """A later disclosure replaces its predecessor only from the next open."""
+    client, ctx = _make_client(tmp_path)
+    dataset = "corp_share_unlock_events"
+    day = date(2026, 12, 18)
+    # Friday and Saturday announcements become visible on the same Monday.
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [603501] * 4,
+            "unlock_date": [day] * 4,
+            "ann_date": [date(2026, 12, d) for d in (11, 12, 14, 15)],
+            "holder_name": ["甲"] * 4,
+            "share_type": ["首发"] * 4,
+            "unlock_shares": [99.0, 75.0, 50.0, 0.0],
+            "unlock_share_ratio": [0.08, 0.035714, 0.035714, 0.0],
+            "is_cancelled": [False, False, False, True],
+        }
+    )
+    try:
+        ctx["writer"].write_partition(
+            dataset,
+            enrich_event_lifecycle_columns(
+                dataset, rows, reference_store=ctx["reference"]
+            ),
+        )
+        calendar = "/api/v1/markets/calendar"
+        risk = "/api/v1/instruments/603501/risk-profile"
+        generations = set()
+        for d, shares in ((14, 75), (15, 50), (16, None)):
+            clock = {"as_of_date": f"2026-12-{d}", "phase": "PRE_OPEN"}
+            profile = client.get(risk, params=clock).json()["data"]
+            month = client.get(
+                calendar,
+                params={
+                    **clock,
+                    "category": "share_unlock",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-31",
+                },
+            ).json()["data"]
+            generations.add(month["lake_generation_id"])
+            flags = profile["risk_flags"]
+            assert "LARGE_SHARE_UNLOCK" not in flags
+            if shares is None:
+                assert month["events"] == profile["share_float_events"] == []
+                assert "SHARE_UNLOCK" not in flags
+                continue
+            [event] = month["events"]
+            [mine] = profile["share_float_events"]
+            assert event["float_share"] == mine["float_share"] == shares
+            assert event["float_ratio"] == mine["float_ratio"] == 0.035714
+            assert event["estimated_unlock_value_cny"] is None
+            assert "SHARE_UNLOCK" in flags
+            assert event["holding_alert_active"]
+            assert event["importance"] == "high"
+            detail = client.get(
+                calendar + "/detail",
+                params={
+                    **clock,
+                    "lake_generation_id": month["lake_generation_id"],
+                    **{k: event[k] for k in ("event_id", "event_date", "category")},
+                },
+            ).json()["data"]
+            assert detail["summary"] == event["summary"]
+            assert detail["unlock_batches"] == []
+        assert len(generations) == 1
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("ratio", "large"), [(0.049999, False), (0.05, True), (0.050001, True)]
+)
+def test_unlock_threshold_is_per_day_and_includes_separate_share_types(
+    tmp_path: Path, ratio: float, large: bool
+) -> None:
+    client, ctx = _make_client(tmp_path)
+    dataset = "corp_share_unlock_events"
+    d = date(2026, 12, 18)
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [688981] * 4,
+            "unlock_date": [d] * 3 + [date(2026, 12, 21)],
+            "ann_date": [
+                date(2026, 12, 11),
+                date(2026, 12, 14),
+                date(2026, 12, 14),
+                date(2026, 12, 15),
+            ],
+            "holder_name": ["甲", "甲", "乙", "丙"],
+            "share_type": ["首发", "激励", "激励", "首发"],
+            "unlock_shares": [10.0, 15.0, 25.0, 100.0],
+            "unlock_share_ratio": [0.01, 0.02, ratio - 0.03, 0.06],
+        }
+    )
+    try:
+        writer = ctx["writer"]
+        writer.write_partition(
+            "eq_bar_daily",
+            pl.DataFrame(
+                {
+                    "instrument_id": [688981] * 2,
+                    "trade_date": [date(2026, 12, 14), date(2026, 12, 15)],
+                    "open": [10.0, 11.0],
+                    "close": [10.0, 11.0],
+                    "pre_close": [10.0, 10.0],
+                    "low": [10.0, 11.0],
+                    "high": [10.0, 11.0],
+                    "volume": [1000.0] * 2,
+                    "amount": [10000.0, 11000.0],
+                    "up_limit": [11.0] * 2,
+                    "down_limit": [9.0] * 2,
+                    "limit_rule": ["10pct"] * 2,
+                    "is_suspended": [False] * 2,
+                    "adj_status": ["OK"] * 2,
+                    "adj_factor": [1.0] * 2,
+                }
+            ),
+            partition_key="2026",
+        )
+        writer.write_partition(
+            dataset,
+            enrich_event_lifecycle_columns(
+                dataset, rows, reference_store=ctx["reference"]
+            ),
+        )
+        risk = "/api/v1/instruments/688981/risk-profile"
+        calendar = "/api/v1/markets/calendar"
+        clock = {"as_of_date": "2026-12-15", "phase": "PRE_OPEN"}
+        profile = client.get(risk, params=clock).json()["data"]
+        month = client.get(
+            calendar,
+            params={
+                **clock,
+                "category": "share_unlock",
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-31",
+            },
+        ).json()["data"]
+        [event] = month["events"]
+        [mine] = profile["share_float_events"]
+        assert event["float_share"] == mine["float_share"] == 50
+        assert event["float_ratio"] == mine["float_ratio"] == ratio
+        assert profile["latest_trade_date"] == "2026-12-14"
+        assert event["estimated_unlock_value_cny"] == 500
+        display = {0.049999: "4.9999%", 0.05: "5.00%", 0.050001: "5.0001%"}
+        assert display[ratio] in event["summary"]
+        assert ("LARGE_SHARE_UNLOCK" in profile["risk_flags"]) is large
+        assert (event["importance"] == "high") is large
+        detail = client.get(
+            calendar + "/detail",
+            params={
+                **clock,
+                "lake_generation_id": month["lake_generation_id"],
+                **{k: event[k] for k in ("event_id", "event_date", "category")},
+            },
+        ).json()["data"]
+        assert detail["summary"] == event["summary"]
+        assert [b["record_count"] for b in detail["unlock_batches"]] == [1, 2]
+        later = client.get(risk, params={**clock, "as_of_date": "2026-12-16"}).json()[
+            "data"
+        ]
+        assert [e["float_ratio"] for e in later["share_float_events"]] == [ratio, 0.06]
+        assert "LARGE_SHARE_UNLOCK" in later["risk_flags"]
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

@@ -524,17 +524,17 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         "corp_share_unlock_events",
         pl.DataFrame(
             {
-                "instrument_id": [1_000_001],
-                "ann_date": [d1],
-                "available_date": [d2],
-                "event_key": ["u-1"],
-                "is_cancelled": [False],
-                "superseded_date": [date(9999, 12, 31)],
-                "unlock_date": [date(2026, 6, 15)],
-                "unlock_shares": [1e6],
-                "unlock_share_ratio": [0.05],
-                "holder_name": ["股东A"],
-                "share_type": ["定增解禁"],
+                "instrument_id": [1_000_001, 1_000_002],
+                "ann_date": [d1, d1],
+                "available_date": [d2, d2],
+                "event_key": ["u-1", "u-2"],
+                "is_cancelled": [False, True],
+                "superseded_date": [date.max, date.max],
+                "unlock_date": [date(2026, 6, 15)] * 2,
+                "unlock_shares": [1e6, 2e6],
+                "unlock_share_ratio": [0.05, 0.1],
+                "holder_name": ["股东A", "股东B"],
+                "share_type": ["定增解禁"] * 2,
             }
         ),
     )
@@ -590,6 +590,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     assert "SHARE_UNLOCK" in alerts[1_000_001].alert_flags
     assert "LARGE_MOVE_DOWN" in alerts[1_000_001].alert_flags
     assert "INSIDER_REDUCTION" not in alerts[1_000_001].alert_flags
+    assert "SHARE_UNLOCK" not in alerts[1_000_002].alert_flags
     assert "LIMIT_DOWN" in alerts[1_000_002].alert_flags
     assert alerts[1_000_003].alert_flags == ("NO_QUOTE", "INSIDER_REDUCTION")
     assert {"SUSPENDED", "ADJ_QUARANTINED", "DQ_ANOMALY"}.issubset(

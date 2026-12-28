@@ -36,7 +36,11 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _query_range_with_bisection,
     resolve_equity_instrument_ids,
 )
-from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
+from ditto_data.lake.contracts import get_lake_field_contract
+from ditto_data.lake.corporate_events import (
+    enrich_event_lifecycle_columns,
+    unlock_total,
+)
 from ditto_data.lake.schemas import (
     attach_dividend_terms_hash,
     empty_lake_frame,
@@ -443,9 +447,8 @@ def fetch_smart_share_float_range(
     """
     Fetch unlock events over ``[start_date, end_date]`` with cap bisection & scaling.
 
-    Per ``local-214`` D3:
-    - ``float_share`` is scaled from 万股 to 股 (``* 10_000.0``); ``float_ratio``
-      from percentage points to decimal (``* 0.01``).
+    - Tushare share_float (doc 160) already reports shares, unlike daily_basic.
+      Only the percentage needs conversion to a decimal rate.
     - Multi-day range chunks (``chunk_days > 1``) automatically bisect recursively
       when a response hits ``>= 5500`` rows down to single day (recording an L3
       warning if a single day still reaches ``>= 8800`` rows).
@@ -484,12 +487,18 @@ def fetch_smart_share_float_range(
         merged = merged.filter(pl.col("ann_date") <= opts.max_ann_date)
     if merged.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
+    shares = get_lake_field_contract("corp_share_unlock_events", "unlock_shares")
+    ratio = get_lake_field_contract("corp_share_unlock_events", "unlock_share_ratio")
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("ann_date").cast(pl.Date),
         pl.col("unlock_date").cast(pl.Date),
-        _opt_float(merged, "float_share", 10_000.0).alias("unlock_shares"),
-        _opt_float(merged, "float_ratio", 0.01).alias("unlock_share_ratio"),
+        _opt_float(merged, shares.vendor_field, shares.vendor_scale).alias(
+            "unlock_shares"
+        ),
+        _opt_float(merged, ratio.vendor_field, ratio.vendor_scale).alias(
+            "unlock_share_ratio"
+        ),
         _opt_str(merged, "holder_name", "").alias("holder_name"),
         _opt_str(merged, "share_type", "").alias("share_type"),
     )
@@ -503,16 +512,8 @@ def fetch_smart_share_float_range(
     aggregated = (
         shaped.group_by(pk_cols, maintain_order=True)
         .agg(
-            pl.when(pl.col("unlock_shares").is_not_null().any())
-            .then(pl.col("unlock_shares").sum())
-            .otherwise(None)
-            .cast(pl.Float64)
-            .alias("unlock_shares"),
-            pl.when(pl.col("unlock_share_ratio").is_not_null().any())
-            .then(pl.col("unlock_share_ratio").sum())
-            .otherwise(None)
-            .cast(pl.Float64)
-            .alias("unlock_share_ratio"),
+            unlock_total("unlock_shares"),
+            unlock_total("unlock_share_ratio"),
         )
         .select(
             "instrument_id",

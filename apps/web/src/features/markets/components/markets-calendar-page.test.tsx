@@ -99,7 +99,14 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 								holding_alert_status: "none",
 								title: "宏观报告",
 							},
-							{ ...common, event_id: "e1", title: "甲股解禁" },
+							{
+								...common,
+								event_id: "e1",
+								title: "甲股解禁",
+								float_share: 0,
+								float_ratio: null,
+								estimated_unlock_value_cny: 0,
+							},
 							{
 								...common,
 								event_id: "e2",
@@ -127,6 +134,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
 		await within(list).findByText("甲股业绩");
 		expect(list).toHaveTextContent("距 2026-12-30");
+		expect(list).toHaveTextContent("解禁 0 股 · 解禁占比 — · 约 ¥0");
 		expect(list).toHaveTextContent("2 天后");
 		expect(planRequests).toBe(0);
 		expect(within(list).getAllByText("已登记 300 / 700 股 · 余 400 股")).toHaveLength(1);
@@ -150,6 +158,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		// Exited holding (宁德时代) stays in calendar without active holding alert
 		const unlockCard = within(list).getByTestId("calendar-event-unlock-1000002-2026-10-24");
 		expect(unlockCard).toHaveTextContent("宁德时代 限售股解禁");
+		expect(unlockCard).toHaveTextContent("解禁 12,000,000 股 · 解禁占比 2.40% · 约 ¥25.80亿");
 		expect(unlockCard).toHaveTextContent("已退出 · 警示已解除");
 		expect(unlockCard).toHaveAttribute("data-holding-alert-active", "false");
 

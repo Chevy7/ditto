@@ -11,6 +11,7 @@ from typing import Final, Protocol, cast
 
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake.corporate_events import active_unlock_versions
 from ditto_data.lake.holder_trade import filter_active_reduction_risk
 from ditto_data.lake.lineage import (
     DataLineageSummary,
@@ -1014,7 +1015,9 @@ class TodaySummaryQueryService:
             instrument_ids=ordered_ids,
         )
         if not float_df.is_empty():
-            active_unlocks = float_df.filter(
+            active_unlocks = active_unlock_versions(
+                float_df, as_of=clock.as_of_date
+            ).filter(
                 (pl.col("unlock_date") >= window_start)
                 & (pl.col("unlock_date") <= window_end)
             )

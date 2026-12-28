@@ -309,7 +309,11 @@ describe("BacktestPage governed workspace", () => {
 			await user.click(screen.getByRole("button", { name: "下载 JSON" }));
 			expect(await screen.findByRole("alert")).toHaveTextContent("报告运行身份不一致");
 			expect(createObjectURL).not.toHaveBeenCalled();
-			server.use(http.get("/api/v1/backtests/runs/bt-live-001/report", () => HttpResponse.json({ data: REPORT })));
+			server.use(
+				http.get("/api/v1/backtests/runs/bt-live-001/report", () =>
+					HttpResponse.json({ data: { ...REPORT, trial_count: 2, dsr: 0.72345 } }),
+				),
+			);
 			await user.click(screen.getByRole("button", { name: "下载 JSON" }));
 			await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
 			const blob = createObjectURL.mock.calls[0]?.[0];
@@ -321,7 +325,12 @@ describe("BacktestPage governed workspace", () => {
 			});
 			const exported = JSON.parse(contents);
 			expect(exported.run.strategyVersion).toBe("4");
-			expect(exported.report.periodStart).toBe("2025-01-01");
+			expect(exported.report).toMatchObject({
+				runId: RUN.run_id,
+				periodStart: "2025-01-01",
+				trialCount: 2,
+				dsr: 0.72345,
+			});
 			expect(exported.request.runId).toBe(RUN.run_id);
 			expect(exported.request.sources[0]).toMatchObject({ snapshotId: "saved-snapshot", checksum: "saved-checksum" });
 			expect(exported.usageContext.historicalAvailability).toBe("not_certified");

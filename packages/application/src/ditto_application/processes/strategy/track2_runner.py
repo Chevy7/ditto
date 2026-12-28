@@ -20,7 +20,6 @@ from ditto_analysis.review_cockpit.alpha_waterfall import (
 )
 from ditto_analysis.validation.deflated_sharpe import (
     DeflatedSharpeResult,
-    compute_deflated_sharpe,
 )
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.data_feed import ProviderBackedDataFeed, SnapshotProviders
@@ -114,6 +113,7 @@ from ditto_application.processes.execution.backtest_process import (
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     FastScreenOutput,
+    TrialSnapshot,
     mask_ineligible_scores,
 )
 from ditto_application.processes.execution.eod_signal_overlays import (
@@ -1774,7 +1774,7 @@ def _preregister_track2_run(
 type _PostMetrics = tuple[
     RuleTriggerSummary,
     VectorizedBacktestResult,
-    int,
+    TrialSnapshot,
     DeflatedSharpeResult,
     bool,
     str,
@@ -1834,16 +1834,12 @@ def _make_post_metrics_evaluator(
                 already_persisted=prior_identical,
             )
         )
-        dsr = compute_deflated_sharpe(
-            vec_res.daily_returns,
-            n_trials=trial_count,
-            trial_sharpes=trial_samples,
-        )
+        trials = TrialSnapshot(spec.strategy_id, trial_count, trial_samples)
         result: _PostMetrics = (
             triggers,
             vec_res,
-            trial_count,
-            dsr,
+            trials,
+            trials.score(vec_res.daily_returns),
             incremented,
             trial_note,
         )
@@ -2064,7 +2060,7 @@ def _run_with_evidence(
             else:
                 validate_inputs("publish", studio_finished=True)
         metrics = compute_post(report, is_completed)
-        triggers, _, trial_count, dsr, incremented, trial_note = metrics
+        triggers, _, trials, dsr, incremented, trial_note = metrics
         return {
             **validation,
             "engine_track": "track2",
@@ -2085,7 +2081,7 @@ def _run_with_evidence(
                 and generation == lake_market.lake_query.latest_generation_id()
                 else None
             ),
-            "trial_count": trial_count,
+            "trial_count": trials.count,
             "dsr": dsr.deflated_sharpe_prob,
             "trial_incremented": incremented,
             "trial_note": trial_note,
@@ -2174,7 +2170,7 @@ def _track2_output(
     metrics: _PostMetrics,
     t0: float,
 ) -> Track2RunOutput:
-    triggers, vec_res, trial_count, dsr, incremented, trial_note = metrics
+    triggers, vec_res, trials, dsr, incremented, trial_note = metrics
     tearsheet = build_tearsheet_analytics(
         report.nav_series,
         initial_cash=request.initial_cash,
@@ -2183,8 +2179,7 @@ def _track2_output(
         result=vec_res,
         tearsheet=tearsheet,
         dsr=dsr,
-        trial_count=trial_count,
-        strategy_family=request.spec.strategy_id,
+        trials=trials,
         elapsed_ms=(time.perf_counter() - t0) * 1000.0,
         trial_incremented=incremented,
         trial_note=trial_note,

@@ -156,4 +156,12 @@ def validate_parquet_lineage_metadata(
             errors.append(
                 f"{dataset_key}.{c.canonical_name}: invalid lineage vendor_scale"
             )
+        elif c.canonical_name == "unlock_shares" and (
+            isinstance(scale_val, bool)
+            or scale_val != c.vendor_scale
+            or entry.get("vendor_endpoint") != c.vendor_endpoint
+            or entry.get("vendor_field") != c.vendor_field
+            or entry.get("dimension") != c.dimension
+        ):
+            errors.append(f"{dataset_key}.unlock_shares: unverified source unit")
     return errors

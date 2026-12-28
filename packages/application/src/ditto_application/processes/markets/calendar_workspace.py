@@ -48,6 +48,8 @@ from ditto_application.contracts.markets_calendar import (
     CalendarGap,
     CorporateCategory,
     DisclosureStatus,
+    format_unlock_ratio,
+    is_large_unlock,
 )
 from ditto_application.exceptions import (
     AppCommandError,
@@ -95,7 +97,6 @@ _SOURCE_FAILURES = (
     pl.exceptions.PolarsError,
     LookupError,
 )
-_LARGE_UNLOCK_RATIO = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -536,7 +537,11 @@ class MarketsCalendarService:
                 ever_held=ctx.ever_held,
                 plan_by_iid=ctx.plan_by_iid,
             )
-            ratio_txt = f"占比 {flt_ratio * 100:.2f}%" if flt_ratio is not None else ""
+            ratio_txt = (
+                f"占比 {format_unlock_ratio(flt_ratio)}"
+                if flt_ratio is not None
+                else ""
+            )
             holder = str(row.get("holder_name") or "")
             summary = (
                 " · ".join(
@@ -546,7 +551,7 @@ class MarketsCalendarService:
                 )
                 or "限售股解禁"
             )
-            is_high = alert_active or (flt_ratio or 0.0) >= _LARGE_UNLOCK_RATIO
+            is_high = alert_active or is_large_unlock(flt_ratio)
             out.append(
                 CalendarEventItemView(
                     event_id=disclosure_id("share_unlock", row),
