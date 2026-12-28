@@ -7,6 +7,7 @@ from typing import NoReturn, cast
 
 import httpx
 import polars as pl
+from ditto_platform.foundation import failure_detail
 
 from ditto_data.sources.base import (
     SourceAuthenticationError,
@@ -133,8 +134,9 @@ def _raise_business_error(code: int, raw_message: object, token: str) -> NoRetur
             else "SOURCE_AUTHENTICATION_ERROR"
         )
         raise error
-    message = raw.replace(token, "<redacted>") if token else raw
-    message = message.encode("utf-8", errors="replace").decode()[:300]
+    # Classify on the intact provider message. Only a public summary can
+    # escape via exceptions, including adapters outside the retry loop.
+    message = failure_detail(raw.replace(token, "[redacted]") if token else raw)
     if quota_exceeded:
         quota = SourceRateLimitError(message=message, source="tushare")
         quota.details["code"] = code

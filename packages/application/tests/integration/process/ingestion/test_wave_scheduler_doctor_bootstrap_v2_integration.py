@@ -436,6 +436,11 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     # First run writes 2024, gets empty frame for 2025 -> 2025 MUST NOT be checkpointed!
     first_report = bootstrap.run(start_year=2024, end_year=2025)
     assert first_report.completed_partitions == 1
+    assert not first_report.ok
+    assert [
+        (item.dataset_key, item.year) for item in first_report.failed_partitions
+    ] == [("eq_bar_daily", 2025)]
+    assert first_report.healed_partitions == 0
     assert cat_store.load_bootstrap_checkpoint() == {"eq_bar_daily:2024"}
 
     # Second run skips 2024 and retries 2025 once upstream recovers!

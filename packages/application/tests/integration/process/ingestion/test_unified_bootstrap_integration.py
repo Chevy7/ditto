@@ -415,7 +415,9 @@ def test_unified_bootstrap_handles_doctor_failure_unresolved_and_lock_busy(
     snap_doc = actions_doc_fail.start_bootstrap(
         start_date=date(2026, 1, 1),
         end_date=date(2026, 6, 3),
-        datasets=("eq_bar_daily",),
+        # Empty events are legitimate. A required open-day bar cannot
+        # reach the doctor without a publication.
+        datasets=("corp_dividend_events",),
         run_async=False,
     )
     assert snap_doc.status == "failed"
@@ -501,3 +503,63 @@ def test_unified_bootstrap_handles_doctor_failure_unresolved_and_lock_busy(
     )
     assert snap_skip.status == "completed"
     assert snap_skip.datasets[0].status == "skipped"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("failure", ["parameter", "transport"])
+def test_web_bootstrap_error_remains_redacted_after_reopening(
+    tmp_path: Path, failure: str
+) -> None:
+    from ditto_data.sources.tushare.transport.gateway_response import (
+        validate_tushare_response,
+    )
+
+    ref = ReferenceStore(tmp_path)
+    cat = LakeCatalogStore(tmp_path)
+    root = tmp_path / "lake"
+    doctor = DataLakeDoctor(
+        lake_reader=LakePartitionReader(lake_root=root),
+        catalog_store=cat,
+        reference_store=ref,
+    )
+    detail = "参数错误 https://example.invalid/data?key=fixture-only-value"
+
+    def fetch(_ds: str, _year: int) -> pl.DataFrame:
+        if failure == "parameter":
+            validate_tushare_response({"code": 403, "msg": detail})
+        raise OSError(detail)
+
+    actions = SystemOperatorActions(
+        wave_scheduler=MagicMock(),
+        doctor=doctor,
+        backup_service=MagicMock(),
+        fallback_guard=MagicMock(),
+        bootstrap_config=BootstrapExecutionConfig(
+            bootstrap_factory=lambda _s, _e, ds: DataLakeBootstrap(
+                reference_store=ref,
+                catalog_store=cat,
+                lake_writer=LakePartitionWriter(lake_root=root, catalog_store=cat),
+                doctor=doctor,
+                sources=BootstrapSources(
+                    calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+                    instrument_fetcher=lambda: [],
+                    yearly_dataset_fetcher=fetch,
+                    dataset_keys=ds,
+                ),
+            ),
+            state_root=tmp_path,
+        ),
+    )
+    initial = actions.start_bootstrap(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 3),
+        datasets=("eq_bar_daily",),
+        run_async=False,
+    )
+    for snap in (initial, actions.get_bootstrap_status()):
+        assert snap.status == "failed"
+        assert snap.error is not None
+        assert "参数错误" in snap.error
+        assert snap.datasets[0].detail is not None
+        assert "参数错误" in snap.datasets[0].detail
+        assert "fixture-only-value" not in repr(snap)

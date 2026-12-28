@@ -1661,3 +1661,33 @@ def test_parsed_error_retains_http_retry_budget(
         failure == "SOURCE_PERMISSION_DENIED"
     )
     assert route.call_count == count
+
+
+def test_transient_diagnostics_protect_urls_before_retry(respx_mock, fake_time, mocker):
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200,
+        json={
+            "code": 50101,
+            "msg": "每分钟最多访问该接口2次 https://example.invalid/data?key=fixture-only-value",
+        },
+    )
+    client = TushareClient(settings=_settings())
+    warnings = mocker.spy(tushare_client_mod.logger, "warning")
+    limiter = mocker.spy(client.aimd_controller, "on_congestion")
+    breaker = mocker.spy(client.circuit_breaker, "record_transient_failure")
+    with pytest.raises(SourceRateLimitError):
+        client.query("fund_nav", "ts_code")
+    assert route.call_count == limiter.call_count == breaker.call_count == 5
+    messages = [
+        c.kwargs["error"]
+        for c in warnings.call_args_list
+        if c.kwargs.get("event") == "tushare_transient_retry"
+    ]
+    assert len(messages) == 4
+    messages.extend(
+        c.kwargs["reason"] for spy in (limiter, breaker) for c in spy.call_args_list
+    )
+    assert all(
+        "每分钟" in message and "fixture-only-value" not in message
+        for message in messages
+    )

@@ -12,7 +12,7 @@ from threading import BoundedSemaphore, Lock
 
 import httpx
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError
@@ -423,7 +423,7 @@ class TushareClient:
                     max_attempts=attempts,
                     wait_seconds=round(wait_seconds, 2),
                     effective_lanes=self._aimd.effective_limit,
-                    error=str(error)[:200],
+                    error=failure_detail(error, limit=200),
                 )
                 time.sleep(wait_seconds)
         raise RuntimeError("unreachable retry termination")  # pragma: no cover
@@ -530,9 +530,10 @@ class TushareClient:
 
         except DataSourceError as exc:
             if _should_retry_tushare_error(exc):
-                self._aimd.on_congestion(reason=str(exc))
+                reason = failure_detail(exc)
+                self._aimd.on_congestion(reason=reason)
                 self._circuit_breaker.record_transient_failure(
-                    is_probe=is_probe, reason=str(exc)
+                    is_probe=is_probe, reason=reason
                 )
             else:
                 self._circuit_breaker.record_non_transient_outcome(is_probe=is_probe)

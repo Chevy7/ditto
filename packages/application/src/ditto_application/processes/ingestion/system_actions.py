@@ -42,6 +42,7 @@ from ditto_data.ingestion.wave_scheduler import (
 from ditto_data.ingestion.waves import WaveName
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.services.lake_runtime import CANONICAL_BOOTSTRAP_DATASETS
+from ditto_platform.foundation import failure_detail
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
     WorkstationBackupReceipt,
@@ -574,7 +575,7 @@ class SystemOperatorActions:
                     ", ".join(failed_checks) or "doctor_not_ok"
                 )
         except (BootstrapLockBusyError, Exception) as exc:
-            fatal_error = str(exc)
+            fatal_error = failure_detail(exc)
 
         self._publish_final_bootstrap(meta, progress=progress, fatal_error=fatal_error)
 
@@ -702,7 +703,7 @@ class SystemOperatorActions:
                     dataset_key=ds,
                     status="failed",
                     rows_written=0,
-                    detail=str(exc),
+                    detail=failure_detail(exc),
                 )
 
         finished_at = datetime.now(UTC).isoformat()

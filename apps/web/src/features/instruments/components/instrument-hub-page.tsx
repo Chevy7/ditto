@@ -21,12 +21,13 @@ import {
 	useInstrumentDetail,
 } from "../hooks/use-instrument-workspace";
 import { type InstrumentHubSearch, type InstrumentHubTab, signalSourceClock } from "../model/instrument-hub-search";
+import type { TechnicalResearchEvidence } from "../model/technical-evidence";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
 import { type InstrumentOverlayId, InstrumentPageOverlays, instrumentActions } from "./instrument-page-overlays";
-import { InstrumentTechnicalView, type TechnicalResearchEvidence } from "./instrument-technical-view";
+import { InstrumentTechnicalView } from "./instrument-technical-view";
 
 function normalizeTab(raw: InstrumentHubSearch["tab"]): InstrumentHubTab {
 	if (raw === "fundamentals" || raw === "capital" || raw === "technical") return raw;
@@ -342,10 +343,10 @@ export function InstrumentHubPage({
 			<InstrumentPageOverlays
 				active={activeOverlay}
 				instrumentId={instrumentId}
-				observeDate={activeOverlay === "send-research" ? research?.observeDate : search.observeDate}
+				observeDate={search.observeDate}
 				onAddWatchlist={addWatchlist}
 				onClose={() => setActiveOverlay(null)}
-				technicalSnapshotId={research?.snapshotId ?? null}
+				technicalEvidence={research}
 			/>
 		</>
 	);

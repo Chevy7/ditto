@@ -9,13 +9,21 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.bootstrap import (
+    BootstrapProgressEvent,
+    BootstrapSources,
+    DataLakeBootstrap,
+)
+from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
     FuyaoEmergencyFallbackGuard,
     run_with_empty_suspect_retries,
 )
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 
 
 @pytest.mark.integration
@@ -125,3 +133,76 @@ def test_fuyao_fallback_guard_persists_and_survives_concurrent_toggles(
     assert not errors
     final_state = guard.get_state()
     assert final_state.source in {"tushare", "fuyao_fallback"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("dataset", "is_open", "missing"),
+    [
+        ("eq_moneyflow_daily", True, True),
+        ("eq_moneyflow_daily", False, False),
+        ("corp_repurchase_events", True, False),
+    ],
+)
+def test_empty_heal_never_clears_an_expected_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dataset: str,
+    *,
+    is_open: bool,
+    missing: bool,
+) -> None:
+    ref, cat = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=root, catalog_store=cat)
+    doctor = DataLakeDoctor(
+        lake_reader=LakePartitionReader(lake_root=root),
+        catalog_store=cat,
+        reference_store=ref,
+    )
+    writes: list[str] = []
+
+    def deny_write(key: str, *_args: object, **_kwargs: object) -> None:
+        writes.append(key)
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(writer, "write_yearly_frame", deny_write)
+    monkeypatch.setattr(writer, "write_partition", deny_write)
+    events: list[BootstrapProgressEvent] = []
+    attempts: list[int] = []
+
+    def fetch(_key: str, year: int) -> pl.DataFrame:
+        attempts.append(year)
+        if len(attempts) == 1:
+            return pl.DataFrame({"trade_date": [date(year, 6, 3)]})
+        return pl.DataFrame()
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref,
+        catalog_store=cat,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2026, 6, 3), is_open)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=fetch,
+            dataset_keys=(dataset,),
+        ),
+    )
+    report = bootstrap.run(
+        start_year=2026,
+        end_year=2026,
+        continue_on_error=True,
+        raise_on_unresolved=False,
+        on_progress=events.append,
+    )
+    assert attempts == [2026, 2026]
+    assert writes == [dataset]
+    assert not report.degraded_datasets
+    assert bool(report.failed_partitions) is missing
+    assert report.healed_partitions == int(not missing)
+    assert [e.status for e in events if e.phase == "heal_pass"][-1] == (
+        "failed" if missing else "succeeded"
+    )
+    assert not cat.load_bootstrap_checkpoint()
+    assert cat.get_watermark(dataset) is None

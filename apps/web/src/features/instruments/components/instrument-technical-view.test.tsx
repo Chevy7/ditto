@@ -143,6 +143,12 @@ describe("InstrumentTechnicalView", () => {
 			const page = <InstrumentHubPage search={{ tab: "technical", observeDate: "2026-09-30" }} />;
 			const view = render(page, { wrapper: wrapper(client) });
 			await screen.findByText("技术证据快照");
+			await user.click(screen.getByRole("button", { name: "加入自选" }));
+			const watchlist = await screen.findByRole("dialog");
+			expect(watchlist).toHaveTextContent(snapshot.snapshot_id);
+			expect(watchlist).toHaveTextContent(OBSERVE_DATE);
+			expect(watchlist).not.toHaveTextContent("2026-09-30");
+			await user.keyboard("{Escape}");
 			view.rerender(null);
 			await client.invalidateQueries();
 			view.rerender(page);

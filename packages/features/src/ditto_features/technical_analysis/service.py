@@ -691,7 +691,7 @@ class TechnicalAnalysisService:
         required_readings = [
             item for item in readings if (item.timeframe, item.name) in required
         ]
-        if any(
+        if computed_frame.is_empty() or any(
             item.status is not TechnicalIndicatorStatus.READY
             for item in required_readings
         ):

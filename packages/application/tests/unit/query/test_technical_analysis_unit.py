@@ -307,11 +307,16 @@ def test_technical_analysis_requires_a_published_stock_or_etf(
         else (),
     )
     if case == "empty_window":
-        empty = facade.get_snapshot(request)
-        assert empty.last_visible_bar_at is None
-        assert empty.status == "blocked"
-        assert empty.missing_inputs
-        assert empty.source_snapshot_ids == (fx.lake_market.version_id("eq_bar_daily"),)
+        for timeframes in (("daily",), ("weekly",), ("daily", "weekly")):
+            empty = facade.get_snapshot(
+                replace(request, spec=replace(request.spec, timeframes=timeframes))
+            )
+            assert empty.last_visible_bar_at is None
+            assert empty.status == "blocked"
+            assert empty.missing_inputs
+            assert empty.source_snapshot_ids == (
+                fx.lake_market.version_id("eq_bar_daily"),
+            )
         return
     assert fx.catalog_store.get_watermark("eq_bar_daily") is None
     with pytest.raises(

@@ -445,8 +445,8 @@ def bind_request_id(request_id: str | None) -> Generator[None]:
 logger = _logger
 
 
-def failure_detail(error: BaseException, *, limit: int = 300) -> str:
-    """异常原文：抹掉查询串、用户信息与路径型密钥，最多保留 limit 个字符。"""
+def failure_detail(error: BaseException | str, *, limit: int = 300) -> str:
+    """异常和上游消息先脱敏，再保留至多 limit 个字符。"""
     try:
         text = str(error)
     except Exception:  # 留证不能盖住调用方正在处理的原异常

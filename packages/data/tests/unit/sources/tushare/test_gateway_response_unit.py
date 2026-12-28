@@ -375,3 +375,23 @@ def test_mixed_credentials_do_not_override_a_parameter_or_quota_error(
             validate_tushare_response({"code": code, "msg": prefix + "参数错误"})
         assert invalid.value.details["failure_code"] == "SOURCE_PARAMETER_ERROR"
         assert not is_permission_denied_error(invalid.value)
+
+
+@pytest.mark.parametrize("message", ["参数错误", "每分钟最多访问该接口2次"])
+def test_gateway_failure_keeps_the_decision_without_credentials(message: str) -> None:
+    token = "fixture-token"
+    with pytest.raises((SourceRateLimitError, SourceFetchError)) as error:
+        validate_tushare_response(
+            {
+                "code": 50101,
+                "msg": message
+                + " https://name:password@example.invalid/data?token=fixture-token&key=other-secret",
+            },
+            token=token,
+        )
+    assert message in str(error.value)
+    assert _should_retry_tushare_error(error.value) is (message != "参数错误")
+    assert not is_permission_denied_error(error.value)
+    assert "other-secret" not in str(error.value)
+    assert "password" not in str(error.value)
+    assert token not in str(error.value)

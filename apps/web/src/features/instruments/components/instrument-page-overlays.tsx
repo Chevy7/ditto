@@ -1,5 +1,6 @@
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
+import type { TechnicalResearchEvidence } from "../model/technical-evidence";
 
 export type InstrumentOverlayId = "add-watchlist" | "send-research";
 
@@ -20,20 +21,22 @@ const copy = {
 export function InstrumentPageOverlays({
 	active,
 	instrumentId,
-	observeDate,
+	observeDate: requestedDate,
 	onAddWatchlist,
 	onClose,
-	technicalSnapshotId,
+	technicalEvidence,
 }: {
 	readonly active: InstrumentOverlayId | null;
 	readonly instrumentId: string;
 	readonly observeDate?: string | undefined;
 	readonly onAddWatchlist: () => void;
 	readonly onClose: () => void;
-	readonly technicalSnapshotId?: string | null;
+	readonly technicalEvidence: TechnicalResearchEvidence | null;
 }) {
 	if (!active) return null;
 	const details = copy[active];
+	const technicalSnapshotId = technicalEvidence?.snapshotId;
+	const observeDate = technicalEvidence?.observeDate ?? (active === "add-watchlist" ? requestedDate : undefined);
 	const researchParams = new URLSearchParams({
 		instrumentId,
 		...(observeDate ? { observeDate } : {}),

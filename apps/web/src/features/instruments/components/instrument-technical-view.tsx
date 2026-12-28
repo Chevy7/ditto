@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect } from "react";
+import { type ReactNode, useLayoutEffect, useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
@@ -7,6 +7,8 @@ import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import type { TechnicalAnalysisDirection, TechnicalAnalysisIndicator } from "../api/technical-analysis";
 import { useInstrumentTechnicalAnalysis } from "../hooks/use-instrument-technical-analysis";
+
+import { type TechnicalResearchEvidence, technicalResearchEvidence } from "../model/technical-evidence";
 
 type Direction = TechnicalAnalysisDirection;
 type Reading = TechnicalAnalysisIndicator;
@@ -50,12 +52,6 @@ function ReadingValue({ reading }: { readonly reading: Reading }) {
 	return <span>{reading.value.toLocaleString("zh-CN", { maximumFractionDigits: 4 })}</span>;
 }
 
-export type TechnicalResearchEvidence = {
-	readonly instrumentId: string;
-	readonly observeDate: string;
-	readonly snapshotId: string;
-};
-
 export function InstrumentTechnicalView({
 	id,
 	observeDate,
@@ -67,22 +63,21 @@ export function InstrumentTechnicalView({
 }) {
 	const { analysis, effectiveDate, effectivePhase, identity } = useInstrumentTechnicalAnalysis(id, observeDate);
 
-	const snapshotId =
-		identity.isSuccess &&
-		analysis.isSuccess &&
-		analysis.fetchStatus === "idle" &&
-		analysis.data.instrument_id === Number(id) &&
-		analysis.data.status !== "blocked"
-			? analysis.data.snapshot_id
-			: null;
-	// The action belongs to the visible reading. A failed refresh can retain
-	// the previous data in the query cache, even after the tab was closed.
+	const evidence = useMemo(
+		() =>
+			technicalResearchEvidence({
+				instrumentId: id,
+				observeDate: effectiveDate,
+				identityReady: identity.isSuccess,
+				settled: analysis.isSuccess && analysis.fetchStatus === "idle",
+				reading: analysis.data,
+			}),
+		[id, effectiveDate, identity.isSuccess, analysis.isSuccess, analysis.fetchStatus, analysis.data],
+	);
 	useLayoutEffect(() => {
-		onSnapshotIdentity?.(
-			snapshotId && effectiveDate ? { instrumentId: id, observeDate: effectiveDate, snapshotId } : null,
-		);
+		onSnapshotIdentity?.(evidence);
 		return () => onSnapshotIdentity?.(null);
-	}, [id, effectiveDate, snapshotId, onSnapshotIdentity]);
+	}, [evidence, onSnapshotIdentity]);
 
 	if (!effectiveDate) {
 		return (
