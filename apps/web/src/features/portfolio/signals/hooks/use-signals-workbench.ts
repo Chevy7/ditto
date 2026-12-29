@@ -264,9 +264,13 @@ export function useSignalsWorkbench(
 		(id: string | undefined) => JSON.stringify([effectiveManualId, signalDate, id]),
 		[effectiveManualId, signalDate],
 	);
+	const hasPendingReceipt = useCallback(
+		(id: string) => pendingReceipts.has(keyForSignal(id)),
+		[pendingReceipts, keyForSignal],
+	);
 	const rowWriteBlocked = useCallback(
-		(id: string) => planIndex.unresolved.has(id) || pendingReceipts.has(keyForSignal(id)),
-		[planIndex.unresolved, pendingReceipts, keyForSignal],
+		(id: string) => planIndex.unresolved.has(id) || hasPendingReceipt(id),
+		[planIndex.unresolved, hasPendingReceipt],
 	);
 	const receiptKey = keyForSignal(focusedId);
 	const pendingReceipt = pendingReceipts.get(receiptKey) ?? null;
@@ -351,6 +355,7 @@ export function useSignalsWorkbench(
 	};
 	const basket = useSignalsBatchBasket({
 		unresolved: planIndex.unresolved,
+		hasPendingReceipt,
 		blockedInstruments: new Set(
 			[...preOpenByInstrumentId]
 				.filter(([, item]) => item.is_suspended || item.verdict === "halted_or_limit_blocked")
@@ -520,6 +525,8 @@ export function useSignalsWorkbench(
 	return {
 		clockAsOfDate,
 		planReceipt: { pending: pendingReceipt, update: updateReceipt },
+		hasPendingReceipt,
+		batchAwaitingReceipt: basket.awaitingReceipt,
 		rowWriteBlocked,
 		factsPending,
 		factsError,

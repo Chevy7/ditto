@@ -3,7 +3,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
@@ -879,6 +879,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		const { result } = renderHook(
 			() =>
 				useSignalsBatchBasket({
+					hasPendingReceipt: () => false,
 					ledgerHash: "ledger-1",
 					generation: 0,
 					factsPending: false,
@@ -1834,6 +1835,306 @@ it.each([1012.03, 1012.04])(
 		}
 		expect(summary).toHaveTextContent("含费共需 ¥1012.04");
 		if (!short) expect(summary).toHaveTextContent("预估费用 ¥7.04");
+	},
+);
+
+const basketSignal = { ...BUY_SMIC_SIGNAL, signal_id: "waiting", instrument_id: 688981, reference_price: 50 };
+
+function createBasketPlan(accountId: string, plannedShares: number) {
+	const row = basketSignal;
+	return upsertSignalPlan({
+		plan_id: `waiting-${accountId}`,
+		account_id: accountId,
+		signal_id: row.signal_id,
+		strategy_id: row.strategy_id,
+		signal_date: row.signal_date,
+		basis_close_date: "2026-10-14",
+		earliest_executable_date: row.signal_date,
+		instrument_id: row.instrument_id,
+		side: "buy",
+		planned_shares: plannedShares,
+		plan_price: 50,
+		stop_price: 48,
+	});
+}
+
+function observeOrderDownloads() {
+	const files: Blob[] = [];
+	onTestFinished(() => {
+		vi.restoreAllMocks();
+	});
+	vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
+		if (value instanceof Blob) files.push(value);
+		return "blob:order";
+	});
+	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+	vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+	return files;
+}
+
+it("blocks both exports of a selected 700-share plan until the missing 300-share confirmation is verified", async () => {
+	const user = userEvent.setup();
+	const row = basketSignal;
+	const original = await createBasketPlan("manual-a", 700);
+	const confirmed = await confirmSignalPlanLeg(original.plan_id, { shares: 300, price: 50, executed_at: "10:15:00" });
+	let latest = false;
+	let writes = 0;
+	const checks: unknown[] = [];
+	const files = observeOrderDownloads();
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [row, EXIT_SIGNAL],
+					signal_date: row.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					lake_generation_id: 0,
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/signal-plans", () =>
+			HttpResponse.json({
+				data: {
+					plans: [latest ? { ...confirmed, plan_version: 2 } : original],
+					ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+				},
+			}),
+		),
+		http.post("/api/v1/portfolio/signal-plans/waiting-manual-a/confirm", () => {
+			writes++;
+			return HttpResponse.error();
+		}),
+		http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
+			checks.push(await request.clone().json());
+		}),
+	);
+	render(
+		<SignalsPage
+			initialViewMode="batch"
+			receipt={{ accountId: "manual-a", signalId: row.signal_id, signalDate: row.signal_date }}
+		/>,
+		{ wrapper: createWrapper() },
+	);
+	const select = await screen.findByTestId("signal-batch-check-waiting");
+	await user.click(select);
+	const summary = screen.getByTestId("signals-order-check");
+	await waitFor(() => expect(summary).toHaveTextContent("700 × 50.00"));
+	const before = checks.length;
+	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "300" } });
+	await user.click(screen.getByTestId("plan-confirm-checkbox"));
+	await screen.findByRole("button", { name: "核对回执" });
+	await user.click(screen.getByRole("button", { name: "浏览" }));
+	expect(select).toBeChecked();
+	for (const id of ["signals-basket-copy-btn", "signals-basket-export-csv-btn"]) {
+		const button = screen.getByTestId(id);
+		await user.click(button);
+		expect(button).toBeDisabled();
+	}
+	const peer = screen.getByTestId("signal-batch-check-sig-exit-700");
+	await user.click(peer);
+	expect(peer).toBeChecked();
+	expect(summary).toHaveTextContent(/688981\.SH.*回执尚未核实/);
+	expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
+	await user.click(peer);
+	expect(select).toBeChecked();
+	expect(checks).toHaveLength(before);
+	expect(files).toHaveLength(0);
+	expect(await navigator.clipboard.readText()).not.toContain(",700,");
+	await user.click(screen.getByRole("button", { name: "批量" }));
+	expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+	expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+	latest = true;
+	await user.click(await screen.findByRole("button", { name: "核对回执" }));
+	await waitFor(() => expect(summary).toHaveTextContent("400 × 50.00"));
+	await user.click(screen.getByTestId("signals-basket-copy-btn"));
+	await waitFor(async () => expect(await navigator.clipboard.readText()).toContain("688981.SH,买入,400,50.00"));
+	await user.click(screen.getByTestId("signals-basket-export-csv-btn"));
+	await waitFor(() => expect(files).toHaveLength(1));
+	expect(await files[0]?.text()).toContain("688981.SH,买入,400,50.00");
+	expect(checks.slice(-2)).toEqual(
+		Array(2).fill(
+			expect.objectContaining({
+				items: [
+					expect.objectContaining({
+						expected_plan_version: 2,
+						remaining_unconfirmed_shares: 400,
+						confirmed_pending_shares: 300,
+					}),
+				],
+			}),
+		),
+	);
+	expect(writes).toBe(1);
+});
+
+it("blocks new basket selection while confirmation is in flight only for the originating account", async () => {
+	const user = userEvent.setup();
+	const row = basketSignal;
+	const accountIds = ["manual-a", "manual-b"];
+	await createBasketPlan("manual-a", 700);
+	await createBasketPlan("manual-b", 500);
+	let finish = () => {};
+	const pending = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	onTestFinished(() => finish());
+	let writes = 0;
+	server.use(
+		http.get("/api/v1/portfolio/accounts", () =>
+			HttpResponse.json({
+				data: {
+					accounts: accountIds.map((id) => ({
+						account_id: id,
+						account_name: id,
+						kind: "manual",
+						currency: "CNY",
+						event_count: 1,
+					})),
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/accounts/manual-b/ledger", () =>
+			HttpResponse.json({
+				data: {
+					snapshot: {
+						account_id: "manual-b",
+						account_kind: "manual",
+						as_of: row.signal_date,
+						valuation_complete: true,
+						total_value: "100000.00",
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						cash: { available: "80000" },
+						positions: [],
+					},
+					events: [],
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [row],
+					signal_date: row.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+					lake_generation_id: 0,
+				},
+			}),
+		),
+		http.post("/api/v1/portfolio/signal-plans/waiting-manual-a/confirm", async () => {
+			writes++;
+			await pending;
+			return HttpResponse.error();
+		}),
+	);
+	render(<SignalsPage receipt={{ accountId: "manual-a", signalId: row.signal_id, signalDate: row.signal_date }} />, {
+		wrapper: createWrapper(),
+	});
+	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(700));
+	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "300" } });
+	await user.click(screen.getByTestId("plan-confirm-checkbox"));
+	await waitFor(() => expect(writes).toBe(1));
+	await user.click(screen.getByRole("button", { name: "浏览" }));
+	const select = () => screen.getByTestId("signal-batch-check-waiting");
+	await user.click(select());
+	expect(select()).not.toBeChecked();
+	expect(select()).toHaveAttribute("aria-disabled", "true");
+	const account = screen.getByLabelText("对照 Manual 账户");
+	await user.selectOptions(account, "manual-b");
+	await waitFor(() => expect(select()).not.toHaveAttribute("aria-disabled", "true"));
+	await user.click(select());
+	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("500 × 50.00"));
+	expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeEnabled();
+	await user.selectOptions(account, "manual-a");
+	await waitFor(() => expect(select()).toHaveAttribute("aria-disabled", "true"));
+	expect(select()).not.toBeChecked();
+	finish();
+	await user.click(screen.getByRole("button", { name: "核对" }));
+	await screen.findByRole("button", { name: "核对回执" });
+	expect(select()).toHaveAttribute("aria-disabled", "true");
+	expect(writes).toBe(1);
+});
+
+it.each(["copy", "download"] as const)(
+	"invalidates a %s recheck and its old handler when the selected receipt becomes pending",
+	async (action) => {
+		userEvent.setup();
+		const files = observeOrderDownloads();
+		await navigator.clipboard.writeText("unchanged");
+		const row = basketSignal;
+		const plan = await createBasketPlan("manual-a", 700);
+		const { result, rerender } = renderHook(
+			({ pending }: { pending: boolean }) =>
+				useSignalsBatchBasket({
+					ledgerHash: "ledger-1",
+					generation: 0,
+					factsPending: false,
+					factsFailed: false,
+					retryFacts: () => undefined,
+					signalDate: row.signal_date,
+					effectiveManualId: "manual-a",
+					effectiveStartingCash: 80_885,
+					effectiveCapitalNum: 100_000,
+					riskPctStr: "1",
+					signals: [row],
+					selectedSignal: row,
+					selectedPlan: plan,
+					initialSelection: [row.signal_id],
+					hasPendingReceipt: (id) => pending && id === row.signal_id,
+					getPlanForSignal: () => plan,
+					getPlanForRow: () => ({ entry: "50", stop: "48", target: "55" }),
+					onFeedback: () => undefined,
+				}),
+			{ wrapper: createWrapper(), initialProps: { pending: false } },
+		);
+		await waitFor(() => expect(result.current.exportableBasketRows[0]?.quantity).toBe(700));
+		let finish = () => {};
+		const hold = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		onTestFinished(() => finish());
+		let rechecks = 0;
+		server.use(
+			http.post("/api/v1/portfolio/signals/batch-simulate", async () => {
+				rechecks++;
+				await hold;
+			}),
+		);
+		const issue = action === "copy" ? result.current.handleCopyBasketClipboard : result.current.handleDownloadBasketCsv;
+		let running: Promise<void> | undefined;
+		await act(async () => {
+			running = issue();
+			await waitFor(() => expect(rechecks).toBe(1));
+		});
+		rerender({ pending: true });
+		expect(result.current.exportableBasketRows).toHaveLength(0);
+		await act(async () => {
+			finish();
+			await running;
+		});
+		expect(await navigator.clipboard.readText()).toBe("unchanged");
+		expect(files).toHaveLength(0);
+		await act(async () => {
+			await issue();
+		});
+		expect(rechecks).toBe(1);
+		expect(await navigator.clipboard.readText()).toBe("unchanged");
+		expect(files).toHaveLength(0);
+		// The investor can remove the unverified row, but no operation may silently restore it.
+		act(() => result.current.toggleBatchSelection(row.signal_id));
+		expect(result.current.batchSelectedIds).toEqual([]);
+		act(() => result.current.toggleBatchSelection(row.signal_id));
+		act(() => result.current.restoreToBatch(row.signal_id));
+		expect(result.current.batchSelectedIds).toEqual([]);
+		rerender({ pending: false });
+		act(() => result.current.toggleBatchSelection(row.signal_id));
+		await waitFor(() => expect(result.current.exportableBasketRows[0]?.quantity).toBe(700));
+		const restored = rechecks;
+		await act(async () => {
+			await issue();
+		});
+		expect(rechecks).toBe(restored);
 	},
 );
 

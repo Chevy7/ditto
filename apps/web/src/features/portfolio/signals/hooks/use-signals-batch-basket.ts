@@ -41,6 +41,7 @@ export interface UseSignalsBatchBasketOptions {
 	readonly readOnly?: boolean;
 	readonly scope?: string;
 	readonly unresolved?: ReadonlySet<string>;
+	readonly hasPendingReceipt: (signalId: string) => boolean;
 	readonly blockedInstruments?: ReadonlySet<number>;
 	readonly retryFacts: () => void;
 	readonly effectiveManualId: string;
@@ -70,6 +71,7 @@ export function useSignalsBatchBasket({
 	factsFailed,
 	readOnly = false,
 	unresolved,
+	hasPendingReceipt,
 	blockedInstruments,
 	scope,
 	retryFacts,
@@ -212,23 +214,29 @@ export function useSignalsBatchBasket({
 	}, [selectionBasis]);
 	const toggleBatchSelection = useCallback(
 		(signalId: string) => {
-			setBatchRevision((rev) => rev + 1);
 			const deselect = batchSelectedIds.includes(signalId);
+			if (!deselect && hasPendingReceipt(signalId)) return;
+			setBatchRevision((rev) => rev + 1);
 			setRemoved((prev) => (deselect ? [...prev, signalId] : prev.filter((id) => id !== signalId)));
 			setBatchSelectedIds((prev) => (deselect ? prev.filter((id) => id !== signalId) : [...prev, signalId]));
 		},
-		[batchSelectedIds],
+		[batchSelectedIds, hasPendingReceipt],
 	);
 
 	const removeFromBatch = useCallback((signalId: string) => {
 		setBatchSelectedIds((prev) => prev.filter((id) => id !== signalId));
 	}, []);
 
-	const restoreToBatch = useCallback((signalId: string) => {
-		setBatchSelectedIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
-	}, []);
+	const restoreToBatch = useCallback(
+		(signalId: string) => {
+			if (hasPendingReceipt(signalId)) return;
+			setBatchSelectedIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
+		},
+		[hasPendingReceipt],
+	);
 
 	const lost = orderSignals.length !== batchSelectedIds.length;
+	const awaitingReceipt = batchSelectedIds.some(hasPendingReceipt);
 	const staleReview =
 		restored === null ||
 		restored.some((saved) => {
@@ -252,7 +260,7 @@ export function useSignalsBatchBasket({
 	const saveReview = useCallback(
 		(source: SignalReceipt) => {
 			if (!source.reviewKey) return;
-			if (staleReview || lost || factsPending || factsFailed) return;
+			if (awaitingReceipt || staleReview || lost || factsPending || factsFailed) return;
 			const lines: ReviewLine[] = [];
 			for (const row of signals) {
 				const proposal = proposals.get(row.signal_id) ?? null;
@@ -272,6 +280,7 @@ export function useSignalsBatchBasket({
 				onFeedback({ kind: "error", text: "未能保存试算条件，返回时需重新勾选" });
 		},
 		[
+			awaitingReceipt,
 			batchSelectedIds,
 			excludeRemainingSignalIds,
 			feePercent,
@@ -294,6 +303,7 @@ export function useSignalsBatchBasket({
 		setComparing(false);
 	}, []);
 	const ready =
+		!awaitingReceipt &&
 		!reviewError &&
 		comparing &&
 		selectedBatchItems.length > 0 &&
@@ -320,6 +330,7 @@ export function useSignalsBatchBasket({
 		),
 	);
 	const runComparison = () => {
+		if (awaitingReceipt) return;
 		if (factsFailed || comparison.isError) retryFacts();
 		if (ready) void comparison.refetch();
 		setComparing(true);
@@ -331,7 +342,8 @@ export function useSignalsBatchBasket({
 		const plan = getPlanForSignal(row);
 		let reason = "";
 		const adopted = proposals.get(row.signal_id);
-		if (unresolved?.has(row.signal_id)) reason = "计划归属或方向不明";
+		if (hasPendingReceipt(row.signal_id)) reason = "原回执尚未核实，请先核对回执或移出该行";
+		else if (unresolved?.has(row.signal_id)) reason = "计划归属或方向不明";
 		else if (adopted && (adopted.planId !== plan?.plan_id || adopted.version !== plan.plan_version))
 			reason = "原计划已变化，请清除旧试算";
 		else if (row.is_vetoed || plan?.status === "vetoed" || row.direction === "hold") reason = "已否决或持有";
@@ -407,23 +419,24 @@ export function useSignalsBatchBasket({
 									return `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${price}${fee.gt(0) ? `，预估费用 ¥${fee.toFixed(2)}` : ""}`;
 								})
 								.join(" · ")}`);
-	// Invalidate in-flight actions on every change of selection, screen, quote or ledger, including A → B → A.
+	// A pending receipt revokes eligibility even if the server still reports the same plan version.
+	// Include eligibility so that leaving and returning to the same inputs cancels an in-flight export.
 	const identity = JSON.stringify([checkBody, ledgerHash, basketFormat, batchSelectedIds, eligibleForCheck, scope]);
-	const revision = useRef(0);
+	const revision = useMemo(() => ({ identity }), [identity]);
+	const activeRevision = useRef<typeof revision | null>(null);
 	useLayoutEffect(() => {
-		void identity;
+		activeRevision.current = revision;
 		return () => {
-			revision.current += 1;
+			activeRevision.current = null;
 		};
-	}, [identity]);
+	}, [revision]);
 	const issuing = useRef(false);
 	const issueOrder = async (action: "copy" | "download") => {
-		if (!receipt || !exportableBasketRows.length || issuing.current) return;
-		const started = revision.current;
+		if (activeRevision.current !== revision || !receipt || !exportableBasketRows.length || issuing.current) return;
 		issuing.current = true;
 		try {
 			const fresh = await check.refetch({ throwOnError: true });
-			if (started !== revision.current) return;
+			if (activeRevision.current !== revision) return;
 			const order = fresh.data?.order_check;
 			if (!order || order.reasons.length || JSON.stringify(order) !== JSON.stringify(receipt)) {
 				onFeedback({ kind: "error", text: "指令条件已变化，请核对最新结果后重试" });
@@ -446,13 +459,13 @@ export function useSignalsBatchBasket({
 			} else {
 				downloadTextBlob(csv, `ditto-order-basket-${meta?.fileSuffix ?? basketFormat}-${signalDate}.csv`);
 			}
-			if (started === revision.current)
+			if (activeRevision.current === revision)
 				onFeedback({
 					kind: "ok",
 					text: `已${action === "copy" ? "复制" : "导出"} ${meta?.label ?? basketFormat} 指令篮子（${rows.length} 条，仅离线核对）。`,
 				});
 		} catch (error) {
-			if (started !== revision.current) return;
+			if (activeRevision.current !== revision) return;
 			onFeedback({ kind: "error", text: `未能输出指令，请重新核对。 ${describeApiError(error)}` });
 			retryFacts();
 		} finally {
@@ -468,6 +481,7 @@ export function useSignalsBatchBasket({
 	}, []);
 
 	return {
+		awaitingReceipt,
 		reviewError,
 		reviewKey,
 		saveReview,

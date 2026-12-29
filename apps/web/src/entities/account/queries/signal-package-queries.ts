@@ -36,8 +36,8 @@ export const signalPackageQuery = (params: {
 			params.phase,
 			params.isLatestVisible ?? false,
 		] as const,
-		queryFn: async ({ signal }) => {
-			const data = await fetchTodaySignals(
+		queryFn: ({ signal }) =>
+			fetchTodaySignals(
 				{
 					...(params.isLatestVisible ? { isLatestVisible: true } : {}),
 					asOfDate: params.clockAsOfDate,
@@ -48,9 +48,8 @@ export const signalPackageQuery = (params: {
 					strategyId: params.strategyId,
 				},
 				signal,
-			);
-			return params.clockMode === "live" && params.manualAccountId ? data : withoutStandaloneVetoes(data);
-		},
+			),
+		select: (data) => (params.clockMode === "live" && params.manualAccountId ? data : withoutStandaloneVetoes(data)),
 		...(params.isLatestVisible ? { staleTime: 0 } : {}),
 		enabled: Boolean(params.signalDate),
 		refetchOnMount: params.isReopening ? "always" : true,

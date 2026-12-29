@@ -320,6 +320,8 @@ function SignalsPageSession({
 					const isRowVetoed =
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
+					const checked = batchSelectedIds.includes(row.signal_id);
+					const pending = wb.hasPendingReceipt(row.signal_id);
 					const glyphState =
 						plan?.progress.booked_shares && plan.progress.booked_shares > 0
 							? "booked"
@@ -339,8 +341,11 @@ function SignalsPageSession({
 								<DittoCheckbox
 									ariaLabel={`加入批量试算 ${row.ticker}`}
 									testId={`signal-batch-check-${row.signal_id}`}
-									checked={batchSelectedIds.includes(row.signal_id)}
-									disabled={isRowVetoed || (isHistoricalReadOnly && row.direction === "hold" && !plan)}
+									checked={checked}
+									disabled={
+										pending ? !checked : isRowVetoed || (isHistoricalReadOnly && row.direction === "hold" && !plan)
+									}
+									title={pending ? "原回执尚未核实，请切换到核对模式重读回执" : undefined}
 									onClick={(e) => e.stopPropagation()}
 									onCheckedChange={() => toggleBatchSelection(row.signal_id)}
 								/>
@@ -643,6 +648,7 @@ function SignalsPageSession({
 			getPlanForSignal,
 			isHistoricalReadOnly,
 			writesUnavailable,
+			wb.hasPendingReceipt,
 			wb.rowWriteBlocked,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
@@ -868,6 +874,7 @@ function SignalsPageSession({
 						</div>
 					)}
 					<SignalBatchSimulationPanel
+						awaitingReceipt={wb.batchAwaitingReceipt}
 						accountId={effectiveManualId}
 						signalDate={signalDate}
 						selectedCount={wb.selectedBatchItems.length}

@@ -14,6 +14,7 @@ import {
 import { useQueryClockStore } from "@/entities/query-clock";
 import { server } from "@/test/setup-msw";
 import type { ManualAccountLedger } from "../../api/manual-accounts";
+import { signalHref, signalSearch } from "../../signals/model/signal-receipt";
 import { RiskPage } from "./risk-page";
 
 function createWrapper(staleTime = 0) {
@@ -176,6 +177,148 @@ function planAt(plan: SignalPlanDetailResponse, updated_at = "2026-06-05T09:00:0
 		});
 	});
 }
+
+const historicalSignal = {
+	signalId: "risk-source-signal",
+	signalDate: receipt.signal_date,
+	accountId: receipt.account_id,
+	planId: "risk-source-plan",
+	version: 1,
+	date: receipt.signal_date,
+	phase: "POST_CLOSE" as const,
+	generation: 10,
+	historical: true,
+};
+function seedHistoricalPlan() {
+	return upsertSignalPlan({
+		...receipt,
+		signal_id: historicalSignal.signalId,
+		plan_id: historicalSignal.planId,
+		instrument_id: 610005,
+	});
+}
+
+const riskLink = {
+	initialPlanId: historicalSignal.planId,
+	initialAccountId: historicalSignal.accountId,
+	initialSignalDate: historicalSignal.signalDate,
+	initialAsOfDate: historicalSignal.date,
+	initialPhase: historicalSignal.phase,
+	initialGeneration: historicalSignal.generation,
+	initialPlanVersion: historicalSignal.version,
+	returnTo: signalHref(signalSearch(historicalSignal)),
+};
+
+it.each(["2026-06-08", "2026-06-05"])(
+	"keeps a historical signal receipt isolated when the shell is live on %s",
+	async (liveDate) => {
+		useQueryClockStore.getState().setLiveBoundary(liveDate, "POST_CLOSE");
+		const plan = await seedHistoricalPlan();
+		const simulations: unknown[] = [];
+		server.use(
+			historicalLedger({ ledger_hash: "before-unrelated-cash-deposit" }),
+			planAt(plan),
+			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
+				simulations.push(await request.clone().json());
+			}),
+		);
+		const view = render(<RiskPage {...riskLink} />, { wrapper: createWrapper(60_000) });
+		try {
+			await screen.findByText(/与该时点的历史账本不符/);
+			expect(screen.getByTestId("risk-historical-readonly-badge")).toHaveTextContent("2026-06-05");
+			expect(screen.queryByText(/¥248,000/)).toBeNull();
+			expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+			expect(simulations).toHaveLength(0);
+			expect(useQueryClockStore.getState().mode).toBe("live");
+			fireEvent.click(screen.getByRole("button", { name: "按最新行情重估" }));
+			await screen.findByTestId("risk-scenario-this-leg");
+			expect(simulations).toMatchObject([
+				{ as_of_date: liveDate, phase: "POST_CLOSE", focus_plan_id: historicalSignal.planId },
+			]);
+			fireEvent.click(screen.getByTestId("risk-restore-basis-btn"));
+			await screen.findByText(/与该时点的历史账本不符/);
+			expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+			expect(simulations).toHaveLength(1);
+		} finally {
+			view.unmount();
+			useQueryClockStore.getState().reset();
+		}
+	},
+);
+
+it.each([
+	["duplicate flag", `${riskLink.returnTo}&historical=1`],
+	["malformed flag", riskLink.returnTo.replace("historical=1", "historical=false")],
+	["phase conflict", signalHref(signalSearch({ ...historicalSignal, phase: "PRE_OPEN" }))],
+	["date conflict", signalHref(signalSearch({ ...historicalSignal, date: "2026-06-08" }))],
+	["generation conflict", signalHref(signalSearch({ ...historicalSignal, generation: 11 }))],
+] as const)("rejects an inconsistent historical signal source before loading risk (%s)", (_, returnTo) => {
+	const view = render(<RiskPage {...riskLink} returnTo={returnTo} />, { wrapper: createWrapper() });
+	expect(screen.getByRole("alert")).toHaveTextContent("来源信号回执");
+	expect(screen.queryByTestId("risk-revalue-latest-btn")).toBeNull();
+	view.unmount();
+});
+
+it("holds the historical signal phase through a shell switch and detaches it for a new plan after revaluation", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-06-08", "POST_CLOSE");
+	const plan = await seedHistoricalPlan();
+	const next = await upsertSignalPlan({ ...receipt, plan_id: "next", instrument_id: 610006 });
+	const onSelectPlan = vi.fn();
+	const returnTo = signalHref(signalSearch({ ...historicalSignal, phase: "PRE_OPEN" }));
+	server.use(historicalLedger(), planAt(plan, "2026-06-05T09:00:00.000001+08:00"));
+	const view = render(
+		<RiskPage {...riskLink} initialPhase="PRE_OPEN" returnTo={returnTo} onSelectPlan={onSelectPlan} />,
+		{ wrapper: createWrapper() },
+	);
+	try {
+		await screen.findByText(/无法核对该时点的历史计划版本/);
+		server.use(planAt(plan));
+		fireEvent.click(screen.getByRole("button", { name: "重新读取账户与计划" }));
+		await screen.findByTestId("risk-scenario-this-leg");
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE"));
+		await screen.findByTestId("risk-scenario-this-leg");
+		expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("2026-06-05 · 盘前");
+		expect(screen.getByTestId("risk-revalue-latest-btn")).not.toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: /#610005 · 买入/ }));
+		expect(onSelectPlan).toHaveBeenLastCalledWith(
+			expect.objectContaining({ plan_id: plan.plan_id }),
+			expect.objectContaining({ phase: "PRE_OPEN", returnTo }),
+		);
+		act(() => useQueryClockStore.getState().returnToLive());
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [plan, next], ledger_hash: journalHash } }),
+			),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "按最新行情重估" }));
+		fireEvent.click(await screen.findByRole("button", { name: /#610006 · 买入/ }));
+		expect(onSelectPlan).toHaveBeenLastCalledWith(
+			expect.objectContaining({ plan_id: next.plan_id }),
+			expect.objectContaining({ asOf: "2026-06-08", phase: "POST_CLOSE", returnTo: undefined }),
+		);
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it("withdraws the cached post-close risk evidence under an earlier shell boundary", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+	const plan = await seedHistoricalPlan();
+	server.use(historicalLedger(), planAt(plan));
+	const view = render(<RiskPage {...riskLink} />, { wrapper: createWrapper(60_000) });
+	try {
+		await screen.findByTestId("risk-scenario-this-leg");
+		expect(screen.getByTestId("risk-simulated-120d")).toBeVisible();
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "PRE_OPEN"));
+		expect(await screen.findByText(/估值时点超出当前历史快照/)).toBeVisible();
+		expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+		expect(screen.queryByTestId("risk-simulated-120d")).toBeNull();
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
+});
 
 it("withholds a next-day quantity edit and its simulation until the historical cutoff allows it", async () => {
 	const plan = await upsertSignalPlan({ ...receipt, plan_id: "late-edit", instrument_id: 610002, planned_shares: 900 });
