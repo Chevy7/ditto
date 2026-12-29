@@ -6,6 +6,7 @@ import type { BacktestReportResponse, RunResponse } from "./backtests";
 import {
 	cancelBacktestRun,
 	createBacktestRun,
+	fetchAllBacktestTrades,
 	fetchBacktestAudit,
 	fetchBacktestBenchmark,
 	fetchBacktestReport,
@@ -723,6 +724,17 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 		expect(rich.tearsheetAnalytics?.capacityCurve).toEqual([]);
 	});
 
+	it("stops the trade export when a nonempty result makes no progress", async () => {
+		const read = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
+				Response.json({ data: [], pagination: { offset: 0, limit: 100, total: 1, has_more: false } }),
+			);
+		vi.stubGlobal("fetch", read);
+		await expect(fetchAllBacktestTrades("run-big-day", 1)).rejects.toThrow("不完整");
+		expect(read).toHaveBeenCalledTimes(1);
+	});
+
 	describe("fetchBacktestTradesByDate", () => {
 		const makeRow = (idx: number) => ({
 			trade_date: "2024-11-09",
@@ -760,7 +772,7 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 					const count = offset >= missingFrom ? 0 : Math.min(total - offset, limit);
 					return Response.json({
 						data: Array.from({ length: count }, (_, i) => makeRow(offset + i)),
-						pagination: { total, offset, limit, ...(offset === 0 ? {} : nextPage) },
+						pagination: { total, offset, limit, has_more: offset + limit < total, ...(offset === 0 ? {} : nextPage) },
 					});
 				}),
 			);
@@ -774,6 +786,26 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 			expect(offsets).toEqual(Array.from({ length: Math.max(1, Math.ceil(total / 100)) }, (_, i) => i * 100));
 		});
 
+		const finalPage = { offset: 0, limit: 100, total: 100, has_more: false };
+		it.each([
+			{ count: 0, pagination: { ...finalPage, total: "0" } },
+			{ count: 0, pagination: { ...finalPage, total: -1 } },
+			{ count: 0, pagination: { ...finalPage, total: 0.5 } },
+			{ count: 0, pagination: { ...finalPage, total: Number.MAX_SAFE_INTEGER + 1 } },
+			{ count: 100, pagination: { ...finalPage, has_more: true } },
+			{ count: 100, pagination: { ...finalPage, total: 101 } },
+			{ count: 100, pagination: { ...finalPage, limit: 99 } },
+			{ count: 100, pagination: { offset: 0, limit: 100, total: 100 } },
+			{ count: 101, pagination: { ...finalPage, total: 101 } },
+			{ count: 100, pagination: null },
+		])("rejects inconsistent trade pagination %o without another request", async ({ count, pagination }) => {
+			const data = Array.from({ length: count }, (_, i) => makeRow(i));
+			const read = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ data, pagination }));
+			vi.stubGlobal("fetch", read);
+			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-09")).rejects.toThrow("分页不一致");
+			expect(read).toHaveBeenCalledTimes(1);
+		});
+
 		it.each([{ total: 102 }, { offset: 0 }])("rejects a mismatched next page %o", async (pagination) => {
 			serveTrades(101, undefined, pagination);
 			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-09")).rejects.toThrow("不一致");
@@ -781,7 +813,7 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 
 		it("rejects a page from another pinned day before counting fees", async () => {
 			vi.stubGlobal("fetch", async () =>
-				Response.json({ data: [makeRow(0)], pagination: { offset: 0, total: 1, limit: 100 } }),
+				Response.json({ data: [makeRow(0)], pagination: { offset: 0, total: 1, limit: 100, has_more: false } }),
 			);
 			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-08")).rejects.toThrow("日期");
 		});

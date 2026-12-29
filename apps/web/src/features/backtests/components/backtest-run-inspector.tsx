@@ -4,7 +4,8 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
-import { type InlineComparison, useReportClock } from "../hooks/use-report-comparison";
+import type { BacktestRouteSearch } from "@/lib/recent-research";
+import type { InlineComparison } from "../hooks/use-report-comparison";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -27,6 +28,7 @@ export interface BacktestRunInspectorProps {
 	readonly selected: BacktestRun | null;
 	readonly caliber: InlineComparison;
 	readonly compareRuns: readonly BacktestRun[];
+	readonly compareSearch?: BacktestRouteSearch;
 	readonly directCompareHref: string | null;
 	readonly pinnedDate: string | null;
 }
@@ -36,9 +38,9 @@ export function BacktestRunInspector({
 	selected,
 	compareRuns,
 	directCompareHref,
+	compareSearch,
 	pinnedDate,
 }: BacktestRunInspectorProps) {
-	const clock = useReportClock();
 	const router = useRouter({ warn: false });
 	const progress = selected ? runProgress(selected) : null;
 	const baseline = compareRuns[0] ?? null;
@@ -180,21 +182,11 @@ export function BacktestRunInspector({
 								</a>
 							)}
 							{directCompareHref &&
-								(router && baseline && variant ? (
+								(router && compareSearch && baseline && variant ? (
 									<Link
 										to="/research/backtests/$id"
 										params={{ id: baseline.runId }}
-										search={{
-											...(!clock
-												? {
-														runs: compareRuns.map((r) => r.runId).join(","),
-														baseline: baseline.runId,
-														variant: variant.runId,
-													}
-												: {}),
-											tab: "compare",
-											...(!clock && pinnedDate ? { pinnedDate } : {}),
-										}}
+										search={compareSearch}
 										onClick={() => {
 											useNavigationTrailStore.getState().pushFrame({
 												route: "/research/backtests",

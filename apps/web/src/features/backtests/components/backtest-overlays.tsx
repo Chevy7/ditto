@@ -4,7 +4,7 @@ import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-act
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
-import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
+import { useReportComparison } from "../hooks/use-report-comparison";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
@@ -96,9 +96,16 @@ export function BacktestOverlays({
 	);
 }
 
-export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: () => void; readonly open: boolean }) {
-	const { runIds, error, setIncluded } = useReportComparison();
-	const clock = useReportClock();
+export function BacktestCompareOverlay({
+	onClose,
+	open,
+	onRemove,
+}: {
+	readonly onRemove?: (id: string) => void;
+	readonly onClose: () => void;
+	readonly open: boolean;
+}) {
+	const { runIds, pair, selectPair, error, setIncluded } = useReportComparison();
 	const historicalDate = useQueryClockStore((state) => (state.mode === "historical" ? state.asOfDate : null));
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
@@ -166,7 +173,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 									size="xs"
 									variant="outline"
 									aria-label={`移出对比 ${runId}`}
-									onClick={() => setIncluded(runId, false)}
+									onClick={() => (onRemove ? onRemove(runId) : setIncluded(runId, false))}
 								>
 									移出
 								</Button>
@@ -181,10 +188,17 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 				) : runs.length !== runIds.length ? (
 					<p className="text-xs">等待所选运行全部读取成功后展示对比；失败项可重试或移出。</p>
 				) : (
-					<BacktestMultiRunCompare key={clock ?? "live"} runs={runs} startWithFirstPair onContextChange={setCtx} />
+					<BacktestMultiRunCompare
+						runs={runs}
+						initialBaselineId={pair?.[0] ?? null}
+						initialVariantId={pair?.[1] ?? null}
+						onSelectPair={selectPair}
+						startWithFirstPair
+						onContextChange={setCtx}
+					/>
 				)}
 				<BacktestJudgmentSection
-					runIds={ctx.selectionBlocked ? [] : runIds}
+					runIds={ctx.selectionBlocked || runIds.length < 2 || runs.length !== runIds.length ? [] : runIds}
 					runs={runs}
 					baselineRunId={ctx.baselineRunId}
 					variantRunId={ctx.variantRunId}

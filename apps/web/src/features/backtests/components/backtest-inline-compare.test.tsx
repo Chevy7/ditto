@@ -150,6 +150,89 @@ describe("BacktestInlineCompare", () => {
 		expect(screen.queryByTestId("backtest-inline-caliber-warning")).toBeNull();
 	});
 
+	it.each([{ failed: [RUN_B.runId] }, { failed: [RUN_A.runId, RUN_B.runId] }])(
+		"reports failed NAVs and retries only the affected runs ($failed)",
+		async ({ failed }) => {
+			const reads: string[] = [];
+			let recovered = false;
+			server.use(
+				http.get("/api/v1/backtests/runs/:runId/nav", ({ params }) => {
+					const id = String(params["runId"]);
+					reads.push(id);
+					if (failed.includes(id) && !recovered) return new HttpResponse(null, { status: 503 });
+					return HttpResponse.json({
+						data: [
+							{ trade_date: "2026-01-02", nav: 1 },
+							{ trade_date: "2026-01-07", nav: 1.1 },
+						],
+					});
+				}),
+			);
+			compare([RUN_A, RUN_B]);
+			const retry = await screen.findByRole("button", { name: /重试.*变体净值/ });
+			expect(screen.getAllByText("净值读取失败")).toHaveLength(failed.length);
+			expect(screen.queryByText(/尚无净值/)).toBeNull();
+			expect(screen.queryByRole("img", { name: /原地归一净值/ })).toBeNull();
+			expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
+			recovered = true;
+			reads.length = 0;
+			fireEvent.click(retry);
+			if (failed.includes(RUN_A.runId)) fireEvent.click(screen.getByRole("button", { name: /重试.*基线净值/ }));
+			expect(await screen.findByRole("img", { name: /原地归一净值/ })).toBeInTheDocument();
+			expect(reads.sort()).toEqual(failed);
+			expect(screen.queryByText("净值读取失败")).toBeNull();
+		},
+	);
+
+	it("distinguishes pending, empty and malformed NAVs without substituting a third member", async () => {
+		let respond: () => void = () => undefined;
+		const pending = new Promise<void>((resolve) => {
+			respond = resolve;
+		});
+		server.use(
+			http.get("/api/v1/backtests/runs/run-inline-b/nav", async () => {
+				await pending;
+				return HttpResponse.json({ data: [] });
+			}),
+			http.get("/api/v1/backtests/runs/run-bad/nav", () =>
+				HttpResponse.json({ data: [{ trade_date: "2026-01-02", nav: 0 }] }),
+			),
+		);
+		compare([RUN_A, RUN_B, { ...RUN_A, runId: "run-third" }, { ...RUN_A, runId: "run-bad" }]);
+		const list = await screen.findByRole("list", { name: "对比运行" });
+		expect(within(list).getAllByText("正在读取净值…").length).toBeGreaterThan(0);
+		expect(screen.queryByText(/尚无净值/)).toBeNull();
+		respond();
+		expect(await screen.findByText("净值序列无效")).toBeInTheDocument();
+		expect(await screen.findByText("尚无净值序列")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /重试.*变体净值/ })).toBeNull();
+		expect(screen.getByRole("button", { name: /重试.*运行 4净值/ })).toBeEnabled();
+		expect(screen.queryByRole("img", { name: /原地归一净值/ })).toBeNull();
+		expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
+	});
+
+	it("omits a failed third line and removes its retry when its report leaves the comparison", async () => {
+		server.use(http.get("/api/v1/backtests/runs/run-third/nav", () => new HttpResponse(null, { status: 503 })));
+		const runs = [RUN_A, RUN_B, { ...RUN_A, runId: "run-third" }];
+		const chart = (members: readonly string[]) => (
+			<InlineChart
+				runs={runs}
+				caliber={{ state: "ready", members, notice: "" }}
+				pinnedDate={null}
+				onPinnedDateChange={vi.fn()}
+				directCompareHref={null}
+			/>
+		);
+		const { rerender } = render(chart(runs.map((run) => run.runId)), { wrapper: makeWrapper() });
+		expect(await screen.findByRole("button", { name: /重试.*运行 3净值/ })).toBeVisible();
+		expect(await screen.findByRole("img", { name: /原地归一净值/ })).toBeVisible();
+		expect(screen.getByRole("heading")).toHaveTextContent("2 条运行");
+		expect(screen.queryByTestId("macro-mini-chart-end-label-run-third")).toBeNull();
+		rerender(chart([RUN_A.runId, RUN_B.runId]));
+		expect(screen.queryByRole("button", { name: /重试/ })).toBeNull();
+		expect(screen.queryByText("净值读取失败")).toBeNull();
+	});
+
 	it("renders normalized multi-run NAV comparison, supports chart-click pinning and quick-pick anchor buttons", async () => {
 		server.use(
 			http.get("/api/v1/backtests/runs/run-inline-a/nav", () =>
@@ -271,6 +354,17 @@ describe("BacktestInlineCompare", () => {
 			expect(identity).toHaveTextContent(run.strategyName);
 			expect(identity).toHaveTextContent(run.runId);
 		}
+	});
+
+	it("distinguishes same-prefix digests and reveals the selected full run identity", async () => {
+		const prefix = "a".repeat(56);
+		const runs = ["12345678", "87654321"].map((tail) => ({ ...RUN_A, runId: `run:${prefix}${tail}` }));
+		compare(runs);
+		const list = within(await screen.findByRole("list", { name: "对比运行" }));
+		expect(list.getByRole("button", { name: "run:aaaaaaaaaaaa…12345678" })).toBeInTheDocument();
+		fireEvent.click(list.getByRole("button", { name: "run:aaaaaaaaaaaa…87654321" }));
+		expect(list.getByText(`run:${prefix}87654321`)).toBeVisible();
+		expect(list.queryByText(`run:${prefix}12345678`)).toBeNull();
 	});
 
 	it("returns null when fewer than 2 runs are selected", () => {

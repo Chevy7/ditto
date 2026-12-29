@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ import {
 	RECENT_RESEARCH_STORAGE_KEY,
 	saveRecentResearchSnapshot,
 } from "@/lib/recent-research";
+import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
@@ -456,6 +458,118 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		expect(screen.getByText(/100 万/)).toBeInTheDocument();
 		expect(screen.getByText(/2,000 万/)).toBeInTheDocument();
 	});
+
+	it.each(["reopen", "member", "single", "failure"])(
+		"keeps the catalog pair and invalidates stale judgments: %s",
+		async (scenario) => {
+			const user = userEvent.setup();
+			const ids = ["run-base", "run-var", "run-c"];
+			const raw = ids.map((run_id) => ({
+				run_id,
+				strategy_id: "etf_rot",
+				strategy_version: "1",
+				mode: "backtest",
+				status: "completed",
+				started_at: RUN_BASE.startedAt,
+				completed_at: RUN_BASE.completedAt,
+				progress_pct: 100,
+				current_step: "completed",
+				completed_days: 30,
+				total_days: 30,
+				benchmark_return: null,
+				error_message: "",
+				parent_run_id: "",
+			}));
+			let failed = false;
+			const changes: string[][] = [];
+			const saves = vi.fn();
+			server.use(
+				http.get("*/api/v1/backtests/runs", () => HttpResponse.json({ data: raw })),
+				http.get("*/api/v1/backtests/runs/status-counts", () => HttpResponse.json({ data: { completed: 3 } })),
+				http.get("*/api/v1/backtests/runs/:id", ({ params }) =>
+					failed && params["id"] === "run-c"
+						? HttpResponse.json({}, { status: 503 })
+						: HttpResponse.json({ data: raw.find((r) => r.run_id === params["id"]) }),
+				),
+				http.get("*/api/v1/backtests/runs/:id/report", ({ params }) =>
+					HttpResponse.json({ data: baseReport(String(params["id"])) }),
+				),
+				http.get("*/api/v1/backtests/runs/:id/nav", () =>
+					HttpResponse.json({
+						data: [
+							{ trade_date: "2024-10-08", nav: 1 },
+							{ trade_date: "2024-11-15", nav: 1.05 },
+						],
+					}),
+				),
+				http.get("*/api/v1/research/judgments", () => HttpResponse.json({ data: [] })),
+				http.post("*/api/v1/research/judgments", () => {
+					saves();
+					return HttpResponse.json({}, { status: 400 });
+				}),
+			);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(
+				<QueryClientProvider client={client}>
+					<BacktestListPage onCompareSearchChange={({ runs }) => changes.push([...runs])} />
+				</QueryClientProvider>,
+			);
+			try {
+				for (const id of ids) await user.click(await screen.findByRole("checkbox", { name: `加入对比 ${id}` }));
+				const open = async () => {
+					await user.click(screen.getByRole("button", { name: "回测对比" }));
+					return screen.findByTestId("compare-baseline-select");
+				};
+				const remove = (id: string) => user.click(screen.getByRole("button", { name: `移出对比 ${id}` }));
+				await user.selectOptions(await open(), "run-c");
+				await waitFor(() =>
+					expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("run-c · run-var"),
+				);
+				if (scenario === "reopen") {
+					await remove("run-base");
+					await user.keyboard("{Escape}");
+					expect(await open()).toHaveValue("run-c");
+					expect(screen.getByTestId("compare-variant-select")).toHaveValue("run-var");
+					await user.keyboard("{Escape}");
+					expect(changes.at(-1)?.toSorted()).toEqual(["run-c", "run-var"]);
+					for (const link of [
+						screen.getByTestId("enter-compare-tab-link"),
+						screen.getByRole("link", { name: "深度对比" }),
+					]) {
+						const url = new URL(link.getAttribute("href") ?? "", location.origin);
+						expect(url.searchParams.get("baseline")).toBe("run-c");
+						expect(url.searchParams.get("variant")).toBe("run-var");
+						expect(url.searchParams.get("runs")).not.toContain("run-base");
+					}
+					return;
+				}
+				await user.type(screen.getByTestId("judgment-text"), "原配对的判断");
+				expect(screen.getByRole("button", { name: "保存研究判断" })).toBeEnabled();
+				if (scenario === "failure") {
+					failed = true;
+					await act(async () => {
+						await client.invalidateQueries({ queryKey: ["backtests"] });
+					});
+					await screen.findByRole("button", { name: "重试 run-c" });
+				} else {
+					if (scenario === "single") await remove("run-base");
+					await remove("run-c");
+				}
+				expect(screen.getByRole("button", { name: "保存研究判断" })).toBeDisabled();
+				expect(saves).not.toHaveBeenCalled();
+				if (scenario === "member") {
+					await user.keyboard("{Escape}");
+					expect(screen.queryByTestId("enter-compare-tab-link")).toBeNull();
+					expect(screen.getByTestId("backtest-inline-caliber-warning")).toHaveTextContent("run-c");
+					await open();
+					expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
+				}
+			} finally {
+				view.unmount();
+				for (const id of ids) useBacktestComparison.getState().setIncluded(id, false);
+			}
+		},
+	);
 
 	it("keeps B minus C after removing the unselected A from an ordered comparison", async () => {
 		const runs = [RUN_BASE, RUN_VAR, { ...RUN_BASE, runId: "run-c" }];

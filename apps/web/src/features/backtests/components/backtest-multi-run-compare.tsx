@@ -77,6 +77,7 @@ export interface BacktestCompareContextState {
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
 	readonly startWithFirstPair?: boolean;
+	readonly onSelectPair?: ((baseline: string, variant: string) => boolean) | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -148,6 +149,7 @@ function useRunResources(runs: readonly BacktestRun[]) {
 export function BacktestMultiRunCompare({
 	runs,
 	startWithFirstPair = false,
+	onSelectPair,
 	initialBaselineId: routeBaselineId,
 	initialVariantId: routeVariantId,
 	initialFromDate = null,
@@ -204,6 +206,12 @@ export function BacktestMultiRunCompare({
 	// Returning from a report must restore the selection, even if it cannot be compared yet.
 	const selectedBaselineId = baselineId ?? effectiveBaselineId;
 	const selectedVariantId = variantId ?? effectiveVariantId;
+	function choosePair(baseline: string | null, variant: string | null) {
+		if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant)) return false;
+		setBaselineId(baseline);
+		setVariantId(variant);
+		return true;
+	}
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -830,11 +838,10 @@ export function BacktestMultiRunCompare({
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
-							onBaselineChange={(next) => {
-								if (next === effectiveVariantId) setVariantId(selectedBaselineId);
-								setBaselineId(next);
-							}}
-							onVariantChange={setVariantId}
+							onBaselineChange={(next) =>
+								choosePair(next, next === effectiveVariantId ? selectedBaselineId : selectedVariantId)
+							}
+							onVariantChange={(next) => choosePair(selectedBaselineId, next)}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}
 							onToggleTradesDrawer={() => (tradesDrawerOpen ? closeTradesDrawer() : setTradesDrawerOpen(true))}
@@ -886,8 +893,7 @@ export function BacktestMultiRunCompare({
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}
 								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
-									setBaselineId(ev.baseline_run_id);
-									setVariantId(ev.variant_run_id);
+									if (!choosePair(ev.baseline_run_id, ev.variant_run_id)) return;
 									setPinnedDate(ev.cursor_date ?? null);
 									setCommonStart(ev.zoom_start ?? "");
 									setCommonEnd(ev.zoom_end ?? "");

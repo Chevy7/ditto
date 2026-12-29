@@ -67,6 +67,8 @@ export function BacktestJudgmentSection({
 	}, [runs]);
 
 	const targetRunIds = useMemo(() => {
+		if ((baselineRunId && !runIds.includes(baselineRunId)) || (variantRunId && !runIds.includes(variantRunId)))
+			return [];
 		if (includeAllRuns || !baselineRunId || !variantRunId) return runIds;
 		return [baselineRunId, variantRunId];
 	}, [baselineRunId, includeAllRuns, runIds, variantRunId]);

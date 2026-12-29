@@ -3,6 +3,7 @@ import { useMemo, useRef } from "react";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { InlineComparison } from "../hooks/use-report-comparison";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { formatNav } from "../lib/nav-chart-mapping";
@@ -46,20 +47,24 @@ export function BacktestInlineCompare({
 		!pair.isError &&
 		pair.data.analysis.comparison_status !== "incomparable_no_overlap";
 	const aligned = useMemo(() => {
-		const seriesMaps = runs
-			.map((run, idx) => {
-				const query = navQueries[idx];
-				const pts = query?.isSuccess ? query.data : [];
-				const baseNav = pts.find((p) => Number.isFinite(p.nav) && p.nav > 0)?.nav ?? null;
-				const map = new Map<string, number>();
-				if (baseNav && validNav(pts)) {
-					for (const pt of pts) {
-						map.set(pt.tradeDate, pt.nav / baseNav);
-					}
+		const members = runs.flatMap((run, idx) => {
+			if (caliber.state !== "ready" || !caliber.members.includes(run.runId)) return [];
+			const query = navQueries[idx];
+			const pts = query?.isSuccess && !query.isFetching ? query.data : [];
+			const baseNav = pts[0]?.nav;
+			const map = new Map<string, number>();
+			if (baseNav && validNav(pts)) {
+				for (const pt of pts) {
+					map.set(pt.tradeDate, pt.nav / baseNav);
 				}
-				return { run, map, idx };
-			})
-			.filter((item) => caliber.state === "ready" && caliber.members.includes(item.run.runId));
+			}
+			const label = idx === 0 ? "基线" : idx === 1 ? "变体" : `运行 ${idx + 1}`;
+			return [{ run, map, idx, label, query }];
+		});
+
+		// Later members must never take the place of a missing baseline or variant.
+		const available = members.filter(({ map }) => map.size > 0);
+		const seriesMaps = available[0]?.idx === 0 && available[1]?.idx === 1 ? available : [];
 
 		const dateSet = new Set<string>();
 		for (const item of seriesMaps) {
@@ -67,17 +72,16 @@ export function BacktestInlineCompare({
 		}
 		const dates = [...dateSet].sort();
 
-		const series = seriesMaps.map(({ run, map, idx }) => ({
+		const series = seriesMaps.map(({ run, map, idx, label }) => ({
 			id: run.runId,
-			label: idx === 0 ? "基线" : idx === 1 ? "变体" : `运行 ${idx + 1}`,
-			title: backtestDisplayTitle(run),
+			label,
 			formatEndValue: formatNav,
 			values: dates.map((d) => map.get(d) ?? null),
 			color: runColor(idx),
 			lineStyle: runLineStyle(idx),
 		}));
 
-		return { dates, series };
+		return { dates, series, members };
 	}, [navQueries, runs, caliber]);
 
 	const activeDate = pinnedDate && aligned.dates.includes(pinnedDate) ? pinnedDate : (aligned.dates.at(-1) ?? null);
@@ -95,8 +99,6 @@ export function BacktestInlineCompare({
 			excessPp: (varVal - baseVal) * 100,
 		};
 	}, [verified, activeDate, aligned.dates, aligned.series]);
-
-	const isLoading = navQueries.some((q) => q.isLoading);
 
 	if (runs.length < 2) return null;
 
@@ -119,7 +121,7 @@ export function BacktestInlineCompare({
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
 					<h2 className="font-semibold text-(--text-primary)">
-						原地归一净值对比{caliber.state === "ready" && `（${caliber.members.length} 条运行 · 首点 = 1.00）`}
+						原地归一净值对比{aligned.series.length > 0 && `（${aligned.series.length} 条运行 · 首点 = 1.00）`}
 					</h2>
 					{anchorDelta && activeDate && (
 						<span data-testid="backtest-inline-anchor-delta" className="font-data tabular-nums text-(--text-secondary)">
@@ -163,20 +165,34 @@ export function BacktestInlineCompare({
 				</p>
 			) : caliber.state === "pending" ? (
 				<p className="text-xs text-(--text-secondary)">{caliber.notice}</p>
-			) : isLoading ? (
-				<p className="text-xs text-(--text-tertiary)">正在加载所选运行的净值序列…</p>
-			) : aligned.dates.length === 0 ? (
-				<p className="text-sm text-(--text-secondary)">所选运行尚无净值序列，完成后自动呈现对比曲线。</p>
 			) : (
+				<ul aria-label="对比运行" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-(--text-secondary)">
+					{aligned.members.map(({ run, label, query, map }) => (
+						<li key={run.runId} className="min-w-0 wrap-anywhere">
+							<strong className="text-(--text-primary)">{label}</strong> {backtestDisplayTitle(run)}{" "}
+							<span className="font-data">
+								<IdentityText value={run.runId} />
+							</span>{" "}
+							{!query || query.isPending || query.isFetching ? (
+								<span role="status">正在读取净值…</span>
+							) : query.isError || (query.data.length > 0 && map.size === 0) ? (
+								<>
+									<span role="status" className="text-(--status-warn-fg)">
+										{query.isError ? "净值读取失败" : "净值序列无效"}
+									</span>{" "}
+									<Button type="button" size="xs" variant="outline" onClick={() => void query.refetch()}>
+										重试读取{label}净值
+									</Button>
+								</>
+							) : map.size === 0 ? (
+								<span role="status">尚无净值序列</span>
+							) : null}
+						</li>
+					))}
+				</ul>
+			)}
+			{aligned.series.length > 0 && (
 				<>
-					<ul aria-label="对比运行" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-(--text-secondary)">
-						{aligned.series.map((item) => (
-							<li key={item.id} className="min-w-0 wrap-anywhere">
-								<strong className="text-(--text-primary)">{item.label}</strong> {item.title}{" "}
-								<span className="font-data">{item.id}</span>
-							</li>
-						))}
-					</ul>
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: 点击对比曲线位置直接钉住分歧锚点日，下方同步提供键盘按钮组。 */}
 					{/* biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作通过下方锚点日期按钮组完整覆盖。 */}
 					<div

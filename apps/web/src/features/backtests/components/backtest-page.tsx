@@ -115,7 +115,7 @@ function ReportWorkspace({
 		runQuery.data?.reportState === "no_trades" ||
 		(runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing");
 	const reportQuery = useBacktestReport(hasReport ? runId : "");
-	const { runIds: sessionCompareIds, error: compareError, setIncluded } = useReportComparison();
+	const { runIds: sessionCompareIds, pair, selectPair, error: compareError, setIncluded } = useReportComparison();
 
 	const urlCompareIds = useMemo(() => {
 		const raw = routeSearch.runs;
@@ -132,6 +132,7 @@ function ReportWorkspace({
 		return runId ? [runId] : [];
 	}, [runId, sessionCompareIds, urlCompareIds]);
 
+	const sessionPair = urlCompareIds.length >= 2 || routeSearch.baseline || routeSearch.variant ? null : pair;
 	const [compareNotice, setCompareNotice] = useState("");
 	const [tab, setTab] = useState<BacktestWorkspaceTab>(() => routeSearch.tab ?? "overview");
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
@@ -647,8 +648,13 @@ function ReportWorkspace({
 												<LazyBacktestMultiRunCompare
 													runs={compareRuns}
 													startWithFirstPair={isHistoricalMode}
-													initialBaselineId={routeSearch.baseline ?? null}
-													initialVariantId={routeSearch.variant ?? null}
+													initialBaselineId={routeSearch.baseline ?? sessionPair?.[0] ?? null}
+													initialVariantId={routeSearch.variant ?? sessionPair?.[1] ?? null}
+													onSelectPair={
+														urlCompareIds.length < 2 && !routeSearch.baseline && !routeSearch.variant
+															? selectPair
+															: undefined
+													}
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
 													initialPinnedDate={routeSearch.pinnedDate ?? null}
