@@ -589,6 +589,7 @@ class LakePartitionWriter:
         eff_source: str,
         rows_fetched: int,
         opts: LakeWriteOptions,
+        starting_revision: PartitionRevision | None,
     ) -> LakeWriteReceipt | None:
         wm = self._catalog_store.get_watermark(spec.dataset_key)
         latest_gen = self._catalog_store.latest_partition_generation(
@@ -614,9 +615,9 @@ class LakePartitionWriter:
         if spec.dataset_key == "corp_share_unlock_events":
             # An external restore can race the merge. Check the exact receipt
             # again before recording a successful zero-row run.
-            verify_unlock_partition(
-                spec.partition_path(self._lake_root, partition_key), latest_gen
-            )
+            path = spec.partition_path(self._lake_root, partition_key)
+            verify_unlock_partition(path, latest_gen)
+            require_unlock_revision(path, starting_revision)
         if opts.run_id is not None:
             self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
@@ -861,6 +862,7 @@ class LakePartitionWriter:
                     eff_source=eff_source,
                     rows_fetched=frame.height,
                     opts=opts,
+                    starting_revision=unlock_base.revision if unlock_base else None,
                 )
                 if receipt is not None:
                     return receipt

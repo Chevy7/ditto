@@ -77,7 +77,10 @@ def open_partition(path: Path) -> Generator[BufferedReader | None]:
 
 
 def unverified_unlock_shares(source: BufferedReader) -> bool:
-    metadata = pl.read_parquet_metadata(source)
+    try:
+        metadata = pl.read_parquet_metadata(source)
+    except pl.exceptions.ComputeError as error:
+        raise _unlock_mismatch() from error
     source.seek(0)
     return bool(validate_parquet_lineage_metadata("corp_share_unlock_events", metadata))
 

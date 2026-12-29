@@ -580,8 +580,27 @@ def test_unlock_repeated_reads_hash_each_revision_only_once(
 
 @pytest.mark.integration
 @pytest.mark.pit
+@pytest.mark.parametrize("merge", [True, False])
+def test_unlock_truncated_input_is_not_a_valid_base(
+    tmp_path: Path, merge: bool
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    first = writer.write_partition(_UNLOCK, _unlock(50.0))
+    first.path.write_bytes(b"broken")
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        writer.write_partition(_UNLOCK, _unlock(75.0), merge_existing=merge)
+    assert store.latest_generation_id() == first.lake_generation_id
+    assert first.path.read_bytes() == b"broken"
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "restore_catalog", [False, True], ids=["file", "file-and-receipt"]
+)
 def test_unlock_restore_during_replay_cannot_issue_a_stale_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore_catalog: bool
 ) -> None:
     store = LakeCatalogStore(tmp_path / "state")
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
@@ -592,6 +611,14 @@ def test_unlock_restore_during_replay_cannot_issue_a_stale_receipt(
 
     def swap_at_watermark(dataset_key: str) -> DatasetWatermarkRow | None:
         substitute.path.replace(first.path)
+        if restore_catalog:
+            restored = LakeCatalogStore(tmp_path / "other" / "state")
+            monkeypatch.setattr(
+                store,
+                "latest_partition_generation",
+                restored.latest_partition_generation,
+            )
+            return restored.get_watermark(dataset_key)
         return watermark(dataset_key)
 
     monkeypatch.setattr(store, "get_watermark", swap_at_watermark)
