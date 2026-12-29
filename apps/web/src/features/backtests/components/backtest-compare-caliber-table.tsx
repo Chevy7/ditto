@@ -1,6 +1,8 @@
+import { Link, useRouter } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
 import { useReportClock } from "../hooks/use-report-comparison";
 import {
@@ -110,6 +112,7 @@ export interface BacktestCompareMetricsTableProps {
 	>;
 	readonly selectedBaselineId: string | null;
 	readonly selectedVariantId: string | null;
+	readonly sessionComparison?: boolean;
 	readonly commonStart: string;
 	readonly commonEnd: string;
 	readonly pinnedDate: string | null;
@@ -121,11 +124,13 @@ export function BacktestCompareMetricsTable({
 	reports,
 	selectedBaselineId,
 	selectedVariantId,
+	sessionComparison,
 	commonStart,
 	commonEnd,
 	pinnedDate,
 }: BacktestCompareMetricsTableProps) {
 	const clock = useReportClock();
+	const router = useRouter({ warn: false });
 	const metricsColumns = useMemo<readonly DittoTableColumn<MultiRunMetricsRow>[]>(
 		() => [
 			{
@@ -135,23 +140,31 @@ export function BacktestCompareMetricsTable({
 				sortable: true,
 				sortKey: "runId",
 				render: (r) => {
-					const reportHref = clock
-						? buildBacktestCompareHref({ primaryRunId: r.runId, tab: "overview" })
-						: buildBacktestCompareHref({
-								primaryRunId: r.runId,
-								tab: "overview",
-								runs: runs.map((item) => item.runId),
-								baseline: selectedBaselineId,
-								variant: selectedVariantId,
-								from: commonStart || null,
-								to: commonEnd || null,
-								pinnedDate,
-							});
-					return (
-						<a
-							href={reportHref}
-							className="font-data text-(--text-primary) underline-offset-2 hover:text-(--brand-accent) hover:underline"
+					const ids = clock ? [] : runs.map((item) => item.runId);
+					const search = {
+						tab: "overview" as const,
+						...(!clock && {
+							...(sessionComparison && { comparison: "session" as const }),
+							...(selectedBaselineId && { baseline: selectedBaselineId }),
+							...(selectedVariantId && { variant: selectedVariantId }),
+							...(isValidIsoCalendarDate(commonStart) && { from: commonStart }),
+							...(isValidIsoCalendarDate(commonEnd) && { to: commonEnd }),
+							...(pinnedDate && isValidIsoCalendarDate(pinnedDate) && { pinnedDate }),
+						}),
+					};
+					const className =
+						"font-data text-(--text-primary) underline-offset-2 hover:text-(--brand-accent) hover:underline";
+					return router ? (
+						<Link
+							to="/research/backtests/$id"
+							params={{ id: r.runId }}
+							search={ids.length ? { ...search, runs: ids.join(",") } : search}
+							className={className}
 						>
+							{r.runId}
+						</Link>
+					) : (
+						<a href={buildBacktestCompareHref({ ...search, primaryRunId: r.runId, runs: ids })} className={className}>
 							{r.runId}
 						</a>
 					);
@@ -203,7 +216,18 @@ export function BacktestCompareMetricsTable({
 				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[clock, commonEnd, commonStart, selectedBaselineId, selectedVariantId, pinnedDate, reports, runs],
+		[
+			clock,
+			commonEnd,
+			commonStart,
+			selectedBaselineId,
+			selectedVariantId,
+			pinnedDate,
+			reports,
+			runs,
+			router,
+			sessionComparison,
+		],
 	);
 
 	return (

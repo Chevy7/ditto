@@ -222,10 +222,12 @@ export function BacktestRunInspector({
 							<h3 className="font-semibold text-(--text-primary)">首分歧归因（基线 vs 变体）</h3>
 							{pinnedDate && <span className="font-data text-xs text-(--brand-accent)">锚点 {pinnedDate}</span>}
 						</div>
-						<p className="text-(--text-secondary)">
-							基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
-							{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
-						</p>
+						{directCompareHref && (
+							<p className="text-(--text-secondary)">
+								基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
+								{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
+							</p>
+						)}
 						{caliber.notice && <p className="text-(--text-secondary)">{caliber.notice}</p>}
 						{caliber.state !== "ready" ? null : divergenceQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在计算首次收益与持仓分歧日…</p>

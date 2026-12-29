@@ -10,7 +10,8 @@ import { comparisonStoreFor, useBacktestComparison } from "../stores/backtest-co
 import { BacktestPage } from "./backtest-page";
 
 // jsdom 无法承载 fancy-canvas：stub 掉图表 shell，页面测试聚焦资源身份与信息单元。
-vi.mock("@/components/chart", () => ({
+vi.mock("@/components/chart", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/components/chart")>()),
 	ChartCockpit: (props: Record<string, unknown>) =>
 		createElement("div", {
 			"data-testid": "chart-cockpit-stub",
@@ -154,11 +155,135 @@ function registerHandlers() {
 	);
 }
 
+const catalogRoute = {
+	tab: "compare",
+	comparison: "session",
+	runs: "bt-a,bt-b,bt-live-001",
+	baseline: "bt-live-001",
+	variant: "bt-b",
+} as const;
+
+function loadCatalogMembers() {
+	const selection = useBacktestComparison.getState();
+	for (const runId of ["bt-a", "bt-b"]) {
+		server.use(
+			http.get(`/api/v1/backtests/runs/${runId}`, () =>
+				HttpResponse.json({ data: { ...RUN, run_id: runId, benchmark_return: null } }),
+			),
+			http.get(`/api/v1/backtests/runs/${runId}/report`, () =>
+				HttpResponse.json({ data: { ...REPORT, run_id: runId } }),
+			),
+			http.get(`/api/v1/backtests/runs/${runId}/nav`, () =>
+				HttpResponse.json({
+					data: [
+						{ trade_date: "2025-01-02", nav: 1 },
+						{ trade_date: "2025-12-31", nav: 1.05 },
+					],
+				}),
+			),
+		);
+		selection.setIncluded(runId, true);
+	}
+	selection.setIncluded("bt-live-001", true);
+	return selection;
+}
+
 describe("BacktestPage governed workspace", () => {
 	beforeEach(() => {
 		registerHandlers();
 		sessionStorage.clear();
-		useBacktestComparison.setState({ runIds: [], error: null });
+		useBacktestComparison.setState({ runIds: [], pair: null, error: null });
+	});
+
+	it("blocks export and judgment after removing the catalog baseline even when reopening its stale URL", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-live-001");
+		await user.type(screen.getByTestId("judgment-text"), "C/B");
+		const save = screen.getByRole("button", { name: "保存研究判断" });
+		expect(save).toBeEnabled();
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "移出对比" }));
+		expect(save).toBeDisabled();
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeDisabled();
+		expect(screen.queryByTestId("full-period-decision")).toBeNull();
+		view.unmount();
+
+		render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		expect(await screen.findByText(/指定对照.*尚不可用/)).toHaveTextContent("bt-live-001 → bt-b");
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
+		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("尚未选择运行");
+	});
+
+	it("uses a new full-screen direction in the ordinary session and when revisiting the catalog link", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		await user.selectOptions(await screen.findByTestId("compare-baseline-select"), "bt-a");
+		await waitFor(() => expect(screen.getByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-a"));
+		view.unmount();
+
+		for (const routeSearch of [{ tab: "compare" } as const, catalogRoute]) {
+			const reopened = render(<BacktestPage routeSearch={routeSearch} />, { wrapper });
+			expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-a");
+			expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("bt-a · bt-b");
+			reopened.unmount();
+		}
+	});
+
+	it("keeps an incompatible catalog second member but allows an unspecified ordinary comparison to default", async () => {
+		loadCatalogMembers();
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-b/report", () =>
+				HttpResponse.json({ data: { ...REPORT, run_id: "bt-b", period: { start: "2024-01-01", end: "2025-12-31" } } }),
+			),
+		);
+		const catalog = render(<BacktestPage routeSearch={{ ...catalogRoute, baseline: "bt-a" }} />, { wrapper });
+		expect(await screen.findByTestId("compare-variant-select")).toHaveValue("");
+		expect(screen.getByText(/指定对照.*尚不可用/)).toHaveTextContent("bt-a → bt-b");
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
+		catalog.unmount();
+
+		render(<BacktestPage routeSearch={{ tab: "compare" }} />, { wrapper });
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-live-001 − bt-a");
+	});
+
+	it.each([
+		{ judgmentId: "judgment-1", comparison: "session" },
+		{ compareTab: "1", comparison: "session" },
+		{ evidenceId: "evidence-1", comparison: "session" },
+		{},
+	] as const)("keeps the explicit snapshot separate from the catalog for %o", async (origin) => {
+		const user = userEvent.setup();
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		const snapshot = render(
+			<BacktestPage
+				routeSearch={{ tab: "compare", runs: catalogRoute.runs, baseline: "bt-a", variant: "bt-b", ...origin }}
+			/>,
+			{ wrapper },
+		);
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-a");
+		expect(screen.queryByRole("button", { name: /加入对比|移出对比/ })).toBeNull();
+		await user.selectOptions(screen.getByTestId("compare-variant-select"), "bt-live-001");
+		await waitFor(() => expect(screen.getByTestId("full-period-decision")).toHaveTextContent("bt-live-001 − bt-a"));
+		snapshot.unmount();
+
+		render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-live-001");
+		expect(screen.getByRole("button", { name: "移出对比" })).toBeInTheDocument();
+	});
+
+	it("discards local snapshot edits when the same page returns to an identically ordered catalog", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		const snapshot = render(<BacktestPage routeSearch={{ ...catalogRoute, judgmentId: "saved-1" }} />, { wrapper });
+		await user.selectOptions(await screen.findByTestId("compare-baseline-select"), "bt-a");
+		await waitFor(() => expect(screen.getByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-a"));
+		snapshot.rerender(<BacktestPage routeSearch={catalogRoute} />);
+		expect(await screen.findByTestId("compare-baseline-select")).toHaveValue("bt-live-001");
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-live-001");
 	});
 
 	it.each(["live", "historical"])("keeps a single %s selection separate from the report being viewed", async (mode) => {

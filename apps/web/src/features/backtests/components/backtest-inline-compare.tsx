@@ -1,9 +1,12 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
+import { ApiError } from "@/api/errors";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { IdentityText } from "@/components/ui/identity-text";
+import type { BacktestRouteSearch } from "@/lib/recent-research";
 import type { InlineComparison } from "../hooks/use-report-comparison";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { formatNav } from "../lib/nav-chart-mapping";
@@ -18,6 +21,7 @@ export interface BacktestInlineCompareProps {
 	readonly pinnedDate: string | null;
 	readonly onPinnedDateChange: (date: string | null) => void;
 	readonly directCompareHref: string | null;
+	readonly compareSearch?: BacktestRouteSearch;
 }
 
 export function BacktestInlineCompare({
@@ -26,7 +30,9 @@ export function BacktestInlineCompare({
 	pinnedDate,
 	onPinnedDateChange,
 	directCompareHref,
+	compareSearch,
 }: BacktestInlineCompareProps) {
+	const router = useRouter({ warn: false });
 	const dateAxis = useRef<SVGLineElement>(null);
 	const navQueries = useQueries({
 		queries: runs.map((run) => ({
@@ -101,6 +107,14 @@ export function BacktestInlineCompare({
 	}, [verified, activeDate, aligned.dates, aligned.series]);
 
 	if (runs.length < 2) return null;
+	const firstId = runs[0]?.runId;
+	const linkClass = "inline-flex items-center gap-1 text-xs font-medium text-(--brand-accent) hover:underline";
+	const linkLabel = (
+		<>
+			进入全屏对比台
+			<DittoIcon name="arrow-right" size={12} />
+		</>
+	);
 
 	const sampleDates =
 		aligned.dates.length <= 5
@@ -142,15 +156,16 @@ export function BacktestInlineCompare({
 							清除锚点
 						</Button>
 					)}
-					{directCompareHref && (
-						<a
-							href={directCompareHref}
-							className="inline-flex items-center gap-1 text-xs font-medium text-(--brand-accent) hover:underline"
-						>
-							进入全屏对比台
-							<DittoIcon name="arrow-right" size={12} />
-						</a>
-					)}
+					{directCompareHref &&
+						(router && compareSearch && firstId ? (
+							<Link to="/research/backtests/$id" params={{ id: firstId }} search={compareSearch} className={linkClass}>
+								{linkLabel}
+							</Link>
+						) : (
+							<a href={directCompareHref} className={linkClass}>
+								{linkLabel}
+							</a>
+						))}
 				</div>
 			</div>
 
@@ -178,7 +193,11 @@ export function BacktestInlineCompare({
 							) : query.isError || (query.data.length > 0 && map.size === 0) ? (
 								<>
 									<span role="status" className="text-(--status-warn-fg)">
-										{query.isError ? "净值读取失败" : "净值序列无效"}
+										{query.error instanceof ApiError && query.error.status === 404
+											? "报告缺失，无法核对净值"
+											: query.isError
+												? "净值读取失败"
+												: "净值序列无效"}
 									</span>{" "}
 									<Button type="button" size="xs" variant="outline" onClick={() => void query.refetch()}>
 										重试读取{label}净值

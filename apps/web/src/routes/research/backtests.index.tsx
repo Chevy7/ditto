@@ -14,13 +14,13 @@ function BacktestsRouteComponent() {
 	const navigate = Route.useNavigate();
 	const initialCompareRuns = useMemo(
 		() =>
-			search.runs
+			search.comparison !== "session" && search.runs
 				? search.runs
 						.split(",")
 						.map((s: string) => s.trim())
 						.filter(Boolean)
 				: undefined,
-		[search.runs],
+		[search.runs, search.comparison],
 	);
 
 	return (
@@ -37,6 +37,7 @@ function BacktestsRouteComponent() {
 						replace: true,
 						search: {
 							...rest,
+							comparison: "session",
 							...(runs.length > 0 ? { runs: runs.join(",") } : {}),
 							...(pinnedDate ? { pinnedDate } : {}),
 						},

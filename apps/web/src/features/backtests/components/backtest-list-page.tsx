@@ -7,6 +7,7 @@ import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
@@ -232,7 +233,15 @@ function BacktestDirectory({
 	const result = useInlineComparison(missingPair ? [] : compareRuns);
 	const caliber =
 		pair && missingPair
-			? { state: "blocked" as const, notice: `指定对照 ${pair.join(" → ")} 尚不可用，请在回测对比中重新选择。` }
+			? {
+					state: "blocked" as const,
+					notice: (
+						<>
+							指定对照 <IdentityText value={pair[0]} /> → <IdentityText value={pair[1]} />{" "}
+							尚不可用，请在回测对比中重新选择。
+						</>
+					),
+				}
 			: result;
 	const catalogCounts = statusCountsQuery.isSuccess ? statusCountsQuery.data : undefined;
 	const completedCount = catalogCounts ? (catalogCounts["completed"] ?? 0) : null;
@@ -300,6 +309,7 @@ function BacktestDirectory({
 		tab: "compare" as const,
 		...(!clock && firstCompareId && secondCompareId
 			? {
+					comparison: "session" as const,
 					baseline: firstCompareId,
 					variant: secondCompareId,
 					runs: compareIds.join(","),
@@ -576,6 +586,7 @@ function BacktestDirectory({
 						</div>
 
 						<BacktestInlineCompare
+							compareSearch={compareSearch}
 							caliber={caliber}
 							runs={compareRuns}
 							pinnedDate={pinnedDate}

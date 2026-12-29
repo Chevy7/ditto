@@ -52,6 +52,7 @@ export interface BacktestRouteSearch {
 	readonly judgmentId?: string;
 	readonly evidenceId?: string;
 	readonly compareTab?: "1";
+	readonly comparison?: "session";
 }
 
 export type FactorLabSubTab = "scratchpad" | "cross-section" | "combiner";
@@ -117,6 +118,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 		...(judgmentId ? { judgmentId } : {}),
 		...(evidenceId ? { evidenceId } : {}),
 		...(compareTab ? { compareTab } : {}),
+		...(search["comparison"] === "session" ? { comparison: "session" } : {}),
 	};
 }
 
@@ -150,6 +152,7 @@ export function buildBacktestCompareHref(params: {
 	readonly evidenceId?: string | null;
 	readonly tab?: BacktestDetailTab;
 	readonly compareTab?: boolean;
+	readonly comparison?: "session";
 }): string {
 	const base = params.primaryRunId
 		? `/research/backtests/${encodeURIComponent(params.primaryRunId)}`
@@ -164,6 +167,7 @@ export function buildBacktestCompareHref(params: {
 	if (params.pinnedDate && isValidIsoCalendarDate(params.pinnedDate)) search.set("pinnedDate", params.pinnedDate);
 	if (params.judgmentId) search.set("judgmentId", params.judgmentId);
 	if (params.evidenceId) search.set("evidenceId", params.evidenceId);
+	if (params.comparison) search.set("comparison", params.comparison);
 	if (params.compareTab) search.set("compareTab", "1");
 	const query = search.toString();
 	return query ? `${base}?${query}` : base;

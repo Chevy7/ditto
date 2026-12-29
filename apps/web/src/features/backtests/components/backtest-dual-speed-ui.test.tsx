@@ -537,6 +537,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 						screen.getByRole("link", { name: "深度对比" }),
 					]) {
 						const url = new URL(link.getAttribute("href") ?? "", location.origin);
+						expect(url.searchParams.get("comparison")).toBe("session");
 						expect(url.searchParams.get("baseline")).toBe("run-c");
 						expect(url.searchParams.get("variant")).toBe("run-var");
 						expect(url.searchParams.get("runs")).not.toContain("run-base");
@@ -561,6 +562,8 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					await user.keyboard("{Escape}");
 					expect(screen.queryByTestId("enter-compare-tab-link")).toBeNull();
 					expect(screen.getByTestId("backtest-inline-caliber-warning")).toHaveTextContent("run-c");
+					expect(screen.getByTestId("backtest-inline-divergence")).toHaveTextContent("run-c → run-var");
+					expect(screen.getByTestId("backtest-inline-divergence")).not.toHaveTextContent("基线：");
 					await open();
 					expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
 				}

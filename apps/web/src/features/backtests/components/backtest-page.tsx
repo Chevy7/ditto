@@ -126,13 +126,21 @@ function ReportWorkspace({
 			.filter(Boolean);
 	}, [routeSearch.runs]);
 
+	// Catalog URLs can outlive a removal or change of direction in this tab.
+	const sessionComparison =
+		!isIndependentTab &&
+		!routeSearch.judgmentId &&
+		!routeSearch.evidenceId &&
+		(routeSearch.comparison === "session" || (!routeSearch.runs && !routeSearch.baseline && !routeSearch.variant));
+	const catalogComparison = sessionComparison && routeSearch.comparison === "session";
 	const activeCompareIds = useMemo(() => {
-		if (urlCompareIds.length >= 2) return urlCompareIds;
-		if (sessionCompareIds.length) return sessionCompareIds;
+		if (!sessionComparison) return urlCompareIds;
+		if (sessionCompareIds.length || catalogComparison) return sessionCompareIds;
 		return runId ? [runId] : [];
-	}, [runId, sessionCompareIds, urlCompareIds]);
+	}, [catalogComparison, runId, sessionCompareIds, sessionComparison, urlCompareIds]);
 
-	const sessionPair = urlCompareIds.length >= 2 || routeSearch.baseline || routeSearch.variant ? null : pair;
+	const baselineId = (sessionComparison ? pair?.[0] : routeSearch.baseline) ?? null;
+	const variantId = (sessionComparison ? pair?.[1] : routeSearch.variant) ?? null;
 	const [compareNotice, setCompareNotice] = useState("");
 	const [tab, setTab] = useState<BacktestWorkspaceTab>(() => routeSearch.tab ?? "overview");
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
@@ -140,8 +148,8 @@ function ReportWorkspace({
 	const [copiedId, setCopiedId] = useState(false);
 	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
-		baselineRunId: routeSearch.baseline ?? null,
-		variantRunId: routeSearch.variant ?? null,
+		baselineRunId: baselineId,
+		variantRunId: variantId,
 		fromDate: routeSearch.from ?? "",
 		toDate: routeSearch.to ?? "",
 		pinnedDate: routeSearch.pinnedDate ?? null,
@@ -270,11 +278,13 @@ function ReportWorkspace({
 				<div className="ml-auto flex min-w-0 items-center gap-2 overflow-hidden">
 					<PageActionBar
 						ariaLabel="回测结果操作"
-						actions={backtestActions.map((action) =>
-							action.id === "compare-toggle"
-								? { ...action, label: sessionCompareIds.includes(run.runId) ? "移出对比" : "加入对比" }
-								: action,
-						)}
+						actions={backtestActions
+							.filter((action) => sessionComparison || action.id !== "compare-toggle")
+							.map((action) =>
+								action.id === "compare-toggle"
+									? { ...action, label: sessionCompareIds.includes(run.runId) ? "移出对比" : "加入对比" }
+									: action,
+							)}
 						onOpen={(action) => {
 							if (action === "compare-toggle") {
 								const included = !sessionCompareIds.includes(run.runId);
@@ -375,12 +385,12 @@ function ReportWorkspace({
 											← 返回多运行对比
 										</Button>
 									)}
-									{compareError && (
+									{sessionComparison && compareError && (
 										<span role="alert" className="text-(--color-risk-critical-fg)">
 											{compareError}
 										</span>
 									)}
-									{compareNotice && (
+									{sessionComparison && compareNotice && (
 										<span role="status" className="text-(--brand-accent)">
 											{compareNotice}
 										</span>
@@ -637,7 +647,7 @@ function ReportWorkspace({
 									) : compareRuns.length !== activeCompareIds.length ? (
 										<p className="text-xs text-(--color-foreground-secondary)">正在读取所选对比运行元数据…</p>
 									) : (
-										<div className="space-y-4">
+										<div key={sessionComparison ? "session" : "snapshot"} className="space-y-4">
 											<Suspense
 												fallback={
 													<p className="py-4 text-center text-xs text-(--color-foreground-secondary)">
@@ -647,14 +657,11 @@ function ReportWorkspace({
 											>
 												<LazyBacktestMultiRunCompare
 													runs={compareRuns}
-													startWithFirstPair={isHistoricalMode}
-													initialBaselineId={routeSearch.baseline ?? sessionPair?.[0] ?? null}
-													initialVariantId={routeSearch.variant ?? sessionPair?.[1] ?? null}
-													onSelectPair={
-														urlCompareIds.length < 2 && !routeSearch.baseline && !routeSearch.variant
-															? selectPair
-															: undefined
-													}
+													startWithFirstPair={isHistoricalMode || catalogComparison}
+													initialBaselineId={baselineId}
+													initialVariantId={variantId}
+													sessionComparison={sessionComparison}
+													onSelectPair={sessionComparison ? selectPair : undefined}
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
 													initialPinnedDate={routeSearch.pinnedDate ?? null}

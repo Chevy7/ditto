@@ -5,6 +5,7 @@ import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { SavedComparisonEvidenceResponse } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -77,6 +78,7 @@ export interface BacktestCompareContextState {
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
 	readonly startWithFirstPair?: boolean;
+	readonly sessionComparison?: boolean;
 	readonly onSelectPair?: ((baseline: string, variant: string) => boolean) | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
@@ -149,6 +151,7 @@ function useRunResources(runs: readonly BacktestRun[]) {
 export function BacktestMultiRunCompare({
 	runs,
 	startWithFirstPair = false,
+	sessionComparison = false,
 	onSelectPair,
 	initialBaselineId: routeBaselineId,
 	initialVariantId: routeVariantId,
@@ -621,7 +624,7 @@ export function BacktestMultiRunCompare({
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
 			{missingSelection && (
 				<p role="status" className="text-sm text-(--status-warn-fg)">
-					指定对照 {baselineId ?? "待选"} → {variantId ?? "待选"}{" "}
+					指定对照 <IdentityText value={baselineId ?? "待选"} /> → <IdentityText value={variantId ?? "待选"} />{" "}
 					尚不可用。请核对下方报告，或重新选择。图中其他运行仅供查看。
 				</p>
 			)}
@@ -630,7 +633,7 @@ export function BacktestMultiRunCompare({
 					受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
 					{comparison && (
 						<strong className="ml-2" data-testid="full-period-decision">
-							{comparison.variant} − {comparison.baseline} ·{" "}
+							<IdentityText value={comparison.variant} /> − <IdentityText value={comparison.baseline} /> ·{" "}
 							{comparison.analysis.comparison_status === "incomparable_no_overlap"
 								? "全期不可比较"
 								: comparison.analysis.comparison_status === "coincident"
@@ -937,6 +940,7 @@ export function BacktestMultiRunCompare({
 			)}
 
 			<BacktestCompareMetricsTable
+				sessionComparison={sessionComparison}
 				runs={runs}
 				rows={rows}
 				reports={reports}

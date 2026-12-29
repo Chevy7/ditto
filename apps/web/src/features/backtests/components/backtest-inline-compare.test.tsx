@@ -150,6 +150,23 @@ describe("BacktestInlineCompare", () => {
 		expect(screen.queryByTestId("backtest-inline-caliber-warning")).toBeNull();
 	});
 
+	it("distinguishes a missing required report from a NAV read failure", async () => {
+		server.use(
+			http.get(
+				"/api/v1/backtests/runs/run-inline-b/nav",
+				({ request }) =>
+					new HttpResponse(null, {
+						status: new URL(request.url).searchParams.get("require_report") === "true" ? 404 : 503,
+					}),
+			),
+		);
+		compare([RUN_A, RUN_B]);
+		expect(await screen.findByRole("button", { name: /重试.*变体净值/ })).toBeEnabled();
+		expect(screen.getByText(/报告缺失/)).toBeVisible();
+		expect(screen.queryByText("净值读取失败")).toBeNull();
+		expect(screen.queryByRole("img", { name: /原地归一净值/ })).toBeNull();
+	});
+
 	it.each([{ failed: [RUN_B.runId] }, { failed: [RUN_A.runId, RUN_B.runId] }])(
 		"reports failed NAVs and retries only the affected runs ($failed)",
 		async ({ failed }) => {

@@ -16,6 +16,21 @@ describe("recent-research storage & search helpers", () => {
 		window.sessionStorage.clear();
 	});
 
+	it("round-trips the ordinary comparison session without opting saved links in", () => {
+		const href = buildBacktestCompareHref({
+			primaryRunId: "C",
+			tab: "compare",
+			runs: ["A", "B", "C"],
+			comparison: "session",
+		});
+		const params = new URL(href, "http://ditto.local").searchParams;
+		expect(parseBacktestRouteSearch(Object.fromEntries(params))).toMatchObject({
+			comparison: "session",
+			runs: "A,B,C",
+		});
+		expect(parseBacktestRouteSearch({ comparison: "yes" }).comparison).toBeUndefined();
+	});
+
 	it("builds and parses full backtest comparison query context cleanly", () => {
 		const href = buildBacktestCompareHref({
 			primaryRunId: "run-baseline",

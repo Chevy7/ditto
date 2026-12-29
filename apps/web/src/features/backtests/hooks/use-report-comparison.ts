@@ -1,4 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { useStore } from "zustand";
 import { ApiError } from "@/api/errors";
 import { useQueryClockStore } from "@/features/shell";
@@ -16,7 +17,7 @@ export function useReportComparison() {
 }
 
 export type InlineComparison =
-	| { readonly state: "pending" | "blocked"; readonly notice: string }
+	| { readonly state: "pending" | "blocked"; readonly notice: ReactNode }
 	| { readonly state: "ready"; readonly members: readonly string[]; readonly notice: string };
 
 // Both catalog readings refer to the first two selections, never to a substitute pair.
