@@ -723,7 +723,7 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 		expect(rich.tearsheetAnalytics?.capacityCurve).toEqual([]);
 	});
 
-	it("paginates fetchBacktestTradesByDate across multiple pages without truncating >200 fills", async () => {
+	describe("fetchBacktestTradesByDate", () => {
 		const makeRow = (idx: number) => ({
 			trade_date: "2024-11-09",
 			instrument_id: idx + 1,
@@ -741,25 +741,61 @@ describe("Batch 2B backtest API controls (costConfig, cancel, trades-by-date, te
 			slippage: 0,
 			total_fee: 5,
 		});
-		const calls: string[] = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn<typeof fetch>(async (input) => {
-				const url = input instanceof Request ? input.url : String(input);
-				calls.push(url);
-				const parsed = new URL(url, "http://ditto.local");
-				const offset = Number(parsed.searchParams.get("offset") ?? 0);
-				const count = offset === 0 ? 200 : 50;
-				return Response.json({
-					data: Array.from({ length: count }, (_, i) => makeRow(offset + i)),
-					pagination: { total: 250, offset, limit: 200 },
-				});
-			}),
-		);
-		const all = await fetchBacktestTradesByDate("run-big-day", "2024-11-09");
-		expect(all).toHaveLength(250);
-		expect(calls).toHaveLength(2);
-		expect(calls[1]).toContain("offset=200");
+		function serveTrades(
+			total: number,
+			missingFrom = Number.POSITIVE_INFINITY,
+			nextPage?: { total?: number; offset?: number },
+		) {
+			const offsets: number[] = [];
+			vi.stubGlobal(
+				"fetch",
+				vi.fn<typeof fetch>(async (input) => {
+					const url = new URL(input instanceof Request ? input.url : String(input), "http://ditto.local");
+					const offset = Number(url.searchParams.get("offset"));
+					const limit = Number(url.searchParams.get("limit"));
+					if (limit < 1 || limit > 100) return Response.json({ detail: "query.limit" }, { status: 422 });
+					expect(url.pathname).toBe("/api/v1/backtests/runs/run-big-day/trades");
+					expect(url.searchParams.get("trade_date")).toBe("2024-11-09");
+					offsets.push(offset);
+					const count = offset >= missingFrom ? 0 : Math.min(total - offset, limit);
+					return Response.json({
+						data: Array.from({ length: count }, (_, i) => makeRow(offset + i)),
+						pagination: { total, offset, limit, ...(offset === 0 ? {} : nextPage) },
+					});
+				}),
+			);
+			return offsets;
+		}
+
+		it.each([0, 99, 100, 101, 250, 5000])("reads all %i fills in order within the API page limit", async (total) => {
+			const offsets = serveTrades(total);
+			const all = await fetchBacktestTradesByDate("run-big-day", "2024-11-09");
+			expect(all.map((row) => row.instrumentId)).toEqual(Array.from({ length: total }, (_, i) => i + 1));
+			expect(offsets).toEqual(Array.from({ length: Math.max(1, Math.ceil(total / 100)) }, (_, i) => i * 100));
+		});
+
+		it.each([{ total: 102 }, { offset: 0 }])("rejects a mismatched next page %o", async (pagination) => {
+			serveTrades(101, undefined, pagination);
+			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-09")).rejects.toThrow("不一致");
+		});
+
+		it("rejects a page from another pinned day before counting fees", async () => {
+			vi.stubGlobal("fetch", async () =>
+				Response.json({ data: [makeRow(0)], pagination: { offset: 0, total: 1, limit: 100 } }),
+			);
+			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-08")).rejects.toThrow("日期");
+		});
+
+		it("rejects incomplete pages instead of reporting partial fills", async () => {
+			serveTrades(101, 100);
+			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-09")).rejects.toThrow("不完整");
+		});
+
+		it("rejects days beyond the row cap without returning a truncated fee total", async () => {
+			const offsets = serveTrades(5001);
+			await expect(fetchBacktestTradesByDate("run-big-day", "2024-11-09")).rejects.toThrow("上限");
+			expect(offsets).toEqual([0]);
+		});
 	});
 
 	it("rejects non-CNY dividend and fee statement currencies in mapBacktestReport", () => {

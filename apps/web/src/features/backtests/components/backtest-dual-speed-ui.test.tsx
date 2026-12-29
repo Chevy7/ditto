@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", async () => {
 import {
 	isIndependentCompareTab,
 	markIndependentCompareTab,
+	parseBacktestRouteSearch,
 	RECENT_RESEARCH_STORAGE_KEY,
 	saveRecentResearchSnapshot,
 } from "@/lib/recent-research";
@@ -58,6 +59,15 @@ const RUN_BASE: BacktestRun = {
 };
 
 const RUN_VAR: BacktestRun = { ...RUN_BASE, runId: "run-var", strategyVersion: "2" };
+
+const SAVED_BILL = {
+	currency: "CNY",
+	policy: "研究假设",
+	rules_observed_at: "2024-11-09",
+	source_ref: "fee-schedule",
+	final_cash: null,
+	fills: [],
+};
 
 function baseReport(runId: string) {
 	return {
@@ -447,7 +457,91 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		expect(screen.getByText(/2,000 万/)).toBeInTheDocument();
 	});
 
-	it("handles pinned-day trade fetch error with retry and keyboard ArrowLeft/ArrowRight stepping on BacktestMultiRunCompare", async () => {
+	it("keeps B minus C after removing the unselected A from an ordered comparison", async () => {
+		const runs = [RUN_BASE, RUN_VAR, { ...RUN_BASE, runId: "run-c" }];
+		server.use(
+			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: baseReport(String(params["runId"])) }),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/nav", () =>
+				HttpResponse.json({
+					data: [
+						{ trade_date: "2024-10-08", nav: 1 },
+						{ trade_date: "2024-11-15", nav: 1.05 },
+					],
+				}),
+			),
+		);
+		const view = render(<BacktestMultiRunCompare runs={runs} startWithFirstPair />, { wrapper: createWrapper() });
+		const baseline = await screen.findByTestId("compare-baseline-select");
+		expect(baseline).toHaveValue("run-base");
+		fireEvent.change(baseline, { target: { value: "run-c" } });
+		view.rerender(<BacktestMultiRunCompare runs={runs.slice(1)} startWithFirstPair />);
+		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("run-c");
+		expect(screen.getByTestId("compare-variant-select")).toHaveValue("run-var");
+		view.rerender(<BacktestMultiRunCompare runs={runs.slice(0, 2)} startWithFirstPair />);
+		expect(screen.getByText(/指定对照.*尚不可用/)).toHaveTextContent("run-c → run-var");
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
+	});
+	it.each(["baseline", "variant"] as const)(
+		"keeps the excluded %s when reopening from a metrics link",
+		async (side) => {
+			const runs = [RUN_BASE, RUN_VAR, { ...RUN_BASE, runId: "run-c" }];
+			const baseline = side === "baseline" ? "run-var" : "run-base";
+			const variant = side === "variant" ? "run-var" : "run-base";
+			server.use(
+				http.get("*/api/v1/backtests/runs/:runId/nav", () =>
+					HttpResponse.json({
+						data: [
+							{ trade_date: "2024-10-08", nav: 1 },
+							{ trade_date: "2024-11-15", nav: 1.05 },
+						],
+					}),
+				),
+				http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+					HttpResponse.json({
+						data: {
+							...baseReport(String(params["runId"])),
+							fee_statement: params["runId"] === "run-var" ? null : SAVED_BILL,
+						},
+					}),
+				),
+			);
+			const metricsRoute = () => {
+				const link = screen.getByRole("link", { name: "run-c" });
+				const url = new URL(link.getAttribute("href") ?? "", window.location.href);
+				return parseBacktestRouteSearch(Object.fromEntries(url.searchParams));
+			};
+			const view = render(
+				<BacktestMultiRunCompare runs={runs} initialBaselineId={baseline} initialVariantId={variant} />,
+				{ wrapper: createWrapper() },
+			);
+			const select = `compare-${side}-select`;
+			expect(await screen.findByTestId(select)).toHaveValue("");
+			const route = metricsRoute();
+			expect(route).toMatchObject({ tab: "overview", runs: "run-base,run-var,run-c", baseline, variant });
+			if (side === "baseline") {
+				fireEvent.change(screen.getByTestId(select), { target: { value: variant } });
+				expect(screen.getByTestId("compare-variant-select")).toHaveValue("");
+				expect(metricsRoute()).toMatchObject({ baseline: variant, variant: baseline });
+			}
+			view.unmount();
+			render(
+				<BacktestMultiRunCompare
+					runs={runs}
+					initialBaselineId={route.baseline ?? null}
+					initialVariantId={route.variant ?? null}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+			expect(await screen.findByTestId(select)).toHaveValue("");
+			expect(screen.getByText(/指定对照.*尚不可用/)).toBeInTheDocument();
+			fireEvent.change(screen.getByTestId(select), { target: { value: "run-c" } });
+			expect(metricsRoute()).toMatchObject({ baseline, variant, [side]: "run-c" });
+		},
+	);
+
+	it.each([true, false])("retries pinned fills without inventing zero costs (saved bill: %s)", async (saved) => {
 		let failOnce = true;
 		server.use(
 			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
@@ -467,7 +561,12 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 				}),
 			),
 			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
-				HttpResponse.json({ data: baseReport(String(params["runId"])) }),
+				HttpResponse.json({
+					data: {
+						...baseReport(String(params["runId"])),
+						fee_statement: saved ? SAVED_BILL : null,
+					},
+				}),
 			),
 			http.get("*/api/v1/backtests/runs/:runId/trades", () => {
 				if (failOnce) {
@@ -494,7 +593,13 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		fireEvent.click(screen.getByTestId("toggle-pinned-day-trades"));
 		const retryBtn = await screen.findByRole("button", { name: "原地重试" });
 		fireEvent.click(retryBtn);
-		expect(await screen.findByTestId("pinned-day-fee-summary")).toHaveTextContent("0 笔");
+		if (saved) {
+			expect(await screen.findByTestId("pinned-day-fee-summary")).toHaveTextContent("0 笔");
+		} else {
+			expect(await screen.findByTestId("pinned-day-bills-missing")).toHaveTextContent("无法核对");
+			expect(screen.queryByTestId("pinned-day-fee-summary")).not.toBeInTheDocument();
+			expect(screen.queryByTestId("pinned-day-trades-zero")).not.toBeInTheDocument();
+		}
 
 		// Keyboard stepping moves pinned date cleanly
 		const inspector = screen.getByTestId("pinned-date-inspector");

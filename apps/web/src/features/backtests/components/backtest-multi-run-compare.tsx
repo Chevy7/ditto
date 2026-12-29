@@ -25,6 +25,7 @@ import {
 	computeIntervalComparison,
 	formatNavPointDiff,
 	formatSignedPp,
+	hasPinnedFeeEvidence,
 	MAX_COMPARE_RUNS,
 	metricsRows,
 	multiRunSeries,
@@ -75,6 +76,7 @@ export interface BacktestCompareContextState {
 
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
+	readonly startWithFirstPair?: boolean;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -120,8 +122,9 @@ function useRunResources(runs: readonly BacktestRun[]) {
 		const reportQuery = reports[index];
 		const navFirstLoad = navQuery?.isLoading ?? false;
 		const navRefetching = navQuery !== undefined && navQuery.fetchStatus !== "idle";
-		const navData = navQuery?.data ?? [];
-		const reportData = reportQuery?.data;
+		// A failed refresh can retain the last successful payload, including after a 404.
+		const navData = navQuery?.isSuccess ? navQuery.data : [];
+		const reportData = reportQuery?.isSuccess ? reportQuery.data : undefined;
 		const reportFirstLoad = reportQuery?.isLoading ?? false;
 		const reportRefetching = reportQuery !== undefined && reportQuery.fetchStatus !== "idle";
 		const navError = navQuery?.isError ? toFetchError("nav", navQuery.error) : null;
@@ -144,8 +147,9 @@ function useRunResources(runs: readonly BacktestRun[]) {
 
 export function BacktestMultiRunCompare({
 	runs,
-	initialBaselineId = null,
-	initialVariantId = null,
+	startWithFirstPair = false,
+	initialBaselineId: routeBaselineId,
+	initialVariantId: routeVariantId,
 	initialFromDate = null,
 	initialToDate = null,
 	initialPinnedDate = null,
@@ -160,11 +164,15 @@ export function BacktestMultiRunCompare({
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
 	const [commonStart, setCommonStart] = useState(initialFromDate ?? "");
 	const [commonEnd, setCommonEnd] = useState(initialToDate ?? "");
+	// Membership changes must not overwrite a hand-picked direction or select a substitute.
+	const [openingIds] = useState(() => (startWithFirstPair ? runs.slice(0, 2).map((run) => run.runId) : []));
+	const initialBaselineId = routeBaselineId ?? openingIds[0] ?? null;
+	const initialVariantId = routeVariantId ?? openingIds[1] ?? null;
 	const [baselineId, setBaselineId] = useState<string | null>(initialBaselineId);
 	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
 	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
-	const [tradesDrawerOpen, setTradesDrawerOpen] = useState(false);
+	const [tradesRequested, setTradesDrawerOpen] = useState(false);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
 
 	useEffect(() => setBaselineId(initialBaselineId), [initialBaselineId]);
@@ -193,6 +201,9 @@ export function BacktestMultiRunCompare({
 	const effectiveBaselineId = availableId(baselineId, variantId);
 	const effectiveVariantId =
 		variantId !== null && variantId === effectiveBaselineId ? null : availableId(variantId, effectiveBaselineId);
+	// Returning from a report must restore the selection, even if it cannot be compared yet.
+	const selectedBaselineId = baselineId ?? effectiveBaselineId;
+	const selectedVariantId = variantId ?? effectiveVariantId;
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -434,6 +445,7 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
+	const tradesDrawerOpen = tradesRequested && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -442,13 +454,23 @@ export function BacktestMultiRunCompare({
 	);
 
 	const pinnedSecurityRows = useMemo(() => {
-		if (!pinnedDate || !tradesDrawerOpen) return [];
+		const baselineTrades = baselineDayTradesQuery.data;
+		const variantTrades = variantDayTradesQuery.data;
+		if (!pinnedDate || !tradesDrawerOpen || !baselineTrades || !variantTrades) return null;
+		const baselineFeeStatement = baselineResource?.report?.feeStatement ?? null;
+		const variantFeeStatement = variantResource?.report?.feeStatement ?? null;
+		if (
+			!hasPinnedFeeEvidence(baselineTrades, baselineFeeStatement) ||
+			!hasPinnedFeeEvidence(variantTrades, variantFeeStatement)
+		) {
+			return null;
+		}
 		return buildPinnedDaySecurityComparison({
 			pinnedDate,
-			baselineTrades: baselineDayTradesQuery.data ?? [],
-			variantTrades: variantDayTradesQuery.data ?? [],
-			baselineFeeStatement: baselineResource?.report?.feeStatement ?? null,
-			variantFeeStatement: variantResource?.report?.feeStatement ?? null,
+			baselineTrades,
+			variantTrades,
+			baselineFeeStatement,
+			variantFeeStatement,
 		});
 	}, [
 		baselineDayTradesQuery.data,
@@ -809,7 +831,7 @@ export function BacktestMultiRunCompare({
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
 							onBaselineChange={(next) => {
-								if (next === effectiveVariantId) setVariantId(effectiveBaselineId);
+								if (next === effectiveVariantId) setVariantId(selectedBaselineId);
 								setBaselineId(next);
 							}}
 							onVariantChange={setVariantId}
@@ -912,8 +934,8 @@ export function BacktestMultiRunCompare({
 				runs={runs}
 				rows={rows}
 				reports={reports}
-				effectiveBaselineId={effectiveBaselineId}
-				effectiveVariantId={effectiveVariantId}
+				selectedBaselineId={selectedBaselineId}
+				selectedVariantId={selectedVariantId}
 				commonStart={commonStart}
 				commonEnd={commonEnd}
 				pinnedDate={pinnedDate}

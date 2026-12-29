@@ -348,6 +348,7 @@ describe("ChartCockpit 数据映射", () => {
 	it("reserves space for daily plan labels in pixels without resetting the user's time window", () => {
 		renderCockpit({ decisionMargin: true, timeVisible: false });
 		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
+		expect(scale?.fixLeftEdge).not.toBe(true);
 		expect(scale?.rightOffsetPixels).toBeGreaterThanOrEqual(170);
 		expect(scale?.rightOffset).toBeUndefined();
 		expect(timeScaleStub.applyOptions).not.toHaveBeenCalled();
@@ -608,6 +609,13 @@ describe("ChartCockpit 缺口标注", () => {
 });
 
 describe("ChartCockpit 读数口径与副图图例", () => {
+	it("keeps end-labelled series readouts together and the first time tick inside the chart", () => {
+		renderCockpit({ showRightEndLabels: true });
+		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
+		expect(scale?.fixLeftEdge).toBe(true);
+		expect(screen.getByTestId("chart-scale-mode-spec-close").parentElement?.parentElement).toHaveClass("flex-wrap");
+	});
+
 	it("formats main-series readout through the per-series formatter", () => {
 		renderCockpit({
 			series: [{ ...SERIES[0]!, id: "nav", format: (value: number) => value.toFixed(4) }],
@@ -793,6 +801,8 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 			}
 		});
 		const host = screen.getByLabelText("演示收盘价图表（fixture）");
+		fireEvent.keyDown(host, { key: "Escape", repeat: true });
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(t1);
 		fireEvent.keyDown(host, { key: "Escape" });
 		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
 

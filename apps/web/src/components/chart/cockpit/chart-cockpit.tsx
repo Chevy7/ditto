@@ -137,6 +137,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	return (
 		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-0.5">
 			<CockpitReadoutToolbar
+				wrapReadouts={showRightEndLabels && !showCandleDataWindow}
 				chartId={chartId}
 				theme={theme}
 				candleDataWindow={

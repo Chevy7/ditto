@@ -49,9 +49,9 @@ describe("SystemPage v2", () => {
 							use_key: ["market_watch", "selection", "factor_research"][i],
 							status: "degraded",
 							latest_available_date: ["2026-12-25", "2026-12-17", "2026-12-26"][i],
-							required_datasets: ["eq_bar_daily"],
+							required_datasets: i === 2 ? ["eq_bar_daily", "fin_statement_vintages"] : ["eq_bar_daily"],
 							degraded_datasets: ["eq_bar_daily"],
-							missing_datasets: [],
+							missing_datasets: i === 2 ? ["fin_statement_vintages"] : [],
 							recovery_action: "refetch:eq_bar_daily",
 						})),
 						affected_uses: [],
@@ -106,7 +106,9 @@ describe("SystemPage v2", () => {
 		expect(overview).not.toHaveTextContent("2026-12-28");
 		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("可用至 2026-12-25 · 待复核 eq_bar_daily");
 		expect(screen.getByTestId("system-use-selection")).toHaveTextContent("可用至 2026-12-17");
-		expect(screen.getByTestId("system-use-factor_research")).toHaveTextContent("截止待核");
+		const research = screen.getByTestId("system-use-factor_research");
+		expect(research).toHaveTextContent("截止待核 · 缺少 fin_statement_vintages");
+		expect(screen.getByText(/缺少 fin_statement_vintages/)).toHaveClass("w-full", "wrap-anywhere");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("看盘、选股、研究");
 		expect(screen.getAllByRole("button", { name: /eq_bar_daily/ })).toHaveLength(1);
 		const receipts = screen.getByTestId("system-strategy-gate-decisions");
@@ -132,6 +134,15 @@ describe("SystemPage v2", () => {
 			expect(panel).toHaveTextContent(`调度 ${wave}`);
 			expect(panel).toHaveTextContent("下次目标 2026-12-28 20:15");
 			expect(panel).toHaveTextContent("表最后成功 2026-12-25 20:33");
+			if (wave === "wave4") expect(panel).toHaveTextContent("2026-12-25 的数据尚未到计划时刻");
+			if (wave === "wave2") expect(panel).toHaveTextContent("2026-12-25 的数据已补齐");
+			if (wave === "wave1") {
+				expect(row).toHaveTextContent("目标数据日 2026-12-25 · 到期未就绪");
+				expect(panel).toHaveTextContent("2026-12-25 的数据已到期，尚未就绪");
+				expect(panel).not.toHaveTextContent("计划时刻已过");
+			} else {
+				expect(panel).not.toHaveTextContent("已到期，尚未就绪");
+			}
 		}
 		expect(writes).toEqual([]);
 	});

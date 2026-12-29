@@ -4,7 +4,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
-import { useReportClock } from "../hooks/use-report-comparison";
+import { type InlineComparison, useReportClock } from "../hooks/use-report-comparison";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -25,12 +25,14 @@ import type { BacktestRun } from "../types";
 
 export interface BacktestRunInspectorProps {
 	readonly selected: BacktestRun | null;
+	readonly caliber: InlineComparison;
 	readonly compareRuns: readonly BacktestRun[];
 	readonly directCompareHref: string | null;
 	readonly pinnedDate: string | null;
 }
 
 export function BacktestRunInspector({
+	caliber,
 	selected,
 	compareRuns,
 	directCompareHref,
@@ -46,7 +48,7 @@ export function BacktestRunInspector({
 		backtestDivergenceHeadlineQueryOptions(
 			baseline?.runId ?? "",
 			variant?.runId ?? "",
-			Boolean(baseline && variant && baseline.runId !== variant.runId),
+			Boolean(caliber.state === "ready" && baseline && variant && baseline.runId !== variant.runId),
 		),
 	);
 
@@ -178,12 +180,18 @@ export function BacktestRunInspector({
 								</a>
 							)}
 							{directCompareHref &&
-								(router && compareRuns[0]?.runId ? (
+								(router && baseline && variant ? (
 									<Link
 										to="/research/backtests/$id"
-										params={{ id: compareRuns[0].runId }}
+										params={{ id: baseline.runId }}
 										search={{
-											...(!clock ? { runs: compareRuns.map((r) => r.runId).join(",") } : {}),
+											...(!clock
+												? {
+														runs: compareRuns.map((r) => r.runId).join(","),
+														baseline: baseline.runId,
+														variant: variant.runId,
+													}
+												: {}),
 											tab: "compare",
 											...(!clock && pinnedDate ? { pinnedDate } : {}),
 										}}
@@ -226,7 +234,8 @@ export function BacktestRunInspector({
 							基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
 							{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
 						</p>
-						{divergenceQuery.isLoading ? (
+						{caliber.notice && <p className="text-(--text-secondary)">{caliber.notice}</p>}
+						{caliber.state !== "ready" ? null : divergenceQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在计算首次收益与持仓分歧日…</p>
 						) : divergenceQuery.isError ? (
 							<p className="text-(--text-secondary)">分歧归因暂不可用（{describeApiError(divergenceQuery.error)}）</p>

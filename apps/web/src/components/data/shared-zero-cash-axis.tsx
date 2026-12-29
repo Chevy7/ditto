@@ -8,6 +8,7 @@ export interface SharedZeroCashAxisRow {
 	readonly fixedConfirmedShares?: number | undefined;
 	readonly removableShares?: number | undefined;
 	readonly actionLabel?: string | undefined;
+	readonly actionRef?: ((button: HTMLButtonElement | null) => void) | undefined;
 	readonly onAction?: (() => void) | undefined;
 }
 
@@ -131,6 +132,7 @@ export function SharedZeroCashAxis({
 								<button
 									type="button"
 									aria-label={`${row.actionLabel} · ${row.label}`}
+									ref={row.actionRef}
 									onClick={row.onAction}
 									className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) px-2 py-0.5 text-xs text-(--text-primary) hover:bg-(--surface-hover) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 								>

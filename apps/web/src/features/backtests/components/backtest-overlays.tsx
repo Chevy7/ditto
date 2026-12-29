@@ -2,8 +2,9 @@ import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
+import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
-import { useReportComparison } from "../hooks/use-report-comparison";
+import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
@@ -97,6 +98,8 @@ export function BacktestOverlays({
 
 export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: () => void; readonly open: boolean }) {
 	const { runIds, error, setIncluded } = useReportComparison();
+	const clock = useReportClock();
+	const historicalDate = useQueryClockStore((state) => (state.mode === "historical" ? state.asOfDate : null));
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
 		baselineRunId: null,
@@ -114,7 +117,11 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 			open={open}
 			kind="drawer"
 			title="回测对比"
-			description="按服务端 run identity 叠加各 run 已发布净值与关键指标，不重算绩效。"
+			description={
+				historicalDate
+					? `独立报告对比 · 不计入 ${historicalDate} 当时可知信息。仅展示已发布结果，不重算绩效。`
+					: "按运行标识对比已发布的净值与关键指标，不重算绩效。"
+			}
 			onClose={onClose}
 			contentClassName="sm:w-[min(78rem,calc(100vw-2rem))] sm:max-w-[min(78rem,calc(100vw-2rem))]"
 		>
@@ -174,7 +181,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 				) : runs.length !== runIds.length ? (
 					<p className="text-xs">等待所选运行全部读取成功后展示对比；失败项可重试或移出。</p>
 				) : (
-					<BacktestMultiRunCompare runs={runs} onContextChange={setCtx} />
+					<BacktestMultiRunCompare key={clock ?? "live"} runs={runs} startWithFirstPair onContextChange={setCtx} />
 				)}
 				<BacktestJudgmentSection
 					runIds={ctx.selectionBlocked ? [] : runIds}

@@ -195,6 +195,8 @@ export function useCockpitLifecycle(params: {
 				: {}),
 			timeScale: {
 				borderColor: initialTheme.axisLine,
+				// Align the first date inside the plot for end-labelled research series.
+				fixLeftEdge: showRightEndLabels && !decisionMargin && !timeVisible,
 				timeVisible,
 				secondsVisible: false,
 				...(decisionMargin && !timeVisible

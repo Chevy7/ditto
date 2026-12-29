@@ -119,7 +119,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 				{ui}
 			</QueryClientProvider>,
 		);
-		return screen.getByRole(mode === "watchlist" ? "textbox" : "combobox");
+		return screen.findByRole(mode === "watchlist" ? "textbox" : "combobox");
 	};
 	const search = (field: HTMLElement, query: string) => {
 		fireEvent.change(field, { target: { value: query } });
@@ -127,7 +127,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 	};
 
 	it("selects the same stable identity for aliases, codes and initials", async () => {
-		const field = start();
+		const field = await start();
 		for (const [query, index] of terms) {
 			const item = rows[index];
 			search(field, query);
@@ -155,7 +155,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 		expect(calls).toEqual(terms.map(([query]) => query));
 	});
 	it("does not submit provisional IME text", async () => {
-		const field = start();
+		const field = await start();
 		fireEvent.compositionStart(field);
 		search(field, "guizhou");
 		fireEvent.keyDown(field, { key: "Enter", keyCode: 229, isComposing: true });
@@ -188,7 +188,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 				return HttpResponse.json({ data: [rows[1]] });
 			}),
 		);
-		const field = start();
+		const field = await start();
 		try {
 			search(field, "old");
 			await waitFor(() => expect(started).toBe(true));
@@ -208,7 +208,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 					return HttpResponse.json({ data: [], pagination: { offset: 0, limit: 20, total: 6028 } });
 			}),
 		);
-		const field = start();
+		const field = await start();
 		search(field, "partial");
 		expect(await screen.findByRole("alert")).toHaveTextContent("检索失败");
 		search(field, "empty");
@@ -224,7 +224,7 @@ describe.each(entries)("%s instrument lookup", (mode, ui) => {
 				}
 			}),
 		);
-		const field = start();
+		const field = await start();
 		search(field, "payh");
 		expect(await screen.findByRole("alert")).toHaveTextContent(/检索失败/);
 		expect(screen.queryByText(/未匹配到|未找到匹配|没有匹配/)).toBeNull();

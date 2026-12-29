@@ -541,12 +541,16 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
 
-		await user.click(screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ }));
+		screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ }).focus();
+		await user.keyboard("{Enter}");
 		const restore = await screen.findByRole("button", { name: /恢复贵州茅台未确认余量/ });
 		expect(restore).toHaveTextContent("已暂不计入 400 股");
+		expect(await screen.findByTestId("batch-headline")).toHaveTextContent("当前范围 · 试算");
+		expect(restore).toHaveFocus();
 		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("按当前范围执行后");
-		await user.click(restore);
+		await user.keyboard("{Enter}");
 		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("全选执行后");
+		expect(screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ })).toHaveFocus();
 
 		// Open Veto Preview on BUY_SMIC_SIGNAL (NOT in batch -> mode="not_in_batch", batch cash delta = ¥0.00)
 		await user.click(screen.getByTestId("signal-veto-btn-sig-buy-smic"));

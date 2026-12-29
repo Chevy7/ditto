@@ -200,7 +200,7 @@ export function BacktestCompareIntervalAside({
 					type="button"
 					size="xs"
 					variant={tradesDrawerOpen ? "default" : "outline"}
-					disabled={!pinnedDate}
+					disabled={!pinnedDate || !effectiveBaselineId || !effectiveVariantId}
 					data-testid="toggle-pinned-day-trades"
 					className="w-full"
 					onClick={onToggleTradesDrawer}

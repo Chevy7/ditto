@@ -1,5 +1,6 @@
 import type { IChartApi, ISeriesApi, SeriesType, Time } from "lightweight-charts";
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { nativePopoverOwnsEscape } from "@/lib/keyboard-registry";
 import { lastNonNullClose } from "./chart-data";
 import { buildReadoutIndex, lastReadoutTime, type Readout, type ReadoutIndex, readoutAtIndex } from "./cockpit-readout";
 import {
@@ -337,6 +338,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 				return;
 			}
 			if (event.key === "Escape" && pinnedTime !== null) {
+				if (event.repeat || nativePopoverOwnsEscape()) return;
 				updatePinnedTime(null);
 				event.preventDefault();
 				return;

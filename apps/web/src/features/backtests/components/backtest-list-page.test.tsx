@@ -100,9 +100,18 @@ describe("BacktestListPage", () => {
 				expect(onlyNav).toContain("缺净值");
 				expect(onlyNav).not.toContain("报告完整");
 			}
-			render(<BacktestRunInspector selected={run} compareRuns={[]} directCompareHref={null} pinnedDate={null} />, {
-				wrapper,
-			});
+			render(
+				<BacktestRunInspector
+					caliber={{ state: "pending", notice: "" }}
+					selected={run}
+					compareRuns={[]}
+					directCompareHref={null}
+					pinnedDate={null}
+				/>,
+				{
+					wrapper,
+				},
+			);
 			const panel = screen.getByRole("complementary", { name: "回测运行详情" });
 			expect(panel).toHaveTextContent(expected);
 			expect(panel).not.toHaveTextContent(/\/\s*—\s*日/);
@@ -190,6 +199,9 @@ describe("BacktestListPage", () => {
 			const row = () => screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
 			await user.click(await row());
 			expect(await row()).toBeChecked();
+			await user.click(screen.getByRole("button", { name: "回测对比" }));
+			expect(screen.getByRole("dialog", { name: "回测对比" })).toHaveTextContent("不计入 2026-09-09 当时可知信息");
+			await user.keyboard("{Escape}");
 			act(() => clock.enterHistorical("2026-09-09", "PRE_OPEN"));
 			expect(await row()).not.toBeChecked();
 			act(() => clock.reset());
@@ -201,6 +213,26 @@ describe("BacktestListPage", () => {
 			view.unmount();
 			clock.reset();
 		}
+	});
+	it("withholds both inline readings and does not request divergence when reports are unavailable", async () => {
+		const ids = ["pair-base", "pair-var"];
+		let divergences = 0;
+		useBacktestComparison.setState({ runIds: ids });
+		server.use(
+			http.get("/api/v1/backtests/runs", () =>
+				HttpResponse.json({ data: ids.map((run_id) => ({ ...LIVE_RUNS[1], run_id })) }),
+			),
+			http.get("/api/v1/backtests/runs/:runId/report", () => HttpResponse.json({ detail: "missing" }, { status: 404 })),
+			http.get("/api/v1/backtests/compare-divergence", () => {
+				divergences++;
+				return HttpResponse.json({}, { status: 503 });
+			}),
+		);
+		render(<BacktestListPage />, { wrapper });
+		expect(await screen.findByTestId("backtest-inline-caliber-warning")).toHaveTextContent("报告");
+		expect(screen.getByTestId("backtest-inline-divergence")).toHaveTextContent("报告");
+		expect(screen.queryByTestId("backtest-inline-anchor-delta")).not.toBeInTheDocument();
+		expect(divergences).toBe(0);
 	});
 	it("restores the original pair before showing a later page with a third version", async () => {
 		const selected = ["v3.3", "v3.4", "v2.1"];
@@ -268,6 +300,7 @@ describe("BacktestListPage", () => {
 		expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("1/8");
 		await user.click(screen.getByRole("button", { name: "回测对比" }));
 		expect(screen.getByRole("dialog", { name: "回测对比" })).toHaveTextContent("bt-live-001");
+		expect(screen.getByRole("dialog", { name: "回测对比" })).not.toHaveTextContent("当时可知信息");
 		expect(screen.getByRole("dialog", { name: "回测对比" })).toHaveTextContent("至少需要两个真实 run");
 	});
 

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { RECENT_RESEARCH_STORAGE_KEY } from "@/lib/recent-research";
 import { server } from "@/test/setup-msw";
+import { backtestKeys } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 
@@ -165,6 +166,38 @@ describe("BacktestMultiRunCompare", () => {
 		expect(screen.getByTestId("full-period-decision")).toHaveTextContent("run-b − run-a · 全期不可比较");
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).not.toContain("一致");
 	});
+	it.each([404, 503])("withdraws a cached comparison when the report re-read returns %i", async (status) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const days = [{ trade_date: "2026-01-05", nav: 100 }];
+		let unavailable = false;
+		server.use(
+			...["run-a", "run-b", "run-c"].map((id) => navHandler(id, days)),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				unavailable && params["runId"] === "run-b"
+					? HttpResponse.json({ detail: "unavailable" }, { status })
+					: HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+		);
+		render(
+			<QueryClientProvider client={client}>
+				<BacktestMultiRunCompare runs={[run("run-a"), run("run-b"), run("run-c")]} startWithFirstPair />
+			</QueryClientProvider>,
+		);
+		const variant = await screen.findByTestId("compare-variant-select");
+		await waitFor(() => expect(variant).toHaveValue("run-b"));
+		const report = { queryKey: backtestKeys.report("run-b") };
+		unavailable = true;
+		await client.invalidateQueries(report);
+		const metrics = screen.getByTestId("multi-run-metrics").querySelector("[data-run-id='run-b']");
+		await waitFor(() => expect(metrics).toHaveTextContent(status === 404 ? "未发布" : "读取失败"));
+		expect(variant).toHaveValue("");
+		expect(screen.queryByTestId("full-period-decision")).not.toBeInTheDocument();
+		for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+		unavailable = false;
+		await client.invalidateQueries(report);
+		await waitFor(() => expect(variant).toHaveValue("run-b"));
+	});
+
 	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {
 		const days = [
 			{ trade_date: "2026-01-05", nav: 100 },
@@ -186,6 +219,7 @@ describe("BacktestMultiRunCompare", () => {
 		render(
 			<BacktestMultiRunCompare
 				runs={[run("v3.3"), run("v3.4"), run("v2.1")]}
+				initialPinnedDate="2026-01-05"
 				initialBaselineId="v3.3"
 				initialVariantId="v3.4"
 			/>,
@@ -195,6 +229,7 @@ describe("BacktestMultiRunCompare", () => {
 		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
 		expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeDisabled();
 		expect(screen.getByText(/指定对照.*v3.3.*v3.4/)).toBeInTheDocument();
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
 		expect(pairs).toEqual([]);
 	});
 	it("keeps the exact pair while the pinned report is pending, then reads only the requested runs", async () => {

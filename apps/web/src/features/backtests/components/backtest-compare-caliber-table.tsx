@@ -108,8 +108,8 @@ export interface BacktestCompareMetricsTableProps {
 		string,
 		{ readonly report: BacktestReport | undefined; readonly pending: boolean; readonly failed: boolean }
 	>;
-	readonly effectiveBaselineId: string | null;
-	readonly effectiveVariantId: string | null;
+	readonly selectedBaselineId: string | null;
+	readonly selectedVariantId: string | null;
 	readonly commonStart: string;
 	readonly commonEnd: string;
 	readonly pinnedDate: string | null;
@@ -119,8 +119,8 @@ export function BacktestCompareMetricsTable({
 	runs,
 	rows,
 	reports,
-	effectiveBaselineId,
-	effectiveVariantId,
+	selectedBaselineId,
+	selectedVariantId,
 	commonStart,
 	commonEnd,
 	pinnedDate,
@@ -141,8 +141,8 @@ export function BacktestCompareMetricsTable({
 								primaryRunId: r.runId,
 								tab: "overview",
 								runs: runs.map((item) => item.runId),
-								baseline: effectiveBaselineId,
-								variant: effectiveVariantId,
+								baseline: selectedBaselineId,
+								variant: selectedVariantId,
 								from: commonStart || null,
 								to: commonEnd || null,
 								pinnedDate,
@@ -203,7 +203,7 @@ export function BacktestCompareMetricsTable({
 				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[clock, commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
+		[clock, commonEnd, commonStart, selectedBaselineId, selectedVariantId, pinnedDate, reports, runs],
 	);
 
 	return (

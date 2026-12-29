@@ -646,6 +646,7 @@ function ReportWorkspace({
 											>
 												<LazyBacktestMultiRunCompare
 													runs={compareRuns}
+													startWithFirstPair={isHistoricalMode}
 													initialBaselineId={routeSearch.baseline ?? null}
 													initialVariantId={routeSearch.variant ?? null}
 													initialFromDate={routeSearch.from ?? null}

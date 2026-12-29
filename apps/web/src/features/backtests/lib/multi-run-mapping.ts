@@ -293,6 +293,24 @@ export interface PinnedDaySecurityDiffRow {
 	readonly countDiff: number;
 }
 
+/** 缺账单时接口可能回退到已平仓记录，空列表不能证明当日零成交。 */
+export function hasPinnedFeeEvidence(
+	trades: readonly BacktestTradeRecord[],
+	statement: BacktestFeeStatement | null,
+): boolean {
+	if (statement !== null) return true;
+	return (
+		trades.length > 0 &&
+		trades.every(
+			(trade) =>
+				Number.isFinite(trade.commission) &&
+				Number.isFinite(trade.stampDuty) &&
+				Number.isFinite(trade.transferFee) &&
+				Number.isFinite(trade.totalFee),
+		)
+	);
+}
+
 function summarizeSide(
 	trades: readonly BacktestTradeRecord[],
 	fills: BacktestFeeStatement["fills"] | undefined,

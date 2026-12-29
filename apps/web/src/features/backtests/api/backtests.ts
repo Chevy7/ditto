@@ -612,7 +612,7 @@ export async function fetchBacktestTrades(runId: string, offset: number, limit =
 	return { trades: rows.map(mapBacktestTradeRecord), total: pagination?.total ?? rows.length, offset, limit };
 }
 
-const PINNED_DAY_TRADES_PAGE_SIZE = 200;
+const PINNED_DAY_TRADES_PAGE_SIZE = 100;
 const PINNED_DAY_TRADES_MAX_ROWS = 5000;
 
 export async function fetchBacktestTradesByDate(
@@ -621,8 +621,9 @@ export async function fetchBacktestTradesByDate(
 	signal?: AbortSignal,
 ): Promise<readonly BacktestTradeRecord[]> {
 	const collected: BacktestTradeRecord[] = [];
-	let offset = 0;
-	while (offset < PINNED_DAY_TRADES_MAX_ROWS) {
+	let total: number | undefined;
+	while (collected.length < PINNED_DAY_TRADES_MAX_ROWS) {
+		const offset = collected.length;
 		const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
 			params: {
 				path: { run_id: runId },
@@ -630,17 +631,19 @@ export async function fetchBacktestTradesByDate(
 			},
 			...(signal ? { signal } : {}),
 		});
-		collected.push(...rows.map(mapBacktestTradeRecord));
-		const total = pagination && Number.isSafeInteger(pagination.total) ? pagination.total : null;
-		if (rows.length === 0) break;
-		if (total !== null) {
-			if (collected.length >= total) break;
-		} else if (rows.length < PINNED_DAY_TRADES_PAGE_SIZE) {
-			break;
+		if (rows.some((row) => row.trade_date !== tradeDate)) throw new Error("成交日期与固定日不一致");
+		total ??= pagination?.total;
+		if (total !== undefined) {
+			if (total > PINNED_DAY_TRADES_MAX_ROWS) throw new Error("当日成交超过读取上限");
+			if (pagination?.offset !== offset || pagination.total !== total || offset + rows.length > total) {
+				throw new Error("当日成交分页不一致");
+			}
+			if (rows.length === 0 && offset < total) throw new Error("当日成交记录不完整");
 		}
-		offset += rows.length;
+		collected.push(...rows.map(mapBacktestTradeRecord));
+		if (total === undefined ? rows.length < PINNED_DAY_TRADES_PAGE_SIZE : collected.length === total) return collected;
 	}
-	return collected;
+	throw new Error("当日成交超过读取上限");
 }
 
 export async function fetchAllBacktestTrades(runId: string, total: number): Promise<BacktestTradeRecord[]> {

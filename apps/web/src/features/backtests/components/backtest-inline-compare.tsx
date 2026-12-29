@@ -1,15 +1,18 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import type { InlineComparison } from "../hooks/use-report-comparison";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
+import { formatNav } from "../lib/nav-chart-mapping";
 import { validNav } from "../lib/report-evidence";
-import { backtestDisplayTitle, backtestShortId } from "../lib/run-display";
+import { backtestDisplayTitle } from "../lib/run-display";
 import { backtestCompareDivergenceQueryOptions, backtestNavQueryOptions } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
 
 export interface BacktestInlineCompareProps {
+	readonly caliber: InlineComparison;
 	readonly runs: readonly BacktestRun[];
 	readonly pinnedDate: string | null;
 	readonly onPinnedDateChange: (date: string | null) => void;
@@ -17,29 +20,46 @@ export interface BacktestInlineCompareProps {
 }
 
 export function BacktestInlineCompare({
+	caliber,
 	runs,
 	pinnedDate,
 	onPinnedDateChange,
 	directCompareHref,
 }: BacktestInlineCompareProps) {
+	const dateAxis = useRef<SVGLineElement>(null);
 	const navQueries = useQueries({
-		queries: runs.map((run) => backtestNavQueryOptions(run.runId, { staleTime: 60_000 })),
+		queries: runs.map((run) => ({
+			...backtestNavQueryOptions(run.runId, { staleTime: 60_000, throwOnError: false }),
+			enabled: caliber.state === "ready" && caliber.members.includes(run.runId),
+		})),
 	});
 
-	const pair = useQuery(backtestCompareDivergenceQueryOptions(runs[0]?.runId ?? "", runs[1]?.runId ?? ""));
-	const verified = pair.data && !pair.isError && pair.data.analysis.comparison_status !== "incomparable_no_overlap";
+	const pair = useQuery(
+		backtestCompareDivergenceQueryOptions(
+			caliber.state === "ready" ? (runs[0]?.runId ?? "") : "",
+			runs[1]?.runId ?? "",
+		),
+	);
+	const verified =
+		caliber.state === "ready" &&
+		pair.data &&
+		!pair.isError &&
+		pair.data.analysis.comparison_status !== "incomparable_no_overlap";
 	const aligned = useMemo(() => {
-		const seriesMaps = runs.map((run, idx) => {
-			const pts = navQueries[idx]?.data ?? [];
-			const baseNav = pts.find((p) => Number.isFinite(p.nav) && p.nav > 0)?.nav ?? null;
-			const map = new Map<string, number>();
-			if (baseNav && validNav(pts)) {
-				for (const pt of pts) {
-					map.set(pt.tradeDate, pt.nav / baseNav);
+		const seriesMaps = runs
+			.map((run, idx) => {
+				const query = navQueries[idx];
+				const pts = query?.isSuccess ? query.data : [];
+				const baseNav = pts.find((p) => Number.isFinite(p.nav) && p.nav > 0)?.nav ?? null;
+				const map = new Map<string, number>();
+				if (baseNav && validNav(pts)) {
+					for (const pt of pts) {
+						map.set(pt.tradeDate, pt.nav / baseNav);
+					}
 				}
-			}
-			return { run, map, idx };
-		});
+				return { run, map, idx };
+			})
+			.filter((item) => caliber.state === "ready" && caliber.members.includes(item.run.runId));
 
 		const dateSet = new Set<string>();
 		for (const item of seriesMaps) {
@@ -49,14 +69,16 @@ export function BacktestInlineCompare({
 
 		const series = seriesMaps.map(({ run, map, idx }) => ({
 			id: run.runId,
-			label: `${backtestDisplayTitle(run)} (${backtestShortId(run.runId)})`,
+			label: idx === 0 ? "基线" : idx === 1 ? "变体" : `运行 ${idx + 1}`,
+			title: backtestDisplayTitle(run),
+			formatEndValue: formatNav,
 			values: dates.map((d) => map.get(d) ?? null),
 			color: runColor(idx),
 			lineStyle: runLineStyle(idx),
 		}));
 
 		return { dates, series };
-	}, [navQueries, runs]);
+	}, [navQueries, runs, caliber]);
 
 	const activeDate = pinnedDate && aligned.dates.includes(pinnedDate) ? pinnedDate : (aligned.dates.at(-1) ?? null);
 	const anchorDelta = useMemo(() => {
@@ -97,7 +119,7 @@ export function BacktestInlineCompare({
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
 					<h2 className="font-semibold text-(--text-primary)">
-						原地归一净值对比（{runs.length} 条运行 · 首点 = 1.00）
+						原地归一净值对比{caliber.state === "ready" && `（${caliber.members.length} 条运行 · 首点 = 1.00）`}
 					</h2>
 					{anchorDelta && activeDate && (
 						<span data-testid="backtest-inline-anchor-delta" className="font-data tabular-nums text-(--text-secondary)">
@@ -130,22 +152,42 @@ export function BacktestInlineCompare({
 				</div>
 			</div>
 
-			{isLoading ? (
+			{caliber.state === "ready" && caliber.notice && (
+				<p className="text-xs text-(--text-secondary)" data-testid="backtest-inline-caliber-unknown">
+					{caliber.notice}
+				</p>
+			)}
+			{caliber.state === "blocked" ? (
+				<p data-testid="backtest-inline-caliber-warning" role="status" className="text-xs text-(--status-warn-fg)">
+					{caliber.notice}
+				</p>
+			) : caliber.state === "pending" ? (
+				<p className="text-xs text-(--text-secondary)">{caliber.notice}</p>
+			) : isLoading ? (
 				<p className="text-xs text-(--text-tertiary)">正在加载所选运行的净值序列…</p>
 			) : aligned.dates.length === 0 ? (
 				<p className="text-sm text-(--text-secondary)">所选运行尚无净值序列，完成后自动呈现对比曲线。</p>
 			) : (
 				<>
+					<ul aria-label="对比运行" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-(--text-secondary)">
+						{aligned.series.map((item) => (
+							<li key={item.id} className="min-w-0 wrap-anywhere">
+								<strong className="text-(--text-primary)">{item.label}</strong> {item.title}{" "}
+								<span className="font-data">{item.id}</span>
+							</li>
+						))}
+					</ul>
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: 点击对比曲线位置直接钉住分歧锚点日，下方同步提供键盘按钮组。 */}
 					{/* biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作通过下方锚点日期按钮组完整覆盖。 */}
 					<div
 						data-testid="backtest-inline-chart-click-surface"
 						className="cursor-crosshair"
 						onClick={(event) => {
-							if (aligned.dates.length === 0) return;
-							const rect = event.currentTarget.getBoundingClientRect();
-							if (rect.width <= 0) return;
-							const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+							const axis = dateAxis.current?.getBoundingClientRect();
+							if (!axis || axis.width <= 0 || event.clientY > Math.ceil(axis.bottom)) return;
+							// Clicks use whole CSS pixels, but the two endpoints can be fractional.
+							if (event.clientX < Math.floor(axis.left) || event.clientX > Math.ceil(axis.right)) return;
+							const ratio = Math.max(0, Math.min(1, (event.clientX - axis.left) / axis.width));
 							const index = Math.round(ratio * (aligned.dates.length - 1));
 							const targetDate = aligned.dates[index];
 							if (targetDate) {
@@ -157,6 +199,7 @@ export function BacktestInlineCompare({
 							title="多运行归一净值叠加（首点 = 1.00 · 点击曲线可钉住分歧锚点日）"
 							ariaLabel="已选回测运行的原地归一净值对比曲线"
 							dates={aligned.dates}
+							dateAxisRef={dateAxis}
 							height={176}
 							series={aligned.series}
 						/>

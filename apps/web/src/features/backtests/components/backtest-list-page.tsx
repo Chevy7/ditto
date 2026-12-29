@@ -18,7 +18,7 @@ import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-se
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
-import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
+import { useInlineComparison, useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
 import { backtestStatusLabel } from "../lib/run-display";
 import {
@@ -226,6 +226,7 @@ function BacktestDirectory({
 		if (!run) break;
 		compareRuns.push(run);
 	}
+	const caliber = useInlineComparison(compareRuns);
 	const catalogCounts = statusCountsQuery.isSuccess ? statusCountsQuery.data : undefined;
 	const completedCount = catalogCounts ? (catalogCounts["completed"] ?? 0) : null;
 	const activeCount = catalogCounts ? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0) : null;
@@ -374,7 +375,7 @@ function BacktestDirectory({
 								to="/research/backtests/$id"
 								params={{ id: compareIds[0] }}
 								search={{
-									...(!clock ? { runs: compareIds.join(",") } : {}),
+									...(!clock ? { runs: compareIds.join(","), baseline: compareIds[0], variant: compareIds[1] } : {}),
 									tab: "compare",
 									...(!clock && pinnedDate ? { pinnedDate } : {}),
 								}}
@@ -572,6 +573,7 @@ function BacktestDirectory({
 						</div>
 
 						<BacktestInlineCompare
+							caliber={caliber}
 							runs={compareRuns}
 							pinnedDate={pinnedDate}
 							onPinnedDateChange={handlePinnedDateChange}
@@ -581,6 +583,7 @@ function BacktestDirectory({
 				}
 				right={
 					<BacktestRunInspector
+						caliber={caliber}
 						selected={selected}
 						compareRuns={compareRuns}
 						directCompareHref={directCompareHref}
