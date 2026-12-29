@@ -30,6 +30,7 @@ export const signalPlanQueries = {
 	batchReceipts: (params: ListOrderDraftBatchesParams) =>
 		queryOptions({
 			queryKey: signalPlanKeys.batches(params),
+			networkMode: "always",
 			queryFn: () => listOrderDraftBatches(params),
 			staleTime: 0,
 			retry: false,

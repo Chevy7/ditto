@@ -499,6 +499,8 @@ export function SignalPlanExecutionPanel({
 	};
 
 	const confirmMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法确认成交");
@@ -576,6 +578,8 @@ export function SignalPlanExecutionPanel({
 	}, [signal.signal_id, awaitingFacts, confirmMutation.isPending, unverified]);
 
 	const withdrawMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (!plan) throw new Error("当前无已确认草稿");
@@ -633,6 +637,8 @@ export function SignalPlanExecutionPanel({
 	};
 
 	const bookMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法登记成交");
@@ -670,6 +676,8 @@ export function SignalPlanExecutionPanel({
 	});
 
 	const undoLastLegMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法撤销登记");
@@ -699,6 +707,8 @@ export function SignalPlanExecutionPanel({
 	});
 
 	const stopRemainingMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法停止执行余量");
@@ -724,6 +734,8 @@ export function SignalPlanExecutionPanel({
 
 	const [deleteTarget, setDeleteTarget] = useState<SignalPlanDetailResponse | null>(null);
 	const deletePlanMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async (target: SignalPlanDetailResponse) => {
 			if (writesUnavailable) throw new Error("当前只读，无法删除计划");

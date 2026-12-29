@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
@@ -337,6 +337,65 @@ describe("Reopening a dated signal", () => {
 		return { item, props };
 	}
 
+	it("captures the clicked draft while offline without queueing the next selection", async () => {
+		const { item, props } = draftSnapshot();
+		const requests: unknown[] = [];
+		server.use(captureDrafts(requests));
+		const view = render(<SignalBatchSimulationPanel {...props} batchItems={[item]} />, { wrapper: createWrapper() });
+		const online = onlineManager.isOnline();
+		try {
+			onlineManager.setOnline(false);
+			await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+			view.rerender(
+				<SignalBatchSimulationPanel
+					{...props}
+					batchItems={[{ ...item, plan_id: "replacement", planned_shares: 800 }]}
+				/>,
+			);
+			await waitFor(() =>
+				expect(requests[0]).toMatchObject({
+					account_id: origin.accountId,
+					items: [{ plan_id: "p", planned_shares: 700 }],
+				}),
+			);
+		} finally {
+			onlineManager.setOnline(online);
+		}
+		await waitFor(() => expect(props.onFeedback).toHaveBeenCalledWith(expect.objectContaining({ kind: "ok" })));
+		expect(requests).toHaveLength(1);
+	});
+
+	it("does not claim an unsaved draft after POST when session storage becomes unreadable", async () => {
+		const { item, props } = draftSnapshot();
+		const endpoint = "/api/v1/portfolio/order-draft-batches";
+		const slot = `ditto.pending-batch:${JSON.stringify([origin.accountId, origin.signalDate])}`;
+		let sent = false;
+		const getItem = Storage.prototype.getItem;
+		const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+			if (sent && key === slot) throw new Error("denied");
+			return getItem.call(this, key);
+		});
+		onTestFinished(() => {
+			read.mockRestore();
+			sessionStorage.removeItem(slot);
+		});
+		server.use(
+			http.post(endpoint, () => {
+				sent = true;
+				return HttpResponse.error();
+			}),
+			http.get(endpoint, () => HttpResponse.json({ data: { batches: [] } })),
+		);
+		render(<SignalBatchSimulationPanel {...props} batchItems={[item]} />, { wrapper: createWrapper() });
+		await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+		await waitFor(() =>
+			expect(props.onFeedback).toHaveBeenCalledWith({ kind: "error", text: expect.stringMatching(/未确认.*未重发/) }),
+		);
+		expect(props.onFeedback).not.toHaveBeenCalledWith(
+			expect.objectContaining({ text: expect.stringContaining("未保存") }),
+		);
+	});
+
 	it.each(["immediate", "delayed"] as const)(
 		"checks a lost draft response with GET only (%s receipt)",
 		async (mode) => {
@@ -374,9 +433,14 @@ describe("Reopening a dated signal", () => {
 				view.rerender(<SignalBatchSimulationPanel {...props} accountId="other" batchItems={[item]} />);
 				expect(screen.getByTestId("signals-save-batch-draft-btn")).toHaveTextContent("保存批量草稿");
 				view.unmount();
-				render(page, { wrapper: createWrapper() });
+				render(<SignalBatchSimulationPanel {...props} batchItems={[]} selectedCount={0} isHistoricalReadOnly />, {
+					wrapper: createWrapper(),
+				});
 				visible = true;
-				await userEvent.click(await screen.findByRole("button", { name: "核对草稿回执" }));
+				const check = await screen.findByRole("button", { name: "核对草稿回执" });
+				expect(check).toBeEnabled();
+				await userEvent.click(check);
+				await waitFor(() => expect(check).toBeDisabled());
 			}
 			await waitFor(() =>
 				expect(props.onFeedback).toHaveBeenCalledWith({ kind: "ok", text: expect.stringContaining("已保存非账本") }),
@@ -973,11 +1037,27 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		);
 
 		// Confirm veto on EXIT_SIGNAL -> removes from batch; clicking "撤销否决" restores original batch checkbox!
-		await user.click(screen.getByTestId("signal-veto-submit"));
+		async function decide(button: string, path: string) {
+			let sent = 0;
+			server.use(
+				http.post(`/api/v1/portfolio/signal-plans/plan-exit-700/${path}`, () => {
+					sent++;
+				}),
+			);
+			const online = onlineManager.isOnline();
+			try {
+				onlineManager.setOnline(false);
+				await user.click(screen.getByTestId(button));
+				await waitFor(() => expect(sent).toBe(1));
+			} finally {
+				onlineManager.setOnline(online);
+			}
+		}
+		await decide("signal-veto-submit", "veto");
 		await waitFor(() => expect(screen.getByTestId("signal-unveto-btn-sig-exit-700")).toBeInTheDocument());
 		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
 
-		await user.click(screen.getByTestId("signal-unveto-btn-sig-exit-700"));
+		await decide("signal-unveto-btn-sig-exit-700", "unveto");
 		await waitFor(() => expect(screen.getByTestId("signal-batch-check-sig-exit-700")).toBeChecked());
 
 		// 4dp 1R precision: 200 shares * (95.64 - 83.125) / 250000 = 1.0012% (> 1.00%)
@@ -1844,8 +1924,14 @@ it("does not apply a delayed confirmation to another selected signal or its draf
 	);
 	render(<SignalsPage />, { wrapper: createWrapper() });
 	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(700));
-	await user.click(screen.getByTestId("plan-confirm-checkbox"));
-	await waitFor(() => expect(writes).toBe(1));
+	const wasOnline = onlineManager.isOnline();
+	try {
+		onlineManager.setOnline(false);
+		await user.click(screen.getByTestId("plan-confirm-checkbox"));
+		await waitFor(() => expect(writes).toBe(1));
+	} finally {
+		onlineManager.setOnline(wasOnline);
+	}
 	await user.click(screen.getByText("中芯国际"));
 	await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际"));
 	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "113" } });

@@ -147,6 +147,8 @@ export function useSignalsVetoController({
 	);
 
 	const vetoMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => ({ scope: scope.current, preview: vetoPreviewSeqRef.current }),
 		mutationFn: async (draft: VetoDraft) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可记录信号否决");
@@ -215,6 +217,8 @@ export function useSignalsVetoController({
 	});
 
 	const unvetoMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => scope.current,
 		mutationFn: async (row: SignalQueueRow) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销否决");
