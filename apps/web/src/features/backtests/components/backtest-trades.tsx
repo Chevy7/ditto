@@ -10,6 +10,7 @@ import { instrumentDisplayLabel } from "@/lib/instrument-label";
 import { fetchAllBacktestTrades, fetchBacktestReport } from "../api/backtests";
 import { useBacktestAudit, useBacktestRun, useBacktestTrades } from "../hooks";
 import { downloadTextBlob } from "../lib/download";
+import { sideOf } from "../lib/trade-direction";
 import { toTradesCsv } from "../lib/trades-csv";
 import type { BacktestAuditRecord, BacktestTradeRecord } from "../types";
 import { isBacktestInProgress } from "../types";
@@ -18,17 +19,6 @@ export interface BacktestTradesProps {
 	readonly jobId: string;
 	readonly runMode?: "follow" | "snapshot";
 	readonly onOpenQuickChart?: (trade: BacktestTradeRecord) => void;
-}
-
-const SIDE: Record<string, { readonly label: string; readonly variant: "trade" | "risk" }> = {
-	buy: { label: "买入", variant: "trade" },
-	long: { label: "做多", variant: "trade" },
-	sell: { label: "卖出", variant: "risk" },
-	short: { label: "做空", variant: "risk" },
-};
-
-function sideOf(direction: string): { readonly label: string; readonly variant: "trade" | "risk" | "default" } {
-	return SIDE[direction.toLowerCase()] ?? { label: direction, variant: "default" };
 }
 
 function tradeRowKey(trade: BacktestTradeRecord): string {

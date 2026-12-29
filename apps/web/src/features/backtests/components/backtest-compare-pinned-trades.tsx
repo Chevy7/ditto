@@ -74,7 +74,7 @@ export function BacktestComparePinnedTrades({
 				numeric: true,
 				render: (r) => (
 					<span className="font-data tabular-nums">
-						{r.baseline.count} 笔 · {r.baseline.directions} · {comparisonFee(r.baseline.billedFee)} 元
+						{r.baseline.count} 笔 · {r.baseline.directionLabel} · {comparisonFee(r.baseline.billedFee)} 元
 					</span>
 				),
 			},
@@ -84,7 +84,7 @@ export function BacktestComparePinnedTrades({
 				numeric: true,
 				render: (r) => (
 					<span className="font-data tabular-nums">
-						{r.variant.count} 笔 · {r.variant.directions} · {comparisonFee(r.variant.billedFee)} 元
+						{r.variant.count} 笔 · {r.variant.directionLabel} · {comparisonFee(r.variant.billedFee)} 元
 					</span>
 				),
 			},

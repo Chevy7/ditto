@@ -93,6 +93,35 @@ function WorkbenchPanel({
 	);
 }
 
+function RunIdentity({ runId }: { readonly runId: string }) {
+	const [status, setStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+
+	async function copy() {
+		setStatus("copying");
+		try {
+			await navigator.clipboard.writeText(runId);
+			setStatus("copied");
+		} catch {
+			setStatus("failed");
+		}
+	}
+
+	return (
+		<div className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
+			<div className="flex items-center justify-between gap-2">
+				<code className="select-all break-all font-mono text-(--color-foreground)">{runId}</code>
+				<Button type="button" size="xs" variant="outline" disabled={status === "copying"} onClick={copy}>
+					复制 ID
+				</Button>
+			</div>
+			<span role="status">
+				{status === "copied" && "已复制"}
+				{status === "failed" && "复制失败，请选中完整 ID 后手动复制"}
+			</span>
+		</div>
+	);
+}
+
 export function BacktestPage(props: BacktestPageProps = {}) {
 	const clock = useReportClock();
 	return <ReportWorkspace key={clock ?? "live"} {...props} clock={clock} />;
@@ -168,7 +197,6 @@ function ReportWorkspace({
 	}
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
 	const [caliberOpen, setCaliberOpen] = useState(false);
-	const [copiedId, setCopiedId] = useState(false);
 	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
 		baselineRunId: baselineId,
@@ -282,15 +310,6 @@ function ReportWorkspace({
 		URL.revokeObjectURL(url);
 		setActiveOverlay(null);
 	}
-
-	const copyRunId = () => {
-		if (typeof navigator !== "undefined" && navigator.clipboard) {
-			void navigator.clipboard.writeText(run.runId).then(() => {
-				setCopiedId(true);
-				window.setTimeout(() => setCopiedId(false), 1800);
-			});
-		}
-	};
 
 	const delistingCount = report?.delistingValuation?.holdings.length ?? 0;
 	const benchmarkLabel = archivedBenchmarkLabel(report);
@@ -791,12 +810,7 @@ function ReportWorkspace({
 						<SheetDescription>查看并复制完整 Run ID、数据版本、费用/退市假设及冻结请求证据。</SheetDescription>
 					</SheetHeader>
 					<div className="mt-4 space-y-3 text-xs">
-						<div className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
-							<code className="break-all font-mono text-(--color-foreground)">{run.runId}</code>
-							<Button type="button" size="xs" variant="outline" onClick={copyRunId}>
-								{copiedId ? "已复制" : "复制 ID"}
-							</Button>
-						</div>
+						<RunIdentity key={run.runId} runId={run.runId} />
 						<BacktestUsage report={report} />
 						<BacktestRequestPanel key={`sheet-${run.runId}`} run={run} />
 					</div>

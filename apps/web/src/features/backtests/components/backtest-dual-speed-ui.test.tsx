@@ -286,7 +286,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 										trade_date: "2024-11-09",
 										instrument_id: 1,
 										symbol: "000001.SZ",
-										direction: "buy",
+										direction: "sell",
 										entry_date: "2024-11-09",
 										exit_date: "2024-11-09",
 										entry_price: 10,
@@ -352,6 +352,10 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		const diffTable = screen.getByTestId("pinned-day-security-diff-table");
 		const rows = diffTable.querySelectorAll("tbody tr");
 		expect(rows[0]).toHaveTextContent("600519.SH");
+		expect(rows[0]).toHaveTextContent("方向 —→买入");
+		expect(rows[1]).toHaveTextContent("方向 买入→卖出");
+		expect(rows[1]).toHaveTextContent("1 笔 · 买入 · 35.06 元");
+		expect(rows[1]).toHaveTextContent("1 笔 · 卖出 · 35.06 元");
 
 		fireEvent.click(screen.getByTestId("collapse-pinned-day-trades"));
 		expect(screen.queryByTestId("pinned-day-trades-panel")).not.toBeInTheDocument();

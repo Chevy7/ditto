@@ -5,6 +5,7 @@ import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRe
 import { billedFeeDifference, comparisonFeeDelta } from "./comparison-fees";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 import { validNav } from "./report-evidence";
+import { sideOf } from "./trade-direction";
 
 /**
  * 多 run 净值叠加视图模型（12-03 定案 + Phase 2 升级）：
@@ -271,6 +272,7 @@ export function computeIntervalComparison(
 export interface PinnedDaySideSummary {
 	readonly count: number;
 	readonly directions: string;
+	readonly directionLabel: string;
 	readonly quantity: number;
 	readonly billedFee: number;
 	readonly commission: number;
@@ -328,11 +330,12 @@ function summarizeSide(
 		(entry) => entry.totalFee ?? fsum([entry.commission, entry.stampDuty, entry.transferFee]),
 	);
 	const slippage = fsum(trades, (trade) => trade.slippage ?? 0);
-	const directions = [...new Set(entries.map((entry) => entry.direction))].join("/");
+	const directions = [...new Set(entries.map((entry) => entry.direction))];
 	const quantity = entries.reduce((acc, entry) => acc + entry.quantity, 0);
 	return {
 		count: entries.length,
-		directions: directions || "—",
+		directions: directions.join("/") || "—",
+		directionLabel: directions.map((side) => sideOf(side).label).join("/") || "—",
 		quantity,
 		billedFee,
 		commission,
@@ -383,7 +386,7 @@ export function buildPinnedDaySecurityComparison(params: {
 
 		const reasons: string[] = [];
 		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
-		if (dirDiff) reasons.push(`方向 ${baseline.directions}→${variant.directions}`);
+		if (dirDiff) reasons.push(`方向 ${baseline.directionLabel}→${variant.directionLabel}`);
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
 		if (feeDiff !== 0) {
 			reasons.push(`费用 ${comparisonFeeDelta(feeDiff, "元")}`);

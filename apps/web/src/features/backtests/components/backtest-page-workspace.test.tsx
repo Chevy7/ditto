@@ -433,6 +433,33 @@ describe("BacktestPage governed workspace", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("已加入对比");
 	});
 
+	it("keeps the full run ID selectable if copying is unavailable or denied, then retries by keyboard", async () => {
+		const user = userEvent.setup();
+		render(<BacktestPage />, { wrapper });
+		await user.click(await screen.findByRole("button", { name: "口径明细与 ID" }));
+		const button = screen.getByRole("button", { name: "复制 ID" });
+		const fallback = "复制失败，请选中完整 ID 后手动复制";
+		const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+		try {
+			Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+			await user.click(button);
+			expect(await screen.findByText(fallback)).toBeVisible();
+			expect(screen.getByText(RUN.run_id, { selector: "code" })).toBeVisible();
+		} finally {
+			if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+			else Reflect.deleteProperty(navigator, "clipboard");
+		}
+		button.focus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByText("已复制")).toBeVisible();
+		expect(await navigator.clipboard.readText()).toBe(RUN.run_id);
+		expect(screen.queryByText(fallback)).toBeNull();
+		vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
+		await user.click(button);
+		expect(await screen.findByText(fallback)).toBeVisible();
+		expect(screen.queryByText("已复制")).toBeNull();
+	});
+
 	it("keeps exact run identity while switching among live report, trade, and audit resources", async () => {
 		const user = userEvent.setup();
 		render(<BacktestPage />, { wrapper });

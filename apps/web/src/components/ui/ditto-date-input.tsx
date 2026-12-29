@@ -105,7 +105,10 @@ export function DittoDateInput({
 						onDraftReadyChange?.(false);
 					}
 				}}
-				onBlur={() => commit(draft)}
+				onBlur={() => {
+					// A focus change must not submit the current value as a new date selection.
+					if (draft !== value) commit(draft);
+				}}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") {
 						commit(draft);
