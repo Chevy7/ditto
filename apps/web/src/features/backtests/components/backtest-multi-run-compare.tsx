@@ -1,15 +1,15 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError } from "@/api/errors";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import type { SavedComparisonEvidenceResponse } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
-import { useReportClock } from "../hooks/use-report-comparison";
+import { buildBacktestCompareHref, MAX_COMPARE_RUNS, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import { useReportClock, useRetryRequiredReport } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXIS_LABELS,
 	commonWindowReturns,
@@ -25,7 +25,7 @@ import {
 	computeIntervalComparison,
 	formatNavPointDiff,
 	formatSignedPp,
-	MAX_COMPARE_RUNS,
+	hasPinnedFeeEvidence,
 	metricsRows,
 	multiRunSeries,
 	runColor,
@@ -33,7 +33,7 @@ import {
 	variantMinusBaselinePointSeries,
 } from "../lib/multi-run-mapping";
 import { alignedBenchmarkPoints, drawdownPoints, formatSignedPercent } from "../lib/nav-chart-mapping";
-import { benchmarkPath, validNav } from "../lib/report-evidence";
+import { benchmarkPath, isMissingReport, requiredReportReason, validNav } from "../lib/report-evidence";
 import {
 	backtestBenchmarkQueryOptions,
 	backtestCompareDivergenceQueryOptions,
@@ -61,7 +61,8 @@ type RunResources = {
 	readonly report: BacktestReport | undefined;
 	readonly reportPending: boolean;
 	readonly reportFailed: boolean;
-	readonly fetchError: { readonly kind: "nav" | "report"; readonly cause: Error } | null;
+	readonly requiredReportMissing: boolean;
+	readonly fetchError: ReturnType<typeof toFetchError>;
 };
 
 export interface BacktestCompareContextState {
@@ -75,6 +76,8 @@ export interface BacktestCompareContextState {
 
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
+	readonly startWithFirstPair?: boolean;
+	readonly onSelectPair?: ((baseline: string, variant: string) => boolean) | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -96,9 +99,9 @@ function unixToIso(sec: number): string {
 	return new Date(sec * 1000).toISOString().slice(0, 10);
 }
 
-function toFetchError(kind: "nav" | "report", error: unknown) {
-	if (error instanceof ApiError && error.status === 404) return null;
-	return { kind, cause: error instanceof Error ? error : new Error(String(error)) };
+function toFetchError(runId: string, kind: "nav" | "report", error: Error, refetch: () => Promise<unknown>) {
+	if (isMissingReport(error)) return null;
+	return { runId, kind, cause: error, retry: () => void refetch() };
 }
 
 function reportOutcome(item: RunResources): ReportReadOutcome {
@@ -120,12 +123,16 @@ function useRunResources(runs: readonly BacktestRun[]) {
 		const reportQuery = reports[index];
 		const navFirstLoad = navQuery?.isLoading ?? false;
 		const navRefetching = navQuery !== undefined && navQuery.fetchStatus !== "idle";
-		const navData = navQuery?.data ?? [];
-		const reportData = reportQuery?.data;
+		// A failed refresh can retain the last successful payload, including after a 404.
+		const navData = navQuery?.isSuccess ? navQuery.data : [];
+		const requiredReportMissing = isMissingReport(navQuery?.error);
+		const reportData = reportQuery?.isSuccess && !requiredReportMissing ? reportQuery.data : undefined;
 		const reportFirstLoad = reportQuery?.isLoading ?? false;
 		const reportRefetching = reportQuery !== undefined && reportQuery.fetchStatus !== "idle";
-		const navError = navQuery?.isError ? toFetchError("nav", navQuery.error) : null;
-		const reportError = reportQuery?.isError ? toFetchError("report", reportQuery.error) : null;
+		const navError = navQuery?.isError ? toFetchError(run.runId, "nav", navQuery.error, navQuery.refetch) : null;
+		const reportError = reportQuery?.isError
+			? toFetchError(run.runId, "report", reportQuery.error, reportQuery.refetch)
+			: null;
 		return {
 			run,
 			nav: navData,
@@ -133,19 +140,19 @@ function useRunResources(runs: readonly BacktestRun[]) {
 			report: reportData,
 			reportPending: reportFirstLoad || (reportRefetching && reportData === undefined),
 			reportFailed: reportError !== null,
-			fetchError: navError ?? reportError,
+			requiredReportMissing,
+			fetchError: reportError ?? navError,
 		};
 	});
-	const refetchAll = () => {
-		for (const result of [...navs, ...reports]) void result.refetch();
-	};
-	return { resources, refetchAll };
+	return resources;
 }
 
 export function BacktestMultiRunCompare({
 	runs,
-	initialBaselineId = null,
-	initialVariantId = null,
+	startWithFirstPair = false,
+	onSelectPair,
+	initialBaselineId: routeBaselineId,
+	initialVariantId: routeVariantId,
 	initialFromDate = null,
 	initialToDate = null,
 	initialPinnedDate = null,
@@ -156,15 +163,20 @@ export function BacktestMultiRunCompare({
 }: BacktestMultiRunCompareProps) {
 	const clock = useReportClock();
 	const suppressContinuePersist = independent || Boolean(clock);
-	const { resources, refetchAll } = useRunResources(runs);
+	const resources = useRunResources(runs);
+	const retryRequiredReport = useRetryRequiredReport();
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
 	const [commonStart, setCommonStart] = useState(initialFromDate ?? "");
 	const [commonEnd, setCommonEnd] = useState(initialToDate ?? "");
+	// Membership changes must not overwrite a hand-picked direction or select a substitute.
+	const [openingIds] = useState(() => (startWithFirstPair ? runs.slice(0, 2).map((run) => run.runId) : []));
+	const initialBaselineId = routeBaselineId ?? openingIds[0] ?? null;
+	const initialVariantId = routeVariantId ?? openingIds[1] ?? null;
 	const [baselineId, setBaselineId] = useState<string | null>(initialBaselineId);
 	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
 	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
-	const [tradesDrawerOpen, setTradesDrawerOpen] = useState(false);
+	const [tradesRequested, setTradesDrawerOpen] = useState(false);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
 
 	useEffect(() => setBaselineId(initialBaselineId), [initialBaselineId]);
@@ -193,6 +205,24 @@ export function BacktestMultiRunCompare({
 	const effectiveBaselineId = availableId(baselineId, variantId);
 	const effectiveVariantId =
 		variantId !== null && variantId === effectiveBaselineId ? null : availableId(variantId, effectiveBaselineId);
+	// Once the default pair has been shown, a failed refresh must not promote
+	// a third report. Keep this local so it never overwrites a manual choice.
+	useEffect(() => {
+		if (baselineId === null && variantId === null && effectiveBaselineId && effectiveVariantId) {
+			setBaselineId(effectiveBaselineId);
+			setVariantId(effectiveVariantId);
+		}
+	}, [baselineId, variantId, effectiveBaselineId, effectiveVariantId]);
+
+	// Returning from a report must restore the selection, even if it cannot be compared yet.
+	const selectedBaselineId = baselineId ?? effectiveBaselineId;
+	const selectedVariantId = variantId ?? effectiveVariantId;
+	function choosePair(baseline: string | null, variant: string | null) {
+		if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant)) return false;
+		setBaselineId(baseline);
+		setVariantId(variant);
+		return true;
+	}
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -434,6 +464,7 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
+	const tradesDrawerOpen = tradesRequested && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -442,13 +473,23 @@ export function BacktestMultiRunCompare({
 	);
 
 	const pinnedSecurityRows = useMemo(() => {
-		if (!pinnedDate || !tradesDrawerOpen) return [];
+		const baselineTrades = baselineDayTradesQuery.data;
+		const variantTrades = variantDayTradesQuery.data;
+		if (!pinnedDate || !tradesDrawerOpen || !baselineTrades || !variantTrades) return null;
+		const baselineFeeStatement = baselineResource?.report?.feeStatement ?? null;
+		const variantFeeStatement = variantResource?.report?.feeStatement ?? null;
+		if (
+			!hasPinnedFeeEvidence(baselineTrades, baselineFeeStatement) ||
+			!hasPinnedFeeEvidence(variantTrades, variantFeeStatement)
+		) {
+			return null;
+		}
 		return buildPinnedDaySecurityComparison({
 			pinnedDate,
-			baselineTrades: baselineDayTradesQuery.data ?? [],
-			variantTrades: variantDayTradesQuery.data ?? [],
-			baselineFeeStatement: baselineResource?.report?.feeStatement ?? null,
-			variantFeeStatement: variantResource?.report?.feeStatement ?? null,
+			baselineTrades,
+			variantTrades,
+			baselineFeeStatement,
+			variantFeeStatement,
 		});
 	}, [
 		baselineDayTradesQuery.data,
@@ -589,9 +630,29 @@ export function BacktestMultiRunCompare({
 
 	return (
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
+			{resources
+				.filter((item) => item.requiredReportMissing)
+				.map(({ run, reportPending, navLoading, fetchError }) => (
+					<div
+						key={run.runId}
+						role="status"
+						className="flex flex-wrap items-center gap-2 text-sm text-(--status-warn-fg)"
+					>
+						<IdentityText value={run.runId} /> {requiredReportReason(fetchError?.cause)}，无法核对净值。
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							disabled={reportPending || navLoading}
+							onClick={() => void retryRequiredReport(run.runId)}
+						>
+							重试核对报告与净值
+						</Button>
+					</div>
+				))}
 			{missingSelection && (
 				<p role="status" className="text-sm text-(--status-warn-fg)">
-					指定对照 {baselineId ?? "待选"} → {variantId ?? "待选"}{" "}
+					指定对照 <IdentityText value={baselineId ?? "待选"} /> → <IdentityText value={variantId ?? "待选"} />{" "}
 					尚不可用。请核对下方报告，或重新选择。图中其他运行仅供查看。
 				</p>
 			)}
@@ -600,7 +661,7 @@ export function BacktestMultiRunCompare({
 					受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
 					{comparison && (
 						<strong className="ml-2" data-testid="full-period-decision">
-							{comparison.variant} − {comparison.baseline} ·{" "}
+							<IdentityText value={comparison.variant} /> − <IdentityText value={comparison.baseline} /> ·{" "}
 							{comparison.analysis.comparison_status === "incomparable_no_overlap"
 								? "全期不可比较"
 								: comparison.analysis.comparison_status === "coincident"
@@ -710,12 +771,11 @@ export function BacktestMultiRunCompare({
 							{navFetchError ? (
 								<div role="alert" data-state="fetch-error" className="flex flex-col items-start gap-2 p-4 text-xs">
 									<p className="font-medium text-(--text-primary)">
-										净值证据读取失败：{describeApiError(navFetchError.cause)}
+										<IdentityText value={navFetchError.runId} /> 净值证据读取失败：
+										{describeApiError(navFetchError.cause)}
 									</p>
-									<p className="text-(--text-secondary)">
-										获取失败不会折算为「未发布」或空净值；缺失记录才表示净值报告未生成。
-									</p>
-									<Button type="button" size="sm" variant="outline" onClick={refetchAll}>
+									<p className="text-(--text-secondary)">已发布的报告指标仍可核对。请重试读取这份报告的净值。</p>
+									<Button type="button" size="sm" variant="outline" onClick={navFetchError.retry}>
 										重试读取所选 run 证据
 									</Button>
 								</div>
@@ -733,8 +793,8 @@ export function BacktestMultiRunCompare({
 								>
 									<p>
 										{memberResources.every((item) => item.nav.length === 0)
-											? "所选回测均缺少净值报告。"
-											: "当前可见回测均缺少净值报告；隐藏的回测中仍有数据，点击图例恢复。"}
+											? "所选回测均无净值序列。"
+											: "当前可见回测均无净值序列；隐藏的回测中仍有数据，点击图例恢复。"}
 									</p>
 									<p>指标差异表仍按各 run report 状态呈现。</p>
 								</div>
@@ -808,11 +868,10 @@ export function BacktestMultiRunCompare({
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
-							onBaselineChange={(next) => {
-								if (next === effectiveVariantId) setVariantId(effectiveBaselineId);
-								setBaselineId(next);
-							}}
-							onVariantChange={setVariantId}
+							onBaselineChange={(next) =>
+								choosePair(next, next === effectiveVariantId ? selectedBaselineId : selectedVariantId)
+							}
+							onVariantChange={(next) => choosePair(selectedBaselineId, next)}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}
 							onToggleTradesDrawer={() => (tradesDrawerOpen ? closeTradesDrawer() : setTradesDrawerOpen(true))}
@@ -864,8 +923,7 @@ export function BacktestMultiRunCompare({
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}
 								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
-									setBaselineId(ev.baseline_run_id);
-									setVariantId(ev.variant_run_id);
+									if (!choosePair(ev.baseline_run_id, ev.variant_run_id)) return;
 									setPinnedDate(ev.cursor_date ?? null);
 									setCommonStart(ev.zoom_start ?? "");
 									setCommonEnd(ev.zoom_end ?? "");
@@ -909,11 +967,12 @@ export function BacktestMultiRunCompare({
 			)}
 
 			<BacktestCompareMetricsTable
+				origin={onSelectPair ? (startWithFirstPair ? "catalog" : "automatic") : "snapshot"}
 				runs={runs}
 				rows={rows}
 				reports={reports}
-				effectiveBaselineId={effectiveBaselineId}
-				effectiveVariantId={effectiveVariantId}
+				selectedBaselineId={selectedBaselineId}
+				selectedVariantId={selectedVariantId}
 				commonStart={commonStart}
 				commonEnd={commonEnd}
 				pinnedDate={pinnedDate}
@@ -939,9 +998,10 @@ export function BacktestMultiRunCompare({
 					className="flex flex-wrap items-center gap-2 border-l-2 border-(--status-warn-fg) pl-3 py-1.5 text-xs"
 				>
 					<span className="text-(--text-primary)">
-						report 证据读取失败：{describeApiError(reportFetchError.cause)}（指标表按「读取失败」标注）
+						<IdentityText value={reportFetchError.runId} /> report 证据读取失败：
+						{describeApiError(reportFetchError.cause)}（指标表按「读取失败」标注）
 					</span>
-					<Button type="button" size="sm" variant="outline" onClick={refetchAll}>
+					<Button type="button" size="sm" variant="outline" onClick={reportFetchError.retry}>
 						重试读取 report 证据
 					</Button>
 				</div>

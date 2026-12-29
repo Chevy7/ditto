@@ -7,7 +7,7 @@ export interface BacktestComparePinnedTradesProps {
 	readonly pinnedDate: string;
 	readonly effectiveBaselineId: string | null;
 	readonly effectiveVariantId: string | null;
-	readonly rows: readonly PinnedDaySecurityDiffRow[];
+	readonly rows: readonly PinnedDaySecurityDiffRow[] | null;
 	readonly baselineLoading: boolean;
 	readonly variantLoading: boolean;
 	readonly baselineError: boolean;
@@ -20,7 +20,7 @@ export function BacktestComparePinnedTrades({
 	pinnedDate,
 	effectiveBaselineId,
 	effectiveVariantId,
-	rows,
+	rows: verifiedRows,
 	baselineLoading,
 	variantLoading,
 	baselineError,
@@ -28,6 +28,7 @@ export function BacktestComparePinnedTrades({
 	onRetry,
 	onClose,
 }: BacktestComparePinnedTradesProps) {
+	const rows = verifiedRows ?? [];
 	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
 	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);
 	const totalFeeDiff = totalVarFee - totalBaseFee;
@@ -109,7 +110,7 @@ export function BacktestComparePinnedTrades({
 					<h4 className="font-semibold text-(--text-primary)">
 						固定日 {pinnedDate} 逐笔成交与实际入账费用对比（差异优先）
 					</h4>
-					{!baselineError && !variantError && !baselineLoading && !variantLoading && (
+					{verifiedRows && !baselineError && !variantError && !baselineLoading && !variantLoading && (
 						<span data-testid="pinned-day-fee-summary" className="font-data tabular-nums">
 							基线 {totalBaseFee.toFixed(2)} 元（{totalBaseCount} 笔） vs 变体 {totalVarFee.toFixed(2)} 元（
 							{totalVarCount} 笔） · 费用差{" "}
@@ -152,6 +153,10 @@ export function BacktestComparePinnedTrades({
 				</div>
 			) : baselineLoading || variantLoading ? (
 				<p className="py-4 text-center text-(--text-secondary)">正在读取 {pinnedDate} 逐笔成交…</p>
+			) : verifiedRows === null ? (
+				<p role="status" data-testid="pinned-day-bills-missing" className="py-3 text-(--status-warn-fg)">
+					缺少完整的逐笔费用依据，无法核对当日笔数和费用差。请查看两份报告的费用账单。
+				</p>
 			) : rows.length === 0 ? (
 				<p data-testid="pinned-day-trades-zero" className="py-3 text-(--text-secondary)">
 					当日基线 0 笔、变体 0 笔（真实零成交）。

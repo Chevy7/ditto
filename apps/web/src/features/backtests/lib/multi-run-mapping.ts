@@ -1,4 +1,5 @@
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
+import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 import { validNav } from "./report-evidence";
@@ -21,11 +22,9 @@ const RUN_COLOR_TOKENS = [
 	"--chart-run-6",
 	"--chart-run-7",
 	"--chart-run-8",
-] as const;
+] as const satisfies readonly string[] & { length: typeof MAX_COMPARE_RUNS };
 
 const RUN_LINE_STYLES: readonly [CockpitLineStyle, ...CockpitLineStyle[]] = ["solid", "dashed", "dotted"];
-
-export const MAX_COMPARE_RUNS = RUN_COLOR_TOKENS.length;
 
 export function runColor(index: number): string {
 	return `var(${RUN_COLOR_TOKENS[index % RUN_COLOR_TOKENS.length]})`;
@@ -291,6 +290,24 @@ export interface PinnedDaySecurityDiffRow {
 	readonly feeDiff: number;
 	/** 变体 − 基线 成交笔数差 */
 	readonly countDiff: number;
+}
+
+/** 缺账单时接口可能回退到已平仓记录，空列表不能证明当日零成交。 */
+export function hasPinnedFeeEvidence(
+	trades: readonly BacktestTradeRecord[],
+	statement: BacktestFeeStatement | null,
+): boolean {
+	if (statement !== null) return true;
+	return (
+		trades.length > 0 &&
+		trades.every(
+			(trade) =>
+				Number.isFinite(trade.commission) &&
+				Number.isFinite(trade.stampDuty) &&
+				Number.isFinite(trade.transferFee) &&
+				Number.isFinite(trade.totalFee),
+		)
+	);
 }
 
 function summarizeSide(

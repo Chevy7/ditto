@@ -2,6 +2,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useContext } from "react";
 import { useSignalPlansProgress } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
 
 interface DomainSubNavProps {
@@ -16,19 +17,21 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 }
 
 function PortfolioSignalsPendingBadge() {
-	const signalPlansProgress = useSignalPlansProgress({ enabled: true });
+	const live = useQueryClockStore((state) => state.mode === "live");
+	const signalPlansProgress = useSignalPlansProgress({ enabled: live });
 	const pendingSignalCount = signalPlansProgress.plans.filter(
 		(plan) => plan.status !== "vetoed" && plan.progress.remaining_shares > 0,
 	).length;
-	if (pendingSignalCount <= 0) {
+	if (signalPlansProgress.query.isError || pendingSignalCount <= 0) {
 		return null;
 	}
 	return (
 		<span
 			data-testid="sub-nav-signals-pending-badge"
+			title="全账户跨日有未确认余量的计划，含已停执余量，排除已否决"
 			className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--brand-accent) px-1 font-tabular text-xs leading-none font-semibold text-(--brand-accent-fg)"
 		>
-			{pendingSignalCount}
+			跨日 {pendingSignalCount}
 		</span>
 	);
 }
@@ -36,7 +39,7 @@ function PortfolioSignalsPendingBadge() {
 /**
  * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
  * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
- * Shows a live pending-review badge count on `/portfolio/signals` when `> 0`.
+ * Shows the cross-day count of non-vetoed plans with unconfirmed shares on `/portfolio/signals` when `> 0`.
  */
 export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 	const { pathname } = useLocation();

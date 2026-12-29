@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { defaultParseSearch, Link } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
@@ -29,7 +29,14 @@ type SafeContinueRoute =
 function extractSearchRecord(href: string): Record<string, unknown> {
 	try {
 		const url = new URL(href, "http://ditto.local");
-		return Object.fromEntries(url.searchParams.entries());
+		if (url.pathname === "/research/factors") return Object.fromEntries(url.searchParams.entries());
+		const search: Record<string, unknown> = { ...defaultParseSearch(url.search) };
+		// V1 bookmarks wrote unquoted ids. Restore their original digits, even beyond Number precision.
+		for (const key of ["runs", "baseline", "variant"]) {
+			const values = url.searchParams.getAll(key);
+			if (values.length === 1 && typeof search[key] === "number") search[key] = values[0];
+		}
+		return search;
 	} catch {
 		return {};
 	}

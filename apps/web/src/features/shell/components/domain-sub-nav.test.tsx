@@ -1,5 +1,10 @@
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { signalPlanKeys } from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { server } from "@/test/setup-msw";
 import { DomainSubNav } from "./domain-sub-nav";
 
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/markets" });
@@ -21,6 +26,8 @@ describe("DomainSubNav", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
+
+	afterEach(() => useQueryClockStore.getState().reset());
 
 	it("does not render on Today (home) domain", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/" });
@@ -44,6 +51,43 @@ describe("DomainSubNav", () => {
 		expect(screen.getByRole("link", { name: "次日信号" })).toHaveAttribute("href", "/portfolio/signals");
 		expect(screen.getByRole("link", { name: "组合风险" })).toHaveAttribute("href", "/portfolio/risk");
 		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
+	});
+
+	it("hides cached live pending counts in historical mode and restores them on return until refresh fails", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(signalPlanKeys.list(), [
+			{ plan_id: "future", instrument_id: 42, status: "pending", progress: { remaining_shares: 700 } },
+			{
+				plan_id: "stopped",
+				instrument_id: 43,
+				status: "partially_booked",
+				stopped_remaining_shares: 300,
+				progress: { remaining_shares: 300 },
+			},
+			{
+				plan_id: "confirmed",
+				instrument_id: 44,
+				status: "pending",
+				progress: { remaining_shares: 0, confirmed_pending_shares: 700 },
+			},
+			{ plan_id: "blocked", instrument_id: 45, status: "vetoed", progress: { remaining_shares: 100 } },
+		]);
+		const badge = () => screen.queryByTestId("sub-nav-signals-pending-badge");
+		render(
+			<QueryClientProvider client={client}>
+				<DomainSubNav activeDomain="portfolio" />
+			</QueryClientProvider>,
+		);
+		expect(badge()).toHaveTextContent("跨日 2");
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-01", "PRE_OPEN"));
+		expect(badge()).toBeNull();
+		expect(screen.getByRole("link", { name: "次日信号" })).toHaveAttribute("href", "/portfolio/signals");
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(badge()).toHaveTextContent("跨日 2");
+		expect(badge()).toHaveAttribute("title", "全账户跨日有未确认余量的计划，含已停执余量，排除已否决");
+		server.use(http.get("/api/v1/portfolio/signal-plans", () => new HttpResponse(null, { status: 503 })));
+		await client.refetchQueries({ queryKey: signalPlanKeys.list() });
+		await waitFor(() => expect(badge()).toBeNull());
 	});
 
 	it("renders all persistent System sub-navigation tabs", () => {

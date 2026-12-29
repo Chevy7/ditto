@@ -4,7 +4,8 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
-import { useReportClock } from "../hooks/use-report-comparison";
+import type { BacktestRouteSearch } from "@/lib/recent-research";
+import type { InlineComparison } from "../hooks/use-report-comparison";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -25,18 +26,21 @@ import type { BacktestRun } from "../types";
 
 export interface BacktestRunInspectorProps {
 	readonly selected: BacktestRun | null;
+	readonly caliber: InlineComparison;
 	readonly compareRuns: readonly BacktestRun[];
+	readonly compareSearch?: BacktestRouteSearch;
 	readonly directCompareHref: string | null;
 	readonly pinnedDate: string | null;
 }
 
 export function BacktestRunInspector({
+	caliber,
 	selected,
 	compareRuns,
 	directCompareHref,
+	compareSearch,
 	pinnedDate,
 }: BacktestRunInspectorProps) {
-	const clock = useReportClock();
 	const router = useRouter({ warn: false });
 	const progress = selected ? runProgress(selected) : null;
 	const baseline = compareRuns[0] ?? null;
@@ -46,7 +50,7 @@ export function BacktestRunInspector({
 		backtestDivergenceHeadlineQueryOptions(
 			baseline?.runId ?? "",
 			variant?.runId ?? "",
-			Boolean(baseline && variant && baseline.runId !== variant.runId),
+			Boolean(caliber.state === "ready" && baseline && variant && baseline.runId !== variant.runId),
 		),
 	);
 
@@ -178,15 +182,11 @@ export function BacktestRunInspector({
 								</a>
 							)}
 							{directCompareHref &&
-								(router && compareRuns[0]?.runId ? (
+								(router && compareSearch && baseline && variant ? (
 									<Link
 										to="/research/backtests/$id"
-										params={{ id: compareRuns[0].runId }}
-										search={{
-											...(!clock ? { runs: compareRuns.map((r) => r.runId).join(",") } : {}),
-											tab: "compare",
-											...(!clock && pinnedDate ? { pinnedDate } : {}),
-										}}
+										params={{ id: baseline.runId }}
+										search={compareSearch}
 										onClick={() => {
 											useNavigationTrailStore.getState().pushFrame({
 												route: "/research/backtests",
@@ -222,11 +222,14 @@ export function BacktestRunInspector({
 							<h3 className="font-semibold text-(--text-primary)">首分歧归因（基线 vs 变体）</h3>
 							{pinnedDate && <span className="font-data text-xs text-(--brand-accent)">锚点 {pinnedDate}</span>}
 						</div>
-						<p className="text-(--text-secondary)">
-							基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
-							{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
-						</p>
-						{divergenceQuery.isLoading ? (
+						{directCompareHref && (
+							<p className="text-(--text-secondary)">
+								基线：{backtestDisplayTitle(baseline)} （修订 {baseline.strategyVersion || "—"}） · 变体：
+								{backtestDisplayTitle(variant)} （修订 {variant.strategyVersion || "—"}）
+							</p>
+						)}
+						{caliber.notice && <p className="text-(--text-secondary)">{caliber.notice}</p>}
+						{caliber.state !== "ready" ? null : divergenceQuery.isLoading ? (
 							<p className="text-(--text-tertiary)">正在计算首次收益与持仓分歧日…</p>
 						) : divergenceQuery.isError ? (
 							<p className="text-(--text-secondary)">分歧归因暂不可用（{describeApiError(divergenceQuery.error)}）</p>

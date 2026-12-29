@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { getStatusHint } from "@/lib/status-hint-bus";
 import { server } from "@/test/setup-msw";
 import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { selectReplayTrade } from "../model/review-view-model";
@@ -57,7 +58,13 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(slider).toHaveAttribute("role", "slider");
 		expect(slider).toHaveAttribute("tabindex", "0");
 
-		slider.focus();
+		act(() => slider.focus());
+		expect(getStatusHint()).toContain("步进");
+		const blind = screen.getByRole("button", { name: "独立样本盲测" });
+		act(() => blind.focus());
+		expect(blind).toHaveFocus();
+		expect(getStatusHint()).toBeNull();
+		act(() => slider.focus());
 		// Step through waterfall steps via ArrowRight until reaching timing leg (which has linked trades)
 		fireEvent.keyDown(slider, { key: "ArrowRight" }); // friction
 		fireEvent.keyDown(slider, { key: "ArrowRight" }); // paper
@@ -69,6 +76,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.tab();
 		expect(document.activeElement).toHaveTextContent(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
 		expect(document.activeElement).toHaveAttribute("data-testid", "waterfall-evidence-case-trd-1");
+		expect(getStatusHint()).toContain("回放成交");
 		await user.tab({ shift: true });
 		expect(slider).toHaveFocus();
 		await user.keyboard("{ArrowRight}");
@@ -80,6 +88,8 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.tab();
 		expect(document.activeElement).toHaveTextContent("贵州茅台");
 		expect(document.activeElement).toHaveTextContent("等待公告落地");
+		expect(getStatusHint()).toContain("展开否决依据");
+		expect(getStatusHint()).not.toContain("回放");
 		await user.keyboard("{Escape}");
 		expect(slider).toHaveFocus();
 		expect(slider).toHaveAttribute("aria-valuenow", "4");

@@ -85,6 +85,15 @@ function asTargetElement(target: EventTarget | null): TargetElementLike | null {
 	return target as TargetElementLike;
 }
 
+// Native auto popovers consume one Escape before chart pins and route history.
+export function nativePopoverOwnsEscape(): boolean {
+	return (
+		typeof HTMLElement !== "undefined" &&
+		typeof HTMLElement.prototype.showPopover === "function" &&
+		document.querySelector('[popover="auto"]:popover-open') !== null
+	);
+}
+
 export function isEditableTarget(target: EventTarget | null): boolean {
 	const el = asTargetElement(target);
 	if (!el) return false;
@@ -230,6 +239,7 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 			// One physical press is one unwind step: auto-repeat must not pop several layers.
 			if (event.repeat) return;
 			clearChord();
+			if (nativePopoverOwnsEscape()) return;
 			// Strict layered unwind: 1) modal (CommandPalette / topbar popovers) -> 2) default (local drawers/splits) -> 3) fallback (trail.pop).
 			const reversed = [...state.subscribers].reverse();
 			const ordered = [

@@ -999,7 +999,8 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                         hit_value=0.96,
                         threshold=0.5,
                         metric_label="mom_5d",
-                        prev_rank=16,
+                        # Maotai was absent from the previous snapshot.
+                        prev_rank=None,
                         stay_days=1,
                     ),
                     ScreenerCandidate(

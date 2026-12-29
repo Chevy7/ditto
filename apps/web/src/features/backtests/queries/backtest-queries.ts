@@ -16,6 +16,7 @@ import {
 import { fetchClassicBacktestRecipes } from "../api/dual-speed";
 import { listResearchJudgments } from "../api/research-judgments";
 import { divergenceLabel } from "../lib/divergence-readings";
+import { isMissingReport } from "../lib/report-evidence";
 import { isBacktestInProgress } from "../types";
 
 export const backtestKeys = {
@@ -121,6 +122,7 @@ export function observedBacktestRunQueryOptions(runId: string, mode: "follow" | 
 export function backtestNavQueryOptions(
 	runId: string,
 	options?: {
+		readonly enabled?: boolean;
 		readonly staleTime?: number | undefined;
 		readonly retry?: boolean | number | "inherit" | undefined;
 		readonly throwOnError?: boolean | undefined;
@@ -130,7 +132,9 @@ export function backtestNavQueryOptions(
 	return queryOptions({
 		queryKey: backtestKeys.nav(runId),
 		queryFn: () => fetchBacktestNav(runId),
-		enabled: Boolean(runId),
+		// A first-load 404 must survive remount, reconnect and changes to the other selections.
+		// Explicit retries can still fetch this key after the user checks the report.
+		enabled: ({ state }) => Boolean(runId) && (options?.enabled ?? true) && !isMissingReport(state.error),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 		...(options?.throwOnError !== undefined ? { throwOnError: options.throwOnError } : {}),
 		...(retry === "inherit" ? {} : { retry: retry ?? false }),

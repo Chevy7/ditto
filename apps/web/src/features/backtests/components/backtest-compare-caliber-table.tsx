@@ -1,8 +1,6 @@
 import { useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
-import { buildBacktestCompareHref } from "@/lib/recent-research";
-import { useReportClock } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXES,
 	CALIBER_AXIS_LABELS,
@@ -15,6 +13,7 @@ import type { MultiRunMetricsRow } from "../lib/multi-run-mapping";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
 import type { BacktestReport, BacktestRun } from "../types";
 import { BacktestRunCoverage } from "./backtest-run-coverage";
+import { type ComparisonOrigin, ComparisonReportLink } from "./comparison-report-link";
 
 export function CaliberTable({
 	facts,
@@ -108,8 +107,9 @@ export interface BacktestCompareMetricsTableProps {
 		string,
 		{ readonly report: BacktestReport | undefined; readonly pending: boolean; readonly failed: boolean }
 	>;
-	readonly effectiveBaselineId: string | null;
-	readonly effectiveVariantId: string | null;
+	readonly selectedBaselineId: string | null;
+	readonly selectedVariantId: string | null;
+	readonly origin: ComparisonOrigin;
 	readonly commonStart: string;
 	readonly commonEnd: string;
 	readonly pinnedDate: string | null;
@@ -119,13 +119,14 @@ export function BacktestCompareMetricsTable({
 	runs,
 	rows,
 	reports,
-	effectiveBaselineId,
-	effectiveVariantId,
+	selectedBaselineId,
+	selectedVariantId,
+	origin,
 	commonStart,
 	commonEnd,
 	pinnedDate,
 }: BacktestCompareMetricsTableProps) {
-	const clock = useReportClock();
+	const runIds = useMemo(() => runs.map((run) => run.runId), [runs]);
 	const metricsColumns = useMemo<readonly DittoTableColumn<MultiRunMetricsRow>[]>(
 		() => [
 			{
@@ -134,28 +135,18 @@ export function BacktestCompareMetricsTable({
 				alwaysVisible: true,
 				sortable: true,
 				sortKey: "runId",
-				render: (r) => {
-					const reportHref = clock
-						? buildBacktestCompareHref({ primaryRunId: r.runId, tab: "overview" })
-						: buildBacktestCompareHref({
-								primaryRunId: r.runId,
-								tab: "overview",
-								runs: runs.map((item) => item.runId),
-								baseline: effectiveBaselineId,
-								variant: effectiveVariantId,
-								from: commonStart || null,
-								to: commonEnd || null,
-								pinnedDate,
-							});
-					return (
-						<a
-							href={reportHref}
-							className="font-data text-(--text-primary) underline-offset-2 hover:text-(--brand-accent) hover:underline"
-						>
-							{r.runId}
-						</a>
-					);
-				},
+				render: (r) => (
+					<ComparisonReportLink
+						runId={r.runId}
+						runIds={runIds}
+						origin={origin}
+						baseline={selectedBaselineId}
+						variant={selectedVariantId}
+						from={commonStart}
+						to={commonEnd}
+						pinnedDate={pinnedDate}
+					/>
+				),
 			},
 			{
 				id: "period",
@@ -203,7 +194,7 @@ export function BacktestCompareMetricsTable({
 				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[clock, commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
+		[commonEnd, commonStart, selectedBaselineId, selectedVariantId, pinnedDate, reports, runIds, origin],
 	);
 
 	return (

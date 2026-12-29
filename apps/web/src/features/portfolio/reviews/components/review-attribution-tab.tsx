@@ -138,6 +138,9 @@ export function ReviewAttributionTab({
 	};
 	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
 	const linkedVetoIds = activeWaterfallLeg?.linked_veto_ids ?? [];
+	const caseActions = [linkedVetoIds.length > 0 && "展开否决依据", evidenceRailTrades.length > 0 && "回放成交 K 线"]
+		.filter(Boolean)
+		.join(" · ");
 	const deltaPoints = activeWaterfallLeg ? activeWaterfallLeg.delta_return * 100 : null;
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
 	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
@@ -358,9 +361,7 @@ export function ReviewAttributionTab({
 					)}
 				</div>
 				{activeWaterfallLeg?.detail_note && <p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>}
-				{(linkedVetoIds.length > 0 || evidenceRailTrades.length > 0) && (
-					<p className="text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</p>
-				)}
+				{caseActions && <p className="text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</p>}
 				{linkedVetoIds.length > 0 && (
 					<ul data-testid="waterfall-evidence-vetoes" className="divide-y divide-(--border-subtle)">
 						{linkedVetoIds.map((id) => {
@@ -591,7 +592,7 @@ export function ReviewAttributionTab({
 			left={leftPane}
 			right={rightPane}
 			leftHint="←/→ 步进 8 步归因瀑布 · 点击日期查看当日明细"
-			rightHint="点击个案打开 K 线回放抽屉 · Esc 返回原位"
+			{...(caseActions ? { rightHint: `${caseActions} · 个案中 Esc 返回当前步骤` } : {})}
 		/>
 	);
 }
