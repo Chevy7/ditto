@@ -2206,3 +2206,62 @@ def test_missing_ratio_preserves_only_plausible_known_quantity(
     total = aggregate_share_float_by_unlock_date(rows)
     assert total.item(0, "unlock_share_ratio") is None
     assert total.item(0, "unlock_shares") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("holders", "ratios", "stored", "daily"),
+    [
+        (["甲"] * 3, [101, None, 0], [(None, None)], (None, None)),
+        (["甲"] * 3, [60, None, 41], [(None, None)], (None, None)),
+        (["甲"] * 3, [60, None, 40], [(100.0, None)], (100.0, None)),
+        (["甲"] * 3, [60, 0, 41], [(100.0, 1.01)], (None, None)),
+        (
+            ["甲", "乙", "丙"],
+            [60, None, 41],
+            [(20.0, 0.6), (30.0, None), (50.0, 0.41)],
+            (None, None),
+        ),
+    ],
+)
+def test_split_unlock_known_excess_survives_missing_ratio(
+    tmp_path: Path,
+    holders: list[str],
+    ratios: list[int | None],
+    stored: list[tuple[float | None, float | None]],
+    daily: tuple[float | None, float | None],
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "平安银行", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            assert api_name == "share_float"
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 3,
+                    "ann_date": ["20260501"] * 3,
+                    "float_date": ["20260601"] * 3,
+                    "float_share": [20, 30, 50],
+                    "float_ratio": ratios,
+                    "holder_name": holders,
+                    "share_type": ["首发"] * 3,
+                }
+            )
+
+    fetched = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 1),
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    assert fetched.select(fields).rows() == stored
+    calendar = aggregate_share_float_by_unlock_date(fetched)
+    assert calendar.select(fields).rows() == [daily]

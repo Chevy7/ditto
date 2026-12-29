@@ -93,7 +93,7 @@ it("rereads after a committed PUT loses its reply, never writing a stale replace
 		await user.click(screen.getByTestId("factor-universe-add-member-btn"));
 	};
 	await add("000001");
-	await screen.findByText(/成员修改未确认/);
+	expect(await screen.findByText(/成员修改未确认/)).not.toHaveTextContent("读取失败");
 	expect(del()).toBeDisabled();
 	expect(screen.getByTestId("factor-universe-add-member-btn")).toBeDisabled();
 	readingFailed = false;

@@ -12,6 +12,8 @@ export interface SystemOverviewRightProps {
 	readonly onInspectWatermarks: () => void;
 	readonly pruningCache: boolean;
 	readonly bootstrapStatus: BootstrapStatus | undefined;
+	readonly bootstrapIssue: string | null;
+	readonly onRetryBootstrapStatus: () => void;
 	readonly bootstrapStartDate: string;
 	readonly bootstrapEndDate: string;
 	readonly bootstrapPending: boolean;
@@ -50,6 +52,8 @@ export function SystemOverviewRight({
 	onInspectWatermarks,
 	pruningCache,
 	bootstrapStatus,
+	bootstrapIssue,
+	onRetryBootstrapStatus,
 	bootstrapStartDate,
 	bootstrapEndDate,
 	bootstrapPending,
@@ -393,16 +397,16 @@ export function SystemOverviewRight({
 				</section>
 			)}
 
-			{/* 4. Cold-Start 26-Table Bootstrap */}
+			{/* 4. Cold-start history bootstrap */}
 			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-2">
 				<div className="flex items-center justify-between gap-2">
-					<h2 className="font-semibold text-(--text-primary)">冷启动 26 表全量历史回补</h2>
+					<h2 className="font-semibold text-(--text-primary)">冷启动历史回补</h2>
 					<Button
 						type="button"
 						size="xs"
 						variant="outline"
 						data-testid="system-bootstrap-start-btn"
-						disabled={bootstrapPending || bootstrapStatus?.status === "running" || invalidRange}
+						disabled={!bootstrapStatus || bootstrapStatus.status === "running" || invalidRange}
 						onClick={onStartBootstrap}
 					>
 						{bootstrapStatus?.status === "running" ? "回补中…" : bootstrapPending ? "启动中…" : "启动历史回补"}
@@ -431,6 +435,18 @@ export function SystemOverviewRight({
 					</div>
 				</div>
 				{invalidRange && <p className="mt-1 text-(--status-warn-fg)">请补全有效日期，起始日不能晚于截至日。</p>}
+				{bootstrapIssue ? (
+					<div className="mt-2 flex items-center gap-2">
+						<p role="alert" className="max-h-20 min-w-0 flex-1 overflow-y-auto text-(--status-warn-fg) wrap-anywhere">
+							{bootstrapIssue}
+						</p>
+						<Button type="button" size="xs" variant="outline" onClick={onRetryBootstrapStatus}>
+							重试读取回补进度
+						</Button>
+					</div>
+				) : !bootstrapStatus && !bootstrapPending ? (
+					<p role="status">正在核对历史回补进度…</p>
+				) : null}
 				{bootstrapStatus && (
 					<div className="mt-2 space-y-1">
 						<p data-testid="system-bootstrap-summary" className="font-data tabular-nums text-(--text-secondary)">
@@ -440,7 +456,7 @@ export function SystemOverviewRight({
 						</p>
 						{bootstrapStatus.status !== "idle" && (
 							<progress
-								aria-label="26 表历史回补进度"
+								aria-label={`${bootstrapStatus.total_datasets} 表历史回补进度`}
 								data-testid="system-bootstrap-progress"
 								max={100}
 								value={Math.max(0, Math.min(100, bootstrapStatus.progress_pct))}

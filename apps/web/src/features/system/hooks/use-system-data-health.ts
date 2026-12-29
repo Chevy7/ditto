@@ -227,6 +227,8 @@ export function useSystemBootstrapMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (request: BootstrapActionRequest) => startSystemBootstrap(request),
+		// The action may have started even when the POST receipt was lost.
+		onError: () => queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.bootstrapStatus }),
 		onSuccess: (status) => {
 			queryClient.setQueryData(systemDataHealthKeys.bootstrapStatus, status);
 			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });

@@ -255,8 +255,14 @@ export function useSignalsBatchBasket({
 
 	const lost = orderSignals.length !== batchSelectedIds.length;
 	const awaitingReceipt = batchSelectedIds.some(hasPendingReceipt);
+	const droppedProposal = orderSignals.some(
+		(row, index) => proposals.has(row.signal_id) && selectedBatchItems[index]?.proposed_shares == null,
+	);
 	const staleReview =
-		restored === null || !restored.every(matchesPlan) || exclusions.length !== excludeRemainingSignalIds.length;
+		droppedProposal ||
+		restored === null ||
+		!restored.every(matchesPlan) ||
+		exclusions.length !== excludeRemainingSignalIds.length;
 	const ambiguous = orderSignals.find((row) => unresolved?.has(row.signal_id));
 	const reviewError = ambiguous
 		? `${ambiguous.ticker} 计划归属或方向不明`

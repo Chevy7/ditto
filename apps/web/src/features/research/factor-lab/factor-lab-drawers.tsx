@@ -8,7 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useInstrumentSearchOptions } from "@/entities/instrument";
-import { describeApiError } from "@/lib/api-error-text";
+import { apiErrorDetail, describeApiError } from "@/lib/api-error-text";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";
@@ -241,13 +241,13 @@ export function FactorUniverseDrawer({
 							{(commands.remove.isError || commands.remove.data === false) && (
 								<p role="alert">
 									删除未确认。{readIssue ? "请先重查目录。" : "已重新读取，请核对当前目录。"}
-									{commands.remove.isError && describeApiError(commands.remove.error)}
+									{commands.remove.isError && apiErrorDetail(commands.remove.error)}
 								</p>
 							)}
 							{commands.update.isError && (
 								<p role="alert">
 									成员修改未确认。{readIssue ? "重查成功后再操作。" : "已重新读取，请核对当前成员。"}
-									{describeApiError(commands.update.error)}
+									{apiErrorDetail(commands.update.error)}
 								</p>
 							)}
 							{(membersQuery.isError || membersQuery.isPaused) && (
@@ -375,7 +375,7 @@ export function FactorUniverseDrawer({
 						</div>
 						{commands.create.isError && (
 							<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-								创建资产池失败：{describeApiError(commands.create.error)}
+								创建资产池失败：{apiErrorDetail(commands.create.error)}
 							</p>
 						)}
 						<Button type="submit" size="xs" disabled={commands.create.isPending}>

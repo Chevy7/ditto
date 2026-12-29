@@ -40,6 +40,7 @@ from ditto_data.ingestion.fetchers._fetcher_primitives import (
 from ditto_data.lake.contracts import get_lake_field_contract
 from ditto_data.lake.corporate_events import (
     enrich_event_lifecycle_columns,
+    known_unlock_ratio_exceeds_one,
     unlock_total,
 )
 from ditto_data.lake.schemas import (
@@ -524,7 +525,15 @@ def fetch_smart_share_float_range(
     aggregated = (
         shaped.group_by(pk_cols, maintain_order=True)
         .agg(
-            unlock_total("unlock_shares"),
+            # An incomplete ratio loses its known excess on merge. Keep complete
+            # values for audit and let the day-level check suppress valuation.
+            pl.when(
+                pl.col("unlock_share_ratio").is_null().any()
+                & known_unlock_ratio_exceeds_one()
+            )
+            .then(None)
+            .otherwise(unlock_total("unlock_shares"))
+            .alias("unlock_shares"),
             unlock_total("unlock_share_ratio"),
         )
         .select(

@@ -8,12 +8,16 @@ export function comparisonFee(value: number, precision: "cents" | "detail" = "de
 
 export function billedFeeDifference(variant: number, baseline: number): number {
 	const difference = variant - baseline;
-	return Math.abs(difference) <= Number.EPSILON * Math.max(Math.abs(variant), Math.abs(baseline)) ? 0 : difference;
+	// 相减误差取决于两侧金额。只校正零和一分边界，不先把真实的分内差额舍入到分。
+	const tolerance = Math.min(0.0000005, Number.EPSILON * Math.max(Math.abs(variant), Math.abs(baseline)));
+	if (Math.abs(difference) <= tolerance) return 0;
+	if (Math.abs(Math.abs(difference) - 0.01) <= tolerance) return Math.sign(difference) * 0.01;
+	return difference;
 }
 
 export function comparisonFeeDelta(value: number, unit: "¥" | "元", precision: "cents" | "detail" = "detail"): string {
 	const magnitude = Math.abs(value);
-	if (magnitude > 0 && magnitude < 0.01 - Number.EPSILON) {
+	if (magnitude > 0 && magnitude < 0.01) {
 		return `${value > 0 ? "增加" : "减少"}不足 0.01 元`;
 	}
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";

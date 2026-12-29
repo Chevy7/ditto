@@ -928,6 +928,7 @@ function SignalsPageSession({
 						</div>
 					)}
 					<SignalBatchSimulationPanel
+						reviewError={wb.reviewError}
 						awaitingReceipt={wb.batchAwaitingReceipt}
 						accountId={effectiveManualId}
 						signalDate={signalDate}

@@ -19,6 +19,7 @@ __all__ = [
     "classify_and_dedup_repurchases",
     "enrich_event_lifecycle_columns",
     "filter_implemented_etf_dividends",
+    "known_unlock_ratio_exceeds_one",
     "latest_unlock_disclosures",
     "sessionize_repurchase_events",
     "unlock_event_key",
@@ -94,6 +95,12 @@ def _unlock_values(column: str) -> pl.Expr:
     # Source ratios have up to eight observed decimal places. Keep extra digits
     # through split rows, batches and days, independent of parallel sum order.
     return values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
+
+
+def known_unlock_ratio_exceeds_one() -> pl.Expr:
+    """Missing values cannot undo an excess already established by positive ratios."""
+    ratios = _unlock_values("unlock_share_ratio")
+    return ratios.filter(ratios > 0).sum() > 1
 
 
 def unlock_total(column: str) -> pl.Expr:
@@ -182,12 +189,11 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
             else pl.lit(None, dtype=pl.String).alias("share_type")
         ),
     ]
-    # Missing ratios preclude a total but cannot undo known excess.
-    if "unlock_share_ratio" in cols:
-        ratios = _unlock_values("unlock_share_ratio")
-        over_limit = ratios.filter(ratios > 0).sum() > 1
-    else:
-        over_limit = pl.lit(False)
+    over_limit = (
+        known_unlock_ratio_exceeds_one()
+        if "unlock_share_ratio" in cols
+        else pl.lit(False)
+    )
     # Only inspect versions visible and active at the decision clock. Retain
     # the original batches for drill-down, but never value a disputed total.
     daily = (

@@ -80,7 +80,8 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		render(<SystemPage />, { wrapper: createWrapper() });
 
 		const panel = await screen.findByTestId("system-bootstrap-panel");
-		expect(panel).toHaveTextContent("冷启动 26 表全量历史回补");
+		expect(panel).toHaveTextContent("冷启动历史回补");
+		expect(await screen.findByTestId("system-bootstrap-summary")).toHaveTextContent("0/26 表完成");
 
 		await user.click(screen.getByTestId("system-bootstrap-start-btn"));
 		await waitFor(() => expect(startedBody).toMatchObject({ start_date: "2025-01-01", run_async: true }));

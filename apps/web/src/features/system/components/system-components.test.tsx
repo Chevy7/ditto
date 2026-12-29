@@ -228,7 +228,7 @@ describe("SystemPage v2", () => {
 		const start = await screen.findByTestId("system-bootstrap-start-date");
 		const end = screen.getByTestId("system-bootstrap-end-date");
 		const run = screen.getByTestId("system-bootstrap-start-btn");
-		expect(run).toBeEnabled();
+		await waitFor(() => expect(run).toBeEnabled());
 		fireEvent.change(start, { target: { value: "2026-02-" } });
 		expect(run).toBeDisabled();
 		fireEvent.keyDown(start, { key: "Enter" });
@@ -704,6 +704,58 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("TCP timeout");
 	});
 
+	it.each([false, true])(
+		"checks a lost bootstrap receipt before restart (first read fails: %s)",
+		async (firstReadFails) => {
+			let writes = 0;
+			let failStatus = false;
+			let completed = 0;
+			server.use(
+				http.get("/api/v1/system/bootstrap-status", () => {
+					if (failStatus) return HttpResponse.json({ detail: "status unavailable" }, { status: 503 });
+					return HttpResponse.json({
+						data: {
+							job_id: writes ? "first-job" : null,
+							status: writes ? "running" : "idle",
+							total_datasets: 34,
+							completed_datasets: completed,
+							failed_datasets: 0,
+							progress_pct: (completed / 34) * 100,
+							datasets: [],
+						},
+					});
+				}),
+				http.post("/api/v1/system/actions/bootstrap", () => {
+					writes += 1;
+					completed = 2;
+					failStatus = firstReadFails;
+					return HttpResponse.json({ detail: "lost receipt" }, { status: 503 });
+				}),
+			);
+			render(<SystemPage />, { wrapper: createWrapper() });
+			expect(await screen.findByTestId("system-bootstrap-summary")).toHaveTextContent("0/34 表完成");
+			const start = screen.getByTestId("system-bootstrap-start-btn");
+			fireEvent.click(start);
+			expect(await screen.findByTestId("system-action-receipt")).toHaveTextContent("结果待核");
+			if (firstReadFails) expect(screen.queryByTestId("system-bootstrap-summary")).not.toBeInTheDocument();
+			expect(start).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: "关闭回执" }));
+			expect(start).toBeDisabled();
+			if (firstReadFails) {
+				failStatus = false;
+				fireEvent.click(screen.getByRole("button", { name: "重试读取回补进度" }));
+			}
+			expect(await screen.findByTestId("system-bootstrap-summary")).toHaveTextContent("2/34 表完成");
+			expect(screen.getByRole("progressbar", { name: "34 表历史回补进度" })).toBeInTheDocument();
+			expect(start).toBeDisabled();
+			completed = 3;
+			fireEvent.click(screen.getByTestId("system-refresh"));
+			await waitFor(() => expect(screen.getByTestId("system-bootstrap-summary")).toHaveTextContent("3/34 表完成"));
+			expect(start).toBeDisabled();
+			expect(writes).toBe(1);
+		},
+	);
+
 	it("surfaces Chinese error receipt when bootstrap mutation fails", async () => {
 		server.use(
 			http.post(
@@ -714,6 +766,7 @@ describe("SystemPage v2", () => {
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
 		const startBtn = await screen.findByTestId("system-bootstrap-start-btn");
+		await waitFor(() => expect(startBtn).toBeEnabled());
 		fireEvent.click(startBtn);
 		const receipt = await screen.findByTestId("system-action-receipt");
 		expect(receipt).toHaveTextContent("历史回补请求被拒绝");

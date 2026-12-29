@@ -39,6 +39,22 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const pruneCacheMutation = usePruneIntradayCacheMutation();
 	const bootstrapStatusQuery = useSystemBootstrapStatus();
 	const bootstrapMutation = useSystemBootstrapMutation();
+	const refreshSystem = () => {
+		void healthQuery.refetch();
+		if (!bootstrapMutation.isPending) void bootstrapStatusQuery.refetch();
+	};
+	const bootstrapIssue = bootstrapStatusQuery.isPaused
+		? "连接暂停，历史回补进度待核。"
+		: bootstrapStatusQuery.isError
+			? `历史回补进度${describeApiError(bootstrapStatusQuery.error)}`
+			: null;
+	// A cached idle state cannot authorize another start while the current job is being checked.
+	const bootstrapStatus =
+		bootstrapIssue ||
+		bootstrapMutation.isPending ||
+		(bootstrapStatusQuery.isFetching && bootstrapStatusQuery.data?.status !== "running")
+			? undefined
+			: bootstrapStatusQuery.data;
 
 	const [internalTab, setInternalTab] = useState<SystemTab>(controlledTab ?? "overview");
 	const activeTab = controlledTab ?? internalTab;
@@ -274,13 +290,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					>
 						{fuyaoActive ? "切回主源" : "应急切源"}
 					</Button>
-					<Button
-						type="button"
-						size="xs"
-						variant="outline"
-						data-testid="system-refresh"
-						onClick={() => void healthQuery.refetch()}
-					>
+					<Button type="button" size="xs" variant="outline" data-testid="system-refresh" onClick={refreshSystem}>
 						刷新
 					</Button>
 				</div>
@@ -343,7 +353,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					<p role="alert" className="text-sm text-(--status-danger-fg)">
 						无法加载数据健康状态：{describeApiError(healthQuery.error, "请检查本地后端服务")}
 					</p>
-					<Button type="button" size="xs" variant="outline" className="mt-3" onClick={() => void healthQuery.refetch()}>
+					<Button type="button" size="xs" variant="outline" className="mt-3" onClick={refreshSystem}>
 						重试
 					</Button>
 				</div>
@@ -374,7 +384,9 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 						selectedWave={selectedWave}
 						onInspectWatermarks={() => handleTabChange("watermarks")}
 						pruningCache={pruneCacheMutation.isPending}
-						bootstrapStatus={bootstrapStatusQuery.data}
+						bootstrapStatus={bootstrapStatus}
+						bootstrapIssue={bootstrapIssue}
+						onRetryBootstrapStatus={() => void bootstrapStatusQuery.refetch()}
 						bootstrapStartDate={bootstrapStartDate}
 						bootstrapEndDate={bootstrapEndDate}
 						bootstrapPending={bootstrapMutation.isPending}

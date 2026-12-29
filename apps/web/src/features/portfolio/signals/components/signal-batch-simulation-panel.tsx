@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { SharedZeroCashAxis, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,7 +9,7 @@ import {
 	signalPlanKeys,
 	signalPlanQueries,
 } from "@/entities/account";
-import { describeApiError } from "@/lib/api-error-text";
+import { apiErrorDetail } from "@/lib/api-error-text";
 
 export interface SignalBatchSimulationPanelProps {
 	readonly accountId: string;
@@ -18,6 +18,7 @@ export interface SignalBatchSimulationPanelProps {
 	readonly simulation: BatchSimulateResponse | null;
 	readonly isSimulating: boolean;
 	readonly awaitingReceipt: boolean;
+	readonly reviewError: string | null;
 	readonly isHistoricalReadOnly: boolean;
 	readonly batchItems: readonly BatchSignalItemRequest[];
 	readonly batchLines: readonly {
@@ -28,6 +29,21 @@ export interface SignalBatchSimulationPanelProps {
 	readonly onRunCompare: () => void;
 	readonly onExcludeFromBatch?: ((signalId: string) => void) | undefined;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
+}
+
+// OrderDraftBatchItem stores a snapshot, not the simulation overrides or a version lock.
+function draftIssue(items: readonly BatchSignalItemRequest[]) {
+	if (items.some((item) => item.exclude_unconfirmed_remaining)) return "草稿无法排除余量，请恢复或取消勾选";
+	if (items.some((item) => (item.expected_stopped_shares ?? 0) > 0)) return "草稿无法标记已停止余量，请取消勾选";
+	if (
+		items.some(
+			(item) =>
+				(item.proposed_shares != null && item.proposed_shares !== item.remaining_unconfirmed_shares) ||
+				(item.proposed_stop != null && Number(item.proposed_stop) !== item.stop_price),
+		)
+	)
+		return "草稿仅存原股数和止损，请恢复原计划试算";
+	return null;
 }
 
 function fmtCny(val: number): string {
@@ -48,6 +64,7 @@ export function SignalBatchSimulationPanel({
 	simulation,
 	isSimulating,
 	awaitingReceipt,
+	reviewError,
 	isHistoricalReadOnly,
 	batchItems,
 	batchLines,
@@ -115,15 +132,28 @@ export function SignalBatchSimulationPanel({
 		),
 	);
 
+	const reasonId = useId();
+	const saveIssue = reviewError ? "请清除旧试算并重选后再保存" : draftIssue(batchItems);
 	const saveBatchMutation = useMutation({
 		mutationFn: async () => {
+			if (saveIssue) throw new Error(saveIssue);
+			if (!batchItems.length || isSimulating) throw new Error("请勾选信号并等待试算完成");
 			if (!accountId) throw new Error("请先选择手工账户");
 			if (awaitingReceipt) throw new Error("原回执尚未核实，暂停保存批量草稿");
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可保存批量草稿");
 			return saveOrderDraftBatch({
 				account_id: accountId,
 				signal_date: signalDate,
-				items: batchItems.map((it) => ({ ...it })),
+				items: batchItems.map(
+					({
+						expected_plan_version: _version,
+						expected_stopped_shares: _stopped,
+						exclude_unconfirmed_remaining: _excluded,
+						proposed_shares: _shares,
+						proposed_stop: _stop,
+						...snapshot
+					}) => snapshot,
+				),
 				cash_summary: simulation
 					? {
 							starting_cash: simulation.starting_cash,
@@ -137,12 +167,12 @@ export function SignalBatchSimulationPanel({
 		onSuccess: (saved) => {
 			onFeedback({
 				kind: "ok",
-				text: `已保存非账本批量待核对草稿回执 ${saved.batch_id}（${saved.items.length} 条标的）。`,
+				text: `已保存非账本批量待核对草稿回执 ${saved.batch_id}（${saved.items.length} 条标的）。仅存当下快照，不随计划更新，使用前请重核。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `保存批量草稿失败：${describeApiError(err)}` });
+			onFeedback({ kind: "error", text: `保存批量草稿未确认，请先核实回执。${apiErrorDetail(err)}` });
 		},
 	});
 
@@ -169,7 +199,7 @@ export function SignalBatchSimulationPanel({
 						size="sm"
 						variant="default"
 						data-testid="signals-batch-compare-btn"
-						disabled={selectedCount === 0 || isSimulating || awaitingReceipt}
+						disabled={selectedCount === 0 || isSimulating || awaitingReceipt || !!reviewError}
 						onClick={onRunCompare}
 					>
 						{isSimulating ? "试算中…" : "逐笔比较"}
@@ -179,7 +209,10 @@ export function SignalBatchSimulationPanel({
 						size="sm"
 						variant="outline"
 						data-testid="signals-save-batch-draft-btn"
+						aria-describedby={saveIssue ? reasonId : undefined}
+						title={saveIssue ?? "保存当下草稿快照，不随计划更新，使用前请重核"}
 						disabled={
+							!!saveIssue ||
 							!accountId ||
 							selectedCount === 0 ||
 							isHistoricalReadOnly ||
@@ -194,18 +227,26 @@ export function SignalBatchSimulationPanel({
 				</div>
 			</div>
 
-			<p
-				key={JSON.stringify([accountId, signalDate])}
-				ref={scopeRef}
-				tabIndex={-1}
-				onBlur={() => {
-					pendingFocus.current = null;
-				}}
-				data-testid="batch-scope"
-				className="text-sm text-(--text-secondary)"
-			>
-				{selectedCount > 0 ? `勾选范围 · ${scope}` : "请勾选要一起比较的信号"}
-			</p>
+			<div>
+				<p
+					key={JSON.stringify([accountId, signalDate])}
+					ref={scopeRef}
+					tabIndex={-1}
+					onBlur={() => {
+						pendingFocus.current = null;
+					}}
+					data-testid="batch-scope"
+					className="inline text-sm text-(--text-secondary)"
+				>
+					{reviewError ? "本批范围待核" : selectedCount > 0 ? `勾选范围 · ${scope}` : "请勾选要一起比较的信号"}
+				</p>
+				{saveIssue && (
+					<span id={reasonId} className="text-(--status-warn-fg)">
+						{" "}
+						· {saveIssue}
+					</span>
+				)}
+			</div>
 			{removed.map(({ line, item: i }) => {
 				return (
 					<button
