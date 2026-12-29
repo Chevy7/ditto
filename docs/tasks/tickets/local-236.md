@@ -1,7 +1,7 @@
 # local-236 · V15 决策首屏、证据定位与打断后继续
 
 - 本地 ID　`local-236`
-- 状态　`ready-for-agent` · [#185](https://github.com/Chevy7/ditto/pull/185) 已合入。只续做 [缺证与差异复验](#主干复验)
+- 状态　`ready-for-agent` · [#185](https://github.com/Chevy7/ditto/pull/185) 已合入。[D7 主干复验及修订](../../runbooks/local-236/README.md)已留证，暂缓放行
 - 标签　`ready-for-agent`
 - 负责人　Codex 负责工程复核。D7 两位非实施观察者分别留原始记录，正式首见归父票
 - 父票与子票　[local-227](local-227.md) 持有正式签收。本票承接 [local-233](local-233.md) 工程交接以后的体验差距，D1–D7 是内部批次，无子票
@@ -313,3 +313,7 @@
 - 沿用 M9 演练，隔离 N3 数据、关闭调度、`ditto ops backup-workstation --profile full --include-artifacts`，原目录移离后恢复到新目录再重启。主干契约 `e0e772d3…`，workstation、reference、catalog 逐表比对 52、7、6 张表，附件 1、策略产物 12、湖文件 18。恢复及重启差异均为 0，7 项业务读取相同，`/healthz` 只差时间戳。全程 22.033 秒。此为小样本演练，[正式跟跑期恢复](local-227.md#统一签收) 仍待实际执行。
 
 **下一版**　以 [#186](https://github.com/Chevy7/ditto/pull/186) 的 `fe8d6d52d` 为修复基线，核对 [239](local-239.md) 与 [238](local-238.md) 的隔离结果。按同一候选重核受影响路径、本表缺项和独立原始意见，仅向 [227](local-227.md#统一签收) 交一份可放行或暂缓的结论。性能按 [234](local-234.md#并行复验) 并行复测。
+
+## D7 本轮结果
+
+2026-12-29　统一候选 `267e4c0b5`。见[28 项逐号结果、六维和十项](../../runbooks/local-236/README.md)及[原 76 项差异](../../runbooks/local-236/comparison.md)。签收有证据的实测范围。主干 28/28 条系统用例及原题另 6/6，180 条基础、原题和补充读数逐一对齐。两名 AI 独立实操后评分 74.05 和 74.35，分别 24/40。R6 另两名独立观察者评分 79.00 和 77.55，Nielsen 27/40 和 26/40。R10 的变动行为、完整未达项与工程门另列，未给整版新分。仅由 [227](local-227.md#统一签收) 承接人工决定。

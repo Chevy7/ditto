@@ -7,19 +7,19 @@ import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { ActionDiagnostic } from "@/lib/error-boundary";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { buildBacktestCompareHref, MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
-import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
-import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
+import { useInlineComparison, useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { backtestStatusLabel } from "../lib/run-display";
 import {
 	backtestClassicRecipesQueryOptions,
@@ -138,7 +138,10 @@ function BacktestDirectory({
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const fastAbortRef = useRef<AbortController | null>(null);
 
-	const { runIds: compareIds, error: compareError, setIncluded } = useReportComparison();
+	const { runIds: compareIds, pair, error: compareError, setIncluded } = useReportComparison();
+	const missingPair = pair?.some((id) => !compareIds.includes(id));
+	const comparisonOrder =
+		pair && !missingPair ? [...pair, ...compareIds.filter((id) => !pair.includes(id))] : compareIds;
 	const hydratedUrlRunsRef = useRef(false);
 
 	useEffect(() => {
@@ -221,11 +224,24 @@ function BacktestDirectory({
 	});
 	for (const item of offPage) if (item.data && !item.isError) pageRuns.set(item.data.runId, item.data);
 	const compareRuns: BacktestRun[] = [];
-	for (const id of compareIds) {
+	for (const id of comparisonOrder) {
 		const run = pageRuns.get(id);
 		if (!run) break;
 		compareRuns.push(run);
 	}
+	const result = useInlineComparison(missingPair ? [] : compareRuns);
+	const caliber =
+		pair && missingPair
+			? {
+					state: "blocked" as const,
+					notice: (
+						<>
+							指定对照 <IdentityText value={pair[0]} /> → <IdentityText value={pair[1]} />{" "}
+							尚不可用，请在回测对比中重新选择。
+						</>
+					),
+				}
+			: result;
 	const catalogCounts = statusCountsQuery.isSuccess ? statusCountsQuery.data : undefined;
 	const completedCount = catalogCounts ? (catalogCounts["completed"] ?? 0) : null;
 	const activeCount = catalogCounts ? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0) : null;
@@ -254,7 +270,7 @@ function BacktestDirectory({
 
 	const handleToggleCompare = useCallback(
 		(runId: string, checked: boolean) => {
-			setIncluded(runId, checked);
+			if (!setIncluded(runId, checked)) return;
 			const nextRuns = checked
 				? compareIds.includes(runId)
 					? compareIds
@@ -287,22 +303,23 @@ function BacktestDirectory({
 		[queryClient],
 	);
 
-	const firstCompareId = compareIds[0];
-	const secondCompareId = compareIds[1];
+	const [firstCompareId, secondCompareId] = comparisonOrder;
+	const compareSearch = {
+		tab: "compare" as const,
+		...(!clock && firstCompareId && secondCompareId
+			? {
+					comparison: "session" as const,
+					baseline: firstCompareId,
+					variant: secondCompareId,
+					runs: compareIds.join(","),
+					...(pinnedDate ? { pinnedDate } : {}),
+				}
+			: {}),
+	};
 	const directCompareHref =
-		firstCompareId !== undefined && secondCompareId !== undefined
-			? clock
-				? buildBacktestCompareHref({ primaryRunId: firstCompareId, tab: "compare" })
-				: buildBacktestCompareHref({
-						primaryRunId: firstCompareId,
-						tab: "compare",
-						runs: compareIds,
-						baseline: firstCompareId,
-						variant: secondCompareId,
-						pinnedDate,
-					})
+		!missingPair && firstCompareId && secondCompareId
+			? buildBacktestCompareHref({ ...compareSearch, primaryRunId: firstCompareId, runs: clock ? [] : compareIds })
 			: null;
-
 	return (
 		<section aria-label="受控回测目录" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-(--border-subtle) px-4 py-2">
@@ -369,15 +386,11 @@ function BacktestDirectory({
 				</select>
 				<div className="flex flex-wrap items-center gap-1.5">
 					{directCompareHref &&
-						(router && compareIds[0] ? (
+						(router && firstCompareId ? (
 							<Link
 								to="/research/backtests/$id"
-								params={{ id: compareIds[0] }}
-								search={{
-									...(!clock ? { runs: compareIds.join(",") } : {}),
-									tab: "compare",
-									...(!clock && pinnedDate ? { pinnedDate } : {}),
-								}}
+								params={{ id: firstCompareId }}
+								search={compareSearch}
 								data-testid="enter-compare-tab-link"
 								onClick={() => {
 									useNavigationTrailStore.getState().pushFrame({
@@ -572,6 +585,8 @@ function BacktestDirectory({
 						</div>
 
 						<BacktestInlineCompare
+							compareSearch={compareSearch}
+							caliber={caliber}
 							runs={compareRuns}
 							pinnedDate={pinnedDate}
 							onPinnedDateChange={handlePinnedDateChange}
@@ -581,6 +596,8 @@ function BacktestDirectory({
 				}
 				right={
 					<BacktestRunInspector
+						compareSearch={compareSearch}
+						caliber={caliber}
 						selected={selected}
 						compareRuns={compareRuns}
 						directCompareHref={directCompareHref}
@@ -589,7 +606,11 @@ function BacktestDirectory({
 				}
 			/>
 
-			<BacktestCompareOverlay open={compareOpen} onClose={() => setCompareOpen(false)} />
+			<BacktestCompareOverlay
+				onRemove={(id) => handleToggleCompare(id, false)}
+				open={compareOpen}
+				onClose={() => setCompareOpen(false)}
+			/>
 			<BacktestLauncherDrawer
 				open={createOpen}
 				onOpenChange={setCreateOpen}

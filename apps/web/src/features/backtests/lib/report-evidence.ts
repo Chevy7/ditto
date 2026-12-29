@@ -1,5 +1,17 @@
+import { ApiError, diagnosticRequestId } from "@/api/errors";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { BacktestBenchmark, BacktestNavPoint } from "../types";
+
+// A comparison NAV read requires a published report. An empty series is a successful [].
+export function isMissingReport(error: unknown) {
+	return error instanceof ApiError && error.status === 404;
+}
+
+export function requiredReportReason(error: unknown): string {
+	if (!error || isMissingReport(error)) return "报告缺失";
+	const requestId = diagnosticRequestId(error);
+	return requestId ? `报告读取失败（请求号 ${requestId}）` : "报告读取失败";
+}
 
 interface ReportBasis {
 	readonly initialCash: number;

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { SharedZeroCashAxis, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +55,21 @@ export function SignalBatchSimulationPanel({
 }: SignalBatchSimulationPanelProps) {
 	const queryClient = useQueryClient();
 	const [compareExpanded, setCompareExpanded] = useState(false);
+	// The comparison unmounts while recalculating. Keep focus in this scope
+	// only until the opposite action for the same signal becomes available.
+	const scopeRef = useRef<HTMLParagraphElement>(null);
+	const pendingFocus = useRef<string | null>(null);
+	function toggleRemaining(signalId: string) {
+		scopeRef.current?.focus({ preventScroll: true });
+		pendingFocus.current = signalId;
+		onExcludeFromBatch?.(signalId);
+	}
+	function focusAction(signalId: string, button: HTMLButtonElement | null) {
+		if (button && pendingFocus.current === signalId && document.activeElement === scopeRef.current) {
+			button.focus();
+		}
+	}
+
 	const sales = simulation?.leave_one_out_cash_options.filter((o) => o.side === "sell") ?? [];
 	const main = sales.length === 1 ? sales[0] : undefined;
 	const buys =
@@ -175,7 +190,16 @@ export function SignalBatchSimulationPanel({
 				</div>
 			</div>
 
-			<p data-testid="batch-scope" className="text-sm text-(--text-secondary)">
+			<p
+				key={JSON.stringify([accountId, signalDate])}
+				ref={scopeRef}
+				tabIndex={-1}
+				onBlur={() => {
+					pendingFocus.current = null;
+				}}
+				data-testid="batch-scope"
+				className="text-sm text-(--text-secondary)"
+			>
 				{selectedCount > 0 ? `勾选范围 · ${scope}` : "请勾选要一起比较的信号"}
 			</p>
 			{removed.map(({ line, item: i }) => {
@@ -184,9 +208,8 @@ export function SignalBatchSimulationPanel({
 						key={line.signalId}
 						type="button"
 						className="text-sm text-(--text-link) underline"
-						onClick={() => {
-							onExcludeFromBatch?.(line.signalId);
-						}}
+						ref={(button) => focusAction(line.signalId, button)}
+						onClick={() => toggleRemaining(line.signalId)}
 					>
 						{i.name}已暂不计入 {line.availableShares} 股 · 恢复{i.name}未确认余量 · {line.strategy}
 					</button>
@@ -204,6 +227,7 @@ export function SignalBatchSimulationPanel({
 							data-testid="batch-headline"
 							className={`text-3xl font-semibold leading-tight ${after < 0 ? "text-(--status-danger-fg)" : "text-(--text-primary)"}`}
 						>
+							{main?.can_remove ? "未应用预览 · " : removed.length ? "当前范围 · " : ""}
 							{after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
 						</strong>
 					</div>
@@ -259,8 +283,11 @@ export function SignalBatchSimulationPanel({
 									fixedConfirmedShares: opt.fixed_confirmed_shares,
 									removableShares: opt.removable_shares,
 									actionLabel: opt.can_remove && onExcludeFromBatch ? "暂不执行余量" : undefined,
+									actionRef: line
+										? (button: HTMLButtonElement | null) => focusAction(line.signalId, button)
+										: undefined,
 									onAction:
-										opt.can_remove && onExcludeFromBatch && line ? () => onExcludeFromBatch(line.signalId) : undefined,
+										opt.can_remove && onExcludeFromBatch && line ? () => toggleRemaining(line.signalId) : undefined,
 								};
 							}),
 						]}

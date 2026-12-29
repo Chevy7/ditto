@@ -2,19 +2,21 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列**　2026-12-29 复核。维护者只看 [local-227 统一签收](tickets/local-227.md#统一签收)，现在无需签字。Codex 跟进 4 张产品票和 1 张独立工具票。历史工程证据按原版保留。
-- **编号水位**　已使用至 `local-239`，下一张从 **`local-240`** 起递增，禁止复用已退役编号。
+- **当前队列**　2026-12-29 复核。维护者只看 [local-227 统一签收](tickets/local-227.md#统一签收)，现在无需签字。Codex 以 [local-240](tickets/local-240.md) 统筹 D7 后续，234、236、238、239 保留各自的证据，235 工具补验独立。历史工程证据按原版保留。
+- **编号水位**　已使用至 `local-240`，下一张从 **`local-241`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
 ## 一、当前活跃主线
 
-**Frontier**　[local-236 D7](tickets/local-236.md#独立评审和停止条件) 按同版候选核对差异。正式解禁存量待逐批补证。未授权更正、改旧报告、切版或开始跟跑。
+**Frontier**　[local-240 执行顺序与分工](tickets/local-240.md#执行顺序与分工) Codex 已认领。R10 已复原，[原题索引](../runbooks/local-240/inheritance.md)分开登记沿用与补测项。未授权更正、改旧报告、切版或开始跟跑。
 
 **已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
 
-**本次交接基线**　[#186](https://github.com/Chevy7/ditto/pull/186) 已将 [238](tickets/local-238.md) 和 [239](tickets/local-239.md) 合入 `fe8d6d52d`。送审提交 `0cb55605c` 和合入提交的文件树相同，主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52398584085) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52398584128) 通过。两项均完成程序修复及隔离验证，正式解禁存量处置和 D7 差异复验仍待完成。
+**#186 合入时的核对**　[#186](https://github.com/Chevy7/ditto/pull/186) 已将 [238](tickets/local-238.md) 和 [239](tickets/local-239.md) 合入 `fe8d6d52d`。送审提交 `0cb55605c` 和合入提交的文件树相同，主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52398584085) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52398584128) 通过。两项均完成程序修复及隔离验证。
+
+**D7 交接**　已合入主干 `267e4c0b5` 未达验收线。[修订记录及分数](../runbooks/local-236/README.md)按原版保留。R10 整体待重评。隔离全量重建仍有来源冲突。见 [240 版本与判定](tickets/local-240.md#problem-statement)。
 
 **#185 合入时的核对**　`main` 与 `origin/main` 当时同为 `cce9e4870`，对应 [#185](https://github.com/Chevy7/ditto/pull/185)。#170–185 均已合入，逐一核过候选与合入文件树及双门。主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52333265577) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52333265842) 通过。复核时远端开放 PR 和 Issues 各 0。`:8100` 仍为 `040062d10`，无 `v0.1.0` Tag。
 
@@ -23,10 +25,11 @@
 | 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
 | [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
-| [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 程序与隔离复验通过 | [逐批核对、可信试修和恢复演练](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
-| [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | 工作室两段共用单次登记结果。交 236 D7 复验。 |
-| [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | 本轮 4 条系统路径与原题补跑已验。补缺证场景和独立复评，按修复后候选核差异。 |
-| [local-234](tickets/local-234.md#并行复验) | **性能、异常恢复与来源** | `ready-for-agent` · 不单独阻塞跟跑 | #180、#181、#183、#184 合入，已复核 [32 项交接](../runbooks/local-234/matrix.md)。补足量市场样本、短回测分段、输入响应与来源核对。 |
+| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` · 集成中 | 9 批 56 项。已通过证据按版本复用，统一候选独立复评。正式决定全部回 227。 |
+| [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
+| [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | D7 同版交错及复读已验，两段共用单次登记结果。240 的 41–42 随计时复核试验次数。 |
+| [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | [D7 差异复验](../runbooks/local-236/README.md)未达线，原题继续适用。240 的 15–39 补缺口，47–52 做同版独立复评。 |
+| [local-234](tickets/local-234.md#并行复验) | **性能、异常恢复与来源** | `ready-for-agent` · 不单独阻塞跟跑 | #180、#181、#183、#184 合入，已复核 [32 项交接](../runbooks/local-234/matrix.md)。按[分段复验](../runbooks/local-236/performance.md)和 240 的 40–46 追终验等待、ETF 中止、重载与来源差异。 |
 | [local-235](tickets/local-235.md#自然使用补验) | **独立工具任务** | `ready-for-agent` · 等自然使用 | #170 已合入，仓内清退和配置已验。仅余两个宿主的实际新会话证据。 |
 | [local-233](tickets/local-233.md#工程交接签收) | V15 百分计划与 M9 | 工程交接已签收 | #171–179 合入。保留[原题和计分依据](../runbooks/local-233/verification.md)，正式目标归 227，未达项归增量票。 |
 | `local-237` | 收敛交付返工，修正本地验证与 macOS 发行检查 | `done` · 已签收 [#182](https://github.com/Chevy7/ditto/pull/182) | [实施记录](https://github.com/Chevy7/ditto/blob/b20368077ae4aa68a50c9f32d7c830319ff5e968/docs/tasks/tickets/local-237.md#证据与交接)与 PR 留证。 |

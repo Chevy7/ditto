@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestReport, BacktestRun } from "../types";
 import { legacyBacktestUsage } from "../types";
 import {
@@ -7,7 +8,7 @@ import {
 	formatNavPointDiff,
 	formatSignedPct4,
 	formatSignedPp,
-	MAX_COMPARE_RUNS,
+	hasPinnedFeeEvidence,
 	metricsRows,
 	multiRunSeries,
 	runColor,
@@ -211,6 +212,46 @@ describe("multi-run-mapping", () => {
 		const missing = computeIntervalComparison(baseNav, [], "2024-10-08", "2024-11-15");
 		expect(missing.diffPp).toBeNull();
 		expect(missing.missingReason).toContain("变体在所选区间内缺端点");
+	});
+
+	describe("hasPinnedFeeEvidence", () => {
+		const closedTrade = {
+			tradeDate: "2024-11-09",
+			instrumentId: 1,
+			direction: "sell",
+			entryDate: "2024-11-08",
+			exitDate: "2024-11-09",
+			entryPrice: 10,
+			exitPrice: 11,
+			quantity: 100,
+			pnl: 100,
+		};
+		const freeFill = { ...closedTrade, commission: 0, stampDuty: 0, transferFee: 0, totalFee: 0 };
+
+		it("distinguishes a confirmed empty bill from an empty legacy trade log", () => {
+			expect(hasPinnedFeeEvidence([], null)).toBe(false);
+			expect(
+				hasPinnedFeeEvidence([], {
+					currency: "CNY",
+					policy: "policy",
+					rulesObservedAt: "2024-11-09",
+					sourceRef: "report",
+					finalCash: 100,
+					fills: [],
+				}),
+			).toBe(true);
+		});
+
+		it("requires actual fees for every trade when there is no bill, preserving explicit zeros", () => {
+			expect(hasPinnedFeeEvidence([closedTrade], null)).toBe(false);
+			expect(hasPinnedFeeEvidence([freeFill, { ...freeFill, commission: 5, totalFee: 5 }], null)).toBe(true);
+			expect(hasPinnedFeeEvidence([freeFill, { ...closedTrade, slippage: 1 }], null)).toBe(false);
+			expect(hasPinnedFeeEvidence([{ ...freeFill, totalFee: Number.NaN }], null)).toBe(false);
+		});
+
+		it.each(["commission", "stampDuty", "transferFee", "totalFee"])("rejects a missing %s", (key) => {
+			expect(hasPinnedFeeEvidence([freeFill, { ...freeFill, [key]: null }], null)).toBe(false);
+		});
 	});
 
 	it("orders pinned-day security diffs first and computes +5.00 CNY billed fee delta", () => {

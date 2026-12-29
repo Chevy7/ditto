@@ -308,7 +308,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*少 ¥42,760.00/);
 				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
 				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
-				await expect(page.getByTestId("batch-headline")).toContainText("试算可用 ¥29,760");
+				await expect(page.getByTestId("batch-headline")).toContainText("未应用预览 · 试算可用 ¥29,760");
 			}
 			await snap("batch");
 			if (state === "pending300") await recordDecisionState(page, "batch");
@@ -370,8 +370,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await page.reload({ waitUntil: "networkidle" });
 			await replay("refresh");
 			if (state === "pending300") {
-				await batch.getByRole("button", { name: /暂不执行余量 · 韦尔股份/ }).click();
+				const exclude = batch.getByRole("button", { name: /暂不执行余量 · 韦尔股份/ });
+				const restore = batch.getByRole("button", { name: /恢复韦尔股份未确认余量/ });
+				await exclude.focus();
+				await page.keyboard.press("Enter");
+				await expect(restore).toBeFocused();
 				await expect(batch).toContainText("已暂不计入 400 股");
+				await expect(page.getByTestId("batch-headline")).toContainText("当前范围 · 试算可用 ¥29,760");
 				await expect(batch).toContainText("按当前范围执行后");
 				await expect(batch).not.toContainText("72,520.00");
 				await expect(batch).toContainText("当前试算");
@@ -382,7 +387,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				await expect(batch).toContainText("缺口 ¥2,310.00");
 				await snap("excluded");
 				await recordDecisionState(page, "excluded");
-				await batch.getByRole("button", { name: /恢复韦尔股份未确认余量/ }).click();
+				await expect(restore).toBeFocused();
+				await page.keyboard.press("Enter");
+				await expect(exclude).toBeFocused();
 				await expect(batch).toContainText("可用 ¥72,520.00");
 				await expect(panel.getByTestId("signal-quantity-headline")).toContainText("已成交 300 股，待登记");
 			}
@@ -1228,6 +1235,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		const rail = page.getByTestId("chart-decision-rail");
 		await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
+		await expect(rail).toContainText("排名 #4");
 		await page.getByTestId("chart-observation-note-input").fill("突破 K1 关注明日开盘量能");
 		await page.getByTestId("chart-save-observation-btn").click();
 		await expect(rail).toContainText("突破 K1 关注明日开盘量能");
@@ -1268,6 +1276,22 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await chart.press("Enter");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",/.+/);
             const pinned=await chart.getAttribute("data-chart-pinned-time");
+            const bands = page.getByRole("button", { name: "带线 4 条" });
+            await bands.focus();
+            await page.keyboard.press("Enter");
+            const legend = page.locator("[popover]:popover-open");
+            await expect(legend).toBeInViewport({ratio: 1});
+            await expect(legend).toContainText("VWAP +2σ");
+            await expect(legend).toContainText("VWAP -2σ");
+            await page.keyboard.press("Escape");
+            await expect(legend).toHaveCount(0);
+            await expect(bands).toBeFocused();
+            await bands.press("Enter");
+            await chart.focus();
+            await expect(legend).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(legend).toHaveCount(0);
+            await expect(chart).toHaveAttribute("data-chart-pinned-time", pinned ?? "");
             const zoom=await chart.getAttribute("data-chart-visible-range");
             const drawing=()=>page.evaluate(id=>localStorage.getItem(`ditto.chart-drawings.v1.${id}`),MAOTAI_ID);
             const line=await drawing();
@@ -1843,6 +1867,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await test.info().attach(`comparison.${ext}`, { body, contentType: mime });
 		}
 		// Save comparison evidence -> reload -> reopen!
+		await cmpDialog.getByRole("button", { name: "定位首分歧日 2026-05-11" }).click();
+		await cmpDialog.getByRole("button", { name: "看 2026-05-11 逐笔成交" }).click();
+		const fills = cmpDialog.getByTestId("pinned-day-trades-panel");
+		await expect(fills.getByTestId("pinned-day-fee-summary")).toContainText("基线 7.80 元（1 笔） vs 变体 7.72 元（1 笔）");
+		await expect(fills.getByTestId("pinned-day-security-diff-table")).toContainText("600519.SH");
+		await expect(fills).toContainText("费用差 −0.08 元");
+		await fills.getByTestId("collapse-pinned-day-trades").click();
 		await cmpDialog.getByTestId("evidence-judgment-input").fill("首个分歧日 05-11，两份账单滑点均为零");
 		await cmpDialog.getByTestId("evidence-save-btn").click();
 		const receipt = cmpDialog.getByTestId("saved-evidence-receipt");
@@ -1891,6 +1922,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(rail.locator('[data-testid^="waterfall-evidence-case-"]')).toHaveCount(0);
 		await page.keyboard.press("Tab");
 		await expect(activeCase).toBeFocused();
+		await expect(page.getByTestId("status-bar-shortcut-hint")).toHaveText("展开否决依据 · 个案中 Esc 返回当前步骤");
 		await page.keyboard.press("Enter");
 		await expect(rail).toContainText("sig-n3-archived-cmb");
 		await page.keyboard.press("Escape");
@@ -1940,6 +1972,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			const id=(await execution.getAttribute("data-testid"))?.replace("waterfall-evidence-case-","");
 			for(let i=0;i<=index;i++)await page.keyboard.press("Tab");
 			await expect(execution).toBeFocused();
+			await expect(page.getByTestId("status-bar-shortcut-hint")).toContainText("回放成交 K 线");
 			await page.keyboard.press("Enter");
 			const replayFromRow=page.getByTestId("review-trade-replay-drawer");
 			await expect(replayFromRow).toBeFocused();

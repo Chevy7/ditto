@@ -62,3 +62,28 @@ it("keeps the independent report comparison apart from live and other snapshot s
 	expect(comparisonStoreFor("2026-06-03:POST_CLOSE").getState().runIds).toEqual([]);
 	expect(comparisonStoreFor("2026-06-03:PRE_OPEN").getState().runIds).toEqual(["report-through-05"]);
 });
+
+it("restores explicit direction with its clock, including removed members, until cleared", async () => {
+	vi.resetModules();
+	sessionStorage.clear();
+	const first = await import("./backtest-comparison-store");
+	const store = first.comparisonStoreFor(null);
+	for (const id of ["A", "B", "C"]) store.getState().setIncluded(id, true);
+	expect(store.getState().selectPair("C", "B")).toBe(true);
+	expect(first.comparisonStoreFor("2026-06-02:PRE_OPEN").getState().pair).toBeNull();
+	store.getState().setIncluded("C", false);
+	vi.resetModules();
+	const { useBacktestComparison: restored } = await import("./backtest-comparison-store");
+	expect(restored.getState()).toMatchObject({ runIds: ["A", "B"], pair: ["C", "B"] });
+	const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+		throw new Error("quota exceeded");
+	});
+	try {
+		expect(restored.getState().selectPair("A", "B")).toBe(false);
+		expect(restored.getState().pair).toEqual(["C", "B"]);
+	} finally {
+		fail.mockRestore();
+	}
+	for (const id of ["A", "B"]) restored.getState().setIncluded(id, false);
+	expect(restored.getState().pair).toBeNull();
+});

@@ -1,52 +1,76 @@
 import { create } from "zustand";
-import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
+import { MAX_COMPARE_RUNS, validCompareRunIds } from "@/lib/recent-research";
 
 const storageKey = "ditto.backtest-comparison.v1";
 export const comparisonLifetime = "当前标签页会话集合：刷新保留，关闭标签页后结束；未保存到服务端。";
 
-function restore(key: string): { runIds: string[]; error: string | null } {
+type OrderedPair = readonly [baseline: string, variant: string];
+interface Selection {
+	readonly runIds: readonly string[];
+	// Keep explicit intent even after one side disappears. Never promote a bystander.
+	readonly pair: OrderedPair | null;
+}
+
+function restore(key: string): Selection & { error: string | null } {
 	try {
-		const runIds: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+		const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+		if (validCompareRunIds(saved)) return { runIds: saved, pair: null, error: null };
 		if (
-			!Array.isArray(runIds) ||
-			runIds.length > MAX_COMPARE_RUNS ||
-			runIds.some((id) => typeof id !== "string" || !id.trim()) ||
-			new Set(runIds).size !== runIds.length
+			saved &&
+			typeof saved === "object" &&
+			"runIds" in saved &&
+			validCompareRunIds(saved.runIds) &&
+			saved.runIds.length > 0 &&
+			"pair" in saved &&
+			validCompareRunIds(saved.pair) &&
+			saved.pair.length === 2
 		) {
-			throw new Error("Invalid comparison session");
+			const [baseline, variant] = saved.pair;
+			if (baseline && variant) return { runIds: saved.runIds, pair: [baseline, variant], error: null };
 		}
-		return { runIds, error: null };
 	} catch {
-		return { runIds: [], error: "无法恢复会话对比集合，请重新选择运行。" };
+		// An unreadable draft is not an empty selection.
 	}
+	return { runIds: [], pair: null, error: "无法恢复会话对比集合，请重新选择运行。" };
 }
 
 function createComparison(key: string) {
-	return create<{
-		readonly runIds: readonly string[];
-		readonly error: string | null;
-		readonly setIncluded: (runId: string, included: boolean) => boolean;
-	}>((set, get) => ({
-		...restore(key),
-		setIncluded: (runId, included) => {
-			const previous = get().runIds;
-			if (previous.includes(runId) === included) return true;
-			if (included && previous.length >= MAX_COMPARE_RUNS) {
-				set({ error: `对比已达 ${MAX_COMPARE_RUNS} 个 run 上限，请先移除一个运行。` });
-				return false;
-			}
-			const runIds = included ? [...previous, runId] : previous.filter((id) => id !== runId);
+	return create<
+		Selection & {
+			readonly error: string | null;
+			readonly setIncluded: (runId: string, included: boolean) => boolean;
+			readonly selectPair: (baseline: string, variant: string) => boolean;
+		}
+	>((set, get) => {
+		function persist(runIds: readonly string[], pair: OrderedPair | null) {
 			try {
-				// 先保存再公布变化；存储失败时保留原集合，用户可在恢复后重试。
-				sessionStorage.setItem(key, JSON.stringify(runIds));
-				set({ runIds, error: null });
+				// Commit membership and direction together. Preserve the array form for ordinary collections.
+				sessionStorage.setItem(key, JSON.stringify(pair ? { runIds, pair } : runIds));
+				set({ runIds, pair, error: null });
 				return true;
 			} catch {
 				set({ error: "无法保存会话对比集合，本次变更未生效。请允许浏览器会话存储后重试。" });
 				return false;
 			}
-		},
-	}));
+		}
+		return {
+			...restore(key),
+			selectPair: (baseline, variant) => {
+				const { runIds } = get();
+				return baseline !== variant && persist(runIds, [baseline, variant]);
+			},
+			setIncluded: (runId, included) => {
+				const { runIds: previous, pair } = get();
+				if (previous.includes(runId) === included) return true;
+				if (included && previous.length >= MAX_COMPARE_RUNS) {
+					set({ error: `对比已达 ${MAX_COMPARE_RUNS} 个 run 上限，请先移除一个运行。` });
+					return false;
+				}
+				const runIds = included ? [...previous, runId] : previous.filter((id) => id !== runId);
+				return persist(runIds, runIds.length ? pair : null);
+			},
+		};
+	});
 }
 
 export const useBacktestComparison = createComparison(storageKey);

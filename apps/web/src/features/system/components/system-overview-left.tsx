@@ -247,7 +247,7 @@ export function SystemOverviewLeft({
 									<span className="font-medium text-(--text-primary)">{useItem.label}</span>
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
-								<div className="font-data tabular-nums text-(--text-tertiary)">
+								<div className="w-full font-data tabular-nums wrap-anywhere text-(--text-tertiary)">
 									{formatReadinessDetail(health.current_clock, useItem)}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
@@ -263,6 +263,7 @@ export function SystemOverviewLeft({
 										type="button"
 										size="xs"
 										variant="outline"
+										className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
 										data-testid={`system-use-recover-${useItem.use_key}`}
 										disabled={isRecoveryPending(useRecovery)}
 										onClick={() => onRecoveryAction(useRecovery)}
@@ -337,7 +338,7 @@ export function SystemOverviewLeft({
 												<div className="leading-tight">{wave.schedule_time_shanghai}</div>
 												{wave.expected_business_date && (
 													<div className="text-xs leading-tight text-(--text-tertiary)">
-														目标 {wave.expected_business_date}
+														目标数据日 {wave.expected_business_date}
 														{wave.cutoff_status && wave.cutoff_status !== "unknown"
 															? ` · ${
 																	wave.cutoff_status === "pending_window"
@@ -346,7 +347,7 @@ export function SystemOverviewLeft({
 																			? "已就绪"
 																			: wave.cutoff_status === "caught_up"
 																				? "计划时刻后就绪"
-																				: "应到缺失"
+																				: "到期未就绪"
 																}`
 															: ""}
 													</div>

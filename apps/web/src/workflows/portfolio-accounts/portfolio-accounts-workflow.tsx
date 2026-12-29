@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { instrumentQueries } from "@/features/instruments";
 import {
 	type IncomingManualPlanDraft,
@@ -7,6 +8,7 @@ import {
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "@/features/portfolio";
+import { selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { paperDirectory, signalStrategiesQueryOptions, strategiesListQueryOptions } from "@/features/strategies";
 import { useSystemDataHealth } from "@/features/system";
 
@@ -52,6 +54,7 @@ export function PortfolioAccountsWorkflow({
 		[needsActive, activeQuery.data, latest.follow],
 	);
 	const healthQuery = useSystemDataHealth();
+	const clockReady = useQueryClockStore((state) => selectQueryClockKey(state).asOfDate !== null);
 
 	const instrumentOptions = useMemo(
 		() =>
@@ -74,6 +77,26 @@ export function PortfolioAccountsWorkflow({
 				.map((ds) => `${ds.dataset_key}:gen-${ds.lake_generation_id}`),
 		[healthQuery.data?.datasets],
 	);
+
+	// The editor is keyed by phase. Mounting it on a provisional phase can discard the first input.
+	// Explicit Model stays on comparison with its own dates. An unpinned tab may auto-open Manual.
+	if (!clockReady && tab !== "model") {
+		if (healthQuery.isError) {
+			return (
+				<div role="alert" className="flex items-center gap-3 p-4 text-sm text-(--text-primary)">
+					业务时钟同步失败，暂时无法读取或登记账本。
+					<Button type="button" size="sm" onClick={() => void healthQuery.refetch()}>
+						重试同步
+					</Button>
+				</div>
+			);
+		}
+		return (
+			<p role="status" className="p-4 text-sm text-(--text-secondary)">
+				正在同步业务时钟，确认后读取账本。
+			</p>
+		);
+	}
 
 	return (
 		<UnifiedAccountsPage

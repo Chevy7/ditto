@@ -114,6 +114,7 @@ export function CockpitCandleDataWindow(props: {
 }
 
 export function CockpitReadoutToolbar(props: {
+	readonly wrapReadouts: boolean;
 	readonly chartId: string;
 	readonly theme: ChartTheme;
 	readonly candleDataWindow?: ReactNode | undefined;
@@ -199,7 +200,9 @@ export function CockpitReadoutToolbar(props: {
 	const bands = overlays.flatMap((overlay, index) => (isBand(overlay) ? [renderOverlay(overlay, index)] : []));
 
 	return (
-		<div className="@container mb-0 flex min-h-5 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
+		<div
+			className={`@container mb-0 flex min-h-5 items-center gap-x-2.5 overflow-x-auto whitespace-nowrap text-sm text-[var(--color-foreground-secondary)] ${props.wrapReadouts ? "flex-wrap" : "flex-nowrap"}`}
+		>
 			{candleDataWindow}
 			{!candleDataWindow && pinnedTime !== null && (
 				<span

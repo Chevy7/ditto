@@ -1,3 +1,4 @@
+import { defaultStringifySearch } from "@tanstack/react-router";
 import { isValidIsoCalendarDate } from "./iso-calendar-date";
 
 export const RECENT_RESEARCH_STORAGE_KEY = "ditto.recent-research.v1";
@@ -37,13 +38,45 @@ export interface RecentResearchSnapshot {
 	readonly factorResumeContext?: FactorResumeContext | null;
 }
 
-export type BacktestDetailTab = "overview" | "report" | "trades" | "audit" | "compare" | "sweep";
+const BACKTEST_TABS = ["overview", "report", "trades", "audit", "compare", "sweep", "robustness"] as const;
+export type BacktestDetailTab = (typeof BACKTEST_TABS)[number];
+export const MAX_COMPARE_RUNS = 8;
+const RUN_ID_LIMIT = 128;
+
+export function isBacktestDetailTab(value: string): value is BacktestDetailTab {
+	return BACKTEST_TABS.some((tab) => tab === value);
+}
+
+function isRunId(id: unknown): id is string {
+	return typeof id === "string" && !id.includes(",") && cleanSafeString(id, RUN_ID_LIMIT) === id;
+}
+
+export function validCompareRunIds(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length <= MAX_COMPARE_RUNS &&
+		value.every(isRunId) &&
+		new Set(value).size === value.length
+	);
+}
+
+function parseCompareRuns(value: unknown): Pick<BacktestRouteSearch, "runs" | "invalidRuns"> {
+	if (value === undefined) return {};
+	if (
+		typeof value === "string" &&
+		value.length <= MAX_COMPARE_RUNS * (RUN_ID_LIMIT + 1) - 1 &&
+		validCompareRunIds(value.split(","))
+	)
+		return { runs: value };
+	return { invalidRuns: true };
+}
 
 export interface BacktestRouteSearch {
 	readonly fromReview?: string;
 	readonly status?: "active";
 	readonly tab?: BacktestDetailTab;
 	readonly runs?: string;
+	readonly invalidRuns?: true;
 	readonly baseline?: string;
 	readonly variant?: string;
 	readonly from?: string;
@@ -52,6 +85,7 @@ export interface BacktestRouteSearch {
 	readonly judgmentId?: string;
 	readonly evidenceId?: string;
 	readonly compareTab?: "1";
+	readonly comparison?: "session" | "automatic";
 }
 
 export type FactorLabSubTab = "scratchpad" | "cross-section" | "combiner";
@@ -67,7 +101,7 @@ export interface FactorLabRouteSearch {
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:,/-]+$/u;
 const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/u;
-const VALID_BACKTEST_TABS = new Set<string>(["overview", "report", "trades", "audit", "compare", "sweep"]);
+
 const VALID_FACTOR_TABS = new Set<string>(["scratchpad", "cross-section", "combiner"]);
 
 function cleanSafeString(value: unknown, maxLength = 256): string | undefined {
@@ -93,10 +127,16 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 	const fromReview = cleanSafeString(search["fromReview"], 128);
 	const status = search["status"] === "active" ? "active" : undefined;
 	const rawTab = typeof search["tab"] === "string" ? search["tab"].trim() : "";
-	const tab = VALID_BACKTEST_TABS.has(rawTab) ? (rawTab as BacktestDetailTab) : undefined;
-	const runs = cleanSafeString(search["runs"], 512);
-	const baseline = cleanSafeString(search["baseline"], 128);
-	const variant = cleanSafeString(search["variant"], 128);
+	const tab = isBacktestDetailTab(rawTab) ? rawTab : undefined;
+	const comparison = search["comparison"];
+	const baseline = search["baseline"];
+	const variant = search["variant"];
+	const invalidDirection =
+		(baseline !== undefined && !isRunId(baseline)) || (variant !== undefined && !isRunId(variant));
+	const runs =
+		search["invalidRuns"] === true || invalidDirection
+			? { invalidRuns: true as const }
+			: parseCompareRuns(search["runs"]);
 	const from = cleanIsoDate(search["from"]);
 	const to = cleanIsoDate(search["to"]);
 	const pinnedDate = cleanIsoDate(search["pinnedDate"]);
@@ -108,15 +148,16 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 		...(fromReview ? { fromReview } : {}),
 		...(status ? { status } : {}),
 		...(tab ? { tab } : {}),
-		...(runs ? { runs } : {}),
-		...(baseline ? { baseline } : {}),
-		...(variant ? { variant } : {}),
+		...runs,
+		...(!invalidDirection && baseline ? { baseline } : {}),
+		...(!invalidDirection && variant ? { variant } : {}),
 		...(from ? { from } : {}),
 		...(to ? { to } : {}),
 		...(pinnedDate ? { pinnedDate } : {}),
 		...(judgmentId ? { judgmentId } : {}),
 		...(evidenceId ? { evidenceId } : {}),
 		...(compareTab ? { compareTab } : {}),
+		...(comparison === "session" || comparison === "automatic" ? { comparison } : {}),
 	};
 }
 
@@ -150,23 +191,28 @@ export function buildBacktestCompareHref(params: {
 	readonly evidenceId?: string | null;
 	readonly tab?: BacktestDetailTab;
 	readonly compareTab?: boolean;
+	readonly comparison?: "session" | "automatic";
 }): string {
 	const base = params.primaryRunId
 		? `/research/backtests/${encodeURIComponent(params.primaryRunId)}`
 		: "/research/backtests";
-	const search = new URLSearchParams();
-	if (params.tab) search.set("tab", params.tab);
-	if (params.runs && params.runs.length > 0) search.set("runs", params.runs.join(","));
-	if (params.baseline) search.set("baseline", params.baseline);
-	if (params.variant) search.set("variant", params.variant);
-	if (params.from && isValidIsoCalendarDate(params.from)) search.set("from", params.from);
-	if (params.to && isValidIsoCalendarDate(params.to)) search.set("to", params.to);
-	if (params.pinnedDate && isValidIsoCalendarDate(params.pinnedDate)) search.set("pinnedDate", params.pinnedDate);
-	if (params.judgmentId) search.set("judgmentId", params.judgmentId);
-	if (params.evidenceId) search.set("evidenceId", params.evidenceId);
-	if (params.compareTab) search.set("compareTab", "1");
-	const query = search.toString();
-	return query ? `${base}?${query}` : base;
+	// Keep JSON-like identifiers as strings when the router parses a standalone link.
+	return (
+		base +
+		defaultStringifySearch({
+			tab: params.tab,
+			runs: params.runs?.length ? params.runs.join(",") : undefined,
+			baseline: params.baseline || undefined,
+			variant: params.variant || undefined,
+			from: cleanIsoDate(params.from),
+			to: cleanIsoDate(params.to),
+			pinnedDate: cleanIsoDate(params.pinnedDate),
+			judgmentId: params.judgmentId || undefined,
+			evidenceId: params.evidenceId || undefined,
+			comparison: params.comparison,
+			compareTab: params.compareTab ? 1 : undefined,
+		})
+	);
 }
 
 export function isIndependentCompareTab(): boolean {

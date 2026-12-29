@@ -604,15 +604,41 @@ function mapBacktestTradeRecord(row: components["schemas"]["TradeResponse"]): Ba
 	};
 }
 
+function tradePageTotal(
+	pagination: components["schemas"]["PaginationResponse"] | null | undefined,
+	count: number,
+	offset: number,
+	limit: number,
+): number {
+	if (pagination == null) {
+		// Only a short first page proves the complete result without a total.
+		if (offset === 0 && count < limit) return count;
+		throw new Error("成交分页不一致");
+	}
+	const { total } = pagination;
+	if (
+		!Number.isSafeInteger(total) ||
+		pagination.offset !== offset ||
+		pagination.limit !== limit ||
+		pagination.has_more !== offset + limit < total ||
+		count > limit ||
+		offset + count > total
+	)
+		throw new Error("成交分页不一致");
+	if (count !== Math.min(limit, total - offset)) throw new Error("成交记录不完整");
+	return total;
+}
+
 export async function fetchBacktestTrades(runId: string, offset: number, limit = 20, signal?: AbortSignal) {
 	const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
 		params: { path: { run_id: runId }, query: { offset, limit } },
 		...(signal ? { signal } : {}),
 	});
-	return { trades: rows.map(mapBacktestTradeRecord), total: pagination?.total ?? rows.length, offset, limit };
+	const total = tradePageTotal(pagination, rows.length, offset, limit);
+	return { trades: rows.map(mapBacktestTradeRecord), total, offset, limit };
 }
 
-const PINNED_DAY_TRADES_PAGE_SIZE = 200;
+const PINNED_DAY_TRADES_PAGE_SIZE = 100;
 const PINNED_DAY_TRADES_MAX_ROWS = 5000;
 
 export async function fetchBacktestTradesByDate(
@@ -621,8 +647,9 @@ export async function fetchBacktestTradesByDate(
 	signal?: AbortSignal,
 ): Promise<readonly BacktestTradeRecord[]> {
 	const collected: BacktestTradeRecord[] = [];
-	let offset = 0;
-	while (offset < PINNED_DAY_TRADES_MAX_ROWS) {
+	let total: number | undefined;
+	do {
+		const offset = collected.length;
 		const { data: rows, pagination } = await apiClient.getPayload("/api/v1/backtests/runs/{run_id}/trades", {
 			params: {
 				path: { run_id: runId },
@@ -630,16 +657,12 @@ export async function fetchBacktestTradesByDate(
 			},
 			...(signal ? { signal } : {}),
 		});
+		if (rows.some((row) => row.trade_date !== tradeDate)) throw new Error("成交日期与固定日不一致");
+		if (total !== undefined && pagination?.total !== total) throw new Error("当日成交分页不一致");
+		total = tradePageTotal(pagination, rows.length, offset, PINNED_DAY_TRADES_PAGE_SIZE);
+		if (total > PINNED_DAY_TRADES_MAX_ROWS) throw new Error("当日成交超过读取上限");
 		collected.push(...rows.map(mapBacktestTradeRecord));
-		const total = pagination && Number.isSafeInteger(pagination.total) ? pagination.total : null;
-		if (rows.length === 0) break;
-		if (total !== null) {
-			if (collected.length >= total) break;
-		} else if (rows.length < PINNED_DAY_TRADES_PAGE_SIZE) {
-			break;
-		}
-		offset += rows.length;
-	}
+	} while (collected.length < total);
 	return collected;
 }
 

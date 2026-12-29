@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { type Ref, useId, useMemo } from "react";
 import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +12,7 @@ export interface MacroMiniChartSeries {
 	readonly lineStyle?: MiniChartLineStyle;
 	readonly axis?: "left" | "right";
 	readonly formatValue?: (value: number) => string;
+	readonly formatEndValue?: (value: number) => string;
 }
 
 export interface MacroMiniChartBand {
@@ -25,6 +26,8 @@ export interface MacroMiniChartProps {
 	readonly title: string;
 	readonly ariaLabel: string;
 	readonly dates: readonly string[];
+	/** The rendered date span, excluding both label gutters, for pointer hit testing. */
+	readonly dateAxisRef?: Ref<SVGLineElement>;
 	readonly series: readonly MacroMiniChartSeries[];
 	readonly band?: MacroMiniChartBand | null;
 	readonly zeroLine?: boolean;
@@ -143,6 +146,7 @@ export function MacroMiniChart({
 	title,
 	ariaLabel,
 	dates,
+	dateAxisRef,
 	series,
 	band = null,
 	zeroLine = false,
@@ -236,6 +240,7 @@ export function MacroMiniChart({
 					strokeWidth={1}
 				/>
 				<line
+					ref={dateAxisRef}
 					x1={PAD_LEFT}
 					y1={PAD_TOP + plotH}
 					x2={PAD_LEFT + plotW}
@@ -357,7 +362,8 @@ export function MacroMiniChart({
 
 				{/* Right-end direct labels + terminal values, spread so they never overlap */}
 				{computed.renderedSeries.map((item, idx) => {
-					const formatted = item.spec.formatValue ? item.spec.formatValue(item.lastValue) : item.lastValue.toFixed(2);
+					const format = item.spec.formatEndValue ?? item.spec.formatValue;
+					const formatted = format ? format(item.lastValue) : item.lastValue.toFixed(2);
 					return (
 						<text
 							key={`end-${item.spec.id}`}

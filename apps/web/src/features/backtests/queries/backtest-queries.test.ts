@@ -1,4 +1,6 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import { ApiError } from "@/api/errors";
 import {
 	backtestDisplayTitle,
 	backtestShortId,
@@ -53,12 +55,39 @@ describe("backtestQueries & run-display helpers", () => {
 		expect(backtestClassicRecipesQueryOptions().queryKey).toEqual(["backtest", "classic-recipes"]);
 		expect(backtestRunDetailQueryOptions("bt-1").enabled).toBe(true);
 		expect(backtestRunDetailQueryOptions("").enabled).toBe(false);
-		expect(backtestNavQueryOptions("bt-1").enabled).toBe(true);
+		const client = new QueryClient();
+		for (const id of ["bt-1", ""]) {
+			const observer = new QueryObserver(client, backtestNavQueryOptions(id));
+			expect(observer.getCurrentResult().isEnabled).toBe(Boolean(id));
+			observer.destroy();
+		}
+		client.clear();
 		expect(backtestReportQueryOptions("bt-1").enabled).toBe(true);
 		expect(backtestBenchmarkQueryOptions("bt-1", false).enabled).toBe(false);
 		expect(backtestBenchmarkQueryOptions("bt-1", true).enabled).toBe(true);
 	});
 
+	it("preserves a missing required report across changes of membership and ordinary observers", async () => {
+		const client = new QueryClient();
+		const options = backtestNavQueryOptions("bt-1");
+		let calls = 0;
+		const queryFn = async () => {
+			calls++;
+			throw new ApiError({ status: 404, message: "missing", payload: null });
+		};
+		await client.prefetchQuery({ ...options, queryFn });
+		const observer = new QueryObserver(client, { ...options, queryFn, enabled: false });
+		const unsubscribe = observer.subscribe(() => {});
+		try {
+			observer.setOptions({ ...options, queryFn });
+			client.getQueryCache().onOnline();
+			expect(observer.getCurrentResult().isError).toBe(true);
+			expect(calls).toBe(1);
+		} finally {
+			unsubscribe();
+			client.clear();
+		}
+	});
 	it("formats Chinese labels, statuses, tracks, windows, and performance figures", () => {
 		expect(backtestStatusLabel("completed")).toBe("已完成");
 		expect(backtestStatusLabel("running")).toBe("运行中");

@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
+import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { useReportComparison } from "../hooks/use-report-comparison";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
@@ -9,6 +10,7 @@ import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
+import { ComparisonReportLink } from "./comparison-report-link";
 
 export type BacktestOverlayId = "export" | "handoff" | "compare";
 
@@ -95,8 +97,17 @@ export function BacktestOverlays({
 	);
 }
 
-export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: () => void; readonly open: boolean }) {
-	const { runIds, error, setIncluded } = useReportComparison();
+export function BacktestCompareOverlay({
+	onClose,
+	open,
+	onRemove,
+}: {
+	readonly onRemove?: (id: string) => void;
+	readonly onClose: () => void;
+	readonly open: boolean;
+}) {
+	const { runIds, pair, selectPair, error, setIncluded } = useReportComparison();
+	const historicalDate = useQueryClockStore((state) => (state.mode === "historical" ? state.asOfDate : null));
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
 		baselineRunId: null,
@@ -114,7 +125,11 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 			open={open}
 			kind="drawer"
 			title="回测对比"
-			description="按服务端 run identity 叠加各 run 已发布净值与关键指标，不重算绩效。"
+			description={
+				historicalDate
+					? `独立报告对比 · 不计入 ${historicalDate} 当时可知信息。仅展示已发布结果，不重算绩效。`
+					: "按运行标识对比已发布的净值与关键指标，不重算绩效。"
+			}
 			onClose={onClose}
 			contentClassName="sm:w-[min(78rem,calc(100vw-2rem))] sm:max-w-[min(78rem,calc(100vw-2rem))]"
 		>
@@ -135,9 +150,16 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 						const query = queries[index];
 						return (
 							<li key={runId} className="flex flex-wrap items-center gap-2 text-xs">
-								<a href={`/research/backtests/${encodeURIComponent(runId)}`} className="break-all underline">
-									{runId}
-								</a>
+								<ComparisonReportLink
+									runId={runId}
+									runIds={runIds}
+									origin="catalog"
+									baseline={ctx.baselineRunId}
+									variant={ctx.variantRunId}
+									from={ctx.fromDate}
+									to={ctx.toDate}
+									pinnedDate={ctx.pinnedDate}
+								/>
 								{query?.isError ? (
 									<>
 										<span role="alert">读取失败：{describeApiError(query.error)}；保留在集合中。</span>
@@ -159,7 +181,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 									size="xs"
 									variant="outline"
 									aria-label={`移出对比 ${runId}`}
-									onClick={() => setIncluded(runId, false)}
+									onClick={() => (onRemove ? onRemove(runId) : setIncluded(runId, false))}
 								>
 									移出
 								</Button>
@@ -174,10 +196,17 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 				) : runs.length !== runIds.length ? (
 					<p className="text-xs">等待所选运行全部读取成功后展示对比；失败项可重试或移出。</p>
 				) : (
-					<BacktestMultiRunCompare runs={runs} onContextChange={setCtx} />
+					<BacktestMultiRunCompare
+						runs={runs}
+						initialBaselineId={pair?.[0] ?? null}
+						initialVariantId={pair?.[1] ?? null}
+						onSelectPair={selectPair}
+						startWithFirstPair
+						onContextChange={setCtx}
+					/>
 				)}
 				<BacktestJudgmentSection
-					runIds={ctx.selectionBlocked ? [] : runIds}
+					runIds={ctx.selectionBlocked || runIds.length < 2 || runs.length !== runIds.length ? [] : runIds}
 					runs={runs}
 					baselineRunId={ctx.baselineRunId}
 					variantRunId={ctx.variantRunId}
