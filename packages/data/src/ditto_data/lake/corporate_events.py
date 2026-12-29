@@ -139,21 +139,15 @@ def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
                 pl.col("ann_date").n_unique().over(day) > 1
             )
     if {"holder_name", "share_type"} <= columns:
-        # One feed may disclose a fractional allotment and another its integer
-        # listing. Only flag an actual whole-share counterpart, never two
-        # unrelated fractional amounts merely falling in the same interval.
-        quantity = pl.col("unlock_shares")
-        types = pl.col("share_type").n_unique()
-        repeated |= types.over(*lot, "holder_name") > 1
-        whole = quantity == quantity.floor()
-        for bound in (quantity.floor(), quantity.ceil()):
-            repeated |= whole & (types.over(*day, "holder_name", bound) > 1)
+        # Different amounts, ratios or announcement days cannot establish
+        # separate lots. The source key has no independent tranche identifier.
+        positive = pl.col("unlock_shares") > 0
         if "unlock_share_ratio" in columns:
-            # Identical positive reported stakes also require lot evidence.
-            ratio = pl.col("unlock_share_ratio")
-            incomplete |= (ratio > 0) & (
-                types.over(*day, "holder_name", "unlock_share_ratio") > 1
-            )
+            positive |= pl.col("unlock_share_ratio") > 0
+        incomplete |= (
+            pl.col("share_type").filter(positive).n_unique().over(*day, "holder_name")
+            > 1
+        )
     return incomplete | ((pl.col("unlock_shares") > 0) & repeated)
 
 

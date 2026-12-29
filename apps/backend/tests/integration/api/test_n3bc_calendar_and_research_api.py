@@ -1965,7 +1965,10 @@ def test_calendar_long_disclosure_requires_same_day_version_and_clock(
         )
         [combined] = client.get(path, params=query).json()["data"]["events"]
         assert combined["event_id"] == event["event_id"]
-        assert combined["float_share"] == 155.0
+        assert combined["float_share"] is None
+        assert combined["float_ratio"] is None
+        assert combined["estimated_unlock_value_cny"] is None
+        assert "待核" in combined["summary"]
         assert "unlock_batches" not in combined
         assert combined["has_full_summary"]
         parts = client.get(path + "/detail", params=detail).json()["data"][
@@ -1980,7 +1983,13 @@ def test_calendar_long_disclosure_requires_same_day_version_and_clock(
         }
         assert len({p["batch_id"] for p in parts}) == 2
         assert all(holder not in str(p) for p in parts)
-        holder = "修订后的持有人姓名"
+        # Change just the holder. The separate, independently attributed
+        # lots can now be summed, without inventing the missing ratio.
+        holder = "另一持有人"
+        [independent] = client.get(path, params=query).json()["data"]["events"]
+        assert independent["event_id"] == event["event_id"]
+        assert independent["float_share"] == 155.0
+        assert independent["float_ratio"] is None
         assert (
             client.get(path + "/detail", params=detail).json()["data"]["unlock_batches"]
             == parts
@@ -2117,7 +2126,9 @@ def test_unlock_threshold_is_per_day_and_includes_separate_share_types(
                 date(2026, 12, 14),
                 date(2026, 12, 15),
             ],
-            "holder_name": ["甲", "甲", "乙", "丙"],
+            # Keep three independently attributed lots for the threshold
+            # boundary. Same-holder overlap is exercised on both sides of withdrawal.
+            "holder_name": ["甲", "丁", "乙", "丙"],
             "share_type": ["首发", "激励", "激励", "首发"],
             "unlock_shares": [10.0, 15.0, 25.0, 100.0],
             "unlock_share_ratio": [0.01, 0.02, ratio - 0.03, 0.06],
@@ -2270,6 +2281,7 @@ def test_unlock_same_generation_swap_cannot_change_alerts_or_detail(
     [
         ("战略配售", "甲", 4_290_000, 0.025, 0.025),
         ("战略配售", "甲", 4_289_999, 0.025, 0.025),
+        ("激励", "甲", 6_435_000, 0.02, 0.03),
         ("首发", "更名后", 4_290_000, 0.025, 0.025),
         ("战略配售", "乙", 78_581_985, 0.025, 0.99),
         ("战略配售", "乙", 78_581_985, None, 1.01),

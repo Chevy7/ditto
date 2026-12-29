@@ -22,6 +22,7 @@ from ditto_application.processes.execution.operate_paper_session import (
 )
 from ditto_application.processes.execution.portfolio_netting import (
     NettedPortfolioPackageRequest,
+    PortfolioNettingCoordinator,
     build_netted_portfolio_package,
 )
 from ditto_application.processes.execution.signal_readiness_gate import (
@@ -30,6 +31,11 @@ from ditto_application.processes.execution.signal_readiness_gate import (
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
+from ditto_application.processes.strategy.portfolio_service import (
+    StrategyPortfolioDeps,
+    StrategyPortfolioService,
+)
+from ditto_application.processes.strategy.service import StrategyService
 from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
     run_strategy_track2,
@@ -62,9 +68,11 @@ from ditto_strategy.specs import (
     activate_strategy,
 )
 from ditto_strategy.specs.portfolio_store import (
+    SQLiteStrategyPortfolioStore,
     StrategyPortfolio,
     StrategyPortfolioMember,
 )
+from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
 _NOW = datetime(2025, 6, 1, 16, 0, tzinfo=UTC)
 _DEF_ETF_ID = 9001
@@ -249,6 +257,7 @@ def _seed_cross_asset_lake(
     mutate_after_date: date | None = None,
     kill_switch_policy: KillSwitchPolicy | None = None,
     missing_equity_bar: tuple[int, date] | None = None,
+    missing_etf_bar: date | None = None,
     initial_etf_close: float = 100.0,
 ) -> _LakeFixture:
     state_dir = tmp_path / "state"
@@ -326,6 +335,8 @@ def _seed_cross_asset_lake(
             for row in eq_rows
             if (row["instrument_id"], row["trade_date"]) != missing_equity_bar
         ]
+    if missing_etf_bar is not None:
+        etf_rows = [row for row in etf_rows if row["trade_date"] != missing_etf_bar]
     writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
@@ -725,6 +736,63 @@ def test_wave2_defensive_etf_requires_a_visible_close_before_saving(
         fx.close()
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("day", "missing_iid", "direction"),
+    [
+        (date(2025, 3, 31), _DEF_ETF_ID, "buy"),
+        (date(2025, 3, 31), 4, "sell"),
+        (date(2025, 4, 2), _DEF_ETF_ID, "hold"),
+        (date(2025, 4, 30), _DEF_ETF_ID, "sell"),
+    ],
+)
+def test_wave2_defensive_switch_needs_exact_signal_day_close(
+    tmp_path: Path, day: date, missing_iid: int, direction: str
+) -> None:
+    """An earlier close and a future close must not price today's switch."""
+    is_etf = missing_iid == _DEF_ETF_ID
+    fx = _seed_cross_asset_lake(
+        tmp_path,
+        missing_equity_bar=None if is_etf else (missing_iid, day),
+        missing_etf_bar=day if is_etf else None,
+    )
+    try:
+        spec = _make_spec(
+            "wave2-april-exact-price",
+            regime=RegimeExitBlock(
+                april_small_cap_empty=True,
+                defensive_asset_instrument_id=_DEF_ETF_ID,
+            ),
+        )
+        index = fx.days.index(day)
+        before, after = fx.days[index - 1], fx.days[index + 1]
+        prior = fx.wave2.generate_signal_package(spec, signal_date=before)
+        assert (missing_iid in {i.instrument_id for i in prior.items}) == (
+            direction != "buy"
+        )
+        with pytest.raises(AppProcessError, match="缺少有效参考价") as err:
+            fx.wave2.generate_signal_package(spec, signal_date=day)
+        assert err.value.details == {
+            "instrument_id": missing_iid,
+            "signal_date": day.isoformat(),
+        }
+        assert fx.signal_store.list_by_date(day) == ()
+        assert fx.signal_store.latest_for_strategy(spec.strategy_id) == prior
+        recovered = fx.wave2.generate_signal_package(spec, signal_date=after)
+        (item,) = (i for i in recovered.items if i.instrument_id == missing_iid)
+        assert item.direction == direction
+        bar = fx.lake_query.query(
+            "etf_bar_daily" if is_etf else "eq_bar_daily",
+            clock=QueryClock.post_close(after),
+            start_date=after,
+            end_date=after,
+            instrument_ids=[missing_iid],
+        )
+        assert item.reference_price == bar["close"].item()
+    finally:
+        fx.close()
+
+
 def test_wave2_defensive_etf_and_netting_preserve_sub_cent_close(
     tmp_path: Path,
 ) -> None:
@@ -774,6 +842,267 @@ def test_wave2_defensive_etf_and_netting_preserve_sub_cent_close(
                     member_packages={spec.strategy_id: bad, other.strategy_id: cash},
                 )
             )
+    finally:
+        fx.close()
+
+
+def _netting_example(
+    fx: _LakeFixture, *, weekly_first: bool, etf: bool = False
+) -> tuple[
+    PortfolioNettingCoordinator,
+    StrategyPortfolioService,
+    EodSignalPackage,
+    EodSignalPackage,
+]:
+    weekly_id, daily_id = ("a", "b") if weekly_first else ("b", "a")
+    weekly = _make_spec(weekly_id)
+    daily = _make_spec(
+        daily_id, allocation=AllocationRebalanceBlock(rebalance_freq="daily")
+    )
+    fx.strategy_store.save(weekly)
+    fx.strategy_store.save(daily)
+    portfolios = SQLiteStrategyPortfolioStore(fx.pools[0])
+    portfolios.init_schema()
+    portfolios.create(
+        StrategyPortfolio(
+            portfolio_id="mixed",
+            name="Weekly and daily",
+            weighting_mode="fixed",
+            rebalance_sync_mode="independent",
+            members=(
+                StrategyPortfolioMember(weekly_id, fixed_weight=0.5),
+                StrategyPortfolioMember(daily_id, fixed_weight=0.5),
+            ),
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    client = SQLiteClient(fx.pools[1])
+    coordinator = PortfolioNettingCoordinator(
+        stores=Wave2AutomationStores(
+            strategy_store=fx.strategy_store,
+            signal_store=fx.signal_store,
+            reference_store=fx.reference_store,
+            portfolio_store=portfolios,
+            paper_store=SqlitePaperSessionStore(client),
+            account_journal=SqliteAccountEventJournal(client),
+        ),
+        lake_query=fx.lake_query,
+        clock_fn=lambda: _NOW,
+    )
+    manual = StrategyPortfolioService(
+        StrategyPortfolioDeps(
+            portfolio_store=portfolios,
+            strategy_store=fx.strategy_store,
+            signal_store=fx.signal_store,
+            reference_store=fx.reference_store,
+            lake_query=fx.lake_query,
+            strategy_service=StrategyService(
+                store=fx.strategy_store, dual_speed=fx.dual_speed
+            ),
+            wave2_automation=fx.wave2,
+        ),
+        clock_fn=lambda: _NOW,
+    )
+
+    def package(spec: StrategySpec, index: int, price: float) -> EodSignalPackage:
+        key = f"{spec.strategy_id}-{index}"
+        return EodSignalPackage(
+            package_id=key,
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            strategy_name=spec.name,
+            spec_hash=spec.spec_hash,
+            created_at=_NOW,
+            signal_date=fx.days[index],
+            intended_trade_date=fx.days[index + 1],
+            items=(
+                EodSignalItem(
+                    signal_id=key,
+                    instrument_id=_DEF_ETF_ID if etf else 1,
+                    ticker="511010.SH" if etf else "600001.SH",
+                    name="国债ETF" if etf else "Stock1",
+                    direction="buy",
+                    target_weight=0.4,
+                    rank=1,
+                    score=1,
+                    reference_price=price,
+                    is_one_word_limit=index == 0,
+                    is_suspended=index == 1,
+                ),
+            ),
+        )
+
+    prior = fx.signal_store.save_package(package(weekly, 0, 10.0))
+    current = package(daily, 1, 12.0)
+    return coordinator, manual, prior, current
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("weekly_first", [True, False])
+def test_netting_current_quote_wins_in_both_member_orders(
+    tmp_path: Path, weekly_first: bool
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, manual, _, daily = _netting_example(fx, weekly_first=weekly_first)
+        fx.signal_store.save_package(daily)
+        day = daily.signal_date
+        preview = manual.generate_netted_signals(
+            "mixed", signal_date=day, persist=False
+        )
+        (generated,) = auto.generate_active_portfolio_packages(
+            clock=QueryClock.post_close(day),
+            pkg_by_strategy={daily.strategy_id: daily},
+        )
+        for result in (preview, generated):
+            (item,) = result.items
+            assert (item.direction, item.target_weight, item.reference_price) == (
+                "buy",
+                0.4,
+                12.0,
+            )
+            assert item.is_suspended
+            assert not item.is_one_word_limit
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("weekly_first", [True, False])
+@pytest.mark.parametrize("weekly_price", [12.0, 13.0])
+def test_netting_current_weekly_risks_and_price_conflicts(
+    tmp_path: Path, weekly_first: bool, weekly_price: float
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, manual, prior, daily = _netting_example(fx, weekly_first=weekly_first)
+        day = daily.signal_date
+        weekly = replace(
+            prior,
+            package_id="weekly-today",
+            signal_date=day,
+            intended_trade_date=daily.intended_trade_date,
+            items=(
+                replace(
+                    prior.items[0],
+                    reference_price=weekly_price,
+                    direction="sell",
+                    target_weight=0,
+                    is_one_word_limit=False,
+                    has_recent_unlock_30d=True,
+                ),
+            ),
+        )
+        fx.signal_store.save_package(weekly)
+        fx.signal_store.save_package(daily)
+        if weekly_price != 12.0:
+            with pytest.raises(AppProcessError, match="参考价冲突"):
+                manual.generate_netted_signals("mixed", signal_date=day)
+            with pytest.raises(AppProcessError, match="参考价冲突"):
+                auto.generate_active_portfolio_packages(
+                    clock=QueryClock.post_close(day),
+                    pkg_by_strategy={daily.strategy_id: daily},
+                )
+            assert not fx.signal_store.list_by_date(day, strategy_id="portfolio:mixed")
+            return
+        preview = manual.generate_netted_signals(
+            "mixed", signal_date=day, persist=False
+        )
+        (generated,) = auto.generate_active_portfolio_packages(
+            clock=QueryClock.post_close(day),
+            pkg_by_strategy={daily.strategy_id: daily, weekly.strategy_id: weekly},
+        )
+        for result in (preview, generated):
+            (item,) = result.items
+            assert (item.direction, item.target_weight, item.reference_price) == (
+                "buy",
+                0.4,
+                12.0,
+            )
+            assert item.is_suspended
+            assert item.has_recent_unlock_30d
+            assert not item.is_one_word_limit
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("missing", "etf"), [(True, False), (False, False), (False, True)]
+)
+def test_netting_hold_only_requires_a_current_bar(
+    tmp_path: Path, missing: bool, etf: bool
+) -> None:
+    day = date(2025, 2, 11)
+    fx = _seed_cross_asset_lake(
+        tmp_path, num_days=3, missing_equity_bar=(1, day) if missing else None
+    )
+    try:
+        auto, manual, _, daily = _netting_example(fx, weekly_first=True, etf=etf)
+        cash = fx.signal_store.save_package(replace(daily, items=()))
+        if missing:
+            with pytest.raises(AppProcessError, match="缺少有效参考价"):
+                manual.generate_netted_signals("mixed", signal_date=day)
+            with pytest.raises(AppProcessError, match="缺少有效参考价"):
+                auto.generate_active_portfolio_packages(
+                    clock=QueryClock.post_close(day),
+                    pkg_by_strategy={cash.strategy_id: cash},
+                )
+            assert not fx.signal_store.list_by_date(day, strategy_id="portfolio:mixed")
+            return
+        preview = manual.generate_netted_signals(
+            "mixed", signal_date=day, persist=False
+        )
+        (generated,) = auto.generate_active_portfolio_packages(
+            clock=QueryClock.post_close(day),
+            pkg_by_strategy={cash.strategy_id: cash},
+        )
+        for result in (preview, generated):
+            (item,) = result.items
+            assert (item.direction, item.target_weight, item.reference_price) == (
+                "hold",
+                0.2,
+                100.08 if etf else 12.10,
+            )
+            assert not item.is_one_word_limit
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
+    tmp_path: Path,
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=4)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        future = replace(daily, signal_date=fx.days[2], intended_trade_date=fx.days[3])
+        with pytest.raises(AppProcessError, match="信号日"):
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(daily.signal_date),
+                pkg_by_strategy={daily.strategy_id: future},
+            )
+        assert not fx.signal_store.list_by_date(
+            daily.signal_date, strategy_id="portfolio:mixed"
+        )
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_netting_never_promotes_pre_open_to_post_close(tmp_path: Path) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        with pytest.raises(AppProcessError, match="盘后"):
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.pre_open(daily.signal_date),
+                pkg_by_strategy={daily.strategy_id: replace(daily, items=())},
+            )
+        assert not fx.signal_store.list_by_date(
+            daily.signal_date, strategy_id="portfolio:mixed"
+        )
     finally:
         fx.close()
 

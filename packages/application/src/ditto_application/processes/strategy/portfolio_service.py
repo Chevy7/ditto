@@ -512,6 +512,7 @@ class StrategyPortfolioService:
             )
             prior_packages[sid] = prior_p
             spec = self._get_active_spec(sid) or self._strategy_store.get(sid)
+            existing = self._signal_store.list_by_date(effective_date, strategy_id=sid)
             if (
                 portfolio.rebalance_sync_mode == "independent"
                 and prior_p is not None
@@ -524,12 +525,12 @@ class StrategyPortfolioService:
             ):
                 member_packages[sid] = carry_forward_signal_package(
                     prior_p,
+                    current=existing[0] if existing else None,
                     signal_date=effective_date,
                     intended_trade_date=intended_date,
                     now=now,
                 )
                 continue
-            existing = self._signal_store.list_by_date(effective_date, strategy_id=sid)
             if existing:
                 member_packages[sid] = existing[0]
             else:
@@ -557,7 +558,8 @@ class StrategyPortfolioService:
                 inst_meta=inst_meta,
                 industry_map=ind_map,
                 total_capital_cny=total_capital_cny,
-            )
+            ),
+            lake_query=self._lake_query,
         )
         if persist:
             pkg = self._signal_store.save_package(pkg)

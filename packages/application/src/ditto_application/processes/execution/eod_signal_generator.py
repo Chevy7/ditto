@@ -32,7 +32,7 @@ from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
     apply_tradable_mask,
 )
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -48,6 +48,7 @@ from ditto_strategy.specs.store import (
     EodSignalPackage,
 )
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_signal_overlays import (
     EquitySignalRowInput,
     apply_defensive_and_vol_target,
@@ -573,32 +574,32 @@ class EodSignalGenerator:
         return extract_open_entry_dates(raw_events, open_iids)
 
     def _load_latest_close(self, instrument_id: int, clock: QueryClock) -> float:
-        """Load strictly PIT-visible close price at ``clock``."""
+        """Only the signal day's visible, unadjusted close can price a signal."""
+        if clock.phase != POST_CLOSE:
+            raise AppProcessError("防御调仓信号只能使用盘后业务时钟。")
         signal_date = clock.as_of_date
-        start = signal_date - timedelta(days=15)
         price = None
         for dataset in ("etf_bar_daily", "eq_bar_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
-                start_date=start,
+                start_date=signal_date,
                 end_date=signal_date,
                 instrument_ids=[instrument_id],
             )
-            if (
-                df.is_empty()
-                or "close" not in df.columns
-                or not df.schema["close"].is_numeric()
+            if df.is_empty() or not {"instrument_id", "trade_date", "close"}.issubset(
+                df.columns
             ):
                 continue
-            latest = (
-                df.filter(pl.col("close").is_finite() & (pl.col("close") > 0.0))
-                .sort("trade_date")
-                .tail(1)
+            matching = df.filter(
+                (pl.col("trade_date") == signal_date)
+                & (pl.col("instrument_id") == instrument_id)
             )
-            if not latest.is_empty():
-                price = latest["close"][0]
-                break
+            if matching.is_empty():
+                continue
+            if matching.height == 1:
+                price = matching["close"].item()
+            break
         return require_signal_reference_price(
             price, instrument_id=instrument_id, signal_date=signal_date
         )

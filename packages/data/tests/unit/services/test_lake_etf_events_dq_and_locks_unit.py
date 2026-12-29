@@ -2354,9 +2354,26 @@ def test_unlock_same_holder_across_types_needs_lot_evidence() -> None:
         pl.Series("unlock_shares", [100.0, 101.0]),
         pl.Series("unlock_share_ratio", [0.024999, 0.025001]),
     )
-    assert aggregate_share_float_by_unlock_date(distinct).select(fields).row(0) == (
-        201.0,
-        0.05,
+    for day in (distinct, distinct.with_columns(pl.col("ann_date").max())):
+        for ordered in (day, day.reverse()):
+            assert aggregate_share_float_by_unlock_date(ordered).select(fields).row(
+                0
+            ) == (None, None)
+
+    # A later, not yet visible announcement cannot change the earlier decision.
+    early = distinct.filter(pl.col("ann_date") <= date(2021, 9, 17))
+    assert aggregate_share_float_by_unlock_date(early).select(fields).row(0) == (
+        100.0,
+        0.024999,
+    )
+    # A literal zero is not a second positive lot.
+    zero = distinct.with_columns(
+        pl.Series("unlock_shares", [100.0, 0.0]),
+        pl.Series("unlock_share_ratio", [0.024999, 0.0]),
+    )
+    assert aggregate_share_float_by_unlock_date(zero).select(fields).row(0) == (
+        100.0,
+        0.024999,
     )
 
 

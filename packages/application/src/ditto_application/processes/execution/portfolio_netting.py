@@ -15,6 +15,10 @@ from typing import Final, Literal
 
 import numpy as np
 import polars as pl
+from ditto_data.lake.price_limits import (
+    derive_etf_limit_flags,
+    derive_stock_limit_flags,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market import adjusted_closes
 from ditto_data.services.lake_market_lookup import (
@@ -22,7 +26,8 @@ from ditto_data.services.lake_market_lookup import (
     load_industry_map,
 )
 from ditto_data.services.market_types import AdjType
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.lake_alignment import EvaluationSpine, EventWindowSpec
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -34,6 +39,7 @@ from ditto_portfolio.strategy_portfolio_netting import (
 from ditto_strategy.specs.portfolio_store import StrategyPortfolio
 from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_signal_overlays import (
     package_id,
     require_signal_reference_price,
@@ -55,6 +61,13 @@ __all__ = [
 _BIWEEKLY_DAYS: Final[int] = 10
 _EPS: Final[float] = 1e-12
 _WEIGHT_DELTA_TOL: Final[float] = 1e-6
+
+
+@dataclass(frozen=True, slots=True)
+class _CarriedTargets(EodSignalPackage):
+    """A non-rebalance target has no fresh market evidence of its own."""
+
+    current: EodSignalPackage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,20 +118,29 @@ def _extract_netting_weight_maps(
 ) -> tuple[
     dict[str, dict[int, float]],
     dict[str, dict[int, float]],
-    dict[int, EodSignalItem],
+    dict[int, list[EodSignalItem]],
     dict[int, float],
 ]:
     strategy_targets: dict[str, dict[int, float]] = {}
     strategy_currents: dict[str, dict[int, float]] = {}
-    sample_item_by_iid: dict[int, EodSignalItem] = {}
+    quotes: dict[int, list[EodSignalItem]] = {}
     weighted_scores: dict[int, float] = {}
 
     for sid, w_s in req.member_weights.items():
         pkg = req.member_packages.get(sid)
         tgt: dict[int, float] = {}
         if pkg is not None:
+            current = pkg.current if isinstance(pkg, _CarriedTargets) else pkg
+            if pkg.signal_date != req.signal_date or (
+                current is not None and current.signal_date != req.signal_date
+            ):
+                raise AppProcessError(
+                    f"策略 {sid} 的信号日与组合 {req.signal_date} 不一致。"
+                )
+            if current is not None:
+                for item in current.items:
+                    quotes.setdefault(item.instrument_id, []).append(item)
             for item in pkg.items:
-                sample_item_by_iid.setdefault(item.instrument_id, item)
                 if item.target_weight > 0.0:
                     tgt[item.instrument_id] = item.target_weight
                     weighted_scores[item.instrument_id] = (
@@ -130,11 +152,10 @@ def _extract_netting_weight_maps(
         cur: dict[int, float] = {}
         if prior is not None:
             for item in prior.items:
-                sample_item_by_iid.setdefault(item.instrument_id, item)
                 if item.target_weight > 0.0:
                     cur[item.instrument_id] = item.target_weight
         strategy_currents[sid] = cur
-    return strategy_targets, strategy_currents, sample_item_by_iid, weighted_scores
+    return strategy_targets, strategy_currents, quotes, weighted_scores
 
 
 def _netted_direction(
@@ -174,6 +195,7 @@ def carry_forward_signal_package(
     signal_date: date,
     intended_trade_date: date,
     now: datetime,
+    current: EodSignalPackage | None = None,
 ) -> EodSignalPackage:
     """Hold prior weights unchanged on non-rebalance days (independent sync)."""
     held_items = tuple(
@@ -191,7 +213,8 @@ def carry_forward_signal_package(
         for item in prior_pkg.items
         if item.target_weight > _EPS
     )
-    return EodSignalPackage(
+    return _CarriedTargets(
+        current=current,
         package_id=package_id(
             prior_pkg.strategy_id, prior_pkg.strategy_version, signal_date
         ),
@@ -208,13 +231,95 @@ def carry_forward_signal_package(
     )
 
 
+def _load_missing_quotes(
+    req: NettedPortfolioPackageRequest,
+    quotes: dict[int, list[EodSignalItem]],
+    lake_query: LakeQueryService,
+) -> None:
+    """Refresh held names absent from today's member signals in bounded batches."""
+    missing = {
+        item.instrument_id: item
+        for sid in req.member_weights
+        if sid in req.member_packages
+        if (prior := req.prior_packages.get(sid)) is not None
+        for item in prior.items
+        if item.target_weight > _EPS and item.instrument_id not in quotes
+    }
+    if not missing:
+        return
+    instrument_ids = sorted(missing)
+    day = req.signal_date
+    clock = QueryClock.post_close(day)
+    for dataset in ("eq_bar_daily", "etf_bar_daily"):
+        bars = lake_query.query(
+            dataset,
+            clock=clock,
+            start_date=day,
+            end_date=day,
+            instrument_ids=instrument_ids,
+        )
+        if bars.is_empty():
+            continue
+        bars = bars.filter(pl.col("trade_date") == day)
+        if bars.is_empty():
+            continue
+        if "is_one_word_limit" not in bars.columns and dataset == "eq_bar_daily":
+            bars = derive_stock_limit_flags(bars)
+        elif "is_one_word_limit" not in bars.columns and {"high", "low"} <= set(
+            bars.columns
+        ):
+            bars = derive_etf_limit_flags(bars).with_columns(
+                (
+                    (pl.col("high") == pl.col("low"))
+                    & (pl.col("high") > 0)
+                    & (pl.col("is_limit_up") | pl.col("is_limit_down"))
+                ).alias("is_one_word_limit")
+            )
+        if dataset == "eq_bar_daily":
+            events = lake_query.query_aligned(
+                "corp_share_unlock_events",
+                spine=EvaluationSpine(
+                    frame=bars.select("instrument_id", "trade_date"),
+                    decision_phase=ClockPhase.POST_CLOSE,
+                ),
+                clock=clock,
+                event_window=EventWindowSpec(
+                    anchor_col="unlock_date",
+                    offset_start=-15,
+                    offset_end=30,
+                    aggs=(("*", "any", "has_recent_unlock_30d"),),
+                ),
+            )
+            bars = bars.with_columns(events.get_column("has_recent_unlock_30d"))
+        for row in bars.iter_rows(named=True):
+            iid = int(row["instrument_id"])
+            quotes.setdefault(iid, []).append(
+                replace(
+                    missing[iid],
+                    reference_price=require_signal_reference_price(
+                        row.get("close"),
+                        instrument_id=iid,
+                        signal_date=day,
+                    ),
+                    is_one_word_limit=bool(row.get("is_one_word_limit")),
+                    is_suspended=bool(row.get("is_suspended"))
+                    or row.get("volume") == 0,
+                    has_recent_unlock_30d=bool(row.get("has_recent_unlock_30d")),
+                )
+            )
+
+
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
+    *,
+    lake_query: LakeQueryService | None = None,
 ) -> tuple[EodSignalPackage, StrategyPortfolioNettingResult]:
     """Assemble a unified cross-strategy netted EodSignalPackage for a portfolio."""
-    strategy_targets, strategy_currents, sample_by_iid, weighted_scores = (
+    strategy_targets, strategy_currents, quotes, weighted_scores = (
         _extract_netting_weight_maps(req)
     )
+    if lake_query is not None:
+        _load_missing_quotes(req, quotes, lake_query)
     netting = net_strategy_targets(
         member_weights=req.member_weights,
         strategy_target_weights=strategy_targets,
@@ -235,7 +340,27 @@ def build_netted_portfolio_package(
         if detail.target_net_weight <= _EPS and detail.current_net_weight <= _EPS:
             continue
         direction = _netted_direction(detail.target_net_weight, detail.net_delta_weight)
-        sample = sample_by_iid.get(iid)
+        samples = quotes.get(iid, [])
+        sample = samples[0] if samples else None
+        price = require_signal_reference_price(
+            sample.reference_price if sample is not None else None,
+            instrument_id=iid,
+            signal_date=req.signal_date,
+        )
+        if any(
+            require_signal_reference_price(
+                item.reference_price, instrument_id=iid, signal_date=req.signal_date
+            )
+            != price
+            for item in samples[1:]
+        ):
+            raise AppProcessError(
+                f"{req.signal_date} 标的 {iid} 当日参考价冲突。已停止生成信号包。",
+                details={
+                    "instrument_id": iid,
+                    "signal_date": req.signal_date.isoformat(),
+                },
+            )
         meta = req.inst_meta.get(iid)
         ts_code = (
             sample.ticker
@@ -262,18 +387,10 @@ def build_netted_portfolio_package(
                 target_weight=round(detail.target_net_weight, 6),
                 score=round(weighted_scores.get(iid, 0.0), 6),
                 rank=rank_map.get(iid, 9999),
-                reference_price=require_signal_reference_price(
-                    sample.reference_price if sample is not None else None,
-                    instrument_id=iid,
-                    signal_date=req.signal_date,
-                ),
-                is_one_word_limit=(
-                    sample.is_one_word_limit if sample is not None else False
-                ),
-                is_suspended=sample.is_suspended if sample is not None else False,
-                has_recent_unlock_30d=(
-                    sample.has_recent_unlock_30d if sample is not None else False
-                ),
+                reference_price=price,
+                is_one_word_limit=any(s.is_one_word_limit for s in samples),
+                is_suspended=any(s.is_suspended for s in samples),
+                has_recent_unlock_30d=any(s.has_recent_unlock_30d for s in samples),
                 industry=industry,
             )
         )
@@ -336,6 +453,8 @@ class PortfolioNettingCoordinator:
         if self._portfolio_store is None:
             return ()
         target_date = clock.as_of_date
+        if clock != QueryClock.post_close(target_date):
+            raise AppProcessError("组合收盘信号只能使用盘后业务时钟。")
         hydrated_pkgs = dict(pkg_by_strategy)
         if is_partial_emission:
             for existing_pkg in self._signal_store.list_by_date(target_date):
@@ -400,7 +519,8 @@ class PortfolioNettingCoordinator:
                     inst_meta=inst_meta,
                     industry_map=ind_map,
                     total_capital_cny=total_capital_cny,
-                )
+                ),
+                lake_query=self._lake_query,
             )
             if degraded_datasets and netted_pkg.degraded_datasets != degraded_datasets:
                 netted_pkg = replace(netted_pkg, degraded_datasets=degraded_datasets)
@@ -505,6 +625,10 @@ class PortfolioNettingCoordinator:
                 sid, on_or_before=target_date - timedelta(days=1)
             )
             prior_pkgs[sid] = prior_p
+            cur_p = pkg_by_strategy.get(sid)
+            if cur_p is None:
+                existing = self._signal_store.list_by_date(target_date, strategy_id=sid)
+                cur_p = existing[0] if existing else None
             if portfolio.rebalance_sync_mode == "independent" and prior_p is not None:
                 spec = self._strategy_store.get_active(sid) or self._strategy_store.get(
                     sid
@@ -516,15 +640,12 @@ class PortfolioNettingCoordinator:
                 ):
                     member_pkgs[sid] = carry_forward_signal_package(
                         prior_p,
+                        current=cur_p,
                         signal_date=target_date,
                         intended_trade_date=intended_date,
                         now=now,
                     )
                     continue
-            cur_p = pkg_by_strategy.get(sid)
-            if cur_p is None:
-                existing = self._signal_store.list_by_date(target_date, strategy_id=sid)
-                cur_p = existing[0] if existing else None
             if cur_p is not None:
                 member_pkgs[sid] = cur_p
         return member_pkgs, prior_pkgs
