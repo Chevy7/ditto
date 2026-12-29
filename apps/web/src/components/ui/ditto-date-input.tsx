@@ -96,6 +96,10 @@ export function DittoDateInput({
 				aria-invalid={invalid || undefined}
 				data-testid={testId}
 				placeholder={placeholder}
+				onInput={(event) => {
+					// React skips onChange when a user replaces a selected date with the same text.
+					if (draft === value && event.currentTarget.value === value && isValidIsoDate(value)) commit(value);
+				}}
 				onChange={(event) => {
 					const next = event.currentTarget.value;
 					setDraft(next);

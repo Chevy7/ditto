@@ -444,7 +444,14 @@ describe("BacktestPage governed workspace", () => {
 			Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
 			await user.click(button);
 			expect(await screen.findByText(fallback)).toBeVisible();
-			expect(screen.getByText(RUN.run_id, { selector: "code" })).toBeVisible();
+			const manual = screen.getByRole("textbox", { name: "完整运行 ID" });
+			expect(manual).toHaveValue(RUN.run_id);
+			expect(manual).toHaveAttribute("readonly");
+			button.focus();
+			await user.tab({ shift: true });
+			expect(manual).toHaveFocus();
+			expect(manual).toHaveProperty("selectionStart", 0);
+			expect(manual).toHaveProperty("selectionEnd", RUN.run_id.length);
 		} finally {
 			if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
 			else Reflect.deleteProperty(navigator, "clipboard");

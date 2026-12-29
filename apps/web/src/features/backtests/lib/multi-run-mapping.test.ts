@@ -228,6 +228,15 @@ describe("multi-run-mapping", () => {
 		};
 		const freeFill = { ...closedTrade, commission: 0, stampDuty: 0, transferFee: 0, totalFee: 0 };
 
+		it("shows both source codes if distinct directions have the same display name", () => {
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [{ ...freeFill, direction: "BUY" }],
+				variantTrades: [{ ...freeFill, direction: "buy" }],
+			});
+			expect(row).toMatchObject({ hasDifference: true, diffSummary: "方向 买入（BUY）→买入（buy）" });
+		});
+
 		it("keeps identical fees equal when the same fills arrive in reverse order", () => {
 			const trades = [...Array<number>(10).fill(5.35), 35.1].map((amount) => ({
 				...freeFill,

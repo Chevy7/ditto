@@ -135,6 +135,24 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		},
 	);
 
+	it("opens the same day historically only when the live date is explicitly re-entered", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () => new HttpResponse(null, { status: 503 })),
+			http.get("/api/v1/system/trading-calendar", () => new HttpResponse(null, { status: 503 })),
+		);
+		const clock = useQueryClockStore.getState;
+		clock().setLiveBoundary("2026-05-15", "PRE_OPEN");
+		clock().setTradingCalendar(["2026-05-14", "2026-05-15"]);
+		render(<QueryClockPillWorkflow open onOpenChange={vi.fn()} />, { wrapper: createWrapper() });
+		const field = await screen.findByTestId("query-clock-date-input");
+		expect(field).toHaveValue("2026-05-15");
+		fireEvent.focus(field);
+		fireEvent.input(field, { target: { value: "2026-05-15" }, inputType: "insertText" });
+		fireEvent.blur(field);
+		fireEvent.click(screen.getByTestId("query-clock-phase-PRE_OPEN"));
+		expect(clock()).toMatchObject({ mode: "historical", asOfDate: "2026-05-15", phase: "PRE_OPEN" });
+	});
+
 	it("ScreenerPage reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 		const requestedDates: string[] = [];

@@ -109,7 +109,17 @@ function RunIdentity({ runId }: { readonly runId: string }) {
 	return (
 		<div className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
 			<div className="flex items-center justify-between gap-2">
-				<code className="select-all break-all font-mono text-(--color-foreground)">{runId}</code>
+				{status === "failed" ? (
+					<input
+						aria-label="完整运行 ID"
+						readOnly
+						value={runId}
+						onFocus={(event) => event.currentTarget.select()}
+						className="min-w-0 flex-1 font-mono text-(--color-foreground)"
+					/>
+				) : (
+					<code className="select-all break-all font-mono text-(--color-foreground)">{runId}</code>
+				)}
 				<Button type="button" size="xs" variant="outline" disabled={status === "copying"} onClick={copy}>
 					复制 ID
 				</Button>

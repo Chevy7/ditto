@@ -386,7 +386,12 @@ export function buildPinnedDaySecurityComparison(params: {
 
 		const reasons: string[] = [];
 		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
-		if (dirDiff) reasons.push(`方向 ${baseline.directionLabel}→${variant.directionLabel}`);
+		if (dirDiff) {
+			const showSource = baseline.directionLabel === variant.directionLabel;
+			const label = (side: PinnedDaySideSummary) =>
+				showSource ? `${side.directionLabel}（${side.directions}）` : side.directionLabel;
+			reasons.push(`方向 ${label(baseline)}→${label(variant)}`);
+		}
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
 		if (feeDiff !== 0) {
 			reasons.push(`费用 ${comparisonFeeDelta(feeDiff, "元")}`);
