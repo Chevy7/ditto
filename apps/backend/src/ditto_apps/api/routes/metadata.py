@@ -181,8 +181,10 @@ async def list_instruments(
         is_active=is_active,
         search=search,
     )
+    # Polars takes a machine-sized offset. Keep the requested offset in the receipt.
+    page = df.slice(min(pagination.offset, df.height), pagination.limit)
     return APIResponse(
-        data=to_instrument_list(df.slice(pagination.offset, pagination.limit)),
+        data=to_instrument_list(page),
         pagination=PaginationResponse(
             total=df.height, offset=pagination.offset, limit=pagination.limit
         ),

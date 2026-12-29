@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
+from copy import copy
 from dataclasses import dataclass
 from datetime import date
+from io import BufferedReader
 from pathlib import Path
-from typing import BinaryIO, Final
+from typing import Final
 
 import polars as pl
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake._partition_integrity import (
+    PartitionRevision,
+    partition_revision,
+    partition_sha256,
+    unverified_unlock_shares,
+    verify_unlock_source,
+)
 from ditto_data.lake.contracts import validate_parquet_lineage_metadata
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
@@ -24,13 +33,9 @@ __all__ = [
     "LakeFileInspection",
     "LakePartitionReader",
     "PartitionPhysicalStats",
-    "PartitionRevision",
 ]
 
 _YEAR_PARTITION_LEN: Final[int] = 4
-
-# A local change detector only. A replay still needs the committed checksum.
-type PartitionRevision = tuple[int, int, int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,27 +57,26 @@ class LakeFileInspection:
     checksum_errors: tuple[str, ...]
 
 
-def _unverified_unlock_shares(source: BinaryIO) -> bool:
-    # Pin the same file for its footer and its values, even when a restore
-    # replaces the pathname between planning a lazy scan and collecting it.
-    metadata = pl.read_parquet_metadata(source)
-    source.seek(0)
-    return bool(validate_parquet_lineage_metadata("corp_share_unlock_events", metadata))
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 class LakePartitionReader:
     """Reads single or year-partitioned Zstd Parquet files from ``data/lake/``."""
 
     def __init__(self, lake_root: Path) -> None:
         self._lake_root = validate_lake_root(lake_root)
+        self._catalog_store: LakeCatalogStore | None = None
+
+    def for_catalog(self, catalog_store: LakeCatalogStore) -> LakePartitionReader:
+        """Bind query reads without changing the physical reader used by diagnostics."""
+        reader = copy(self)
+        reader._catalog_store = catalog_store
+        return reader
+
+    def _check_unlock(self, path: Path, source: BufferedReader | None) -> None:
+        if self._catalog_store is None:
+            return
+        entry = self._catalog_store.latest_partition_generation(
+            "corp_share_unlock_events", "all"
+        )
+        verify_unlock_source(path, source, entry)
 
     @property
     def lake_root(self) -> Path:
@@ -105,17 +109,7 @@ class LakePartitionReader:
         path = get_lake_dataset_spec(dataset_key).partition_path(
             self._lake_root, partition_key
         )
-        try:
-            info = path.stat()
-        except FileNotFoundError:
-            return None
-        return (
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-        )
+        return partition_revision(path)
 
     def read_partition(
         self,
@@ -128,13 +122,16 @@ class LakePartitionReader:
         spec = get_lake_dataset_spec(dataset_key)
         path = spec.partition_path(self._lake_root, partition_key)
         if not path.is_file():
+            if dataset_key == "corp_share_unlock_events":
+                self._check_unlock(path, None)
             empty = empty_lake_frame(dataset_key)
             return empty.select(list(columns)) if columns is not None else empty
         projection = list(columns) if columns is not None else None
         if dataset_key != "corp_share_unlock_events":
             return pl.read_parquet(path, columns=projection)
         with path.open("rb") as source:
-            mask = _unverified_unlock_shares(source)
+            self._check_unlock(path, source)
+            mask = unverified_unlock_shares(source)
             frame = pl.read_parquet(source, columns=projection)
         if mask and "unlock_shares" in frame.columns:
             return frame.with_columns(
@@ -156,6 +153,8 @@ class LakePartitionReader:
             else self.list_partitions(dataset_key)
         )
         if not keys:
+            if dataset_key == "corp_share_unlock_events" and partition_keys is None:
+                return self.read_partition(dataset_key, columns=columns)
             empty = empty_lake_frame(dataset_key)
             return empty.select(list(columns)) if columns is not None else empty
         frames = [
@@ -193,18 +192,23 @@ class LakePartitionReader:
         ]
         schema = get_lake_schema(dataset_key)
         if not paths:
+            if dataset_key == "corp_share_unlock_events" and (
+                partition_keys is None or keys
+            ):
+                self._check_unlock(spec.partition_path(self._lake_root, "all"), None)
             empty = empty_lake_frame(dataset_key)
             if columns is not None:
                 valid = [col for col in columns if col in empty.columns]
                 return empty.select(valid).lazy()
             return empty.lazy()
         with ExitStack() as stack:
-            source: list[Path] | BinaryIO = paths
+            source: list[Path] | BufferedReader = paths
             mask = False
             if dataset_key == "corp_share_unlock_events":
                 # Single-file dataset. Polars keeps the open file for deferred IO.
                 source = stack.enter_context(paths[0].open("rb"))
-                mask = _unverified_unlock_shares(source)
+                self._check_unlock(paths[0], source)
+                mask = unverified_unlock_shares(source)
             lf = pl.scan_parquet(
                 source,
                 schema=schema,
@@ -229,7 +233,7 @@ class LakePartitionReader:
         """Scan one Parquet partition for SHA-256, row count, and max business date."""
         spec = get_lake_dataset_spec(dataset_key)
         path = spec.partition_path(self._lake_root, partition_key)
-        sha = _sha256_file(path)
+        sha = partition_sha256(path)
         lf = pl.scan_parquet(path)
         schema = lf.collect_schema()
         row_count = int(lf.select(pl.len()).collect().item())
@@ -289,7 +293,7 @@ class LakePartitionReader:
                 if meta_errors:
                     schema_errors.append(f"{dataset_key}/{part_key}: {meta_errors[0]}")
                 expected_sha = expected_hashes.get(part_key)
-                if expected_sha and _sha256_file(pq_path) != expected_sha:
+                if expected_sha and partition_sha256(pq_path) != expected_sha:
                     checksum_errors.append(
                         f"{dataset_key}/{part_key}: checksum mismatch vs generations"
                     )

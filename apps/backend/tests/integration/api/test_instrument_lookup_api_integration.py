@@ -136,6 +136,15 @@ def test_catalog_pages_and_counts_only_displayable_instruments(
         ).json()
         assert [row["instrument_id"] for row in page["data"]] == [instrument_id]
         assert page["pagination"]["total"] == 2
+    for past_end in (2, 153383675315007470436352):
+        response = catalog.get(
+            path, params={"search": "同名科技", "limit": 1, "offset": past_end}
+        )
+        assert response.status_code == 200
+        empty = response.json()
+        assert empty["data"] == []
+        assert empty["pagination"]["total"] == 2
+        assert empty["pagination"]["offset"] == past_end
     summary = catalog.get(path + "/summary", params={"search": "同名科技"})
     assert summary.json()["data"] == {
         "total": 2,

@@ -519,6 +519,7 @@ def test_tencent_fallback_error_paths_subprocess_env_and_lake_cache(
     assert _configured_max_cache_bytes() == 64 * 1024 * 1024
 
     reader = MagicMock()
+    reader.for_catalog.return_value = reader
     reader.list_partitions.side_effect = lambda ds: (
         ("2025", "2026") if ds == "eq_bar_daily" else ("2026",)
     )
