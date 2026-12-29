@@ -80,7 +80,8 @@ export function SystemOverviewRight({
 				}
 			: null;
 
-	const nextRun = sessionDateTime(selectedWave?.next_run_at ?? "");
+	const schedulerRunning = health.scheduler?.running && health.scheduler.alive;
+	const nextRun = schedulerRunning ? sessionDateTime(selectedWave?.next_run_at ?? "") : null;
 	const targetData = selectedWave?.expected_business_date
 		? `${selectedWave.expected_business_date} 的数据`
 		: "本批数据";
@@ -115,6 +116,11 @@ export function SystemOverviewRight({
 							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
 						</p>
 					)}
+					{selectedWave.failed_datasets?.length ? (
+						<p className="mt-1 wrap-anywhere text-(--status-warn-fg)">
+							失败表 {selectedWave.failed_datasets.join("、")}
+						</p>
+					) : null}
 					{!nextRun && (
 						<p className="mt-1 text-(--text-secondary)">
 							{!health.scheduler
@@ -204,8 +210,8 @@ export function SystemOverviewRight({
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
 							<StatusBadge
-								label={health.scheduler.alive ? "运行中" : "已停止"}
-								variant={health.scheduler.alive ? "healthy" : "critical"}
+								label={!health.scheduler.running ? "已停止" : health.scheduler.alive ? "运行中" : "心跳异常"}
+								variant={schedulerRunning ? "healthy" : "critical"}
 								size="sm"
 							/>
 						</div>

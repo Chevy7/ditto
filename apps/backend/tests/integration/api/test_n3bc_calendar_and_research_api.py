@@ -2269,6 +2269,7 @@ def test_unlock_same_generation_swap_cannot_change_alerts_or_detail(
     ("second_type", "second_holder", "second_qty", "first_ratio", "second_ratio"),
     [
         ("战略配售", "甲", 4_290_000, 0.025, 0.025),
+        ("战略配售", "甲", 4_289_999, 0.025, 0.025),
         ("首发", "更名后", 4_290_000, 0.025, 0.025),
         ("战略配售", "乙", 78_581_985, 0.025, 0.99),
         ("战略配售", "乙", 78_581_985, None, 1.01),

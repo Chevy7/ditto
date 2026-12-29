@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { DittoTable, type DittoTableColumn, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,7 @@ export interface ScreenerResultsPaneProps {
 		  }
 		| null
 		| undefined;
-	readonly planSummary: string;
+	readonly planSummary: ReactNode;
 	readonly statusInfo: { readonly label: string; readonly hint: string } | null;
 	readonly fixedCrossingThresholds: { readonly k1: number; readonly k2: number; readonly maxRank: number };
 	readonly feedback: { readonly kind: "ok" | "error"; readonly text: string } | null;
@@ -514,6 +514,7 @@ export function ScreenerResultsPane({
 				<section aria-label="即时运行候选列表" className="min-h-0 flex-1">
 					<DittoTable
 						tableId="screener-candidates"
+						onEnterRow={(row) => onOpenChart(row.instrument_id, false)}
 						caption="选股器即时筛选结果"
 						tableAriaLabel="选股器即时筛选结果"
 						rows={runCandidates}

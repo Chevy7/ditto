@@ -25,6 +25,7 @@ __all__ = [
     "unlinked_repurchase",
     "unlock_event_key",
     "unlock_total",
+    "unresolved_repurchase",
 ]
 
 OPEN_ENDED_EVENT_SENTINEL: Final[date] = date(9999, 12, 31)
@@ -138,7 +139,21 @@ def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
                 pl.col("ann_date").n_unique().over(day) > 1
             )
     if {"holder_name", "share_type"} <= columns:
-        repeated |= pl.col("share_type").n_unique().over(*lot, "holder_name") > 1
+        # One feed may disclose a fractional allotment and another its integer
+        # listing. Only flag an actual whole-share counterpart, never two
+        # unrelated fractional amounts merely falling in the same interval.
+        quantity = pl.col("unlock_shares")
+        types = pl.col("share_type").n_unique()
+        repeated |= types.over(*lot, "holder_name") > 1
+        whole = quantity == quantity.floor()
+        for bound in (quantity.floor(), quantity.ceil()):
+            repeated |= whole & (types.over(*day, "holder_name", bound) > 1)
+        if "unlock_share_ratio" in columns:
+            # Identical positive reported stakes also require lot evidence.
+            ratio = pl.col("unlock_share_ratio")
+            incomplete |= (ratio > 0) & (
+                types.over(*day, "holder_name", "unlock_share_ratio") > 1
+            )
     return incomplete | ((pl.col("unlock_shares") > 0) & repeated)
 
 
@@ -237,20 +252,23 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
     """
     if rows.is_empty():
         return rows
+    plans = ["instrument_id"]
+    if "event_key" in rows.columns:
+        plans.append("event_key")
     ordered = rows.sort(
-        ["instrument_id", "_progress_date", "ann_date"],
-        descending=[False, False, False],
+        [*plans, "_progress_date", "ann_date"],
         nulls_last=True,
     )
     round_ids: list[int] = []
     cur_round = 0
     prev_inst: int | None = None
+    prev_plan: str | None = None
     prev_date: date | None = None
     prev_done = False
 
-    for row in ordered.select(
-        "instrument_id", "_progress_date", "ann_date", "stage"
-    ).iter_rows(named=True):
+    for row in ordered.select(*plans, "_progress_date", "ann_date", "stage").iter_rows(
+        named=True
+    ):
         inst = int(row["instrument_id"])
         prog = (
             row["_progress_date"] if isinstance(row["_progress_date"], date) else None
@@ -261,6 +279,7 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
 
         is_new_round = (
             prev_inst != inst
+            or prev_plan != row.get("event_key")
             or prev_done
             or (
                 prev_date is not None
@@ -273,6 +292,7 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
 
         round_ids.append(cur_round)
         prev_inst = inst
+        prev_plan = row.get("event_key")
         prev_date = eff_date
         prev_done = stage_str == "完成"
 
@@ -301,6 +321,14 @@ def unlinked_repurchase() -> pl.Expr:
     )
 
 
+def unresolved_repurchase() -> pl.Expr:
+    """Same-stage disclosures on one announcement day have no reliable order."""
+    return (
+        unlinked_repurchase()
+        | pl.struct("instrument_id", "event_key", "ann_date", "stage").is_duplicated()
+    )
+
+
 def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Distinguish buyback plans from actual execution & deduplicate cumulative rows.
@@ -308,6 +336,7 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     Per ``local-214`` D3:
     - Tags ``repurchase_stage`` as ``"plan"`` (``预案/董事会预案/股东大会通过``),
       ``"actual"`` (``实施/完成/实施中``), or ``"other"``.
+    - Keep distinct plan keys separate for both expiry paths.
     - For ``"actual"`` rows with non-null ``expiration_date``, keeps only the latest
       ``(cutoff_date, ann_date)`` row per ``(instrument_id, expiration_date)``.
     - For ``"actual"`` rows with null ``expiration_date``, partitions rounds by
@@ -328,7 +357,9 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     # Never collapse different plans into one cumulative progress report.
     dedup = pl.col("repurchase_stage") == "actual"
     if "event_key" in tagged.columns:
-        dedup &= ~unlinked_repurchase()
+        # Check before cumulative deduplication can discard a competing cutoff.
+        tagged = tagged.unique(maintain_order=True)
+        dedup &= ~unresolved_repurchase()
     actual_rows = tagged.filter(dedup)
     non_actual_rows = tagged.filter(~dedup)
     if actual_rows.is_empty():
@@ -342,13 +373,16 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
 
     dedup_parts: list[pl.DataFrame] = []
     if not dated_actual.is_empty():
+        plan_expiry = ["instrument_id", "expiration_date"]
+        if "event_key" in dated_actual.columns:
+            plan_expiry.append("event_key")
         dedup_parts.append(
             dated_actual.sort(
                 ["instrument_id", "expiration_date", "_progress_date", "ann_date"],
                 descending=[False, False, True, True],
                 nulls_last=True,
             ).unique(
-                subset=["instrument_id", "expiration_date"],
+                subset=plan_expiry,
                 keep="first",
                 maintain_order=True,
             )

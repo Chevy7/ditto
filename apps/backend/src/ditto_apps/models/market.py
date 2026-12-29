@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal, Self
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock, QueryPhase
+from ditto_kernel.scalars import finite_float
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -455,6 +456,12 @@ def to_bar(row: dict[str, Any]) -> Bar:
         Bar 模型实例
 
     """
+    volume = finite_float(row.get("volume"))
+    amount = finite_float(row.get("amount"))
+    if volume is None or volume < 0:
+        raise ValueError("volume must be finite and non-negative")
+    if amount is None or amount < 0:
+        raise ValueError("amount must be finite and non-negative")
     return Bar(
         instrument_id=row["instrument_id"],
         trade_date=format_date(row["trade_date"]) or "",
@@ -462,8 +469,8 @@ def to_bar(row: dict[str, Any]) -> Bar:
         high=row["high"] or 0.0,
         low=row["low"] or 0.0,
         close=row["close"] or 0.0,
-        volume=format_float(row["volume"]) or 0.0,
-        amount=format_float(row["amount"]) or 0.0,
+        volume=round(volume, 2),
+        amount=round(amount, 2),
         turnover_rate=format_float(row.get("turnover_rate")),
     )
 

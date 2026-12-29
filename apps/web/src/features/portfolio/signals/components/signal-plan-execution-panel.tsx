@@ -44,6 +44,9 @@ import {
 import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-receipt";
 import { buildPlanComparisonMatrix, type OrderProposal, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
+
+const DEFAULT_EXECUTED_AT = "10:15:00";
+
 export interface SignalPlanExecutionPanelProps {
 	readonly verification?: PlanReceiptBinding;
 	readonly batchLine?: { readonly excluded: boolean; readonly availableShares: number } | undefined;
@@ -146,6 +149,7 @@ export function SignalPlanExecutionPanel({
 	);
 	const draftOrigin = `${accountName || accountId} · ${signal.ticker} · ${signal.signal_date} · v${draftScope.version}`;
 	const restoredDraftRef = useRef<{
+		readonly planId: string;
 		readonly signalId: string;
 		readonly version: number;
 		readonly shares: string;
@@ -224,7 +228,7 @@ export function SignalPlanExecutionPanel({
 	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
 		if (!confirmedPending && initialDraftRead.draft?.payload.executedAt)
 			return initialDraftRead.draft.payload.executedAt;
-		return confirmedPending?.executed_at ?? "10:15:00";
+		return confirmedPending?.executed_at ?? DEFAULT_EXECUTED_AT;
 	});
 	const [draftWarning, setDraftWarning] = useState<string | null>(() => {
 		if (initialDraftRead.storageUnprotected) return "当前浏览器存储不可用 · 未提交草稿未受保护";
@@ -261,6 +265,7 @@ export function SignalPlanExecutionPanel({
 		if (
 			restoredDraftRef.current &&
 			restoredDraftRef.current.signalId === signal.signal_id &&
+			restoredDraftRef.current.planId === plan?.plan_id &&
 			restoredDraftRef.current.version === plan?.plan_version
 		) {
 			const restored = restoredDraftRef.current;
@@ -289,6 +294,7 @@ export function SignalPlanExecutionPanel({
 			setDraftWarning(saved.staleOriginNotice);
 		}
 		restoredDraftRef.current = null;
+		setExecutedAtStr(DEFAULT_EXECUTED_AT);
 		setDraftSharesStr(String(Math.max(0, plannedShares - bookedShares)));
 		setDraftPriceStr(String(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price));
 	}, [
@@ -299,6 +305,7 @@ export function SignalPlanExecutionPanel({
 		planSyncKey,
 		unverified,
 		awaitingFacts,
+		plan?.plan_id,
 		plan?.plan_version,
 		plannedShares,
 		signal.reference_price,
@@ -391,6 +398,7 @@ export function SignalPlanExecutionPanel({
 			if (!matchesFillReceipt(unverified, plan, signal.signal_id)) return;
 			if (unverified.kind === "create") {
 				restoredDraftRef.current = {
+					planId: plan.plan_id,
 					signalId: signal.signal_id,
 					version: plan.plan_version,
 					shares: String(unverified.shares),
@@ -482,7 +490,7 @@ export function SignalPlanExecutionPanel({
 			instrument_id: signal.instrument_id,
 			side,
 			planned_shares: recordingWithoutAllocation ? draftSharesNum : plannedShares,
-			plan_price: draftPriceNum > 0 ? draftPriceNum : Math.max(signal.reference_price, 0.01),
+			plan_price: draftPriceNum,
 			stop_price: stopPriceNum,
 			target_price: targetPriceNum,
 			risk_1r: riskEval?.risk1rCny ?? null,
@@ -590,15 +598,13 @@ export function SignalPlanExecutionPanel({
 		},
 		onSuccess: (res) => {
 			restoredDraftRef.current = {
+				planId: res.plan.plan_id,
 				signalId: signal.signal_id,
 				version: res.plan.plan_version,
 				shares: String(res.cleared_shares),
 				price: String(res.cleared_price),
 				executedAt: res.cleared_executed_at,
 			};
-			setDraftSharesStr(String(res.cleared_shares));
-			setDraftPriceStr(String(res.cleared_price));
-			setExecutedAtStr(res.cleared_executed_at);
 			onFeedback({
 				kind: "ok",
 				text: `已撤回本笔确认（${res.cleared_shares} 股退回草稿，零账本写入）。`,

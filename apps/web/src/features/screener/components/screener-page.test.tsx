@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import * as screenerApi from "../api/screener";
@@ -170,7 +171,7 @@ describe("ScreenerPage", () => {
 		);
 	});
 
-	it("renders distinct waiting_close / no_comparable_prior / no_changes states and executes live run", async () => {
+	it("restores the clicked live run and its rules after a chart visit, never re-running or borrowing another clock", async () => {
 		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
 		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
 			observation_date: "2026-12-12",
@@ -184,7 +185,7 @@ describe("ScreenerPage", () => {
 			screener_id: "screener-momentum-clean",
 			screener_name: "动量与排雷精选",
 			spec_hash: "abc",
-			trade_date: "2026-12-12",
+			trade_date: "2026-06-01",
 			as_of_phase: "POST_CLOSE",
 			created_at: "2026-12-12T16:00:00Z",
 			candidates: [
@@ -205,12 +206,87 @@ describe("ScreenerPage", () => {
 			],
 		});
 
-		renderWithQuery(<ScreenerPage />);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const first = render(
+			<QueryClientProvider client={client}>
+				<ScreenerPage
+					renderQuickChartSplit={({ children, open, target }) => (
+						<>
+							{children}
+							{open && (
+								<button type="button" onClick={target?.onExpand}>
+									看完整图
+								</button>
+							)}
+						</>
+					)}
+				/>
+			</QueryClientProvider>,
+		);
 		await waitFor(() => expect(screen.getByTestId("screener-change-status")).toHaveTextContent("等待收盘数据"));
-
+		fireEvent.change(screen.getByLabelText("选股观察日"), { target: { value: "2026-06-01" } });
+		fireEvent.click(screen.getByTestId("screener-rules-drawer-trigger"));
+		fireEvent.change(screen.getByLabelText("Top-K 数量"), { target: { value: "12" } });
+		fireEvent.change(screen.getByLabelText("过滤阈值"), { target: { value: "0" } });
 		fireEvent.click(screen.getByTestId("screener-run-button"));
 		await waitFor(() => expect(screen.getByText("510300.SH")).toBeInTheDocument());
 		expect(screen.getByTestId("screener-feedback")).toHaveTextContent("scr-run-1");
+		fireEvent.keyDown(screen.getByTestId("ditto-table-row"), { key: " " });
+		fireEvent.click(screen.getByText("看完整图"));
+		const origin = useNavigationTrailStore.getState().frames.at(-1)?.search;
+		const visit = origin?.["visit"];
+		first.unmount();
+		sessionStorage.clear();
+		const back = (record = visit) =>
+			render(
+				<QueryClientProvider client={client}>
+					<ScreenerPage
+						initialTab="run"
+						initialInstrument={510300}
+						initialVisit={typeof record === "string" ? record : undefined}
+					/>
+				</QueryClientProvider>,
+			);
+		const returned = back();
+		expect(screen.getByText("510300.SH")).toBeInTheDocument();
+		expect(screen.getByLabelText("选股观察日")).toHaveValue("2026-06-01");
+		fireEvent.click(screen.getByTestId("screener-rules-drawer-trigger"));
+		expect(screen.getByLabelText("Top-K 数量")).toHaveValue(12);
+		expect(screen.getByLabelText("过滤阈值")).toHaveValue(0);
+		const originCount = useNavigationTrailStore.getState().frames.length;
+		const chart = screen.getByRole("link", { name: "打开图表" });
+		expect(chart.getAttribute("href")).toContain(`visit=${visit}`);
+		chart.addEventListener("click", (event) => event.preventDefault(), { once: true });
+		fireEvent.click(chart, { ctrlKey: true });
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(originCount);
+		fireEvent.click(chart);
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(originCount + 1);
+		fireEvent.keyDown(screen.getByTestId("ditto-table-row"), { key: "Enter" });
+		expect(useNavigationTrailStore.getState().frames).toHaveLength(originCount + 2);
+		const secondVisit = useNavigationTrailStore.getState().frames.at(-1)?.search?.["visit"];
+		expect(secondVisit).toBe(visit);
+		fireEvent.change(screen.getByLabelText("Top-K 数量"), { target: { value: "11" } });
+		expect(screen.queryByText("510300.SH")).toBeNull();
+		expect(screen.getByText(/未恢复/)).toBeVisible();
+		expect(screenerApi.runScreener).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByTestId("screener-run-button"));
+		await screen.findByText("510300.SH");
+		fireEvent.keyDown(screen.getByTestId("ditto-table-row"), { key: "Enter" });
+		const rerun = useNavigationTrailStore.getState().frames.at(-1)?.search?.["visit"];
+		expect(rerun).toBeTruthy();
+		expect(rerun).not.toEqual(visit);
+		returned.unmount();
+		await client.invalidateQueries({ queryKey: screenerApi.screenerKeys.all });
+		const invalidated = back(rerun);
+		expect(screen.queryByText("510300.SH")).toBeNull();
+		expect(screen.getByText(/未恢复/)).toBeVisible();
+		invalidated.unmount();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-13", "PRE_OPEN");
+		back();
+		expect(screen.queryByText("510300.SH")).toBeNull();
+		expect(screen.getByText(/未恢复/)).toBeVisible();
+		expect(screen.queryByText("即时运行 (0)")).toBeNull();
+		expect(screenerApi.runScreener).toHaveBeenCalledTimes(2);
 	});
 
 	it("supports editing Block 1+2 form rules, saving watched screener, switching presets, and handling no_changes/no_comparable_prior", async () => {

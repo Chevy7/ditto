@@ -34,4 +34,5 @@ export {
 	useSystemRefetchMutation,
 	useSystemTradingCalendar,
 } from "./hooks/use-system-data-health";
+export { useWaveInspection } from "./hooks/use-wave-inspection";
 export { formatReadinessDetail, statusLabelZh } from "./lib/system-format";

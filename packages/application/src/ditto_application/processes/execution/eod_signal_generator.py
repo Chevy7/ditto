@@ -8,7 +8,6 @@ industry concentration gating, and immutable ``EodSignalPackage`` persistence.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal
@@ -60,6 +59,7 @@ from ditto_application.processes.execution.eod_signal_overlays import (
     extract_open_entry_dates,
     is_trailing_stop_breached,
     package_id,
+    require_signal_reference_price,
     resolve_signal_lookback_and_deps,
     signal_id,
     spec_to_mask_config,
@@ -576,6 +576,7 @@ class EodSignalGenerator:
         """Load strictly PIT-visible close price at ``clock``."""
         signal_date = clock.as_of_date
         start = signal_date - timedelta(days=15)
+        price = None
         for dataset in ("etf_bar_daily", "eq_bar_daily"):
             df = self._lake_query.query(
                 dataset,
@@ -584,18 +585,23 @@ class EodSignalGenerator:
                 end_date=signal_date,
                 instrument_ids=[instrument_id],
             )
-            if df.is_empty() or "close" not in df.columns:
+            if (
+                df.is_empty()
+                or "close" not in df.columns
+                or not df.schema["close"].is_numeric()
+            ):
                 continue
             latest = (
-                df.filter(pl.col("close").is_not_null() & (pl.col("close") > 0.0))
+                df.filter(pl.col("close").is_finite() & (pl.col("close") > 0.0))
                 .sort("trade_date")
                 .tail(1)
             )
             if not latest.is_empty():
-                val = float(latest["close"][0])
-                if math.isfinite(val) and val > 0.0:
-                    return val
-        return 1.0
+                price = latest["close"][0]
+                break
+        return require_signal_reference_price(
+            price, instrument_id=instrument_id, signal_date=signal_date
+        )
 
     def _build_defensive_item(
         self,
@@ -624,7 +630,7 @@ class EodSignalGenerator:
             target_weight=round(weight, 6),
             score=0.0,
             rank=1,
-            reference_price=max(ref_price, 0.01),
+            reference_price=ref_price,
             is_one_word_limit=False,
             is_suspended=False,
             has_recent_unlock_30d=False,
@@ -690,7 +696,7 @@ class EodSignalGenerator:
                     target_weight=0.0,
                     score=0.0,
                     rank=9999,
-                    reference_price=max(ref_price, 0.01),
+                    reference_price=ref_price,
                     is_one_word_limit=False,
                     is_suspended=False,
                     has_recent_unlock_30d=False,
@@ -874,7 +880,7 @@ class EodSignalGenerator:
             target_weight=0.0,
             score=0.0,
             rank=9999,
-            reference_price=max(ref_price, 0.01),
+            reference_price=ref_price,
             is_one_word_limit=False,
             is_suspended=False,
             has_recent_unlock_30d=False,

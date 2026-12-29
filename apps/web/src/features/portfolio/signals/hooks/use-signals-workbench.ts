@@ -18,7 +18,9 @@ import {
 import { useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { useManualTarget } from "../../accounts/hooks/use-manual-account-choice";
 import { type PreOpenCheckItemResponse, type PreOpenCheckResponse, runSignalsPreOpenCheck } from "../../api/signals";
+import { readBasketReview } from "../model/basket-review";
 import type { PendingPlanReceipt } from "../model/pending-plan-receipt";
 import { receiptConflict, type SignalReceipt } from "../model/signal-receipt";
 import {
@@ -82,7 +84,6 @@ export function useSignalsWorkbench(
 			receipt?.signalDate ??
 			(clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso())),
 	);
-	const [manualAccountId, setManualAccountIdState] = useState(receipt?.accountId ?? "");
 	const [paperAccountId, setPaperAccountId] = useState("");
 	const [selectedSignalId, setSelectedSignalId] = useState<string | null>(receipt?.signalId ?? null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
@@ -99,11 +100,12 @@ export function useSignalsWorkbench(
 	const manualAccountsQuery = useQuery(signalsQueries.manualAccounts());
 	const paperAccountsQuery = useQuery(signalsQueries.paperAccounts());
 
-	const effectiveManualId = manualAccountId || manualAccountsQuery.data?.[0]?.account_id || "";
-	const activeManualAccountName = useMemo(() => {
-		const matched = (manualAccountsQuery.data ?? []).find((acc) => acc.account_id === effectiveManualId);
-		return matched?.account_name ?? (effectiveManualId || "未选择 Manual 账户");
-	}, [effectiveManualId, manualAccountsQuery.data]);
+	const account = useManualTarget(receipt?.accountId, manualAccountsQuery.data);
+	// Reopening starts with a receipt-bound selection. Keep that identity during
+	// directory hydration (writes are paused), then reject it if it no longer exists.
+	const effectiveManualId =
+		account.selected?.account_id ?? (manualAccountsQuery.isPending ? receipt?.accountId : undefined) ?? "";
+	const activeManualAccountName = account.selected?.account_name ?? "未选择 Manual 账户";
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
 	const effectiveSimAsOfDate =
@@ -140,8 +142,8 @@ export function useSignalsWorkbench(
 				effectiveManualId &&
 				((!receipt && !isHistoricalReadOnly) ||
 					(manualLedgerQuery.isSuccess &&
-						!manualLedgerQuery.isFetching &&
-						(!reconcile || (liveLedger.isSuccess && !liveLedger.isFetching)))),
+						manualLedgerQuery.fetchStatus === "idle" &&
+						(!reconcile || (liveLedger.isSuccess && liveLedger.fetchStatus === "idle")))),
 		),
 		isReopening: !!receipt,
 		valuation: {
@@ -243,19 +245,22 @@ export function useSignalsWorkbench(
 	}, [auctionAnomalyOnly, baseSignals, preOpenByInstrumentId]);
 
 	const [receiptChecked, setReceiptChecked] = useState(false);
+	// Selecting a row accepts the latest signal, never the old basket's market data.
+	const [reviewGeneration, setReviewGeneration] = useState(receipt?.reviewKey ? receipt.generation : undefined);
 	const checkReceipt =
 		!receiptChecked &&
 		receipt?.signalId === selectedSignalId &&
 		receipt.signalDate === signalDate &&
 		receipt.accountId === effectiveManualId;
-	const settled =
-		manualLedgerQuery.isSuccess &&
-		!manualLedgerQuery.isFetching &&
-		(!reconcile || (liveLedger.isSuccess && !liveLedger.isFetching)) &&
-		signalsQuery.isSuccess &&
-		!signalsQuery.isFetching &&
-		plansProgress.query.isSuccess &&
-		!plansProgress.query.isFetching;
+	const sources = [
+		manualAccountsQuery,
+		signalsQuery,
+		...(effectiveManualId ? [plansProgress.query, manualLedgerQuery] : []),
+		...(reconcile ? [liveLedger] : []),
+	];
+	const settled = sources.every((source) => source.isSuccess && source.fetchStatus === "idle");
+	const generationMismatch =
+		settled && reviewGeneration !== undefined && reviewGeneration !== signalsQuery.data?.lake_generation_id;
 	const focusedId = selectedSignalId ?? signals[0]?.signal_id;
 	// A final fill drops out of Today's queue. Keep verification with the original account
 	// and signal even if a failed refresh or a change of selection unmounts its panel.
@@ -297,7 +302,9 @@ export function useSignalsWorkbench(
 		: undefined;
 	const originalPlan = original ? getPlanForSignal(original) : null;
 	const conflict =
-		focusedId && planIndex.unresolved.has(focusedId)
+		account.issue ??
+		(generationMismatch ? "行情代际已变化，请清除旧试算" : null) ??
+		(focusedId && planIndex.unresolved.has(focusedId)
 			? "计划归属或方向不明"
 			: checkReceipt && settled && receipt
 				? original
@@ -309,7 +316,7 @@ export function useSignalsWorkbench(
 							signalsQuery.data?.lake_generation_id,
 						)
 					: "原信号已过期、不在筛选内或已处理"
-				: null;
+				: null);
 	useEffect(() => {
 		if (checkReceipt && settled && !conflict) setReceiptChecked(true);
 	}, [checkReceipt, settled, conflict]);
@@ -337,7 +344,9 @@ export function useSignalsWorkbench(
 		clearVetoDraftRef.current();
 	}, []);
 
+	const [savedReview] = useState(() => readBasketReview(receipt));
 	const sizer = useSignals1RSizer({
+		savedReview,
 		valuationDate: effectiveSimAsOfDate,
 		signalDate,
 		clockPhase: effectiveSimPhase,
@@ -354,15 +363,14 @@ export function useSignalsWorkbench(
 		onFeedback: setFeedback,
 	});
 
-	const sources = [
-		manualAccountsQuery,
-		signalsQuery,
-		...(effectiveManualId ? [plansProgress.query, manualLedgerQuery] : []),
-		...(reconcile ? [liveLedger] : []),
-	];
-	const factsPending = sources.some((source) => source.isFetching || source.isPending);
+	const factsPending = sources.some((source) => source.fetchStatus !== "idle" || source.isPending);
+	const factsPaused = sources.some((source) => source.fetchStatus === "paused");
 	const failedSource = sources.find((source) => source.isError);
-	const factsError = failedSource ? describeApiError(failedSource.error) : null;
+	const factsError = factsPaused
+		? "离线，核对已暂停。联网后将重新读取。"
+		: failedSource
+			? describeApiError(failedSource.error)
+			: null;
 	const retryFacts = () => {
 		for (const source of sources) void source.refetch();
 	};
@@ -377,11 +385,13 @@ export function useSignalsWorkbench(
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		initialSelection: receipt?.selectedIds,
-		receipt,
+		generationMismatch,
+		savedReview,
+		capitalOverride: sizer.capitalOverride,
 		ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
 		generation: signalsQuery.data?.lake_generation_id,
 		factsPending,
-		factsFailed: !!failedSource || !!conflict,
+		factsFailed: !!factsError || !!conflict,
 		retryFacts,
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
@@ -405,6 +415,8 @@ export function useSignalsWorkbench(
 	}, [sizer.setFillDraft]);
 
 	const veto = useSignalsVetoController({
+		signals: baseSignals,
+		generation: signalsQuery.data?.lake_generation_id ?? null,
 		signalDate,
 		effectiveClockAsOfDate: effectiveSimAsOfDate,
 		effectiveClockPhase: effectiveSimPhase,
@@ -467,7 +479,8 @@ export function useSignalsWorkbench(
 			const riskPctNum = Number(sizer.riskPctStr) / 100;
 			const items = signals.slice(0, 50).map((row) => {
 				const plan = sizer.getPlanForRow(row);
-				const entryNum = Number(plan.entry) || row.reference_price || 10;
+				const entryNum = Number(plan.entry);
+				if (!Number.isFinite(entryNum) || entryNum <= 0) throw new Error(`${row.ticker} 缺少有效申报价，请先核对价格`);
 				const stopNum = Number(plan.stop) || entryNum * DEFAULT_1R_STOP_RATIO;
 				const local = computeLocalPreTrade1R({
 					totalCapital: sizer.effectiveCapitalNum,
@@ -542,6 +555,7 @@ export function useSignalsWorkbench(
 		hasPendingReceipt,
 		batchAwaitingReceipt: basket.awaitingReceipt,
 		rowWriteBlocked,
+		factsPaused,
 		factsPending,
 		factsError,
 		retryFacts,
@@ -552,6 +566,7 @@ export function useSignalsWorkbench(
 		setViewMode,
 		signalDate,
 		queueChanged,
+		accountIssue: account.issue,
 		conflict,
 		acceptLatest: () => setReceiptChecked(true),
 		unresolved: planIndex.unresolved,
@@ -561,6 +576,7 @@ export function useSignalsWorkbench(
 		showAllRows: () => setShowAll(true),
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
+			if (clamped !== signalDate) setReviewGeneration(undefined);
 			setSignalDateState(clamped);
 			setFeedback(null);
 			setSelectedSignalId(null);
@@ -573,7 +589,8 @@ export function useSignalsWorkbench(
 		},
 		effectiveManualId,
 		setManualAccountId: (id: string) => {
-			setManualAccountIdState(id);
+			if (id !== effectiveManualId) setReviewGeneration(undefined);
+			account.select(id || null);
 			setFeedback(null);
 			preOpenSeqRef.current += 1;
 			setPreOpenResult(null);
@@ -633,7 +650,11 @@ export function useSignalsWorkbench(
 		reviewKey: basket.reviewKey,
 		reviewError: basket.reviewError,
 		saveReview: basket.saveReview,
-		resetReview: basket.resetReview,
+		resetReview: () => {
+			setReviewGeneration(undefined);
+			basket.resetReview();
+			sizer.resetInputs();
+		},
 		activeProposal: basket.activeProposal,
 		changeProposal: basket.changeProposal,
 		staleProposal: basket.staleProposal,

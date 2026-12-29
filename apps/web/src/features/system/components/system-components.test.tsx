@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/test/setup-msw";
+import { useWaveTarget } from "../stores/wave-inspection-store";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
 
@@ -22,6 +23,7 @@ function createWrapper() {
 }
 
 beforeEach(() => {
+	useWaveTarget.setState(null);
 	window.localStorage.clear();
 	document.documentElement.removeAttribute("data-theme");
 	document.documentElement.removeAttribute("data-density");
@@ -30,6 +32,86 @@ beforeEach(() => {
 });
 
 describe("SystemPage v2", () => {
+	it("keeps a non-first wave across settings and watermarks but never transfers its date to a refetch", async () => {
+		let day = "2026-06-30";
+		let firstRecovered = false;
+		let writes = 0;
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						service_alive: true,
+						lake_initialized: true,
+						current_clock: { as_of_date: day, phase: "POST_CLOSE" },
+						latest_available_date: "2026-06-05",
+						use_readiness: [],
+						affected_uses: [],
+						datasets: [],
+						anomalies: [],
+						drift_logs: [],
+						sqlite_size_bytes: 100,
+						sqlite_budget_bytes: 1000,
+						sqlite_within_budget: true,
+						scheduler: { running: false, alive: true, timezone: "Asia/Shanghai", heartbeat_at: null },
+						upstream_sources: [
+							{ provider: "fred", role: "secondary", active: false, status: "unconfigured", detail: "凭据未配置" },
+						],
+						waves: ["wave4", "wave2"].map((wave, i) => ({
+							wave,
+							label: i ? "资金与情绪" : "盘前参考",
+							schedule_time_shanghai: i ? "20:15" : "08:45",
+							cron: "15 20 * * 1-5",
+							latest_status: !i && firstRecovered ? "success" : "failed",
+							last_run_at: "2026-06-29T12:15:00Z",
+							next_run_at: "2026-07-01T12:15:00Z",
+							ready_datasets: !i && firstRecovered ? 1 : 0,
+							total_datasets: 1,
+							failed_datasets: !i && firstRecovered ? [] : [i ? "etf_nav" : "eq_bar_daily"],
+							cutoff_status: !i && firstRecovered ? "caught_up" : "overdue",
+							expected_business_date: i ? day : "2026-06-29",
+						})),
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/*", () => {
+				writes++;
+				return HttpResponse.json({ data: {} });
+			}),
+		);
+		const wrapper = createWrapper();
+		const first = render(<SystemPage />, { wrapper });
+		fireEvent.click(await screen.findByTestId("system-wave-wave2"));
+		const panel = screen.getByTestId("system-wave-inspector");
+		expect(panel).toHaveTextContent("调度已停止");
+		expect(panel).not.toHaveTextContent("2026-07-01 20:15");
+		fireEvent.click(screen.getByRole("button", { name: "核对表水位" }));
+		expect(screen.getByText(/20:15 · 目标数据日 2026-06-30/)).toBeVisible();
+		expect(screen.getByLabelText("重拉目标日")).toHaveValue("");
+		first.unmount();
+		// A long inspection may outlive the original query cache.
+		const settings = render(<SystemSettingsPage />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/20:15 · 目标数据日 2026-06-30/)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: /定位 1 项连接异常/ }));
+		expect(document.activeElement).toHaveTextContent("fred");
+		fireEvent.click(screen.getByTestId("settings-theme-carbon"));
+		expect(screen.getByText(/20:15 · 目标数据日 2026-06-30/)).toBeVisible();
+		settings.unmount();
+		render(<SystemPage />, { wrapper });
+		expect(await screen.findByTestId("system-wave-inspector")).toHaveTextContent("资金与情绪");
+		firstRecovered = true;
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		await waitFor(() => expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("计划时刻后就绪"));
+		expect(screen.getByTestId("system-wave-inspector")).toHaveTextContent("失败表 etf_nav");
+		day = "2026-07-01";
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		expect(await screen.findByText(/原目标.*2026-06-30.*已变化/)).toBeVisible();
+		expect(screen.queryByTestId("system-wave-inspector")).toBeNull();
+		fireEvent.click(screen.getByTestId("system-wave-wave2"));
+		expect(screen.getByTestId("system-wave-inspector")).toHaveTextContent("2026-07-01");
+		expect(writes).toBe(0);
+	});
+
 	it("shows actual cutoffs and dispatch receipts while all six schedules can be inspected without running", async () => {
 		const writes: string[] = [];
 		const schedules = ["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"];
@@ -40,6 +122,7 @@ describe("SystemPage v2", () => {
 					data: {
 						overall_status: "degraded",
 						service_alive: true,
+						scheduler: { running: true, alive: true, timezone: "Asia/Shanghai" },
 						lake_initialized: true,
 						current_clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
 						latest_available_date: "2026-12-28",
@@ -141,7 +224,7 @@ describe("SystemPage v2", () => {
 				expect(panel).toHaveTextContent("2026-12-25 的数据已到期，尚未就绪");
 				expect(panel).not.toHaveTextContent("计划时刻已过");
 				expect(panel).toHaveTextContent("未取得下次运行时间");
-				expect(panel).toHaveTextContent("调度状态待核");
+				expect(panel).toHaveTextContent("调度运行中");
 			} else {
 				expect(panel).not.toHaveTextContent("已到期，尚未就绪");
 			}

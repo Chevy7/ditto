@@ -14,10 +14,10 @@ import {
 	type OrderBasketRowInput,
 } from "../lib/order-basket-export";
 import {
+	type BasketReview,
 	DEFAULT_FEE_PERCENT,
 	isFeePercent,
 	type ReviewLine,
-	readBasketReview,
 	saveBasketReview,
 } from "../model/basket-review";
 import type { SignalReceipt } from "../model/signal-receipt";
@@ -29,7 +29,9 @@ import {
 } from "../model/signals-view-model";
 import { signalsQueries } from "../queries/signals-queries";
 export interface UseSignalsBatchBasketOptions {
-	readonly receipt?: SignalReceipt | undefined;
+	readonly savedReview?: BasketReview | null;
+	readonly generationMismatch?: boolean;
+	readonly capitalOverride?: string | null;
 	readonly initialSelection?: readonly string[] | undefined;
 	readonly signalDate: string;
 	readonly effectiveClockAsOfDate?: string | undefined;
@@ -60,7 +62,9 @@ export interface UseSignalsBatchBasketOptions {
  * 批量勾选 What-If 模拟与离线指令篮子（QMT/PTrade/THS/EastMoney）导出控制器。
  */
 export function useSignalsBatchBasket({
-	receipt: origin,
+	savedReview = { lines: [], feePercent: DEFAULT_FEE_PERCENT },
+	capitalOverride = null,
+	generationMismatch = false,
 	initialSelection,
 	signalDate,
 	effectiveClockAsOfDate,
@@ -89,12 +93,41 @@ export function useSignalsBatchBasket({
 	const simAsOfDate = effectiveClockAsOfDate ?? signalDate;
 	const simPhase: QueryClockPhase = effectiveClockPhase;
 	const [snapshotId] = useState(() => crypto.randomUUID());
-	const [savedReview] = useState(() => readBasketReview(origin));
+
 	const [restored, setRestored] = useState(() => savedReview?.lines ?? null);
 	const [feePercent, setFeePercent] = useState(() => savedReview?.feePercent ?? DEFAULT_FEE_PERCENT);
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
-	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>(initialSelection ?? []);
+
 	const rowsById = useMemo(() => new Map(signals.map((row) => [row.signal_id, row])), [signals]);
+	// A confirmed or booked leg changes progress and version, not the order that was checked.
+	const selectionFor = useCallback(
+		(signalId: string) => {
+			const row = rowsById.get(signalId);
+			if (!row || factsPending || factsFailed) return { signalId, binding: undefined };
+			const plan = getPlanForSignal(row);
+			return {
+				signalId,
+				binding: JSON.stringify([
+					row.instrument_id,
+					generation,
+					plan?.plan_id,
+					plan?.side,
+					plan?.progress.planned_shares,
+					plan?.plan_price,
+					plan?.stop_price,
+				]),
+			};
+		},
+		[rowsById, factsPending, factsFailed, getPlanForSignal, generation],
+	);
+	const [selection, setSelection] = useState(() => initialSelection?.map(selectionFor) ?? []);
+	const batchSelectedIds = useMemo(() => selection.map((item) => item.signalId), [selection]);
+	// Initial receipt IDs can precede their first successful directory and plan read.
+	useLayoutEffect(() => {
+		if (!selection.some((item) => item.binding === undefined && selectionFor(item.signalId).binding !== undefined))
+			return;
+		setSelection((prev) => prev.map((item) => (item.binding === undefined ? selectionFor(item.signalId) : item)));
+	}, [selection, selectionFor]);
 	type Exclusion = Pick<ReviewLine, "signalId" | "instrumentId" | "planId" | "version">;
 	const [exclusions, setExclusions] = useState<readonly Exclusion[]>(
 		() => restored?.filter((row) => row.excluded) ?? [],
@@ -223,8 +256,9 @@ export function useSignalsBatchBasket({
 	useLayoutEffect(() => {
 		if (previousBasis.current === selectionBasis) return;
 		previousBasis.current = selectionBasis;
+		setFeePercent(DEFAULT_FEE_PERCENT);
 		setRestored([]);
-		setBatchSelectedIds([]);
+		setSelection([]);
 		setProposals(new Map());
 		setRemoved([]);
 		setExclusions([]);
@@ -236,21 +270,25 @@ export function useSignalsBatchBasket({
 			if (!deselect && hasPendingReceipt(signalId)) return;
 			setBatchRevision((rev) => rev + 1);
 			setRemoved((prev) => (deselect ? [...prev, signalId] : prev.filter((id) => id !== signalId)));
-			setBatchSelectedIds((prev) => (deselect ? prev.filter((id) => id !== signalId) : [...prev, signalId]));
+			setSelection((prev) =>
+				deselect ? prev.filter((item) => item.signalId !== signalId) : [...prev, selectionFor(signalId)],
+			);
 		},
-		[batchSelectedIds, hasPendingReceipt],
+		[batchSelectedIds, hasPendingReceipt, selectionFor],
 	);
 
 	const removeFromBatch = useCallback((signalId: string) => {
-		setBatchSelectedIds((prev) => prev.filter((id) => id !== signalId));
+		setSelection((prev) => prev.filter((item) => item.signalId !== signalId));
 	}, []);
 
 	const restoreToBatch = useCallback(
 		(signalId: string) => {
 			if (hasPendingReceipt(signalId)) return;
-			setBatchSelectedIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
+			setSelection((prev) =>
+				prev.some((item) => item.signalId === signalId) ? prev : [...prev, selectionFor(signalId)],
+			);
 		},
-		[hasPendingReceipt],
+		[hasPendingReceipt, selectionFor],
 	);
 
 	const lost = orderSignals.length !== batchSelectedIds.length;
@@ -259,16 +297,25 @@ export function useSignalsBatchBasket({
 		(row, index) => proposals.has(row.signal_id) && selectedBatchItems[index]?.proposed_shares == null,
 	);
 	const staleReview =
+		generationMismatch ||
+		(!factsPending &&
+			!factsFailed &&
+			selection.some((item) => item.binding !== undefined && item.binding !== selectionFor(item.signalId).binding)) ||
 		droppedProposal ||
 		restored === null ||
 		!restored.every(matchesPlan) ||
 		exclusions.length !== excludeRemainingSignalIds.length;
+	const invalidPriceIndex = selectedBatchItems.findIndex(
+		(item) => item.plan_price == null || !Number.isFinite(item.plan_price) || item.plan_price <= 0,
+	);
+	const missingPrice = selectedBatchItems[invalidPriceIndex];
+	const priceIssue = missingPrice ? `第 ${invalidPriceIndex + 1} 行 ${missingPrice.ticker} 缺少有效申报价` : null;
 	const ambiguous = orderSignals.find((row) => unresolved?.has(row.signal_id));
 	const reviewError = ambiguous
 		? `${ambiguous.ticker} 计划归属或方向不明`
 		: !factsPending && (staleReview || lost)
 			? "原勾选、计划版本或试算条件已变化，请重新核对整组选区"
-			: null;
+			: priceIssue;
 	const reviewKey =
 		batchSelectedIds.length || proposals.size || excludeRemainingSignalIds.length ? snapshotId : undefined;
 	const saveReview = useCallback(
@@ -288,9 +335,10 @@ export function useSignalsBatchBasket({
 					version: plan?.plan_version ?? null,
 					proposal,
 					excluded,
+					...(plan ? {} : { localPlan: getPlanForRow(row) }),
 				});
 			}
-			if (!saveBasketReview(source, lines, feePercent))
+			if (!saveBasketReview(source, lines, feePercent, { riskPct: riskPctStr, capitalOverride }))
 				onFeedback({ kind: "error", text: "未能保存试算条件，返回时需重新勾选" });
 		},
 		[
@@ -298,6 +346,9 @@ export function useSignalsBatchBasket({
 			batchSelectedIds,
 			excludeRemainingSignalIds,
 			feePercent,
+			getPlanForRow,
+			riskPctStr,
+			capitalOverride,
 			factsFailed,
 			factsPending,
 			getPlanForSignal,
@@ -309,8 +360,9 @@ export function useSignalsBatchBasket({
 		],
 	);
 	const resetReview = useCallback(() => {
+		setFeePercent(DEFAULT_FEE_PERCENT);
 		setRestored([]);
-		setBatchSelectedIds([]);
+		setSelection([]);
 		setProposals(new Map());
 		setExclusions([]);
 		setRemoved([]);
@@ -371,7 +423,6 @@ export function useSignalsBatchBasket({
 		else if (excludeRemainingSignalIds.includes(row.signal_id)) reason = "已暂不执行未确认余量";
 		else if (plan && (plan.progress.actionable_remaining_shares ?? plan.progress.remaining_shares) <= 0)
 			reason = "无可继续操作余量";
-		else if (!plan && !(Number(getPlanForRow(row).entry) > 0)) reason = "缺少有效申报价";
 		if (reason) excludedBasketRows.push({ ticker: row.ticker, reason });
 	}
 	const invalidFee = !isFeePercent(feePercent);
@@ -380,19 +431,21 @@ export function useSignalsBatchBasket({
 	const missing = lost || staleReview;
 	const ineligible = !effectiveManualId || !ledgerHash || generation == null || readOnly;
 	const zero = selectedBatchItems.find((item) => !item.planned_shares);
-	const blocked = empty
-		? "请先勾选指令"
-		: missing
-			? "勾选对象已离开当前范围，请重选"
-			: ineligible
-				? "仅允许已核对的当前 Manual 账户"
-				: invalidFee
-					? "请填写 0–100% 的预估费率，最多 4 位小数"
-					: excludedBasketRows.length
-						? excludedBasketRows.map(({ ticker, reason }) => `${ticker} ${reason}`).join(" · ")
-						: zero
-							? `${zero.ticker} 可新报 0 股`
-							: null;
+	const blocked =
+		priceIssue ??
+		(empty
+			? "请先勾选指令"
+			: missing
+				? "勾选对象已离开当前范围，请重选"
+				: ineligible
+					? "仅允许已核对的当前 Manual 账户"
+					: invalidFee
+						? "请填写 0–100% 的预估费率，最多 4 位小数"
+						: excludedBasketRows.length
+							? excludedBasketRows.map(({ ticker, reason }) => `${ticker} ${reason}`).join(" · ")
+							: zero
+								? `${zero.ticker} 可新报 0 股`
+								: null);
 	const eligibleForCheck = !blocked && !factsPending && !factsFailed;
 	const checkBody = {
 		account_id: effectiveManualId,
@@ -407,7 +460,7 @@ export function useSignalsBatchBasket({
 		order_check: { signal_date: signalDate, fee_rate: feeRate },
 	};
 	const check = useQuery(signalsQueries.batchComparison(checkBody, ledgerHash, eligibleForCheck));
-	const receipt = eligibleForCheck && !check.isError && !check.isFetching ? check.data?.order_check : null;
+	const receipt = eligibleForCheck && !check.isError && check.fetchStatus === "idle" ? check.data?.order_check : null;
 	const exportableBasketRows = receipt && !receipt.reasons.length ? receipt.rows : [];
 	const removedLabels = removed.map((id) => rowsById.get(id)?.ticker).filter(Boolean);
 	const requiredCash = receipt ? `含费共需 ¥${QuantDecimal.from(receipt.required_cash).toFixed(2)}` : "";
@@ -533,7 +586,8 @@ export function useSignalsBatchBasket({
 		removeFromBatch,
 		restoreToBatch,
 		buildBatchItemForRow,
-		batchSimResult: ready && !comparison.isFetching && !comparison.isError ? (comparison.data ?? null) : null,
+		batchSimResult:
+			ready && comparison.fetchStatus === "idle" && !comparison.isError ? (comparison.data ?? null) : null,
 		comparisonPending: comparing && (factsPending || comparison.isFetching),
 		comparisonError:
 			comparing && (factsFailed || comparison.isError)

@@ -13,6 +13,7 @@ export interface InstrumentHubSearch {
 	readonly drill?: InstrumentDrillContext | undefined;
 	/** 观察日锚点（自选/筛选带入）：合法 YYYY-MM-DD 时图表截至日期锚定该日。 */
 	readonly observeDate?: string | undefined;
+	readonly visit?: string | undefined;
 	/** 账户上下文（从信号页/风控页携带）。 */
 	readonly account_id?: string | undefined;
 	/** 计划上下文（避免多计划冲突时误选其他计划）。 */
@@ -82,6 +83,7 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 		plan_id: ctx.planId,
 		plan_version: ctx.planVersion,
 		source: parseSource(search["source"]),
+		visit: search["source"] === "screener" ? optionalString(search["visit"]) : undefined,
 		period: parsePeriod(search["period"]),
 		compare: parseCompare(search["compare"]),
 		layout: parseLayout(search["layout"]),
@@ -106,6 +108,7 @@ export function serializeInstrumentSearch(
 		...(prev.plan_id ? { plan_id: prev.plan_id } : {}),
 		...(prev.plan_version !== undefined ? { plan_version: String(prev.plan_version) } : {}),
 		...(prev.returnTo ? { returnTo: prev.returnTo } : {}),
+		...(prev.source === "screener" && prev.visit ? { visit: prev.visit } : {}),
 		...(prev.source ? { source: prev.source } : {}),
 		...(prev.period ? { period: prev.period } : {}),
 		...(prev.compare ? { compare: prev.compare } : {}),

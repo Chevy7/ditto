@@ -65,6 +65,7 @@ export interface ScreenerNextDayPlanPayload {
 
 export interface ScreenerPageProps {
 	readonly manualAccounts?: readonly ScreenerManualAccountOption[] | undefined;
+	readonly initialVisit?: string | undefined;
 	readonly initialInstrument?: number | undefined;
 	readonly initialDetail?: boolean | undefined;
 	readonly initialFilter?: ScreenerChangeFilter | undefined;
@@ -104,8 +105,33 @@ function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
 	return node;
 }
 
+const defaultRules = {
+	screenerId: "screener-momentum-clean",
+	screenerName: "动量与排雷精选",
+	assetClass: "stock" as "stock" | "etf",
+	excludeSt: true,
+	excludeSuspended: true,
+	excludeOneWordLimit: true,
+	excludeUnlock30d: true,
+	excludeReduce30d: false,
+	minListingDays: 60,
+	minAdv20d: 10_000_000,
+	factorName: "mom_20d",
+	factorExpression: "ts_pct_change(close, 20)",
+	factorDirection: "desc" as "desc" | "asc",
+	topK: 20,
+	ruleThreshold: "",
+	ruleOperator: "gte" as "gte" | "lte",
+};
+
+interface ScreenerVisit {
+	readonly rules: typeof defaultRules;
+	readonly snapshot: Awaited<ReturnType<typeof runScreener>>;
+}
+
 export function ScreenerPage({
 	manualAccounts = [],
+	initialVisit,
 	initialInstrument,
 	initialDetail,
 	initialFilter = "all",
@@ -125,6 +151,16 @@ export function ScreenerPage({
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const planTriggerRef = useRef<HTMLElement | null>(null);
 
+	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	// Keep the submitted rules and result together in this tab. History only carries a lookup key.
+	const visitClock = screenerKeys.clock(clockMode, effectiveClockDate, clockPhase);
+	const [restored] = useState(() => {
+		if (initialTab !== "run" || !initialVisit || !initialInstrument) return;
+		const record = queryClient.getQueryState<ScreenerVisit>(
+			screenerKeys.visit(initialVisit, initialInstrument, visitClock),
+		);
+		return record?.isInvalidated ? undefined : record?.data;
+	});
 	const screenerObsScope = useMemo(
 		() => ({
 			task: "screener-observation-date",
@@ -140,7 +176,7 @@ export function ScreenerPage({
 		if (saved.draft?.payload.observationDate) return saved.draft.payload.observationDate;
 		return clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? "");
 	}, [clockAsOfDate, clockLiveDate, clockMode, screenerObsScope]);
-	const [requestedDate, setObservationDate] = useState(initialObsDate);
+	const [requestedDate, setObservationDate] = useState(restored?.snapshot.trade_date ?? initialObsDate);
 	const [activeTab, setActiveTabState] = useState<ScreenerViewTab>(initialTab);
 	const [changeFilter, setChangeFilterState] = useState<ScreenerChangeFilter>(initialFilter);
 	const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
@@ -172,31 +208,50 @@ export function ScreenerPage({
 		onFilterChange?.(next);
 	};
 
-	const [screenerId, setScreenerId] = useState("screener-momentum-clean");
-	const [screenerName, setScreenerName] = useState("动量与排雷精选");
-	const [assetClass, setAssetClass] = useState<"stock" | "etf">("stock");
-	const [excludeSt, setExcludeSt] = useState(true);
-	const [excludeSuspended, setExcludeSuspended] = useState(true);
-	const [excludeOneWordLimit, setExcludeOneWordLimit] = useState(true);
-	const [excludeUnlock30d, setExcludeUnlock30d] = useState(true);
-	const [excludeReduce30d, setExcludeReduce30d] = useState(false);
-	const [minListingDays, setMinListingDays] = useState(60);
-	const [minAdv20d, setMinAdv20d] = useState(10_000_000);
-	const [factorName, setFactorName] = useState("mom_20d");
-	const [factorExpression, setFactorExpression] = useState("ts_pct_change(close, 20)");
-	const [factorDirection, setFactorDirection] = useState<"desc" | "asc">("desc");
-	const [topK, setTopK] = useState(20);
-	const [ruleThreshold, setRuleThreshold] = useState("");
-	const [ruleOperator, setRuleOperator] = useState<"gte" | "lte">("gte");
+	const [rules, setRules] = useState(restored?.rules ?? defaultRules);
+	const {
+		screenerId,
+		screenerName,
+		assetClass,
+		excludeSt,
+		excludeSuspended,
+		excludeOneWordLimit,
+		excludeUnlock30d,
+		excludeReduce30d,
+		minListingDays,
+		minAdv20d,
+		factorName,
+		factorExpression,
+		factorDirection,
+		topK,
+		ruleThreshold,
+		ruleOperator,
+	} = rules;
 
 	const [selectedInstrumentId, setSelectedInstrumentId] = useState<number | null>(initialInstrument ?? null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [planModal, setPlanModal] = useState<PlanDraftModalState | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
-	const [savedRun, setLatestRun] = useState<Awaited<ReturnType<typeof runScreener>> | null>(null);
+	const [run, setLatestRun] = useState(() =>
+		restored && initialVisit ? { snapshot: restored.snapshot, visit: initialVisit } : null,
+	);
+	const savedRun = run?.snapshot;
+	const clearRun = () => {
+		if (initialVisit && initialInstrument)
+			queryClient.removeQueries({
+				queryKey: screenerKeys.visit(initialVisit, initialInstrument, visitClock),
+				exact: true,
+			});
+		setLatestRun(null);
+		setFeedback(null);
+		setQuickChartOpen(false);
+	};
+	const changeRules = (patch: Partial<typeof defaultRules>) => {
+		clearRun();
+		setRules({ ...rules, ...patch });
+	};
 
-	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
 	const observationDate = effectiveClockDate && requestedDate > effectiveClockDate ? effectiveClockDate : requestedDate;
 	const observationPhase = !effectiveClockDate
 		? null
@@ -223,6 +278,7 @@ export function ScreenerPage({
 			return;
 		}
 		setLatestRun(null);
+		setFeedback(null);
 		setPlanModal(null);
 		setSelectedInstrumentId(null);
 		setQuickChartOpen(false);
@@ -306,33 +362,28 @@ export function ScreenerPage({
 		}),
 	);
 
-	const handleLoadWatched = useCallback((picked: ScreenerSpecResponse) => {
-		setScreenerId(picked.screener_id);
-		setScreenerName(picked.name);
-		setAssetClass(picked.universe.asset_class);
-		setExcludeSt(picked.universe.exclude_st);
-		setExcludeSuspended(picked.universe.exclude_suspended);
-		setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
-		setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
-		setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
-		setMinListingDays(picked.universe.min_listing_days);
-		setMinAdv20d(picked.universe.min_adv_20d);
-		setTopK(picked.alpha.top_k);
-		const f0 = picked.alpha.factors[0];
-		if (f0) {
-			setFactorName(f0.name);
-			setFactorExpression(f0.expression);
-			setFactorDirection(f0.direction);
-		}
-		const r0 = picked.alpha.filter_rules?.[0];
-		if (r0) {
-			setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
-			setRuleThreshold(String(r0.threshold));
-		} else {
-			setRuleOperator("gte");
-			setRuleThreshold("");
-		}
-	}, []);
+	const handleLoadWatched = (picked: ScreenerSpecResponse) => {
+		const factor = picked.alpha.factors[0];
+		const filter = picked.alpha.filter_rules?.[0];
+		changeRules({
+			screenerId: picked.screener_id,
+			screenerName: picked.name,
+			assetClass: picked.universe.asset_class,
+			excludeSt: picked.universe.exclude_st,
+			excludeSuspended: picked.universe.exclude_suspended,
+			excludeOneWordLimit: picked.universe.exclude_one_word_limit,
+			excludeUnlock30d: picked.universe.exclude_recent_unlock_30d,
+			excludeReduce30d: picked.universe.exclude_recent_holder_reduce_30d,
+			minListingDays: picked.universe.min_listing_days,
+			minAdv20d: picked.universe.min_adv_20d,
+			topK: picked.alpha.top_k,
+			factorName: factor?.name ?? defaultRules.factorName,
+			factorExpression: factor?.expression ?? defaultRules.factorExpression,
+			factorDirection: factor?.direction ?? defaultRules.factorDirection,
+			ruleOperator: filter?.operator === "lte" || filter?.operator === "lt" ? "lte" : "gte",
+			ruleThreshold: filter ? String(filter.threshold) : "",
+		});
+	};
 
 	const handleDeleteWatched = useCallback(() => {
 		void deleteWatchedScreener(screenerId)
@@ -346,18 +397,31 @@ export function ScreenerPage({
 	}, [queryClient, screenerId, screenerName]);
 
 	const runMutation = useMutation({
-		mutationFn: () => {
-			if (!observationDate || !observationPhase) throw new Error("选股时点待确认");
+		mutationFn: (request: {
+			rules: typeof defaultRules;
+			clock: string;
+			spec: ScreenerSpecRequest;
+			day: string;
+			phase: typeof observationPhase;
+			save: boolean;
+		}) => {
+			if (!request.day || !request.phase) throw new Error("选股时点待确认");
 			return runScreener({
-				spec: currentSpec,
-				as_of_date: observationDate,
-				phase: observationPhase,
-				save_run: !isHistoricalReadOnly,
+				spec: request.spec,
+				as_of_date: request.day,
+				phase: request.phase,
+				save_run: request.save,
 			});
 		},
-		onSuccess: (snapshot) => {
-			if (snapshot.trade_date !== observationDate || snapshot.as_of_phase !== observationPhase) return;
-			setLatestRun(snapshot);
+		onSuccess: (snapshot, request) => {
+			if (
+				request.rules !== rules ||
+				request.clock !== visitClock ||
+				snapshot.trade_date !== observationDate ||
+				snapshot.as_of_phase !== observationPhase
+			)
+				return;
+			setLatestRun({ snapshot, visit: crypto.randomUUID() });
 			setActiveTab("run");
 			setFeedback({
 				kind: "ok",
@@ -365,7 +429,8 @@ export function ScreenerPage({
 			});
 			void queryClient.invalidateQueries({ queryKey: screenerKeys.changes(observationDate) });
 		},
-		onError: (err) => {
+		onError: (err, request) => {
+			if (request.rules !== rules || request.clock !== visitClock || request.day !== observationDate) return;
 			setFeedback({ kind: "error", text: `运行筛选失败：${describeApiError(err)}` });
 		},
 	});
@@ -510,7 +575,7 @@ export function ScreenerPage({
 	const { plansByInstrumentId, planSummary } = useMemo(() => {
 		const plansByInstrumentId = new Map<number, SignalPlanDetailResponse[]>();
 		if (!effectiveClockDate) return { plansByInstrumentId, planSummary: "计划时点待核" };
-		if (signalPlans.isError) return { plansByInstrumentId, planSummary: "计划读取失败，请刷新核对" };
+		if (signalPlans.isError) return { plansByInstrumentId, planSummary: null };
 		if (!signalPlans.data || signalPlans.fetchStatus !== "idle")
 			return { plansByInstrumentId, planSummary: "正在核对计划" };
 		let active = 0;
@@ -527,9 +592,15 @@ export function ScreenerPage({
 	}, [effectiveClockDate, isHistoricalReadOnly, signalPlans.data, signalPlans.fetchStatus, signalPlans.isError]);
 
 	const router = useRouter({ warn: false });
+	const visit = activeTab === "run" && latestRun ? run?.visit : undefined;
 	const openChart = useCallback(
 		(instrumentId: number, expanded: boolean) => {
-			const search = { tab: activeTab, filter: changeFilter, row: instrumentId, detail: expanded };
+			if (visit && latestRun)
+				queryClient.setQueryData<ScreenerVisit>(screenerKeys.visit(visit, instrumentId, visitClock), {
+					rules,
+					snapshot: latestRun,
+				});
+			const search = { tab: activeTab, filter: changeFilter, row: instrumentId, detail: expanded, visit };
 			useNavigationTrailStore.getState().pushFrame({
 				route: "/markets/screener",
 				destination: `/instruments/${instrumentId}`,
@@ -543,17 +614,18 @@ export function ScreenerPage({
 					router.navigate({
 						to: "/instruments/$id",
 						params: { id: String(instrumentId) },
-						search: { tab: "chart", source: "screener", observeDate: observationDate },
+						search: { tab: "chart", source: "screener", observeDate: observationDate, visit },
 					}),
 				);
 		},
-		[activeTab, changeFilter, observationDate, router],
+		[activeTab, changeFilter, observationDate, router, latestRun, queryClient, rules, visitClock, visit],
 	);
 	const quickChartTarget = useMemo(() => {
 		if (selectedInstrumentId === null) return null;
 		const onExpand = () =>
 			openChart(selectedInstrumentId, returnFocusEl?.closest("tr")?.dataset["expanded"] === "true");
-		const fromChanges = changeItems.find((item) => item.instrument_id === selectedInstrumentId);
+		const fromChanges =
+			activeTab === "changes" && changeItems.find((item) => item.instrument_id === selectedInstrumentId);
 		if (fromChanges) {
 			return {
 				onExpand,
@@ -574,7 +646,7 @@ export function ScreenerPage({
 			};
 		}
 		return null;
-	}, [changeItems, observationDate, runCandidates, selectedInstrumentId, openChart, returnFocusEl]);
+	}, [activeTab, changeItems, observationDate, runCandidates, selectedInstrumentId, openChart, returnFocusEl]);
 
 	const statusInfo = changesQuery.data ? (CHANGE_STATUS_COPY[changesQuery.data.status] ?? null) : null;
 	const activeRulesCount =
@@ -620,10 +692,32 @@ export function ScreenerPage({
 			activeTab={activeTab}
 			observationDate={observationDate}
 			temporalContext={temporalContext}
-			planSummary={planSummary}
+			planSummary={
+				planSummary ?? (
+					<span role="alert" className="text-(--status-warn-fg)">
+						{effectiveClockDate} {clockPhase === "PRE_OPEN" ? "盘前" : "盘后"} · 全账户计划读取失败，已有计划待核。{" "}
+						<button
+							type="button"
+							className="min-h-6 text-(--text-link) underline"
+							disabled={signalPlans.isFetching}
+							onClick={() => void signalPlans.refetch()}
+						>
+							重查计划列表
+						</button>
+					</span>
+				)
+			}
 			statusInfo={statusInfo}
 			fixedCrossingThresholds={fixedCrossingThresholds}
-			feedback={feedback}
+			feedback={
+				feedback ??
+				(activeTab === "run" && initialVisit && !latestRun
+					? {
+							kind: "error",
+							text: "原筛选未恢复。访问记录已失效，或条件、时点已变化。请核对后重新运行筛选。",
+						}
+					: null)
+			}
 			changesIsLoading={changesQuery.isLoading}
 			changesIsError={changesQuery.isError}
 			changesError={changesQuery.error}
@@ -645,6 +739,7 @@ export function ScreenerPage({
 
 	const rightPane = !quickChartOpen ? (
 		<ScreenerInspectorPane
+			visit={visit}
 			priceLabel={priceLabel}
 			mode={activeTab}
 			focusedChange={focusedChange}
@@ -657,7 +752,11 @@ export function ScreenerPage({
 			observationDate={observationDate}
 			isHistoricalReadOnly={isHistoricalReadOnly}
 			onOpenPlanModal={openPlanModalForSource}
-			onOpenQuickChart={() => setQuickChartOpen(true)}
+			onOpenChart={openChart}
+			onOpenQuickChart={() => {
+				setSelectedInstrumentId(focusedInstrumentId);
+				setQuickChartOpen(true);
+			}}
 		/>
 	) : undefined;
 
@@ -676,7 +775,7 @@ export function ScreenerPage({
 				changeItems={changeItems}
 				activeTab={activeTab}
 				onToggleRunTab={() => setActiveTab(activeTab === "run" ? "changes" : "run")}
-				runCandidatesCount={runCandidates.length}
+				runCandidatesCount={latestRun ? runCandidates.length : null}
 				activeRulesCount={activeRulesCount}
 				rulesDrawerOpen={rulesDrawerOpen}
 				onToggleRulesDrawer={() => setRulesDrawerOpen((v) => !v)}
@@ -691,14 +790,23 @@ export function ScreenerPage({
 					const clamped = effectiveClockDate && raw > effectiveClockDate ? effectiveClockDate : raw;
 					setObservationDate(clamped);
 					writeScopedSessionDraft(screenerObsScope, { observationDate: clamped }, `选股观察日 ${clamped}`);
-					setLatestRun(null);
+					clearRun();
 				}}
 				watchPending={watchMutation.isPending}
 				onWatch={() => watchMutation.mutate()}
 				draftPending={draftMutation.isPending}
 				onConvertToDraft={() => draftMutation.mutate()}
 				runPending={runMutation.isPending}
-				onRunScreener={() => runMutation.mutate()}
+				onRunScreener={() =>
+					runMutation.mutate({
+						rules,
+						clock: visitClock,
+						spec: currentSpec,
+						day: observationDate,
+						phase: observationPhase,
+						save: !isHistoricalReadOnly,
+					})
+				}
 			/>
 
 			<ScreenerRulesDrawer
@@ -707,31 +815,31 @@ export function ScreenerPage({
 				watchedScreeners={watchedQuery.data ?? []}
 				screenerId={screenerId}
 				screenerName={screenerName}
-				onScreenerNameChange={setScreenerName}
+				onScreenerNameChange={(screenerName) => changeRules({ screenerName })}
 				assetClass={assetClass}
-				onAssetClassChange={setAssetClass}
+				onAssetClassChange={(assetClass) => changeRules({ assetClass })}
 				minListingDays={minListingDays}
-				onMinListingDaysChange={setMinListingDays}
+				onMinListingDaysChange={(minListingDays) => changeRules({ minListingDays })}
 				excludeSt={excludeSt}
-				onExcludeStChange={setExcludeSt}
+				onExcludeStChange={(excludeSt) => changeRules({ excludeSt })}
 				excludeSuspended={excludeSuspended}
-				onExcludeSuspendedChange={setExcludeSuspended}
+				onExcludeSuspendedChange={(excludeSuspended) => changeRules({ excludeSuspended })}
 				excludeOneWordLimit={excludeOneWordLimit}
-				onExcludeOneWordLimitChange={setExcludeOneWordLimit}
+				onExcludeOneWordLimitChange={(excludeOneWordLimit) => changeRules({ excludeOneWordLimit })}
 				excludeUnlock30d={excludeUnlock30d}
-				onExcludeUnlock30dChange={setExcludeUnlock30d}
+				onExcludeUnlock30dChange={(excludeUnlock30d) => changeRules({ excludeUnlock30d })}
 				excludeReduce30d={excludeReduce30d}
-				onExcludeReduce30dChange={setExcludeReduce30d}
+				onExcludeReduce30dChange={(excludeReduce30d) => changeRules({ excludeReduce30d })}
 				factorExpression={factorExpression}
-				onFactorExpressionChange={setFactorExpression}
+				onFactorExpressionChange={(factorExpression) => changeRules({ factorExpression })}
 				topK={topK}
-				onTopKChange={setTopK}
+				onTopKChange={(topK) => changeRules({ topK })}
 				factorDirection={factorDirection}
-				onFactorDirectionChange={setFactorDirection}
+				onFactorDirectionChange={(factorDirection) => changeRules({ factorDirection })}
 				ruleOperator={ruleOperator}
-				onRuleOperatorChange={setRuleOperator}
+				onRuleOperatorChange={(ruleOperator) => changeRules({ ruleOperator })}
 				ruleThreshold={ruleThreshold}
-				onRuleThresholdChange={setRuleThreshold}
+				onRuleThresholdChange={(ruleThreshold) => changeRules({ ruleThreshold })}
 				onDeleteWatched={handleDeleteWatched}
 			/>
 

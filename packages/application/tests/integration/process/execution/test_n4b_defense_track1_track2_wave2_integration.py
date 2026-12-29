@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
@@ -18,6 +19,10 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 )
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
+)
+from ditto_application.processes.execution.portfolio_netting import (
+    NettedPortfolioPackageRequest,
+    build_netted_portfolio_package,
 )
 from ditto_application.processes.execution.signal_readiness_gate import (
     Wave2AutomationStores,
@@ -55,6 +60,10 @@ from ditto_strategy.specs import (
     StrategySpec,
     UniverseMaskBlock,
     activate_strategy,
+)
+from ditto_strategy.specs.portfolio_store import (
+    StrategyPortfolio,
+    StrategyPortfolioMember,
 )
 
 _NOW = datetime(2025, 6, 1, 16, 0, tzinfo=UTC)
@@ -118,6 +127,7 @@ def _build_fixture_rows(
     *,
     mode: str,
     mutate_after_date: date | None,
+    initial_etf_close: float,
 ) -> tuple[
     list[dict[str, object]],
     list[dict[str, object]],
@@ -197,7 +207,7 @@ def _build_fixture_rows(
             }
         )
 
-    etf_px = 100.0
+    etf_px = initial_etf_close
     for d in days:
         pre_c = round(etf_px, 3)
         if mutate_after_date is not None and d > mutate_after_date:
@@ -238,6 +248,8 @@ def _seed_cross_asset_lake(
     mode: str = "april_defensive",
     mutate_after_date: date | None = None,
     kill_switch_policy: KillSwitchPolicy | None = None,
+    missing_equity_bar: tuple[int, date] | None = None,
+    initial_etf_close: float = 100.0,
 ) -> _LakeFixture:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
@@ -303,8 +315,17 @@ def _seed_cross_asset_lake(
     )
 
     eq_rows, basic_rows, ind_rows, etf_rows = _build_fixture_rows(
-        days, mode=mode, mutate_after_date=mutate_after_date
+        days,
+        mode=mode,
+        mutate_after_date=mutate_after_date,
+        initial_etf_close=initial_etf_close,
     )
+    if missing_equity_bar is not None:
+        eq_rows = [
+            row
+            for row in eq_rows
+            if (row["instrument_id"], row["trade_date"]) != missing_equity_bar
+        ]
     writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
@@ -658,6 +679,101 @@ def test_track2_hwm_atr_stops_cvxpy_and_industry_precheck(tmp_path: Path) -> Non
         assert r_atr.rule_triggers.trailing_stop_exits >= 1
         assert r_cvx.total_trades > 0
         assert r_cvx.final_nav > 0.0
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_wave2_missing_exit_close_blocks_entire_rebalance(tmp_path: Path) -> None:
+    """Neither an earlier holding price nor a later bar can fund today's exit."""
+    today = date(2025, 3, 11)
+    fx = _seed_cross_asset_lake(tmp_path, missing_equity_bar=(4, today))
+    try:
+        spec = _make_spec("wave2-unpriced-exit")
+        prior = fx.wave2.generate_signal_package(spec, signal_date=date(2025, 3, 10))
+        assert any(i.instrument_id == 4 and i.target_weight > 0 for i in prior.items)
+        with pytest.raises(AppProcessError, match="标的 4 ") as err:
+            fx.wave2.generate_signal_package(spec, signal_date=today)
+        assert err.value.details["instrument_id"] == 4
+        assert fx.signal_store.list_by_date(today) == ()
+        assert fx.signal_store.latest_for_strategy(spec.strategy_id) == prior
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_wave2_defensive_etf_requires_a_visible_close_before_saving(
+    tmp_path: Path,
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        spec = _make_spec(
+            "wave2-no-visible-etf-price",
+            regime=RegimeExitBlock(
+                macro_regime_filter="defensive_cash",
+                defensive_asset_instrument_id=_DEF_ETF_ID,
+            ),
+        )
+        before = date(2025, 2, 7)
+        with pytest.raises(AppProcessError, match="9001") as err:
+            fx.wave2.generate_signal_package(spec, signal_date=before)
+        assert err.value.details["signal_date"] == before.isoformat()
+        assert fx.signal_store.list_by_date(before) == ()
+        pkg = fx.wave2.generate_signal_package(spec, signal_date=fx.days[0])
+        assert pkg.items[0].reference_price == 100.04
+    finally:
+        fx.close()
+
+
+def test_wave2_defensive_etf_and_netting_preserve_sub_cent_close(
+    tmp_path: Path,
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3, initial_etf_close=0.007)
+    try:
+        spec = _make_spec(
+            "wave2-etf-price",
+            regime=RegimeExitBlock(
+                macro_regime_filter="defensive_cash",
+                defensive_asset_instrument_id=_DEF_ETF_ID,
+            ),
+        )
+        pkg = fx.wave2.generate_signal_package(spec, signal_date=fx.days[0])
+        assert pkg.items[0].reference_price == 0.007
+        other = _make_spec(
+            "wave2-cash", regime=RegimeExitBlock(macro_regime_filter="defensive_cash")
+        )
+        cash = fx.wave2.generate_signal_package(other, signal_date=fx.days[0])
+        req = NettedPortfolioPackageRequest(
+            portfolio=StrategyPortfolio(
+                portfolio_id="combined",
+                name="ETF and cash",
+                weighting_mode="fixed",
+                members=(
+                    StrategyPortfolioMember(spec.strategy_id, fixed_weight=0.5),
+                    StrategyPortfolioMember(other.strategy_id, fixed_weight=0.5),
+                ),
+                created_at=_NOW,
+                updated_at=_NOW,
+            ),
+            member_weights={spec.strategy_id: 0.5, other.strategy_id: 0.5},
+            member_packages={spec.strategy_id: pkg, other.strategy_id: cash},
+            prior_packages={},
+            signal_date=pkg.signal_date,
+            intended_trade_date=pkg.intended_trade_date,
+            now=_NOW,
+            inst_meta={},
+            industry_map={},
+        )
+        netted, _ = build_netted_portfolio_package(req)
+        assert netted.items[0].reference_price == 0.007
+        bad = replace(pkg, items=(replace(pkg.items[0], reference_price=0.0),))
+        with pytest.raises(AppProcessError, match="9001"):
+            build_netted_portfolio_package(
+                replace(
+                    req,
+                    member_packages={spec.strategy_id: bad, other.strategy_id: cash},
+                )
+            )
     finally:
         fx.close()
 

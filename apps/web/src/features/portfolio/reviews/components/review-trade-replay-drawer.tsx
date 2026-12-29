@@ -34,6 +34,12 @@ function isoToUnix(iso: string): number {
 	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
 }
 
+function replayPrice(value: number) {
+	if (!Number.isFinite(value) || value <= 0) return "待核";
+	const cents = value.toFixed(2);
+	return Number(cents) === value ? cents : String(value);
+}
+
 function fmtSignedPct(val: number): string {
 	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
 	return `${sign}${(Math.abs(val) * 100).toFixed(2)}%`;
@@ -69,7 +75,7 @@ export function TradeReplayDrawer({
 	const fillPrice = isFill ? trade.fill_price : trade.entry_price;
 	const side = isFill ? trade.side : "buy";
 	const sideLabel = side === "sell" ? "卖出" : "买入";
-	const exitDay = isFill ? null : trade.exit_date;
+	const exitDay = isFill || !trade.is_closed || trade.exit_price <= 0 ? null : trade.exit_date;
 	const plannedStop = isFill ? null : trade.planned_stop;
 	const drawerRef = useRef<HTMLElement>(null);
 	// Move focus off the initiating evidence button, whose own Escape returns to the waterfall.
@@ -192,7 +198,7 @@ export function TradeReplayDrawer({
 					id: `${side}-minute-${trade.trade_id}`,
 					time: anchoredFillBarTime,
 					kind: side,
-					label: `${sideLabel} ${executedAt} @${fillPrice.toFixed(2)}`,
+					label: `${sideLabel} ${executedAt} @${replayPrice(fillPrice)}`,
 				});
 			}
 			return list;
@@ -212,14 +218,14 @@ export function TradeReplayDrawer({
 			id: `${side}-${trade.trade_id}`,
 			time: entryTime,
 			kind: side,
-			label: `${sideLabel} @${fillPrice.toFixed(2)}`,
+			label: `${sideLabel} @${replayPrice(fillPrice)}`,
 		});
 		if (!isFill && exitDay) {
 			list.push({
 				id: `sell-${trade.trade_id}`,
 				time: isoToUnix(exitDay),
 				kind: "sell",
-				label: `卖出 @${trade.exit_price.toFixed(2)}`,
+				label: `卖出 @${replayPrice(trade.exit_price)}`,
 			});
 		}
 		if (showSwing && overlayBundle) {
@@ -348,7 +354,7 @@ export function TradeReplayDrawer({
 			id: "trade-fill",
 			label: "成交",
 			price: fillPrice,
-			valueText: fillPrice.toFixed(2),
+			valueText: replayPrice(fillPrice),
 			color: "var(--action-primary-bg)",
 			priority: INTRADAY_LABEL_PRIORITY.cost,
 			solid: true,
@@ -461,11 +467,11 @@ export function TradeReplayDrawer({
 					>
 						{isFill ? (
 							<>
-								{sideLabel} {fillDay} @{fillPrice.toFixed(2)} · {trade.quantity} 股 · 单笔成交
+								{sideLabel} {fillDay} @{replayPrice(fillPrice)} · {trade.quantity} 股 · 单笔成交
 							</>
 						) : replay.replayActive && !replayRevealsExit ? (
 							<>
-								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {fillDay} @{fillPrice.toFixed(2)}
+								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {fillDay} @{replayPrice(fillPrice)}
 								{replayRunningExtremes
 									? ` · 截至当前 MAE ${fmtSignedPct(replayRunningExtremes.maePct)} · MFE ${fmtSignedPct(replayRunningExtremes.mfePct)}`
 									: " · 尚未到达入场日"}
@@ -473,8 +479,13 @@ export function TradeReplayDrawer({
 							</>
 						) : (
 							<>
-								入场 {fillDay} @{fillPrice.toFixed(2)} · 离场 {exitDay ?? "持仓中"} @{trade.exit_price.toFixed(2)} · MAE{" "}
-								{trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
+								入场 {fillDay} @{replayPrice(fillPrice)} ·{" "}
+								{trade.is_closed
+									? exitDay
+										? `离场 ${exitDay} @${replayPrice(trade.exit_price)}`
+										: "离场日期或价格待核"
+									: `持仓中 · 估值 @${replayPrice(trade.exit_price)}`}{" "}
+								· MAE {trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
 								{trade.mfe_rate !== null ? fmtSignedPct(trade.mfe_rate) : "—"}
 								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
 								{trade.note ? ` · ${trade.note}` : " · 未记录理由"}

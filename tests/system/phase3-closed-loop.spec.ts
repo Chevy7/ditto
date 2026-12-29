@@ -543,6 +543,11 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		// 1. Signals: real backend pre-open check -> AuctionPrecheckBadge (×100 verified!) + OrderBookDepthLadder + executed_at input
 		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
 		await page.getByLabel("信号日期").fill("2026-06-05");
+		const manual = page.getByLabel("对照 Manual 账户");
+		await expect(manual).toHaveValue("");
+		await expect(page.locator("[data-testid^='signal-fill-btn-']").first()).toBeDisabled();
+		await manual.selectOption("manual-exec");
+		await expect(manual).toHaveValue("manual-exec");
 		const preOpenBtn = page.getByTestId("signals-pre-open-check-btn");
 		await expect(preOpenBtn).toBeEnabled();
 		const preOpenRespPromise = page.waitForResponse(

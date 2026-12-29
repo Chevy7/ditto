@@ -38,7 +38,10 @@ function OpenSignals({ accounts, date }: { accounts: readonly SignalsAccountOpti
 			(p.progress.confirmed_pending_shares > 0 ||
 				(p.progress.actionable_remaining_shares ?? p.progress.remaining_shares) > 0),
 	);
-	const labels = useInstrumentLabels(query.isSuccess ? prior.map((p) => p.instrument_id) : []);
+	const labels = useInstrumentLabels(
+		query.isSuccess && query.fetchStatus === "idle" ? prior.map((p) => p.instrument_id) : [],
+	);
+	if (query.fetchStatus === "paused") return <p role="status">离线，跨日计划核对已暂停。联网后将重新读取。</p>;
 	if (query.isFetching || query.isPending) return <p role="status">正在查找跨日计划…</p>;
 	if (!query.isSuccess)
 		return (

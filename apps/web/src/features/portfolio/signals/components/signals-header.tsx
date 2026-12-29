@@ -269,7 +269,7 @@ export function SignalsHeader({
 						onChange={(e) => onManualAccountChange(e.currentTarget.value)}
 						className={SELECT_CLASS}
 					>
-						<option value="">Manual 账户（默认）</option>
+						<option value="">选择 Manual 账户</option>
 						{manualAccounts.map((acc) => (
 							<option key={acc.account_id} value={acc.account_id}>
 								Manual · {acc.account_name}

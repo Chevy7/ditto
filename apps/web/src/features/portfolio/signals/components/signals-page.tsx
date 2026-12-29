@@ -167,7 +167,8 @@ function SignalsPageSession({
 		!!wb.conflict;
 	const isSignalsError = signalsQuery.isError;
 	// The API short-circuits future requests with zero placeholders, not a verified empty package.
-	const countsUnknown = !signalsQuery.isSuccess || signalDate > wb.effectiveSimAsOfDate;
+	const countsUnknown =
+		!signalsQuery.isSuccess || signalsQuery.fetchStatus === "paused" || signalDate > wb.effectiveSimAsOfDate;
 	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
@@ -501,9 +502,11 @@ function SignalsPageSession({
 				numeric: true,
 				render: (row) => {
 					const showPrice = (value: number) =>
-						row.price_increment
-							? formatTickPrice(value, resolvePricePrecision({ priceIncrement: row.price_increment }))
-							: String(value);
+						!Number.isFinite(value) || value <= 0
+							? "缺价"
+							: row.price_increment
+								? formatTickPrice(value, resolvePricePrecision({ priceIncrement: row.price_increment }))
+								: String(value);
 					const quote = liveQuotes.quoteByInstrumentId.get(row.instrument_id);
 					if (!quote || quote.last_price == null) {
 						return (
@@ -860,6 +863,11 @@ function SignalsPageSession({
 					)}
 				</p>
 			)}
+			{wb.factsPaused && (
+				<p role="status" className="p-2 text-sm text-(--status-warn-fg)">
+					{wb.factsError}
+				</p>
+			)}
 			{wb.reviewError && (
 				<div role="alert" className="px-2 text-sm">
 					{wb.reviewError}{" "}
@@ -868,13 +876,19 @@ function SignalsPageSession({
 					</button>
 				</div>
 			)}
-			{wb.conflict && (
-				<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
-					{wb.conflict}，请重新选择并核对。
-					<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
-						重读原笔
-					</button>
+			{wb.accountIssue ? (
+				<p role="alert" className="p-2 text-sm text-(--status-warn-fg)">
+					{wb.accountIssue}
 				</p>
+			) : (
+				wb.conflict && (
+					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
+						{wb.conflict}，请重新选择并核对。
+						<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
+							重读原笔
+						</button>
+					</p>
+				)
 			)}
 			{wb.pendingOnly && (
 				<div className="flex items-center justify-between gap-2 px-2 text-sm">
@@ -956,7 +970,9 @@ function SignalsPageSession({
 			)}
 
 			<section aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
-				{signalsQuery.isLoading ? (
+				{signalsQuery.isPending && signalsQuery.fetchStatus === "paused" ? (
+					<p className="p-3 text-sm">{signalDate} · 信号包尚未读取</p>
+				) : signalsQuery.isLoading ? (
 					<div className="p-6 text-center text-xs text-(--text-secondary)">正在读取 Active 策略今日信号包…</div>
 				) : isSignalsError ? (
 					<div className="p-(--density-panel-padding) text-xs text-(--text-secondary)">
@@ -983,7 +999,7 @@ function SignalsPageSession({
 							historical: isHistoricalReadOnly,
 							filtered: !!wb.strategyFilter || wb.nettedPortfolioOnly || wb.auctionAnomalyOnly,
 							active:
-								!countsUnknown && !signalsQuery.isFetching && signalsQuery.data?.signal_date === signalDate
+								!countsUnknown && signalsQuery.fetchStatus === "idle" && signalsQuery.data?.signal_date === signalDate
 									? signalsQuery.data.active_strategy_count
 									: undefined,
 							health: signalHealth,
@@ -1100,7 +1116,7 @@ function SignalsPageSession({
 	const rightPane =
 		showRightPane && selectedSignal ? (
 			<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
-				{wb.factsError ? (
+				{wb.factsPaused ? null : wb.factsError ? (
 					<p role="alert" className="p-3">
 						账户或计划未更新，{wb.factsError}{" "}
 						<button type="button" className="min-h-6 text-(--text-link)" onClick={wb.retryFacts}>

@@ -11,7 +11,7 @@ export interface ScreenerToolbarProps {
 	readonly changeItems: readonly ScreenerChangeItemResponse[];
 	readonly activeTab: ScreenerViewTab;
 	readonly onToggleRunTab: () => void;
-	readonly runCandidatesCount: number;
+	readonly runCandidatesCount: number | null;
 	readonly activeRulesCount: number;
 	readonly rulesDrawerOpen: boolean;
 	readonly onToggleRulesDrawer: () => void;
@@ -89,7 +89,7 @@ export function ScreenerToolbar({
 							: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary)"
 					}`}
 				>
-					即时运行 ({runCandidatesCount})
+					即时运行 ({runCandidatesCount ?? "—"})
 				</button>
 				<FilterDrawerTrigger
 					label={`编辑筛选条件 (${activeRulesCount})`}

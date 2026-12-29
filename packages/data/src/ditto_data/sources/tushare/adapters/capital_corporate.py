@@ -5,13 +5,13 @@ from __future__ import annotations
 import polars as pl
 from ditto_platform.foundation import logger
 
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.client import retain_tushare_row_identity
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
 from ditto_data.sources.tushare.processors.mappings import SHARE_BUYBACK_MAPPING
-from ditto_data.sources.tushare.processors.transformer import TushareDataTransformer
 
 _CORPORATE_ACTION_COLUMNS = (
     "source_ticker",
@@ -84,20 +84,47 @@ def _normalized_repurchase(value: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def parse_share_float_dates(raw: pl.DataFrame) -> pl.DataFrame:
+    """Parse both source dates independently, retaining invalid rows for DQ."""
+    if raw.is_empty():
+        return raw
+    dated = raw.with_columns(
+        pl.col(field)
+        .cast(pl.String)
+        .str.extract(r"^(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$", 0)
+        .str.replace_all("-", "")
+        .str.to_date("%Y%m%d", strict=False)
+        if field in raw.columns
+        else pl.lit(None, dtype=pl.Date).alias(field)
+        for field in ("ann_date", "float_date")
+    )
+    if dated["ann_date"].null_count() or dated["float_date"].null_count():
+        logger.warning(
+            "Discarded share_float rows with missing or invalid disclosure dates",
+            event="share_float_dates_rejected",
+            invalid_announcement_count=dated["ann_date"].null_count(),
+            invalid_unlock_count=dated["float_date"].null_count(),
+        )
+    return dated
+
+
 def _normalized_share_float(value: pl.DataFrame) -> pl.DataFrame:
     if value.is_empty():
         return _empty_corporate_actions()
-    knowledge_date = pl.coalesce(_date("ann_date"), _date("float_date"))
-    action_date = pl.coalesce(_date("float_date"), _date("ann_date"))
-    return value.select(
-        pl.col("ts_code").cast(pl.String).alias("source_ticker"),
-        pl.lit("restricted_share_release").alias("action_type"),
-        action_date.alias("action_date"),
-        knowledge_date.alias("knowledge_date"),
-        knowledge_date.alias("effective_from"),
-        pl.lit(None, dtype=pl.Date).alias("effective_to"),
-        pl.col("share_type").cast(pl.String).fill_null("").alias("description"),
-        *_source_row_identity(value),
+    knowledge_date = pl.col("ann_date")
+    return (
+        parse_share_float_dates(value)
+        .drop_nulls(["ann_date", "float_date"])
+        .select(
+            pl.col("ts_code").cast(pl.String).alias("source_ticker"),
+            pl.lit("restricted_share_release").alias("action_type"),
+            pl.col("float_date").alias("action_date"),
+            knowledge_date.alias("knowledge_date"),
+            knowledge_date.alias("effective_from"),
+            pl.lit(None, dtype=pl.Date).alias("effective_to"),
+            pl.col("share_type").cast(pl.String).fill_null("").alias("description"),
+            *_source_row_identity(value),
+        )
     )
 
 
@@ -129,6 +156,8 @@ __all__ = [
     "CapitalCorporateTushareAdapter",
     "normalize_repurchase_frame",
     "normalize_share_float_frame",
+    "parse_share_float_dates",
+    "share_float_measure",
 ]
 
 SHARE_FLOAT_LAKE_SCHEMA: dict[str, type[pl.DataType]] = {
@@ -152,6 +181,24 @@ REPURCHASE_LAKE_SCHEMA: dict[str, type[pl.DataType]] = {
 }
 
 
+def share_float_measure(frame: pl.DataFrame, field: str, *, scale: float) -> pl.Expr:
+    """Preserve absent measurements and reject invalid amounts before addition."""
+    if field not in frame.columns:
+        return pl.lit(None, dtype=pl.Float64).alias(field)
+    source = frame.get_column(field)
+    if source.dtype == pl.Boolean:
+        raise ValidationError(f"Invalid share_float.{field} measure")
+    try:
+        values = source.cast(pl.Float64, strict=True) * scale
+    except pl.exceptions.InvalidOperationError:
+        raise ValidationError(f"Invalid share_float.{field} measure") from None
+    if not values.is_finite().all():
+        raise ValidationError(f"Non-finite share_float.{field} measure")
+    if (values < 0).any():
+        raise ValidationError(f"Negative share_float.{field} measure")
+    return pl.lit(values).alias(field)
+
+
 def normalize_share_float_frame(raw: pl.DataFrame) -> pl.DataFrame:
     """
     Normalize Tushare ``share_float`` to structured numeric Lake v2 columns.
@@ -161,21 +208,16 @@ def normalize_share_float_frame(raw: pl.DataFrame) -> pl.DataFrame:
     """
     if raw.is_empty():
         return pl.DataFrame(schema=SHARE_FLOAT_LAKE_SCHEMA)
-    return (
-        raw.select(
-            pl.col("ts_code").cast(pl.String).alias("ts_code"),
-            pl.coalesce(_date("ann_date"), _date("float_date")).alias("ann_date"),
-            _date("float_date").alias("float_date"),
-            pl.col("float_share").cast(pl.Float64, strict=False).alias("float_share"),
-            (pl.col("float_ratio").cast(pl.Float64, strict=False) / 100.0).alias(
-                "float_ratio"
-            ),
-            pl.col("holder_name").cast(pl.String).fill_null("").alias("holder_name"),
-            pl.col("share_type").cast(pl.String).fill_null("").alias("share_type"),
-        )
-        .filter(pl.col("ann_date").is_not_null() & pl.col("float_date").is_not_null())
-        .sort(["ann_date", "ts_code", "float_date", "holder_name"])
-    )
+    dated = parse_share_float_dates(raw).drop_nulls(["ann_date", "float_date"])
+    return dated.select(
+        pl.col("ts_code").cast(pl.String).alias("ts_code"),
+        "ann_date",
+        "float_date",
+        share_float_measure(dated, "float_share", scale=1),
+        share_float_measure(dated, "float_ratio", scale=0.01),
+        pl.col("holder_name").cast(pl.String).fill_null("").alias("holder_name"),
+        pl.col("share_type").cast(pl.String).fill_null("").alias("share_type"),
+    ).sort(["ann_date", "ts_code", "float_date", "holder_name"])
 
 
 def normalize_repurchase_frame(raw: pl.DataFrame) -> pl.DataFrame:
@@ -398,8 +440,8 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
 
             response = self._client.query(**params)
 
-            result = TushareDataTransformer.transform(
-                response, "share_buyback", SHARE_BUYBACK_MAPPING
+            result = normalize_share_float_frame(response).rename(
+                SHARE_BUYBACK_MAPPING.rename
             )
 
             row_count = len(result)

@@ -186,7 +186,10 @@ export function ReviewAttributionTab({
 							deltaReturn: step.delta_return,
 							linkedTradeIds: step.linked_trade_ids,
 							linkedVetoIds: step.linked_veto_ids,
-							detailNote: step.detail_note,
+							detailNote:
+								step.step_id === "veto" && step.linked_veto_ids.length
+									? "展开右侧个案核对价格与费滑"
+									: step.detail_note,
 						}))}
 						legs={cockpit.alpha_waterfall.legs.map((leg) => ({
 							legId: leg.leg_id,
@@ -194,7 +197,8 @@ export function ReviewAttributionTab({
 							deltaReturn: leg.delta_return,
 							linkedTradeIds: leg.linked_trade_ids,
 							linkedVetoIds: leg.linked_veto_ids,
-							detailNote: leg.detail_note,
+							detailNote:
+								leg.leg_id === "veto" && leg.linked_veto_ids.length ? "展开右侧个案核对价格与费滑" : leg.detail_note,
 						}))}
 					/>
 				) : (
@@ -360,7 +364,9 @@ export function ReviewAttributionTab({
 						</span>
 					)}
 				</div>
-				{activeWaterfallLeg?.detail_note && <p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>}
+				{activeWaterfallLeg?.detail_note && linkedVetoIds.length === 0 && (
+					<p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>
+				)}
 				{caseActions && <p className="text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</p>}
 				{linkedVetoIds.length > 0 && (
 					<ul data-testid="waterfall-evidence-vetoes" className="divide-y divide-(--border-subtle)">
@@ -400,6 +406,12 @@ export function ReviewAttributionTab({
 						})}
 					</ul>
 				)}
+				{expandedVeto && linkedVetoIds.includes(expandedVeto) && activeWaterfallLeg?.detail_note && (
+					<section aria-label="逐笔否决测算" className="space-y-1 text-sm text-(--text-secondary)">
+						<h3 className="font-medium text-(--text-primary)">本步全部否决测算 · 按信号核对</h3>
+						<p className="whitespace-pre-line wrap-anywhere font-tabular">{activeWaterfallLeg.detail_note}</p>
+					</section>
+				)}
 				{activeWaterfallLeg && activeWaterfallLeg.linked_trade_ids.length > evidenceRailTrades.length && (
 					<p role="status">
 						关联成交明细不全，已匹配 {evidenceRailTrades.length} / {activeWaterfallLeg.linked_trade_ids.length}
@@ -420,13 +432,21 @@ export function ReviewAttributionTab({
 									onKeyDown={returnToTrack}
 									data-testid={`waterfall-evidence-case-${tr.trade_id}`}
 									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
-									className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+									className="flex w-full items-center justify-between gap-2 py-1 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 								>
 									<span className="min-w-0 font-data font-medium text-(--text-primary)">
 										{tr.ticker} {tr.name}
 										<span className="block text-(--text-secondary)">
 											入场 {tr.entry_date} · <span className="whitespace-nowrap">{tr.quantity} 股</span> ·{" "}
 											{tr.is_closed ? "已平仓" : "持仓"}
+										</span>
+										<span className="block text-sm text-(--text-secondary)">
+											买入 {tr.entry_price} ·{" "}
+											{tr.is_closed
+												? tr.exit_date && tr.exit_price > 0
+													? `${tr.exit_date} 卖出 ${tr.exit_price}`
+													: "退出价待核"
+												: "尚未卖出"}
 										</span>
 									</span>
 									<span className="inline-flex shrink-0 items-center gap-2">
@@ -537,7 +557,7 @@ export function ReviewAttributionTab({
 										type="button"
 										aria-expanded={isExpanded}
 										onClick={() => onToggleExpandedPlan(item.plan_id)}
-										className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
+										className="flex w-full items-center justify-between gap-2 py-1 text-left hover:bg-(--interaction-hover-subtle-bg)"
 									>
 										<span className="text-(--text-primary)" title={`内部标的编号 ${item.instrument_id}`}>
 											{displayName || displayCode ? (

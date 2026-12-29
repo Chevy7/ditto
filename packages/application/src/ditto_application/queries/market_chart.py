@@ -12,6 +12,7 @@ import polars as pl
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_kernel.scalars import finite_float
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.market import MarketQueryFacade
@@ -308,11 +309,12 @@ def _extract_daily_rows(
         day_iso = (
             raw_day.isoformat() if isinstance(raw_day, date) else str(raw_day)[:10]
         )
-        vol = float(row["volume"]) if row.get("volume") is not None else 0.0
+        vol = finite_float(row.get("volume"))
+        amount = finite_float(row.get("amount"))
         suspended = (
             bool(row["is_suspended"])
             if "is_suspended" in row and row["is_suspended"] is not None
-            else vol <= 0.0
+            else vol == 0.0
         )
         source = str(row.get("source") or "tushare")
         sources_seen.add(source)
@@ -320,7 +322,11 @@ def _extract_daily_rows(
             suspensions.add(day_iso)
             continue
         if (
-            row.get("open") is None
+            vol is None
+            or vol < 0
+            or amount is None
+            or amount < 0
+            or row.get("open") is None
             or row.get("high") is None
             or row.get("low") is None
             or row.get("close") is None
@@ -334,7 +340,7 @@ def _extract_daily_rows(
             low=float(row["low"]),
             close=float(row["close"]),
             volume=vol,
-            amount=float(row["amount"]) if row.get("amount") is not None else 0.0,
+            amount=amount,
             source=source,
             is_suspended=False,
             has_adj_factor=adj_val is not None and float(adj_val) > 0.0,

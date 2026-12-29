@@ -536,11 +536,11 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             "share_float",
         ]
 
-    def test_fetch_corporate_actions_fills_missing_provider_dates_without_lookahead(
+    def test_fetch_corporate_actions_rejects_unannounced_unlocks(
         self,
         mocker: pytest_mock.MockFixture,
     ) -> None:
-        """Required event dates fall back only to dates observable on the row."""
+        """An unlock date alone never proves the disclosure was knowable."""
         repurchase = pl.DataFrame(
             {
                 "ts_code": ["000001.SZ"],
@@ -571,20 +571,11 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             end_date="20240331",
         )
 
-        assert result["action_date"].to_list() == [
-            date(2024, 1, 1),
-            date(2024, 1, 20),
-        ]
-        assert result["knowledge_date"].to_list() == [
-            date(2024, 1, 1),
-            date(2024, 1, 20),
-        ]
-        assert result["effective_from"].to_list() == [
-            date(2024, 1, 1),
-            date(2024, 1, 20),
-        ]
-        assert result["effective_to"].to_list() == [None, None]
-        assert result["description"].to_list() == ["预案", "股权分置限售股份"]
+        assert result["action_date"].to_list() == [date(2024, 1, 1)]
+        assert result["knowledge_date"].to_list() == [date(2024, 1, 1)]
+        assert result["effective_from"].to_list() == [date(2024, 1, 1)]
+        assert result["effective_to"].to_list() == [None]
+        assert result["description"].to_list() == ["预案"]
 
     def test_fetch_corporate_actions_exact_announcement_date_uses_documented_filter(
         self,

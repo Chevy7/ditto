@@ -22,6 +22,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_strategy.specs.store import EodSignalStorePort
 
+from ditto_application.contracts.markets_calendar import format_unlock_ratio
 from ditto_application.contracts.pre_open_watermarks import (
     DatasetWatermarkLike,
     Wave4WatermarkReaderPort,
@@ -350,31 +351,23 @@ def _collect_overnight_minefields(
             )
 
     # 3. corp_share_unlock_events (newly disclosed unlock within 30 days)
-    if "corp_share_unlock_events" in ready_datasets:
-        unl_df = _query_active_events_safe(
-            lake_query,
-            "corp_share_unlock_events",
-            clock=clock,
-            instrument_ids=instrument_ids,
-        )
-    else:
-        unl_df = pl.DataFrame()
-    if not unl_df.is_empty() and "available_date" in unl_df.columns:
-        horizon = clock.as_of_date + timedelta(days=30)
-        recent = unl_df.filter(
-            (pl.col("available_date") >= pl.lit(overnight_start))
-            & (pl.col("unlock_date") >= pl.lit(clock.as_of_date))
-            & (pl.col("unlock_date") <= pl.lit(horizon))
-        )
-        for row in recent.iter_rows(named=True):
+    if instrument_ids and "corp_share_unlock_events" in ready_datasets:
+        try:
+            upcoming = lake_query.query_upcoming_unlocks(
+                clock=clock,
+                instrument_ids=instrument_ids,
+                available_since=overnight_start,
+                unlock_through=clock.as_of_date + timedelta(days=30),
+            )
+        except FileNotFoundError:
+            return out
+        for row in upcoming.iter_rows(named=True):
             iid = int(row["instrument_id"])
             avail = row["available_date"]
             udate = row["unlock_date"]
             ratio = row.get("unlock_share_ratio")
             ratio_txt = (
-                f" 占总股本 {float(ratio) * 100:.2f}%"
-                if isinstance(ratio, (int, float)) and math.isfinite(ratio)
-                else ""
+                f" {format_unlock_ratio(ratio)}" if ratio is not None else "待核"
             )
             out.setdefault(iid, []).append(
                 OvernightMinefieldItem(
@@ -382,7 +375,7 @@ def _collect_overnight_minefields(
                     dataset_key="corp_share_unlock_events",
                     category="share_unlock",
                     available_date=avail,
-                    summary=f"隔夜新披露解禁: {udate.isoformat()}{ratio_txt}",
+                    summary=f"隔夜新披露解禁 {udate.isoformat()} · 合计占比{ratio_txt}",
                 )
             )
 

@@ -316,6 +316,27 @@ class TestToBar:
         assert bar.amount == 10500000.0
         assert bar.turnover_rate == 0.03  # 四舍五入到 2 位小数
 
+    @pytest.mark.parametrize("field", ["volume", "amount"])
+    @pytest.mark.parametrize("bad", [None, -0.001, float("inf"), float("nan"), True])
+    def test_bar_rejects_invalid_turnover_before_rounding(
+        self, field: str, bad: object
+    ) -> None:
+        from ditto_apps.models.market import to_bar
+
+        row: dict[str, Any] = {
+            "instrument_id": 1,
+            "trade_date": "2026-12-25",
+            "open": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "close": 10.0,
+            "volume": 0,
+            "amount": 0,
+        }
+        assert to_bar(row).amount == 0
+        with pytest.raises(ValueError, match=field):
+            to_bar({**row, field: bad})
+
     def test_convert_with_missing_optional_fields(self) -> None:
         """验证可选字段缺失时的转换."""
         from ditto_apps.models.market import to_bar

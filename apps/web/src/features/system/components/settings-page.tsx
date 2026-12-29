@@ -8,6 +8,7 @@ import { type Density, type MarketRegion, type Theme, useUIPreferences } from "@
 import { describeApiError } from "@/lib/api-error-text";
 import { useSystemDataHealth } from "../hooks/use-system-data-health";
 import { useSystemSettings } from "../hooks/use-system-settings";
+import { useWaveInspection } from "../hooks/use-wave-inspection";
 import { SettingsAlertsSection } from "./settings-alerts-section";
 import { SettingsLivePreview } from "./settings-live-preview";
 
@@ -92,7 +93,9 @@ export function SystemSettingsPage({
 	const healthQuery = useSystemDataHealth();
 	const { runtime } = useSystemSettings();
 
-	const upstreamSources = healthQuery.data?.upstream_sources ?? [];
+	const health = healthQuery.isError || healthQuery.isPaused ? undefined : healthQuery.data;
+	const { context } = useWaveInspection(health);
+	const upstreamSources = health?.upstream_sources ?? [];
 	const connections = useRef<HTMLElement>(null);
 	const faults = upstreamSources.filter((s) => s.status !== "ready" && s.status !== "standby");
 	const trimmedAccount = defaultHomeAccount.trim();
@@ -102,6 +105,7 @@ export function SystemSettingsPage({
 	const header = (
 		<div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
 			<h1 className="ditto-page-title font-semibold text-(--text-primary)">偏好设置</h1>
+			{context && <p className="font-medium text-(--text-secondary)">{context} · 连接状态单独核对</p>}
 			<Button
 				type="button"
 				variant="outline"
@@ -232,8 +236,13 @@ export function SystemSettingsPage({
 						<div className="mb-2 flex items-center justify-between gap-2">
 							<h2 className="font-semibold text-(--text-primary)">数据连接</h2>
 							<span className="text-(--text-tertiary)">只读 · 凭据在后端管理</span>
+							<Button type="button" size="xs" variant="outline" onClick={() => void healthQuery.refetch()}>
+								只读刷新
+							</Button>
 						</div>
-						{healthQuery.isLoading ? (
+						{healthQuery.isPaused ? (
+							<p role="status">连接暂停，数据源状态待核。</p>
+						) : healthQuery.isLoading ? (
 							<LoadingSkeleton variant="panel" rows={3} />
 						) : healthQuery.isError ? (
 							<div className="space-y-1.5 text-(--status-danger-fg)">

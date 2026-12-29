@@ -345,10 +345,34 @@ export function SignalBatchSimulationPanel({
 			})}
 			{simulation && after != null && (
 				<div className="space-y-1.5 text-sm font-tabular">
-					<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-(--border-subtle) pt-1.5">
+					<p className="flex flex-wrap items-baseline gap-x-3 border-t border-(--border-subtle) pt-1.5 font-semibold">
+						<span>
+							账本可用 ¥{fmtCny(simulation.starting_cash)}
+							{simulation.cash_basis === "includes_booked" ? "（含已登记）" : ""}
+						</span>
+						{buys > 0 && (
+							<strong className={simulation.buys_first_cash < 0 ? "text-base text-(--status-danger-fg)" : "text-base"}>
+								{simulation.buys_first_cash < 0 ? "先买缺口" : "先买后余"} ¥
+								{fmtCny(Math.abs(simulation.buys_first_cash))}
+							</strong>
+						)}
+						<span className="font-normal text-(--text-secondary)">
+							{buys > 0 && sales.length > 0 && "不计未登卖款 · "}未计费
+						</span>
+					</p>
+					<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+						{main && main.fixed_confirmed_shares > 0 ? (
+							<span className="text-(--text-secondary)">
+								保留已确认 {main.fixed_confirmed_shares} 股，假设回笼 ¥{fmtCny(main.fixed_cash_delta)}
+							</span>
+						) : (
+							simulation.full_batch_cash > simulation.buys_first_cash && (
+								<span className="text-(--text-secondary)">含假设卖款</span>
+							)
+						)}
 						{main?.can_remove ? (
 							<>
-								<h2 className="text-xl font-semibold leading-tight whitespace-nowrap">
+								<h2 className="text-base font-semibold leading-tight whitespace-nowrap">
 									当前范围 ¥{fmtCny(simulation.full_batch_cash)}
 								</h2>
 								<span className="text-(--text-secondary)">
@@ -362,7 +386,7 @@ export function SignalBatchSimulationPanel({
 							</>
 						) : (
 							<>
-								<h2 data-testid="batch-headline" className="text-xl font-semibold leading-tight">
+								<h2 data-testid="batch-headline" className="text-base font-semibold leading-tight">
 									当前范围 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
 								</h2>
 								<span className="text-(--text-secondary)">
@@ -371,22 +395,6 @@ export function SignalBatchSimulationPanel({
 							</>
 						)}
 					</div>
-					<p>
-						账本可用 ¥{fmtCny(simulation.starting_cash)}
-						{simulation.cash_basis === "includes_booked" ? "（含已登记）" : ""}
-						{main && main.fixed_confirmed_shares > 0 && (
-							<>
-								{" "}
-								· 保留已确认 {main.fixed_confirmed_shares} 股，假设回笼 ¥{fmtCny(main.fixed_cash_delta)}
-							</>
-						)}
-						{buys > 0 && sales.length > 0 && simulation.buys_first_cash < 0 && (
-							<strong className="text-(--status-danger-fg)">
-								{" "}
-								· 先买缺口 ¥{fmtCny(Math.abs(simulation.buys_first_cash))}
-							</strong>
-						)}
-					</p>
 					<SharedZeroCashAxis
 						rows={[
 							...focusRows(),

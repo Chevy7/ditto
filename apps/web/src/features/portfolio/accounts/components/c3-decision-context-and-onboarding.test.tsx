@@ -312,15 +312,17 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 		server.use(
 			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
-					data: [
-						{
-							account_id: "m1",
-							account_name: "主实盘",
-							account_kind: "manual",
-							opened_at: "2026-01-01T00:00:00Z",
-							currency: "CNY",
-						},
-					],
+					data: {
+						accounts: [
+							{
+								account_id: "m1",
+								account_name: "主实盘",
+								account_kind: "manual",
+								opened_at: "2026-01-01T00:00:00Z",
+								currency: "CNY",
+							},
+						],
+					},
 				}),
 			),
 			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [] } })),

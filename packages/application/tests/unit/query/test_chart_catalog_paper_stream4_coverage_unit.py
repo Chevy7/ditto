@@ -205,3 +205,41 @@ class TestMarketChartQueryFacadeCoverage:
                     now=datetime(2026, 1, 6, 12, 0, tzinfo=UTC),
                 )
             )
+
+    def test_missing_or_invalid_turnover_is_a_gap_but_zero_survives(
+        self, tmp_path: Path
+    ) -> None:
+        fx = build_lake_fixture(tmp_path, name="turnover")
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_instruments(fx.reference_store, [1])
+        write_equity_bars(
+            fx.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [1] * 5,
+                    "trade_date": [date(2026, 1, d) for d in range(5, 10)],
+                    "close": [10.0] * 5,
+                    "is_suspended": [False] * 5,
+                    "volume": [100.0, 100.0, 100.0, None, -1.0],
+                    "amount": [0.0, None, -1.0, 1000.0, 1000.0],
+                }
+            ),
+        )
+        result = MarketChartQueryFacade(fx.lake_market).get_chart(
+            MarketChartRequest(
+                instrument_id=1,
+                asset_class="stock",
+                start_date=date(2026, 1, 5),
+                end_date=date(2026, 1, 9),
+                period="daily",
+                adjustment="none",
+                now=datetime(2026, 1, 10, 12, tzinfo=UTC),
+            )
+        )
+        assert [(b.volume, b.amount) for b in result.bars] == [(100.0, 0.0)]
+        assert result.missing_sessions == (
+            "2026-01-06",
+            "2026-01-07",
+            "2026-01-08",
+            "2026-01-09",
+        )

@@ -20,8 +20,7 @@ from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     LakeCatalogStore,
 )
-from ditto_data.errors.network import OffsetLimitExceededError
-from ditto_data.errors.persistence import ValidationError
+from ditto_data.errors.network import DataValidationError, OffsetLimitExceededError
 from ditto_data.ingestion.fetchers._fetcher_primitives import (
     _attach_available_date_offset,
     _collect_daily_parts,
@@ -46,8 +45,13 @@ from ditto_data.lake.corporate_events import (
 from ditto_data.lake.schemas import (
     attach_dividend_terms_hash,
     empty_lake_frame,
+    get_lake_schema,
 )
 from ditto_data.sources.tushare import tushare_code_params
+from ditto_data.sources.tushare.adapters.capital_corporate import (
+    parse_share_float_dates,
+    share_float_measure,
+)
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
@@ -391,9 +395,12 @@ def _collect_share_float_raw(
                     )
                 else:
                     raise
-            if part.is_empty() or "ann_date" not in part.columns:
+            if part.is_empty():
                 return part
-            return part.filter(_date_expr("ann_date") == day)
+            # Keep invalid dates until the whole fetch can account for rejections.
+            return parse_share_float_dates(part).filter(
+                (pl.col("ann_date") == day).fill_null(True)
+            )
 
         parts = _query_each(client, days, _query_one_ann_day)
     else:
@@ -415,9 +422,11 @@ def _collect_share_float_raw(
                 catalog_store=catalog_store,
                 target_codes=target_codes,
             )
-            if part.is_empty() or "float_date" not in part.columns:
+            if part.is_empty():
                 return part
-            return part.filter(_date_expr("float_date").is_between(win[0], win[1]))
+            return parse_share_float_dates(part).filter(
+                pl.col("float_date").is_between(win[0], win[1]).fill_null(True)
+            )
 
         parts = _query_each(client, windows, _query_one_float_window)
     non_empty_parts = [part for part in parts if not part.is_empty()]
@@ -440,18 +449,7 @@ class ShareFloatFetchOptions:
 def _unlock_measure(frame: pl.DataFrame, name: str) -> pl.Expr:
     contract = get_lake_field_contract("corp_share_unlock_events", name)
     field = contract.vendor_field
-    if field not in frame.columns:
-        return pl.lit(None, dtype=pl.Float64).alias(name)
-    source = frame.get_column(field)
-    if source.dtype == pl.Boolean:
-        raise ValidationError(f"Invalid share_float.{field} measure")
-    try:
-        values = source.cast(pl.Float64, strict=True) * contract.vendor_scale
-    except pl.exceptions.InvalidOperationError:
-        raise ValidationError(f"Invalid share_float.{field} measure") from None
-    if not values.is_finite().all():
-        raise ValidationError(f"Non-finite share_float.{field} measure")
-    return pl.lit(values).alias(name)
+    return share_float_measure(frame, field, scale=contract.vendor_scale).alias(name)
 
 
 def fetch_smart_share_float_range(
@@ -492,13 +490,26 @@ def fetch_smart_share_float_range(
     )
     if raw.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
+    dated = raw.drop_nulls(["ann_date", "float_date"])
+    if catalog_store is not None and dated.height < raw.height:
+        catalog_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="corp_share_unlock_events",
+                trade_date=end_date,
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="SHARE_FLOAT_INVALID_DATES",
+                reason=(
+                    f"Rejected {raw.height - dated.height} share_float row(s) with "
+                    f"invalid dates: ann_date={raw['ann_date'].null_count()}, "
+                    f"float_date={raw['float_date'].null_count()}"
+                ),
+                disposition="open",
+            )
+        )
     merged = resolve_equity_instrument_ids(
-        raw.with_columns(
-            pl.col("ts_code").cast(pl.String),
-            _date_expr("ann_date").alias("ann_date"),
-            _date_expr("float_date").alias("unlock_date"),
-        ).drop_nulls(subset=["ts_code", "ann_date", "unlock_date"]),
+        dated.drop_nulls("ts_code").rename({"float_date": "unlock_date"}),
         reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         dataset_key="corp_share_unlock_events",
     )
@@ -532,17 +543,31 @@ def fetch_smart_share_float_range(
         if shaped["unlock_share_ratio"].null_count()
         else pl.lit(False)
     )
+    # Same-page repeats are retained by the provider client. A completely
+    # identical positive lot is not independent evidence for a second grant.
+    repeated = pl.struct(pl.all()).is_duplicated() & (
+        (pl.col("unlock_shares") > 0) | (ratio > 0)
+    )
+    ambiguous = pl.col("_repeated").any()
     aggregated = (
-        shaped.with_columns(excess.alias("_excess"))
+        shaped.with_columns(excess.alias("_excess"), repeated.alias("_repeated"))
         .group_by(pk_cols, maintain_order=True)
         .agg(
             pl.when(
-                ratio.is_null().any() & (ratio > 0).any() & pl.col("_excess").first()
+                ambiguous
+                | (
+                    ratio.is_null().any()
+                    & (ratio > 0).any()
+                    & pl.col("_excess").first()
+                )
             )
             .then(None)
             .otherwise(unlock_total("unlock_shares"))
             .alias("unlock_shares"),
-            unlock_total("unlock_share_ratio"),
+            pl.when(ambiguous)
+            .then(None)
+            .otherwise(unlock_total("unlock_share_ratio"))
+            .alias("unlock_share_ratio"),
         )
         .select(
             "instrument_id",
@@ -556,7 +581,7 @@ def fetch_smart_share_float_range(
     )
     return enrich_event_lifecycle_columns(
         "corp_share_unlock_events", aggregated, reference_store=reference_store
-    )
+    ).select(*get_lake_schema("corp_share_unlock_events"))
 
 
 def fetch_smart_repurchase_range(
@@ -640,16 +665,14 @@ def fetch_smart_repurchase_range(
         _opt_float(merged, "amount").alias("amount"),
         _opt_float(merged, "high_limit").alias("max_price_limit"),
         _opt_float(merged, "low_limit").alias("min_price_limit"),
-    ).unique(
-        subset=[
-            "instrument_id",
-            "ann_date",
-            "stage",
-            "cutoff_date",
-            "expiration_date",
-        ],
-        keep="last",
-    )
+    ).unique(maintain_order=True)
+    key = ["instrument_id", "ann_date", "stage", "cutoff_date", "expiration_date"]
+    if deduped.select(key).is_duplicated().any():
+        raise DataValidationError(
+            "repurchase disclosure conflict: same key with inconsistent values",
+            source="tushare",
+            dataset="corp_repurchase_events",
+        )
     return enrich_event_lifecycle_columns(
         "corp_repurchase_events", deduped, reference_store=reference_store
     )

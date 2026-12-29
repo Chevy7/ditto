@@ -13,7 +13,7 @@ import pytest
 import yaml
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors.network import SourceFetchError
+from ditto_data.errors.network import DataValidationError, SourceFetchError
 from ditto_data.ingestion.fetchers._fetcher_primitives import assert_exchange_coverage
 from ditto_data.ingestion.fetchers.corporate_events import (
     ShareFloatFetchOptions,
@@ -2309,3 +2309,172 @@ def test_missing_ratio_cannot_clear_known_excess_from_an_earlier_split() -> None
     cancelled = rows.with_columns(pl.Series("is_cancelled", [False, True]))
     remaining = active_unlock_versions(cancelled, as_of=date(2026, 5, 8))
     assert aggregate_share_float_by_unlock_date(remaining).equals(first)
+
+
+@pytest.mark.unit
+def test_unlock_same_holder_across_types_needs_lot_evidence() -> None:
+    # A fractional pre-allotment and rounded listing quantity are not proof
+    # of independent lots. Never merge the evidence or assume a share count.
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "unlock_date": [date(2022, 9, 22)] * 2,
+            "ann_date": [date(2021, 9, 17), date(2022, 9, 19)],
+            "holder_name": ["甲", "甲"],
+            "share_type": ["首发原始股", "首发战略配售股份"],
+            "unlock_shares": [4_708_804.8, 4_708_805.0],
+            "unlock_share_ratio": [0.025, 0.025],
+        }
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    for frame in (rows, rows.reverse()):
+        assert aggregate_share_float_by_unlock_date(frame).select(fields).row(0) == (
+            None,
+            None,
+        )
+    other_holder = rows.with_columns(pl.Series("holder_name", ["甲", "乙"]))
+    assert aggregate_share_float_by_unlock_date(other_holder).select(fields).row(0) == (
+        9_417_609.8,
+        0.05,
+    )
+    for ratios in ([0.024999, 0.025001], [0.0, 0.0], [None, 0.05]):
+        for quantities in ([4_708_804.8, 4_708_805.0], [4_708_804.8, 4_708_804.0]):
+            corrected = rows.with_columns(
+                pl.Series("unlock_share_ratio", ratios),
+                pl.Series("unlock_shares", quantities),
+            )
+            for ordered in (corrected, corrected.reverse()):
+                assert aggregate_share_float_by_unlock_date(ordered).select(fields).row(
+                    0
+                ) == (
+                    None,
+                    None,
+                )
+    distinct = rows.with_columns(
+        pl.Series("unlock_shares", [100.0, 101.0]),
+        pl.Series("unlock_share_ratio", [0.024999, 0.025001]),
+    )
+    assert aggregate_share_float_by_unlock_date(distinct).select(fields).row(0) == (
+        201.0,
+        0.05,
+    )
+
+
+@pytest.mark.parametrize("expiry", [None, date(2026, 12, 31)])
+def test_separate_repurchase_plans_never_merge_on_equal_expiry(
+    expiry: date | None,
+) -> None:
+    events = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "event_key": ["1:repurchase:1", "1:repurchase:2", "1:repurchase:1"],
+            "stage": ["实施"] * 3,
+            "ann_date": [date(2026, 4, d) for d in (2, 3, 5)],
+            "cutoff_date": [date(2026, 4, d) for d in (1, 2, 4)],
+            "expiration_date": [expiry] * 3,
+        }
+    )
+    for rows in (events, events.reverse()):
+        result = classify_and_dedup_repurchases(rows)
+        assert result.sort("event_key")["ann_date"].to_list() == [
+            date(2026, 4, 5),
+            date(2026, 4, 3),
+        ]
+
+
+@pytest.mark.unit
+def test_same_page_identical_unlock_lots_are_not_evidence_of_a_split(
+    tmp_path: Path,
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 3,
+                    "ann_date": ["20260501"] * 3,
+                    "float_date": ["20260601"] * 3,
+                    "float_share": [50, 50, 50],
+                    "float_ratio": [2.5] * 3,
+                    "holder_name": ["甲", "甲", "乙"],
+                    "share_type": ["首发"] * 3,
+                }
+            )
+
+    day = date(2026, 6, 1)
+    result = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=day,
+        end_date=day,
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    assert result.sort("holder_name").select(fields).rows() == [
+        (50.0, 0.025),
+        (None, None),
+    ]
+    assert aggregate_share_float_by_unlock_date(result).select(fields).row(0) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.unit
+def test_repurchase_same_key_conflicts_are_not_ordered_by_provider(
+    tmp_path: Path,
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+    day = date(2026, 6, 1)
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return rows
+
+    def read() -> pl.DataFrame:
+        return fetch_smart_repurchase_range(
+            client=cast(TushareClient, Source()),
+            reference_store=store,
+            start_date=day,
+            end_date=day,
+        )
+
+    rows = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ"] * 2,
+            "ann_date": ["20260601"] * 2,
+            "end_date": ["20260531"] * 2,
+            "exp_date": ["20261231"] * 2,
+            "proc": ["实施"] * 2,
+            "vol": [200] * 2,
+            "amount": [0.0] * 2,
+            "high_limit": [12.0] * 2,
+            "low_limit": [8.0] * 2,
+        }
+    )
+    assert read().height == 1
+    for column, new in (("amount", None), ("vol", None), ("high_limit", 12.01)):
+        original = rows
+        for reverse in (False, True):
+            rows = original.with_columns(pl.Series(column, [original[column][0], new]))
+            if reverse:
+                rows = rows.reverse()
+            with pytest.raises(
+                DataValidationError, match="repurchase disclosure conflict"
+            ):
+                read()
+        rows = original

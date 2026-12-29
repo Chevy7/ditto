@@ -154,6 +154,33 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(fundamentals).toHaveTextContent("+12.5%~+18.0%");
 	});
 
+	it.each(["chart", "fundamentals"] as const)("keeps distinct buyback disclosures in %s", async (tab) => {
+		const profile = await fetchInstrumentRiskProfile(mockRouteId);
+		const event = { ann_date: "2026-12-03", proc: "实施 · 披露关系待核", amount: 1500, vol: 100 };
+		server.use(
+			http.get("/api/v1/instruments/:id/risk-profile", () =>
+				HttpResponse.json({
+					data: {
+						...profile,
+						repurchase_events: [
+							{ ...event, end_date: "2026-12-01" },
+							{ ...event, end_date: "2026-12-02" },
+							{ ...event, amount: null, vol: null, exp_date: "2027-11-30" },
+							{ ...event, amount: 0, vol: 0, exp_date: "2027-12-02" },
+						],
+					},
+				}),
+			),
+		);
+		render(<InstrumentHubPage search={{ tab }} />, { wrapper: createWrapper() });
+		if (tab === "chart") fireEvent.click(await screen.findByTestId("risk-pill-holder-trade"));
+		expect(await screen.findAllByText(/披露关系待核/)).toHaveLength(4);
+		expect(screen.getByText(/进度截至 2026-12-01/)).toHaveTextContent("金额 1,500 元");
+		expect(screen.getByText(/进度截至 2026-12-02/)).toHaveTextContent("数量 100 股");
+		expect(screen.getByText(/期限至 2027-11-30/)).toHaveTextContent("金额待核");
+		expect(screen.getByText(/期限至 2027-12-02/)).toHaveTextContent("金额 0 元");
+	});
+
 	it.each([0.035714, null])("keeps each unlock day separate including missing ratios (%s)", async (ratio) => {
 		const profile = await fetchInstrumentRiskProfile(mockRouteId);
 		const event = { ann_date: "2026-12-02", holder_name: "甲", share_type: "首发" };

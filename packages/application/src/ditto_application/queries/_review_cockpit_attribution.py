@@ -12,7 +12,10 @@ from decimal import Decimal
 from typing import Final, Protocol
 
 import polars as pl
-from ditto_analysis.review_cockpit.alpha_waterfall import VetoSignalInput
+from ditto_analysis.review_cockpit.alpha_waterfall import (
+    VetoPriceEvidence,
+    VetoSignalInput,
+)
 from ditto_analysis.review_cockpit.brinson import (
     StyleAttributionPeriodInput,
 )
@@ -368,30 +371,12 @@ def compute_rebalancing_model_return(
     return nav - 1.0, basis
 
 
-def _resolve_veto_exit_price(
-    *,
-    veto: SignalVetoRow,
-    exit_date: date,
-    adj_series: Sequence[tuple[date, float]],
-    raw_series: Sequence[tuple[date, Decimal]],
-) -> float | None:
-    adj_entry = latest_series_value_on_or_before(adj_series, veto.signal_date)
-    adj_exit = latest_series_value_on_or_before(adj_series, exit_date)
-    has_post_bar = any(veto.signal_date < d <= exit_date for d, _px in adj_series)
-    if (
-        has_post_bar
-        and adj_entry is not None
-        and adj_exit is not None
-        and adj_entry > ATTRIBUTION_EPS
-        and adj_exit > ATTRIBUTION_EPS
-    ):
-        return veto.reference_price * (adj_exit / adj_entry)
-
-    post_raw = [px for d, px in raw_series if veto.signal_date < d <= exit_date]
-    if post_raw:
-        val = float(post_raw[-1])
-        return val if val > ATTRIBUTION_EPS else None
-    return None
+def _exact_close[T](series: Sequence[tuple[date, T]], day: date) -> T | None:
+    """A missing close at either end of a fixed window cannot be carried forward."""
+    index = bisect_right(series, day, key=lambda row: row[0]) - 1
+    if index < 0 or series[index][0] != day:
+        return None
+    return series[index][1]
 
 
 def build_veto_counterfactual_inputs(
@@ -413,18 +398,17 @@ def build_veto_counterfactual_inputs(
     min_sig_date = min(v.signal_date for v in veto_rows)
     cal_days = reference_store.list_trading_days(min_sig_date, end_date)
     veto_iids = sorted({v.instrument_id for v in veto_rows})
-    lookback_start = shift_date_clamped(min_sig_date, -PRICE_LOOKBACK_DAYS)
     end_clock = QueryClock.post_close(end_date)
     adj_closes = load_adjusted_close_series(
         lake_query,
         instrument_ids=veto_iids,
-        start_date=lookback_start,
+        start_date=min_sig_date,
         clock=end_clock,
     )
     raw_closes = load_raw_close_series(
         lake_query,
         instrument_ids=veto_iids,
-        start_date=lookback_start,
+        start_date=min_sig_date,
         clock=end_clock,
     )
 
@@ -432,21 +416,21 @@ def build_veto_counterfactual_inputs(
     for v in veto_rows:
         if v.reference_price <= ATTRIBUTION_EPS:
             continue
-        after_days = [d for d in cal_days if v.signal_date < d <= end_date]
-        if not after_days:
+        first_after = bisect_right(cal_days, v.signal_date)
+        if first_after >= len(cal_days):
             continue
-        exit_idx = min(policy.horizon_days, len(after_days)) - 1
-        exit_date = after_days[exit_idx]
-        exit_px = _resolve_veto_exit_price(
-            veto=v,
-            exit_date=exit_date,
-            adj_series=adj_closes.get(v.instrument_id, ()),
-            raw_series=raw_closes.get(v.instrument_id, ()),
-        )
-        if exit_px is None or exit_px <= ATTRIBUTION_EPS:
-            continue
+        exit_date = cal_days[min(first_after + policy.horizon_days, len(cal_days)) - 1]
+        prices = adj_closes.get(v.instrument_id, ())
+        entry = _exact_close(prices, v.signal_date)
+        exit_adjusted = _exact_close(prices, exit_date)
+        close = _exact_close(raw_closes.get(v.instrument_id, ()), exit_date)
         meta = inst_meta.get(v.instrument_id)
-        is_etf = meta is not None and meta.asset_class == "etf"
+        if entry is None or exit_adjusted is None or close is None or meta is None:
+            continue
+        exit_px = v.reference_price * (exit_adjusted / entry)
+        if not math.isfinite(exit_px) or exit_px <= ATTRIBUTION_EPS:
+            continue
+        is_etf = meta.asset_class == "etf"
         evaluated.append(
             VetoSignalInput(
                 veto_id=v.veto_id,
@@ -456,6 +440,9 @@ def build_veto_counterfactual_inputs(
                 signal_weight=v.signal_weight,
                 reference_price=v.reference_price,
                 period_end_price=exit_px,
+                evidence=VetoPriceEvidence(
+                    v.ticker, v.signal_date, exit_date, float(close)
+                ),
                 cash_return=0.0,
                 slippage_bps=policy.slippage_bps,
                 commission_rate=policy.commission_rate,

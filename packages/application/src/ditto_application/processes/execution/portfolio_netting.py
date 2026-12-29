@@ -36,6 +36,7 @@ from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
 from ditto_application.processes.execution.eod_signal_overlays import (
     package_id,
+    require_signal_reference_price,
     signal_id,
 )
 from ditto_application.processes.execution.signal_readiness_gate import (
@@ -261,8 +262,10 @@ def build_netted_portfolio_package(
                 target_weight=round(detail.target_net_weight, 6),
                 score=round(weighted_scores.get(iid, 0.0), 6),
                 rank=rank_map.get(iid, 9999),
-                reference_price=max(
-                    sample.reference_price if sample is not None else 1.0, 0.01
+                reference_price=require_signal_reference_price(
+                    sample.reference_price if sample is not None else None,
+                    instrument_id=iid,
+                    signal_date=req.signal_date,
                 ),
                 is_one_word_limit=(
                     sample.is_one_word_limit if sample is not None else False

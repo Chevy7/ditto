@@ -24,30 +24,39 @@ class TestNormalizeShareFloatFrame:
         assert result.is_empty()
         assert result.schema == SHARE_FLOAT_LAKE_SCHEMA
 
-    def test_converts_percent_coalesces_dates_fills_nulls_and_filters_missing_dates(
+    def test_share_float_requires_both_dates_and_converts_percent_once(
         self,
     ) -> None:
         raw = pl.DataFrame(
             {
-                "ts_code": ["000002.SZ", "000001.SZ", "000003.SZ"],
+                "ts_code": ["000002.SZ", "000425.SZ", "000003.SZ"],
                 "ann_date": [None, "20250401", "20250402"],
                 "float_date": ["20250410", "20250405", None],
-                "float_share": ["150000", "200000.0", "50000.0"],
+                "float_share": ["150000", "2372385.0", "50000.0"],
                 "float_ratio": ["2.5", "10.0", "1.0"],
                 "holder_name": [None, "Holder A", "Holder B"],
                 "share_type": ["IPO", None, "Placement"],
             }
         )
+        misplaced = raw.slice(1, 1).with_columns(pl.lit("20-250401").alias("ann_date"))
+        raw = pl.concat([raw, misplaced])
         result = normalize_share_float_frame(raw)
 
-        assert result.height == 2
-        assert result["ts_code"].to_list() == ["000001.SZ", "000002.SZ"]
-        assert result["ann_date"].to_list() == [date(2025, 4, 1), date(2025, 4, 10)]
-        assert result["float_date"].to_list() == [date(2025, 4, 5), date(2025, 4, 10)]
-        assert result["float_share"].to_list() == [200000.0, 150000.0]
-        assert result["float_ratio"].to_list() == pytest.approx([0.1, 0.025])
-        assert result["holder_name"].to_list() == ["Holder A", ""]
-        assert result["share_type"].to_list() == ["", "IPO"]
+        assert result.height == 1
+        assert result["ts_code"].to_list() == ["000425.SZ"]
+        assert result["ann_date"].to_list() == [date(2025, 4, 1)]
+        assert result["float_date"].to_list() == [date(2025, 4, 5)]
+        assert result["float_share"].to_list() == [2_372_385.0]
+        assert result["float_ratio"].to_list() == pytest.approx([0.1])
+        assert result["holder_name"].to_list() == ["Holder A"]
+        assert result["share_type"].to_list() == [""]
+
+        client = MagicMock()
+        client.query.return_value = raw
+        legacy = CapitalCorporateTushareAdapter(_client=client).fetch_share_buyback()
+        assert legacy.select("source_ticker", "float_shares", "float_ratio").rows() == [
+            ("000425.SZ", 2_372_385.0, 0.1)
+        ]
 
 
 class TestNormalizeRepurchaseFrame:

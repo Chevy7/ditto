@@ -77,6 +77,9 @@ export interface ManualFillDraft {
 }
 
 export interface VetoDraft {
+	readonly planId: string | null;
+	readonly planVersion: number | null;
+	readonly generation: number | null;
 	readonly accountId: string;
 	readonly signalDate: string;
 	readonly row: SignalQueueRow;
@@ -109,7 +112,8 @@ export function fmtSignalWeightPoints(fraction: number): string {
 }
 
 export function defaultPlanForSignal(row: SignalQueueRow): SignalPlanParams {
-	const refPrice = row.reference_price > 0 ? row.reference_price : 10;
+	const refPrice = row.reference_price;
+	if (!Number.isFinite(refPrice) || refPrice <= 0) return { entry: "", stop: "", target: "" };
 	return {
 		entry: String(refPrice),
 		stop: String(Number((refPrice * DEFAULT_1R_STOP_RATIO).toFixed(2))),

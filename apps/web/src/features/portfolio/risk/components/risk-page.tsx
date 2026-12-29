@@ -20,6 +20,7 @@ import { returnThroughHistory, useNavigationTrailStore } from "@/features/naviga
 import { describeApiError } from "@/lib/api-error-text";
 import { ActionDiagnostic } from "@/lib/error-boundary";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { useManualTarget } from "../../accounts/hooks/use-manual-account-choice";
 import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../../api/manual-accounts";
 import type {
 	FactorHealthLightResponse,
@@ -215,7 +216,7 @@ function RiskWorkspace({
 		clockAsOfDate != null &&
 		(asOfDate > clockAsOfDate || (asOfDate === clockAsOfDate && phase === "POST_CLOSE" && clockPhase === "PRE_OPEN"));
 	const isRiskContextReadOnly = isHistoricalReadOnly || isBasisOlderThanLive || isRevaluedLatest;
-	const [accountId, setAccountId] = useState(initialAccountId ?? "");
+	const [isConsolidatedManual, setConsolidated] = useState(isConsolidatedManualAccountId(initialAccountId));
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
 	const [acceptedPlanVersion, setAcceptedPlanVersion] = useState<number | null>(null);
 	const [scenarioMode, setScenarioModeState] = useState<RiskScenarioMode>(initialScenarioMode);
@@ -254,10 +255,14 @@ function RiskWorkspace({
 	}, [shellMode, effectiveClockDate, valuationDate, clockPhase, historicalSource, clockAsOfDate]);
 
 	const accountsQuery = useQuery(riskQueries.manualAccounts());
-	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
-	const effectiveAccountId = isConsolidatedManual
-		? CONSOLIDATED_MANUAL_ACCOUNT_ID
-		: accountId || accountsQuery.data?.[0]?.account_id || undefined;
+	const originalOwnerMissing =
+		(initialPlanId && !initialAccountId) || contextAnomalies.some((a) => a.field === "account_id");
+	const account = useManualTarget(
+		originalOwnerMissing ? null : isConsolidatedManualAccountId(initialAccountId) ? undefined : initialAccountId,
+		accountsQuery.data,
+	);
+	const effectiveAccountId = isConsolidatedManual ? CONSOLIDATED_MANUAL_ACCOUNT_ID : account.selected?.account_id;
+	const readyAccount = isConsolidatedManual || (accountsQuery.isSuccess && !account.issue);
 
 	const [original, setOriginal] = useState<{
 		overview: PortfolioRiskOverviewResponse;
@@ -280,7 +285,7 @@ function RiskWorkspace({
 			asOfDate,
 			phase,
 			generation,
-			enabled: !beyondSnapshot && !restored,
+			enabled: readyAccount && !beyondSnapshot && !restored,
 			accountId: effectiveAccountId,
 			consolidatedManual: isConsolidatedManual,
 			clockMode,
@@ -289,9 +294,10 @@ function RiskWorkspace({
 	);
 
 	// A disabled query may still hold a cached post-close response for this date.
-	const overview = !beyondSnapshot
-		? (restored?.overview ?? (riskQuery.isSuccess ? riskQuery.data : undefined))
-		: undefined;
+	const overview =
+		readyAccount && !beyondSnapshot
+			? (restored?.overview ?? (riskQuery.isSuccess ? riskQuery.data : undefined))
+			: undefined;
 
 	const { plans, query: plansQuery } = useSignalPlansProgress({
 		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
@@ -721,7 +727,18 @@ function RiskWorkspace({
 
 			{beyondSnapshot ? (
 				<p role="alert">估值时点超出当前历史快照，请返回信号页重新选择。</p>
-			) : !restored && riskQuery.isLoading ? (
+			) : !isConsolidatedManual && accountsQuery.isError ? (
+				<p role="alert" className="p-3">
+					实盘目录暂不可用。{" "}
+					<button type="button" className="min-h-6 underline" onClick={() => void accountsQuery.refetch()}>
+						重试读取实盘目录
+					</button>
+				</p>
+			) : !isConsolidatedManual && account.issue ? (
+				<p role="alert" className="p-3">
+					{account.issue}
+				</p>
+			) : !readyAccount || (!restored && riskQuery.isLoading) ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : (!restored && riskQuery.isError) || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
@@ -1137,10 +1154,15 @@ function RiskWorkspace({
 					<select
 						aria-label="评估账户"
 						value={effectiveAccountId ?? ""}
-						onChange={(e) => setAccountId(e.currentTarget.value)}
+						onChange={(e) => {
+							const id = e.currentTarget.value;
+							const all = isConsolidatedManualAccountId(id);
+							setConsolidated(all);
+							if (!all) account.select(id || null);
+						}}
 						className={INPUT_CLASS}
 					>
-						<option value="">默认账户</option>
+						<option value="">选择实盘账户</option>
 						<option value={CONSOLIDATED_MANUAL_ACCOUNT_ID}>全部实盘合并 (ALL_MANUAL)</option>
 						{(accountsQuery.data ?? []).map((acc) => (
 							<option key={acc.account_id} value={acc.account_id}>
@@ -1152,13 +1174,7 @@ function RiskWorkspace({
 						type="button"
 						data-testid="risk-all-manual-toggle"
 						aria-pressed={isConsolidatedManual}
-						onClick={() =>
-							setAccountId((prev) =>
-								isConsolidatedManualAccountId(prev)
-									? (accountsQuery.data?.[0]?.account_id ?? "")
-									: CONSOLIDATED_MANUAL_ACCOUNT_ID,
-							)
-						}
+						onClick={() => setConsolidated(!isConsolidatedManual)}
 						className={`h-7 rounded-(--radius-3) border px-2 text-xs font-medium transition-colors ${
 							isConsolidatedManual
 								? "border-(--chart-combo-manual) bg-(--interaction-selected-bg) text-(--text-primary)"

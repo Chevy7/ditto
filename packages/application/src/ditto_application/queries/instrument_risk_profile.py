@@ -13,6 +13,7 @@ from ditto_data.lake.corporate_events import (
     active_unlock_versions,
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
+    unresolved_repurchase,
 )
 from ditto_data.lake.holder_trade import (
     HolderTradeStage,
@@ -771,7 +772,9 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
-        df = classify_and_dedup_repurchases(df)
+        df = classify_and_dedup_repurchases(df).with_columns(
+            unresolved_repurchase().alias("_ambiguous")
+        )
         events: list[RepurchaseEventView] = []
         for row in df.sort("ann_date", descending=True).to_dicts():
             ann_d = row.get("ann_date")
@@ -779,12 +782,17 @@ class InstrumentRiskProfileQueryService:
                 continue
             end_d = row.get("cutoff_date")
             exp_d = row.get("expiration_date")
+            stage = str(row.get("stage") or "股份回购公告")
+            if row["_ambiguous"]:
+                stage += " · 披露关系待核"
+            elif row["superseded_date"] and row["superseded_date"] <= clock.as_of_date:
+                stage += " · 原披露已更正"
             events.append(
                 RepurchaseEventView(
                     ann_date=ann_d,
                     end_date=end_d if isinstance(end_d, date) else None,
                     exp_date=exp_d if isinstance(exp_d, date) else None,
-                    proc=str(row.get("stage") or ""),
+                    proc=stage,
                     vol=safe_float(row.get("repurchased_shares")),
                     amount=safe_float(row.get("amount")),
                 )

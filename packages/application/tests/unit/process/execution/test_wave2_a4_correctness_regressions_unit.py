@@ -10,9 +10,13 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.execution.eod_signal_generator import (
     EodSignalGenerator,
+)
+from ditto_application.processes.execution.eod_signal_overlays import (
+    EquitySignalRowInput,
+    build_equity_signal_item,
 )
 from ditto_application.processes.execution.signal_readiness_gate import (
     SignalReadinessGate,
@@ -56,6 +60,56 @@ def _make_workstation_pool(tmp_path: Path) -> SQLitePool:
     client = SQLiteClient(pool)
     client.executescript(EXECUTION_DDL)
     return pool
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("price", "expected"),
+    [
+        (None, None),
+        (0, None),
+        (-1, None),
+        (True, None),
+        ("1", None),
+        (float("nan"), None),
+        (float("inf"), None),
+        pytest.param(10**400, None, id="overflow"),
+        (1.0, 1.0),
+        (0.01, 0.01),
+        (0.007, 0.007),
+    ],
+)
+def test_equity_exit_requires_a_raw_finite_positive_price(
+    price: object, expected: float | None
+) -> None:
+    now = datetime(2026, 6, 10, 8, 0, tzinfo=UTC)
+    spec = StrategySpec(
+        strategy_id="strat-exit",
+        version=1,
+        name="Exit",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(composite_expression="cs_rank(eq.close)"),
+        state="active",
+        created_at=now,
+        updated_at=now,
+    )
+    data = EquitySignalRowInput(
+        iid=101,
+        direction="sell",
+        target_weight=0.0,
+        score=0.0,
+        rank=4,
+        row={"close": price, "adj_close": 27.5},
+        meta=None,
+        industry="Unclassified",
+    )
+    if expected is None:
+        with pytest.raises(AppProcessError, match="101"):
+            build_equity_signal_item(spec=spec, signal_date=now.date(), data=data)
+        return
+    item = build_equity_signal_item(spec=spec, signal_date=now.date(), data=data)
+    assert item.reference_price == expected
+    assert item.direction == "sell"
 
 
 @pytest.mark.unit

@@ -17,6 +17,7 @@ import {
 	useSystemRefetchMutation,
 	useSystemTriggerWaveMutation,
 } from "../hooks/use-system-data-health";
+import { useWaveInspection } from "../hooks/use-wave-inspection";
 import type { ParsedRecoveryAction } from "../lib/recovery-action";
 import { formatMiB, type SystemTab, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
 import { SystemOverviewLeft } from "./system-overview-left";
@@ -63,7 +64,6 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		onTabChange?.(next);
 	};
 
-	const [selectedWaveKey, setSelectedWaveKey] = useState<string | null>(null);
 	const [bootstrapStartDate, setBootstrapStartDate] = useState("2025-01-01");
 	const [bootstrapEndDate, setBootstrapEndDate] = useState("");
 	const [targetDate, setTargetDate] = useState("");
@@ -88,18 +88,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		!fallbackMutation.isPending &&
 		Boolean(health);
 
-	const effectiveWaveKey = useMemo(() => {
-		if (!health?.waves.length) return null;
-		if (selectedWaveKey && health.waves.some((w) => w.wave === selectedWaveKey)) {
-			return selectedWaveKey;
-		}
-		return health.waves.find((wave) => wave.cutoff_status === "overdue")?.wave ?? health.waves[0]?.wave ?? null;
-	}, [health?.waves, selectedWaveKey]);
-
-	const selectedWave = useMemo(
-		() => health?.waves.find((w) => w.wave === effectiveWaveKey) ?? null,
-		[effectiveWaveKey, health?.waves],
-	);
+	const { selected: selectedWave, selectWave, changed, context } = useWaveInspection(health);
 
 	const tabOptions = useMemo<readonly SegmentedOption<SystemTab>[]>(
 		() => [
@@ -264,6 +253,9 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					)}
 				</div>
 				<div className="flex flex-wrap items-center gap-1.5">
+					<Button type="button" size="xs" variant="secondary" data-testid="system-refresh" onClick={refreshSystem}>
+						只读刷新
+					</Button>
 					<Button
 						type="button"
 						size="xs"
@@ -294,11 +286,13 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					>
 						{fuyaoActive ? "切回主源" : "应急切源"}
 					</Button>
-					<Button type="button" size="xs" variant="outline" data-testid="system-refresh" onClick={refreshSystem}>
-						刷新
-					</Button>
 				</div>
 			</div>
+			{health && (changed || (activeTab === "watermarks" && context)) && (
+				<p role="status" className="px-4 pb-1 text-sm font-medium text-(--text-primary)">
+					{changed ?? `正在核对 ${context}`}
+				</p>
+			)}
 			{pendingFallbackConfirm && health && (
 				<div
 					role="alertdialog"
@@ -384,10 +378,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 				left={
 					<SystemOverviewLeft
 						health={health}
-						selectedWaveKey={effectiveWaveKey}
+						selectedWaveKey={selectedWave?.wave ?? null}
 						triggeringWave={triggeringWave}
 						waveMutationPending={triggerWaveMutation.isPending}
-						onSelectWave={setSelectedWaveKey}
+						onSelectWave={selectWave}
 						onTriggerWave={handleTriggerWave}
 						onRecoveryAction={handleRecoveryAction}
 						isRecoveryPending={isRecoveryPending}
@@ -397,7 +391,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					<SystemOverviewRight
 						health={health}
 						selectedWave={selectedWave}
-						onInspectWatermarks={() => handleTabChange("watermarks")}
+						onInspectWatermarks={() => {
+							if (selectedWave) selectWave(selectedWave.wave);
+							handleTabChange("watermarks");
+						}}
 						pruningCache={pruneCacheMutation.isPending}
 						bootstrapStatus={bootstrapStatus}
 						bootstrapIssue={bootstrapIssue}

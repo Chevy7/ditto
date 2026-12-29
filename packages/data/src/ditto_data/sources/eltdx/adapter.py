@@ -22,6 +22,8 @@ from ditto_data.intraday_cache.protocols import (
 from ditto_data.sources.eltdx.client_pool import EldtxClientPool
 from ditto_data.sources.eltdx.guards import (
     SHANGHAI_TZ,
+    bar_measure,
+    bar_volume_shares,
     calibrate_etf_price_scale,
     clean_trade_batch_to_df,
     from_eltdx_symbol,
@@ -625,7 +627,7 @@ class EldtxIntradayAdapter:
                 adjust="none",
             )
         )
-        out: list[EldtxDailyBar] = []
+        latest: dict[date, object] = {}
         for bar in _iter_objects(getattr(series, "bars", ())):
             raw_dt = getattr(
                 bar,
@@ -637,19 +639,14 @@ class EldtxIntradayAdapter:
                 ),
             )
             bar_d = _parse_capital_change_date(raw_dt)
-            if bar_d is None:
+            if bar_d is not None:
+                latest[bar_d] = bar
+        out: list[EldtxDailyBar] = []
+        for bar_d, bar in sorted(latest.items()):
+            vol_shares = bar_volume_shares(bar)
+            amount = bar_measure(getattr(bar, "amount", None))
+            if vol_shares is None or vol_shares < 0 or amount is None or amount < 0:
                 continue
-            raw_lots = getattr(bar, "volume_lots", None)
-            raw_wire = getattr(bar, "volume_wire_value", None)
-            if raw_lots is not None:
-                vol_shares = _as_float(raw_lots) * _LOTS_TO_SHARES
-            elif raw_wire is not None:
-                vol_shares = _as_float(raw_wire)
-            else:
-                vol_shares = (
-                    _as_float(getattr(bar, "volume", getattr(bar, "vol", 0.0)))
-                    * _LOTS_TO_SHARES
-                )
             out.append(
                 EldtxDailyBar(
                     ticker=canonical,
@@ -665,10 +662,9 @@ class EldtxIntradayAdapter:
                         getattr(bar, "close", getattr(bar, "close_price", 0.0))
                     ),
                     volume_shares=vol_shares,
-                    amount_cny=_as_float(getattr(bar, "amount", 0.0)),
+                    amount_cny=amount,
                 )
             )
-        out.sort(key=lambda item: item.trade_date)
         return tuple(out)
 
     def fetch_capital_changes(

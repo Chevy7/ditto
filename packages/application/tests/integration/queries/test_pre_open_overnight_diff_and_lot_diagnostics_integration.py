@@ -533,18 +533,28 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
         "corp_share_unlock_events",
         [
             {
-                "event_key": "unl-101-soon",
+                "event_key": key,
                 "instrument_id": 101,
-                "ann_date": date(2026, 6, 8),
-                "available_date": date(2026, 6, 9),
-                "superseded_date": date(9999, 12, 31),
+                "ann_date": date(2026, 6, ann),
+                "available_date": date(2026, 6, available),
+                "superseded_date": date.max,
                 "is_cancelled": False,
-                "unlock_date": date(2026, 6, 20),
-                "unlock_shares": 1_000_000.0,
-                "unlock_share_ratio": 0.05,
-                "holder_name": "限售股东",
+                "unlock_date": date(2026, 6, day),
+                "unlock_shares": shares,
+                "unlock_share_ratio": ratio,
+                "holder_name": holder,
                 "share_type": "首发原股东限售股份",
             }
+            for key, ann, available, day, shares, ratio, holder in (
+                # Equal amounts across dates may represent a renamed holder.
+                ("a", 5, 8, 20, 1_000_000.0, 0.05, "甲"),
+                ("b", 8, 9, 20, 1_000_000.0, 0.05, "甲更名"),
+                # Only one row is new, but the whole active day is the denominator.
+                ("c", 5, 8, 21, 400_000.0, 0.02, "乙"),
+                ("d", 8, 9, 21, 599_980.0, 0.029999, "丙"),
+                ("e", 9, 10, 21, 100_000.0, 0.005, "未来"),
+                ("f", 5, 8, 22, 400_000.0, 0.02, "未变"),
+            )
         ],
         partition_key="all",
     )
@@ -641,6 +651,14 @@ def test_preopen_wave4_pending_fail_closed_and_ready_pit_diff_with_fallback(
         "share_unlock",
     }
     assert any("保留意见" in m.summary for m in by_id_r[101].overnight_minefields)
+    unlocks = [
+        m for m in by_id_r[101].overnight_minefields if m.category == "share_unlock"
+    ]
+    assert [m.available_date for m in unlocks] == [date(2026, 6, 9)] * 2
+    assert sorted(m.summary for m in unlocks) == [
+        "隔夜新披露解禁 2026-06-20 · 合计占比待核",
+        "隔夜新披露解禁 2026-06-21 · 合计占比 4.9999%",
+    ]
     # 301 future sentinel (available_date=2026-06-10) MUST NOT leak!
     assert by_id_r[301].overnight_minefields == ()
     # 201 ETF uses D-1 unit_nav=4.00 (NOT future 4.10) -> +2.5% premium warning!

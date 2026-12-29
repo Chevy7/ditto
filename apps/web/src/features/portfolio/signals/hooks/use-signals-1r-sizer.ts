@@ -10,8 +10,8 @@ import { refreshManualAccount, type SignalQueueRow, signalsKeys } from "@/entiti
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { recordManualAccountEvent } from "../../api/manual-accounts";
-
 import { sizePreTrade1R } from "../../api/signals";
+import type { BasketReview } from "../model/basket-review";
 import {
 	DEFAULT_1R_CAPITAL,
 	DEFAULT_1R_RISK_PCT,
@@ -28,6 +28,7 @@ import {
 import { signalsQueries } from "../queries/signals-queries";
 
 export interface UseSignals1RSizerOptions {
+	readonly savedReview: BasketReview | null;
 	readonly signalDate: string;
 	readonly valuationDate: string;
 	readonly clockPhase: QueryClockPhase;
@@ -50,6 +51,7 @@ export interface UseSignals1RSizerOptions {
  * 并维护按 (manualAccountId, signalDate) 隔离的录单草稿与幂等键。
  */
 export function useSignals1RSizer({
+	savedReview,
 	valuationDate,
 	signalDate,
 	clockPhase,
@@ -76,15 +78,39 @@ export function useSignals1RSizer({
 	const [capitalOverride, setCapitalOverride] = useState<{
 		readonly accountId: string;
 		readonly value: string;
-	} | null>(null);
-	const [riskPctStr, setRiskPctStr] = useState(String(DEFAULT_1R_RISK_PCT));
-	const [signalPlanEdits, setSignalPlanEdits] = useState<Record<string, SignalPlanParams>>({});
+	} | null>(() =>
+		savedReview?.sizing?.capitalOverride
+			? { accountId: effectiveManualId, value: savedReview.sizing.capitalOverride }
+			: null,
+	);
+	const [riskPctStr, setRiskPctStr] = useState(savedReview?.sizing?.riskPct ?? String(DEFAULT_1R_RISK_PCT));
+	const [signalPlanEdits, setSignalPlanEdits] = useState<Record<string, SignalPlanParams>>(() => {
+		const edits: Record<string, SignalPlanParams> = {};
+		for (const row of savedReview?.lines ?? []) {
+			if (row.localPlan)
+				edits[makeFillDraftKey(effectiveManualId, signalDate, row.instrumentId, row.signalId)] = row.localPlan;
+		}
+		return edits;
+	});
 	const [standalonePlan, setStandalonePlan] = useState<SignalPlanParams>({
 		entry: "10",
 		stop: "9.2",
 		target: "11.8",
 	});
 	const [standaloneCalcOpen, setStandaloneCalcOpen] = useState(false);
+
+	const resetInputs = useCallback(() => {
+		setCapitalOverride(null);
+		setRiskPctStr(String(DEFAULT_1R_RISK_PCT));
+		setSignalPlanEdits({});
+	}, []);
+	const scope = JSON.stringify([effectiveManualId, signalDate]);
+	const lastScope = useRef(scope);
+	useLayoutEffect(() => {
+		if (lastScope.current === scope) return;
+		lastScope.current = scope;
+		resetInputs();
+	}, [scope, resetInputs]);
 
 	const override = capitalOverride?.accountId === effectiveManualId ? capitalOverride : null;
 	const hypothetical = !effectiveManualId || override !== null;
@@ -109,10 +135,10 @@ export function useSignals1RSizer({
 
 	const getPlanForRow = useCallback(
 		(row: SignalQueueRow): SignalPlanParams => {
-			const planKey = `${signalDate}|${row.signal_id}`;
+			const planKey = makeFillDraftKey(effectiveManualId, signalDate, row.instrument_id, row.signal_id);
 			return signalPlanEdits[planKey] ?? defaultPlanForSignal(row);
 		},
-		[signalDate, signalPlanEdits],
+		[effectiveManualId, signalDate, signalPlanEdits],
 	);
 
 	const activePlan = useMemo<SignalPlanParams>(
@@ -154,8 +180,8 @@ export function useSignals1RSizer({
 			availableCash: effectiveStartingCash,
 			maxPositionWeight: 0.25,
 			riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
-			entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : selectedSignal.reference_price || 10,
-			stopPrice: Number.isFinite(stopNum) && stopNum > 0 ? stopNum : (selectedSignal.reference_price || 10) * 0.92,
+			entryPrice: entryNum,
+			stopPrice: stopNum,
 			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
 			instrumentCode: selectedSignal.ticker,
 		});
@@ -165,7 +191,12 @@ export function useSignals1RSizer({
 	const updateActivePlanField = useCallback(
 		(field: keyof SignalPlanParams, value: string) => {
 			if (selectedSignal) {
-				const planKey = `${signalDate}|${selectedSignal.signal_id}`;
+				const planKey = makeFillDraftKey(
+					effectiveManualId,
+					signalDate,
+					selectedSignal.instrument_id,
+					selectedSignal.signal_id,
+				);
 				setSignalPlanEdits((prev) => {
 					const base = prev[planKey] ?? defaultPlanForSignal(selectedSignal);
 					return { ...prev, [planKey]: { ...base, [field]: value } };
@@ -174,7 +205,7 @@ export function useSignals1RSizer({
 				setStandalonePlan((prev) => ({ ...prev, [field]: value }));
 			}
 		},
-		[selectedSignal, signalDate],
+		[effectiveManualId, selectedSignal, signalDate],
 	);
 
 	const updateFillDraft = useCallback(
@@ -276,6 +307,11 @@ export function useSignals1RSizer({
 		},
 	});
 
+	const activeFillKey = useRef(fillDraft?.idempotencyKey);
+	useLayoutEffect(() => {
+		activeFillKey.current = fillDraft?.idempotencyKey;
+	}, [fillDraft?.idempotencyKey]);
+
 	const recordFillMutation = useMutation({
 		networkMode: "always",
 		retry: false,
@@ -327,16 +363,18 @@ export function useSignals1RSizer({
 				...(normalizedExecutedAt ? { executed_at: normalizedExecutedAt } : {}),
 			});
 		},
-		onSuccess: (_receipt, draft) => {
+		onSuccess: (receipt, draft) => {
+			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
+			void refreshManualAccount(queryClient, receipt.account.account_id);
+			if (draft.idempotencyKey !== activeFillKey.current) return;
 			setFillDraft(null);
 			onFeedback({
 				kind: "ok",
 				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ticker} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
-			void refreshManualAccount(queryClient, _receipt.account.account_id);
 		},
-		onError: (err) => {
+		onError: (err, draft) => {
+			if (draft.idempotencyKey !== activeFillKey.current) return;
 			onFeedback({ kind: "error", text: `记入实盘成交失败：${describeApiError(err)}` });
 		},
 	});
@@ -354,7 +392,11 @@ export function useSignals1RSizer({
 			const planEntryNum = Number(plan.entry);
 			const planStopNum = Number(plan.stop);
 			const planTargetNum = plan.target.trim() ? Number(plan.target) : null;
-			const refPrice = Number.isFinite(planEntryNum) && planEntryNum > 0 ? planEntryNum : row.reference_price || 10;
+			const refPrice = prefill?.entryPrice ?? planEntryNum;
+			if (!Number.isFinite(refPrice) || refPrice <= 0) {
+				onFeedback({ kind: "error", text: `${row.ticker} 缺少有效申报价，请先核对价格` });
+				return;
+			}
 			const defaultStop =
 				Number.isFinite(planStopNum) && planStopNum > 0
 					? planStopNum
@@ -378,7 +420,7 @@ export function useSignals1RSizer({
 						instrumentCode: row.ticker,
 					});
 			const defaultQty = prefill ? prefill.suggestedShares : auto1r?.valid ? auto1r.suggestedShares : 0;
-			const defaultEntry = prefill ? prefill.entryPrice : refPrice;
+			const defaultEntry = refPrice;
 			const defaultStopPrice = prefill ? prefill.stopPrice : defaultStop;
 			const defaultTargetPrice = prefill ? (prefill.targetPrice ?? defaultTarget) : defaultTarget;
 			const estimatedRisk = prefill?.risk1r ?? (auto1r?.valid ? auto1r.risk1r : null);
@@ -420,6 +462,7 @@ export function useSignals1RSizer({
 			getPlanForRow,
 			isHistoricalReadOnly,
 			onBeforeOpenFillDraft,
+			onFeedback,
 			onSelectSignalId,
 			riskPctStr,
 			signalDate,
@@ -480,6 +523,8 @@ export function useSignals1RSizer({
 
 	return {
 		hypothetical,
+		capitalOverride: override?.value ?? null,
+		resetInputs,
 		effectiveCapitalStr,
 		effectiveCapitalNum,
 		effectiveStartingCash,

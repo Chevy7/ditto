@@ -79,6 +79,7 @@ interface InstrumentChartViewProps {
 	 * 使 K 线 Primary Answer 与来源观察面同日同口径；非法值忽略。
 	 */
 	readonly observeDate?: string | undefined;
+	readonly visit?: string | undefined;
 	/** 进入来源：screener 默认展示「明日候选」，signals 默认展示「今日已有计划」。 */
 	readonly source?: "screener" | "signals" | "watchlist" | "calendar" | undefined;
 	/** 账户上下文（从信号页/风控页携带）。 */
@@ -117,6 +118,7 @@ export function InstrumentChartView(props: InstrumentChartViewProps) {
 		props.id,
 		props.source,
 		props.observeDate,
+		props.visit,
 		props.planId,
 		props.planVersion,
 		props.accountId,
@@ -130,6 +132,7 @@ function InstrumentChartWorkspace({
 	id,
 	drill,
 	observeDate,
+	visit: screenerVisit,
 	source,
 	accountId,
 	planVersion,
@@ -147,29 +150,28 @@ function InstrumentChartWorkspace({
 	const clock = useActiveQueryClockKey();
 	const { mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase } = clock;
 	const numericInstrumentId = Number(id);
-	const {
-		syncedPlan,
-		dualContext,
-		fetching,
-		clockDate,
-		failed: sourceFailed,
-		retry: retrySource,
-	} = useInstrumentPlan(numericInstrumentId, {
-		source,
-		accountId,
-		planId,
-		planVersion,
-		observeDate,
-	});
+	const { syncedPlan, dualContext, fetching, clockDate, failures, unresolvedRun } = useInstrumentPlan(
+		numericInstrumentId,
+		{
+			visit: screenerVisit,
+			source,
+			accountId,
+			planId,
+			planVersion,
+			observeDate,
+		},
+	);
+	const sourceFailed = failures.length > 0;
 	// The screener starts without a plan in the URL. Its review link adds the same
 	// verified plan to history; both directions must resolve to the same visit.
 	const linked = source === "screener" && !planId ? syncedPlan : undefined;
 	const visitKey =
-		drill || contextAnomalies.length || sourceFailed || (planId && !syncedPlan)
+		drill || contextAnomalies.length || sourceFailed || unresolvedRun || (planId && !syncedPlan)
 			? null
 			: chartVisitKey(
 					{
 						id,
+						visit: screenerVisit,
 						source,
 						observeDate: anchoredEndDate ?? undefined,
 						accountId: accountId ?? linked?.account_id,
@@ -503,14 +505,17 @@ function InstrumentChartWorkspace({
 			lastMinute.trade_date === dualContext?.clock.as_of_date &&
 			intradayQuery.data?.freshness_semantics === "intraday_live_overlay",
 	);
-	const observationState = dualContext
-		? chartObservation(dualContext, dailyCloseDate, { halted: isHalted, forming, dailyState })
-		: "";
+	const observationState = unresolvedRun
+		? "原筛选未恢复，请返回选股器核对并重新运行。"
+		: dualContext
+			? chartObservation(dualContext, dailyCloseDate, { halted: isHalted, forming, dailyState })
+			: "";
 	const {
 		basis: observationBasis,
 		target: observationTarget,
-		ready: observationReady,
+		ready: calendarReady,
 	} = chartObservationTarget(dualContext, dailyCloseDate);
+	const observationReady = calendarReady && !unresolvedRun;
 	const saveObservationMutation = useMutation({
 		mutationFn: () => {
 			if (!observationBasis || !observationTarget || !observationReady || clockMode === "historical")
@@ -989,14 +994,19 @@ function InstrumentChartWorkspace({
 						数据快照已变化，原视窗和钉住的锚点失效。
 					</p>
 				)}
-				{sourceFailed && (
-					<div role="alert" className="px-2 text-sm">
-						计划或候选读取失败，操作已暂停。{" "}
-						<button type="button" className="min-h-6 underline" onClick={retrySource}>
-							重新核对看图来源
+				{failures.map(({ label, date, phase, query }) => (
+					<div role="alert" key={label} className="px-2 text-sm text-(--status-warn-fg)">
+						{date} {phase === "PRE_OPEN" ? "盘前" : "盘后"} · {label}读取失败，操作已暂停。{" "}
+						<button
+							type="button"
+							className="min-h-6 text-(--text-link) underline"
+							disabled={query.isFetching}
+							onClick={() => void query.refetch()}
+						>
+							重查{label}
 						</button>
 					</div>
-				)}
+				))}
 				{contextAnomalies.length > 0 && (
 					<div
 						role="alert"
