@@ -28,8 +28,10 @@ import {
 	RECENT_RESEARCH_STORAGE_KEY,
 	saveRecentResearchSnapshot,
 } from "@/lib/recent-research";
+import { buildPinnedDaySecurityComparison } from "../lib/multi-run-mapping";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
+import { BacktestComparePinnedTrades } from "./backtest-compare-pinned-trades";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 import { BacktestOverview } from "./backtest-overview";
@@ -96,6 +98,52 @@ function baseReport(runId: string) {
 }
 
 describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
+	it("reconciles equal daily fees across securities with different individual fees", () => {
+		const pinnedDate = "2024-11-09";
+		const trades = (variant: boolean) =>
+			Array.from({ length: 20 }, (_, index) => {
+				const amount = variant ? (index < 10 ? 5.34 : 5.36) : 5.35;
+				return {
+					tradeDate: pinnedDate,
+					instrumentId: 100 + index,
+					direction: "sell",
+					entryDate: "2024-11-08",
+					exitDate: pinnedDate,
+					entryPrice: 10,
+					exitPrice: 11,
+					quantity: 100,
+					pnl: 100,
+					commission: amount,
+					stampDuty: 0,
+					transferFee: 0,
+					totalFee: amount,
+				};
+			});
+		const rows = buildPinnedDaySecurityComparison({
+			pinnedDate,
+			baselineTrades: trades(false),
+			variantTrades: trades(true),
+		});
+		render(
+			<BacktestComparePinnedTrades
+				result={{ current: null }}
+				pinnedDate={pinnedDate}
+				effectiveBaselineId="base"
+				effectiveVariantId="variant"
+				rows={rows}
+				baselineLoading={false}
+				variantLoading={false}
+				baselineError={false}
+				variantError={false}
+				onRetry={vi.fn()}
+				onClose={vi.fn()}
+			/>,
+		);
+		expect(screen.getByTestId("pinned-day-fee-summary")).toHaveTextContent(
+			/基线 107.00 元.*变体 107.00 元.*费用差 0.00 元/,
+		);
+	});
+
 	it("runs 5x5 parameter sweep, renders isolated statistics heatmap, and updates cell preview on click", async () => {
 		server.use(
 			http.post("*/api/v1/backtests/parameter-sweep", () =>

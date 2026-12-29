@@ -228,6 +228,26 @@ describe("multi-run-mapping", () => {
 		};
 		const freeFill = { ...closedTrade, commission: 0, stampDuty: 0, transferFee: 0, totalFee: 0 };
 
+		it("keeps identical fees equal when the same fills arrive in reverse order", () => {
+			const trades = [...Array<number>(10).fill(5.35), 35.1].map((amount) => ({
+				...freeFill,
+				commission: amount,
+				totalFee: amount,
+			}));
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: trades,
+				variantTrades: trades.toReversed(),
+			});
+			expect(row).toMatchObject({
+				hasDifference: false,
+				diffSummary: "两侧一致",
+				feeDiff: 0,
+				baseline: { billedFee: 88.6, commission: 88.6 },
+				variant: { billedFee: 88.6, commission: 88.6 },
+			});
+		});
+
 		it.each([
 			[32, 32.01, "费用 +0.01 元"],
 			[32.01, 32, "费用 −0.01 元"],

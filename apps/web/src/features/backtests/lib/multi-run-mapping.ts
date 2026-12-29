@@ -1,3 +1,4 @@
+import { fsum } from "d3-array";
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
 import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
@@ -315,38 +316,22 @@ function summarizeSide(
 	trades: readonly BacktestTradeRecord[],
 	fills: BacktestFeeStatement["fills"] | undefined,
 ): PinnedDaySideSummary {
-	if (fills && fills.length > 0) {
-		const commission = fills.reduce((acc, f) => acc + f.commission, 0);
-		const stampDuty = fills.reduce((acc, f) => acc + f.stampDuty, 0);
-		const transferFee = fills.reduce((acc, f) => acc + f.transferFee, 0);
-		const billedFee = fills.reduce((acc, f) => acc + f.totalFee, 0);
-		const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
-		const directions = [...new Set(fills.map((f) => f.direction))].join("/");
-		const quantity = fills.reduce((acc, f) => acc + f.quantity, 0);
-		return {
-			count: fills.length,
-			directions: directions || "—",
-			quantity,
-			billedFee,
-			commission,
-			stampDuty,
-			transferFee,
-			slippage,
-			trades,
-		};
-	}
-	const commission = trades.reduce((acc, t) => acc + (t.commission ?? 0), 0);
-	const stampDuty = trades.reduce((acc, t) => acc + (t.stampDuty ?? 0), 0);
-	const transferFee = trades.reduce((acc, t) => acc + (t.transferFee ?? 0), 0);
-	const billedFee = trades.reduce(
-		(acc, t) => acc + (t.totalFee ?? (t.commission ?? 0) + (t.stampDuty ?? 0) + (t.transferFee ?? 0)),
-		0,
+	// Preserve sub-cent amounts without treating a change of fill order as a fee difference.
+	const entries: readonly (BacktestTradeRecord | BacktestFeeStatement["fills"][number])[] = fills?.length
+		? fills
+		: trades;
+	const commission = fsum(entries, (entry) => entry.commission ?? 0);
+	const stampDuty = fsum(entries, (entry) => entry.stampDuty ?? 0);
+	const transferFee = fsum(entries, (entry) => entry.transferFee ?? 0);
+	const billedFee = fsum(
+		entries,
+		(entry) => entry.totalFee ?? fsum([entry.commission, entry.stampDuty, entry.transferFee]),
 	);
-	const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
-	const directions = [...new Set(trades.map((t) => t.direction))].join("/");
-	const quantity = trades.reduce((acc, t) => acc + t.quantity, 0);
+	const slippage = fsum(trades, (trade) => trade.slippage ?? 0);
+	const directions = [...new Set(entries.map((entry) => entry.direction))].join("/");
+	const quantity = entries.reduce((acc, entry) => acc + entry.quantity, 0);
 	return {
-		count: trades.length,
+		count: entries.length,
 		directions: directions || "—",
 		quantity,
 		billedFee,

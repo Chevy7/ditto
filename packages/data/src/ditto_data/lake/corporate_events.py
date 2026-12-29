@@ -22,6 +22,7 @@ __all__ = [
     "known_unlock_ratio_exceeds_one",
     "latest_unlock_disclosures",
     "sessionize_repurchase_events",
+    "unlinked_repurchase",
     "unlock_event_key",
     "unlock_total",
 ]
@@ -280,6 +281,19 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+_UNLINKED_REPURCHASE: Final = ":repurchase:unlinked:"
+
+
+def unlinked_repurchase() -> pl.Expr:
+    """Identify disclosures without an attributable plan on the stored key."""
+    return (
+        pl.col("event_key")
+        .cast(pl.String)
+        .str.contains(_UNLINKED_REPURCHASE, literal=True)
+        .fill_null(False)
+    )
+
+
 def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Distinguish buyback plans from actual execution & deduplicate cumulative rows.
@@ -304,8 +318,12 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
         .otherwise(pl.lit("other"))
         .alias("repurchase_stage")
     )
-    actual_rows = tagged.filter(pl.col("repurchase_stage") == "actual")
-    non_actual_rows = tagged.filter(pl.col("repurchase_stage") != "actual")
+    # Never collapse different plans into one cumulative progress report.
+    dedup = pl.col("repurchase_stage") == "actual"
+    if "event_key" in tagged.columns:
+        dedup &= ~unlinked_repurchase()
+    actual_rows = tagged.filter(dedup)
+    non_actual_rows = tagged.filter(~dedup)
     if actual_rows.is_empty():
         return non_actual_rows
 
@@ -517,6 +535,9 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     announcements chronologically assigns deterministic
     ``event_key = "{instrument_id}:repurchase:{plan_seq}"`` and ``is_cancelled``:
 
+    - Parallel proposals with competing expiries retain their announcement
+      identity. Until a standalone dated proposal, each disclosure retains
+      its own key so an unassigned update cannot supersede a different plan.
     - Terminal completed stages (``完成`` / ``实施完毕``) close the current
       ``plan_seq`` so the next announcement starts ``plan_seq + 1``.
     - Terminal cancelled stages (``停止实施`` / ``股东大会未通过`` / ``取消`` /
@@ -542,7 +563,11 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
                 "_orig_row_id",
                 "instrument_id",
                 time_col,
-                *(c for c in ("ann_date", "stage", "expiration_date") if c in cols),
+                *(
+                    c
+                    for c in ("ann_date", "stage", "cutoff_date", "expiration_date")
+                    if c in cols
+                ),
             ]
         )
     )
@@ -551,6 +576,7 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
 
     prev_inst: int | None = None
     plan_seq = 0
+    unlinked = False
     prev_terminal = False
     seen_execution = False
     prev_exp: date | None = None
@@ -559,6 +585,12 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     for inst, bucket in _group_repurchase_day_buckets(
         ordered, time_col=time_col, select_cols=select_cols
     ):
+        # A missing expiry alongside a dated proposal is also ambiguous.
+        proposal_expiries = {
+            row.get("expiration_date")
+            for row in bucket
+            if str(row.get("stage") or "").strip() in _REPURCHASE_NEW_PLAN_STAGES
+        }
         session_open = prev_inst == inst and not prev_terminal
         for row in _order_same_day_repurchase_rows(bucket, session_open=session_open):
             raw_orig = row["_orig_row_id"]
@@ -575,6 +607,7 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
             is_exec = stage_str in _REPURCHASE_ACTUAL_STAGES or "实施" in stage_str
 
             if prev_inst != inst:
+                unlinked = False
                 plan_seq, prev_terminal, seen_execution = 1, False, False
                 prev_exp, prev_day = None, None
             elif _should_open_new_repurchase_session(
@@ -589,7 +622,17 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
                 plan_seq += 1
                 prev_terminal, seen_execution, prev_exp = False, False, None
 
-            event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
+            if is_new_plan:
+                unlinked = len(proposal_expiries) > 1 or (unlinked and exp_val is None)
+            if unlinked:
+                # A stable sort cannot identify which proposal a later report updates.
+                # Isolate each disclosure without renumbering other rounds.
+                event_keys_by_orig[orig_id] = (
+                    f"{inst}{_UNLINKED_REPURCHASE}{row.get('ann_date')}:"
+                    f"{stage_str}:{row.get('cutoff_date')}:{exp_val}"
+                )
+            else:
+                event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
             cancelled_by_orig[orig_id] = is_cancelled
 
             prev_inst = inst

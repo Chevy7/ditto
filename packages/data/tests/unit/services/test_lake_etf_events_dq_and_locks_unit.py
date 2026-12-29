@@ -2212,6 +2212,18 @@ def test_missing_ratio_preserves_only_plausible_known_quantity(
 @pytest.mark.parametrize(
     ("holders", "ratios", "stored", "daily"),
     [
+        (
+            ["甲", "甲", "乙"],
+            [60, None, 41],
+            [(None, None), (50.0, 0.41)],
+            (None, None),
+        ),
+        (
+            ["甲", "甲", "乙"],
+            [60, None, 40],
+            [(50.0, None), (50.0, 0.40)],
+            (100.0, None),
+        ),
         (["甲"] * 3, [101, None, 0], [(None, None)], (None, None)),
         (["甲"] * 3, [60, None, 41], [(None, None)], (None, None)),
         (["甲"] * 3, [60, None, 40], [(100.0, None)], (100.0, None)),

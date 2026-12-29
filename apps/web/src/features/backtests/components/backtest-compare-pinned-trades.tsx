@@ -1,3 +1,4 @@
+import { fsum } from "d3-array";
 import { type RefObject, useLayoutEffect, useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
@@ -35,8 +36,8 @@ export function BacktestComparePinnedTrades({
 		result.current?.focus();
 	}, [result]);
 	const rows = verifiedRows ?? [];
-	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
-	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);
+	const totalBaseFee = fsum(rows, (r) => r.baseline.billedFee);
+	const totalVarFee = fsum(rows, (r) => r.variant.billedFee);
 	const totalFeeDiff = billedFeeDifference(totalVarFee, totalBaseFee);
 	const totalBaseCount = rows.reduce((acc, r) => acc + r.baseline.count, 0);
 	const totalVarCount = rows.reduce((acc, r) => acc + r.variant.count, 0);

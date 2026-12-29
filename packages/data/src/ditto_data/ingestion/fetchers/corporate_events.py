@@ -522,14 +522,22 @@ def fetch_smart_share_float_range(
         "holder_name",
         "share_type",
     ]
+    # Test across holders in the same disclosure before an incomplete split
+    # loses its known contribution. Do not combine different revisions here.
+    ratio = pl.col("unlock_share_ratio")
+    excess = (
+        known_unlock_ratio_exceeds_one().over(
+            "instrument_id", "ann_date", "unlock_date"
+        )
+        if shaped["unlock_share_ratio"].null_count()
+        else pl.lit(False)
+    )
     aggregated = (
-        shaped.group_by(pk_cols, maintain_order=True)
+        shaped.with_columns(excess.alias("_excess"))
+        .group_by(pk_cols, maintain_order=True)
         .agg(
-            # An incomplete ratio loses its known excess on merge. Keep complete
-            # values for audit and let the day-level check suppress valuation.
             pl.when(
-                pl.col("unlock_share_ratio").is_null().any()
-                & known_unlock_ratio_exceeds_one()
+                ratio.is_null().any() & (ratio > 0).any() & pl.col("_excess").first()
             )
             .then(None)
             .otherwise(unlock_total("unlock_shares"))
