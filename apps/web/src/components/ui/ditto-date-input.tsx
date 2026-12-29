@@ -44,33 +44,33 @@ export function DittoDateInput({
 	placeholder = "YYYY-MM-DD",
 	className,
 }: DittoDateInputProps) {
-	const [draft, setDraft] = useState(value);
-	const [invalid, setInvalid] = useState(false);
+	// Only uncommitted text needs local state. A calendar can also resolve an edit to the previous day.
+	const [edit, setEdit] = useState<{ origin: string; text: string; invalid: boolean } | null>(null);
+	const pending = edit?.origin === value ? edit : null;
+	const draft = pending?.text ?? value;
+	const invalid = pending?.invalid ?? false;
 
 	useEffect(() => {
-		setDraft(value);
-		setInvalid(false);
+		setEdit((current) => (current?.origin === value ? current : null));
 	}, [value]);
 
 	const commit = (raw: string) => {
 		const trimmed = raw.trim();
 		if (!trimmed) {
-			setInvalid(false);
+			setEdit({ origin: value, text: "", invalid: false });
 			onChange("");
 			onDraftReadyChange?.(true);
 			return;
 		}
 		if (!isValidIsoDate(trimmed)) {
-			setInvalid(true);
+			setEdit({ origin: value, text: raw, invalid: true });
 			onDraftReadyChange?.(false);
 			return;
 		}
 		let bounded = trimmed;
 		if (min && isValidIsoDate(min) && bounded < min) bounded = min;
 		if (max && isValidIsoDate(max) && bounded > max) bounded = max;
-		setInvalid(false);
-		// The calendar may resolve this edit to the same controlled date. Retain no unaccepted draft.
-		setDraft(value);
+		setEdit(null);
 		onChange(bounded);
 		onDraftReadyChange?.(true);
 	};
@@ -103,10 +103,10 @@ export function DittoDateInput({
 				}}
 				onChange={(event) => {
 					const next = event.currentTarget.value;
-					setDraft(next);
 					if (next === "" || isValidIsoDate(next)) {
 						commit(next);
 					} else {
+						setEdit({ origin: value, text: next, invalid: false });
 						onDraftReadyChange?.(false);
 					}
 				}}
