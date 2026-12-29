@@ -29,11 +29,15 @@ export type InlineComparison =
 export function useRetryRequiredReport() {
 	const client = useQueryClient();
 	return async (runId: string) => {
-		// Keep the missing-report gate closed until the same report has been rechecked.
-		await client.refetchQueries({ queryKey: backtestKeys.report(runId), exact: true, type: "active" });
-		if (client.getQueryState(backtestKeys.report(runId))?.status === "success") {
-			await client.prefetchQuery(backtestNavQueryOptions(runId, { staleTime: 0 }));
-		}
+		// A paused retry can still show success, and cancellation restores the old payload.
+		// Require a new result for this run before reopening its NAV query.
+		const key = backtestKeys.report(runId);
+		const before = client.getQueryState(key)?.dataUpdateCount ?? 0;
+		const report = await client.query({ ...backtestReportQueryOptions(runId), staleTime: 0 }).catch(() => null);
+		const current = client.getQueryState(key);
+		if (report?.runId !== runId || current?.status !== "success" || current.dataUpdateCount <= before) return;
+		// The observers display any read failure and retain the retry action.
+		await client.query(backtestNavQueryOptions(runId, { staleTime: 0 })).catch(() => null);
 	};
 }
 

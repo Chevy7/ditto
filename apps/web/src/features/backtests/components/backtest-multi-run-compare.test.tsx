@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -206,6 +206,66 @@ describe("BacktestMultiRunCompare", () => {
 		},
 	);
 
+	it.each(["offline", "unmount"])("keeps NAV missing until a report retry really completes (%s)", async (mode) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+		const key = backtestKeys.nav("run-b");
+		const reportKey = backtestKeys.report("run-b");
+		let release = () => {};
+		const hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let attempts = 0;
+		let navReads = 0;
+		server.use(
+			http.get("/api/v1/backtests/runs/:id/report", async ({ params }) => {
+				const id = String(params["id"]);
+				if (id === "run-b" && ++attempts > 1) {
+					await hold;
+					return HttpResponse.json({}, { status: 503 });
+				}
+				return HttpResponse.json({ data: reportDto(id) });
+			}),
+			http.get("/api/v1/backtests/runs/:id/nav", async ({ params }) => {
+				if (params["id"] === "run-b") {
+					if (++navReads > 1) await hold;
+					return HttpResponse.json({}, { status: 404 });
+				}
+				return HttpResponse.json({ data: [{ trade_date: "2026-01-05", nav: 100 }] });
+			}),
+		);
+		const compare = (
+			<QueryClientProvider client={client}>
+				<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} startWithFirstPair />
+			</QueryClientProvider>
+		);
+		const view = render(compare);
+		try {
+			const retry = await screen.findByRole("button", { name: "重试核对报告与净值" });
+			await waitFor(() => expect(client.getQueryState(reportKey)?.status).toBe("success"));
+			if (mode === "offline") onlineManager.setOnline(false);
+			fireEvent.click(retry);
+			if (mode === "unmount") {
+				await waitFor(() => expect(attempts).toBe(2));
+				await act(async () => view.unmount());
+				render(compare);
+			} else {
+				await waitFor(() => expect(client.getQueryState(reportKey)?.fetchStatus).toBe("paused"));
+				expect(client.getQueryState(key)?.status).toBe("error");
+				onlineManager.setOnline(true);
+				await waitFor(() => expect(attempts).toBe(2));
+			}
+			expect(client.getQueryState(key)?.status).toBe("error");
+			expect(screen.queryByTestId("full-period-decision")).toBeNull();
+			for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+			release();
+			if (mode === "offline")
+				await waitFor(() => expect(client.getQueryState(reportKey)?.error).toMatchObject({ status: 503 }));
+			expect(navReads).toBe(1);
+		} finally {
+			release();
+			onlineManager.setOnline(true);
+		}
+	});
 	it("keeps a cold required-report NAV 404 blocked across remount until the report is retried", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
 		const reads: string[] = [];

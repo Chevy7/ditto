@@ -119,7 +119,9 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 			params: { id },
 			search: { runs: `11111111,22222222,${id}`, baseline: id, variant: "22222222" },
 		});
-		expect(resolveSafeContinueRoute(`${legacy}&baseline=11111111`)).toMatchObject({ search: { invalidRuns: true } });
+		expect(resolveSafeContinueRoute(`${legacy}&baseline=11111111`)).toMatchObject({
+			search: { tab: "compare", invalidRuns: true },
+		});
 	});
 	it("continues a manual pair of numeric reports with the same direction as the router", () => {
 		const href = buildBacktestCompareHref({

@@ -34,8 +34,7 @@ function extractSearchRecord(href: string): Record<string, unknown> {
 		// V1 bookmarks wrote unquoted ids. Restore their original digits, even beyond Number precision.
 		for (const key of ["runs", "baseline", "variant"]) {
 			const values = url.searchParams.getAll(key);
-			if (values.length > 1) return { invalidRuns: true };
-			if (typeof search[key] === "number") search[key] = values[0];
+			if (values.length === 1 && typeof search[key] === "number") search[key] = values[0];
 		}
 		return search;
 	} catch {
