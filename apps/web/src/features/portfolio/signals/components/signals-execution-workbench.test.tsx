@@ -306,6 +306,18 @@ describe("Reopening a dated signal", () => {
 		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
 	});
 
+	it("distinguishes returning to the original risk scenario from reviewing the active selection", async () => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		const receipt = { ...origin, selectedIds: [origin.signalId], returnTo: "/portfolio/risk?account=manual-a" };
+		render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
+		const link = await screen.findByRole("link", { name: "返回组合风险" });
+		expect(link).toHaveAttribute("href", receipt.returnTo);
+		expect(link).toHaveAccessibleDescription(/原情景.*核对/);
+		await userEvent.setup().click(screen.getByTestId("signals-mode-verify"));
+		expect(link).not.toHaveAccessibleDescription(/原情景/);
+		expect(screen.getByTestId(`signal-batch-check-${origin.signalId}`)).toBeChecked();
+	});
+
 	function draftSnapshot() {
 		const item = {
 			instrument_id: 600519,

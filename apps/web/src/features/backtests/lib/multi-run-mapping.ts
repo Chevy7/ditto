@@ -135,6 +135,13 @@ export function multiRunSeries(
 	});
 }
 
+// Independently rebased NAVs may differ by a few floating-point steps. Auto-scaling would magnify that noise.
+function navPointSpread(variant: number, baseline: number): number {
+	const spread = variant - baseline;
+	const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(variant), Math.abs(baseline));
+	return Math.abs(spread) <= tolerance ? 0 : spread;
+}
+
 /** 计算下窗「变体 − 基线」归一净值点差序列（两者都归一到共同起点 100）。 */
 export function variantMinusBaselinePointSeries(
 	baselineNav: readonly { readonly tradeDate: string; readonly nav: number }[],
@@ -164,7 +171,7 @@ export function variantMinusBaselinePointSeries(
 		if (baseVal === undefined || varVal === undefined) return [];
 		const b100 = (baseVal / base0) * 100;
 		const v100 = (varVal / var0) * 100;
-		return [{ time: dateToUnix(d), close: v100 - b100, volume: null }];
+		return [{ time: dateToUnix(d), close: navPointSpread(v100, b100), volume: null }];
 	});
 }
 
@@ -255,7 +262,7 @@ export function computeIntervalComparison(
 			: null;
 	const navPointDiff =
 		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
-			? 100 + variantReturnPct - (100 + baselineReturnPct)
+			? navPointSpread(100 + variantReturnPct, 100 + baselineReturnPct)
 			: null;
 
 	return {

@@ -51,8 +51,11 @@ export function DittoDateInput({
 	const invalid = pending?.invalid ?? false;
 
 	useEffect(() => {
-		setEdit((current) => (current?.origin === value ? current : null));
-	}, [value]);
+		if (edit && edit.origin !== value) {
+			setEdit(null);
+			onDraftReadyChange?.(true);
+		}
+	}, [edit, value, onDraftReadyChange]);
 
 	const commit = (raw: string) => {
 		const trimmed = raw.trim();

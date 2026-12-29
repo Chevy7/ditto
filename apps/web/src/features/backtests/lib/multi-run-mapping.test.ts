@@ -214,6 +214,21 @@ describe("multi-run-mapping", () => {
 		expect(missing.missingReason).toContain("变体在所选区间内缺端点");
 	});
 
+	it("keeps proportional NAVs flat without hiding small spreads or changing their direction", () => {
+		const series = (nav: number) => [
+			{ tradeDate: "2026-04-13", nav: 100 },
+			{ tradeDate: "2026-04-21", nav },
+		];
+		const base = series(100.41997605268409);
+		const matched = series(100.41997605268412);
+		const changed = series(100.41997605278412);
+		expect(variantMinusBaselinePointSeries(base, matched).map((row) => row.close)).toEqual([0, 0]);
+		expect(variantMinusBaselinePointSeries(matched, base)[1]?.close).toBe(0);
+		expect(computeIntervalComparison(base, matched, "2026-04-13", "2026-04-21").navPointDiff).toBe(0);
+		expect(variantMinusBaselinePointSeries(base, changed)[1]?.close).toBeGreaterThan(0);
+		expect(variantMinusBaselinePointSeries(changed, base)[1]?.close).toBeLessThan(0);
+	});
+
 	describe("hasPinnedFeeEvidence", () => {
 		const closedTrade = {
 			tradeDate: "2024-11-09",

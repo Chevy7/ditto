@@ -811,22 +811,30 @@ function SignalsPageSession({
 			)}
 
 			{receipt?.returnTo && (
-				<a
-					className="inline-flex min-h-6 items-center px-2 text-sm text-(--text-link) underline"
-					href={receipt.returnTo}
-					onClick={(event) => {
-						if (
-							!event.metaKey &&
-							!event.ctrlKey &&
-							!event.altKey &&
-							!event.shiftKey &&
-							returnThroughHistory("/portfolio/risk")
-						)
-							event.preventDefault();
-					}}
-				>
-					返回组合风险
-				</a>
+				<div className="flex flex-wrap items-center gap-x-2 px-2 text-sm">
+					<a
+						className="inline-flex min-h-6 items-center text-(--text-link) underline"
+						aria-describedby={wb.viewMode === "batch" ? "risk-return-scope" : undefined}
+						href={receipt.returnTo}
+						onClick={(event) => {
+							if (
+								!event.metaKey &&
+								!event.ctrlKey &&
+								!event.altKey &&
+								!event.shiftKey &&
+								returnThroughHistory("/portfolio/risk")
+							)
+								event.preventDefault();
+						}}
+					>
+						返回组合风险
+					</a>
+					{wb.viewMode === "batch" && (
+						<span id="risk-return-scope" className="text-(--text-secondary)">
+							返回后沿用原情景。要保留本批勾选和暂不计入的余量，请切到「核对」。
+						</span>
+					)}
+				</div>
 			)}
 			{wb.useReceiptClock && (
 				<div className="px-2 text-sm">

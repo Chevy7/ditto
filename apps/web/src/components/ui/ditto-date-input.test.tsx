@@ -38,7 +38,10 @@ it("keeps the accepted start date when focus moves before passive effects run", 
 });
 
 it("discards an invalid edit when the parent switches dates and back", () => {
-	const field = (value: string) => <DittoDateInput ariaLabel="业务日" value={value} onChange={() => {}} />;
+	const ready: boolean[] = [];
+	const field = (value: string) => (
+		<DittoDateInput onDraftReadyChange={(ok) => ready.push(ok)} ariaLabel="业务日" value={value} onChange={() => {}} />
+	);
 	const { rerender } = render(field("2024-01-23"));
 	const date = screen.getByLabelText("业务日");
 	fireEvent.change(date, { target: { value: "2024-02-31" } });
@@ -46,6 +49,7 @@ it("discards an invalid edit when the parent switches dates and back", () => {
 	expect(date).toHaveAttribute("aria-invalid", "true");
 	rerender(field("2024-01-24"));
 	expect(date).toHaveValue("2024-01-24");
+	expect(ready.at(-1)).toBe(true);
 	rerender(field("2024-01-23"));
 	expect(date).toHaveValue("2024-01-23");
 	expect(date).not.toHaveAttribute("aria-invalid");
