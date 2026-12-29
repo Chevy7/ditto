@@ -18,7 +18,9 @@
 
 **2026-12-29　暂不签收。** 这里只记录需要维护者决定的事项。工程复算、整理材料、逐日核对由 Codex 承接，结果回填本票。无需逐票签字。保留各阶段授权边界，前一项通过不代表后一项获准。
 
-**[D7 复核结果](../../runbooks/local-236/README.md)**　已合入主干 `267e4c0b5` 的设计 74.05、测试 74.35，Nielsen 均为 24/40。独立工作树 R6 两位新观察者给出 79.00、77.55，Nielsen 分别为 27/40、26/40。R10 经 [#189](https://github.com/Chevy7/ditto/pull/189) 工程集成。解禁拒错和目录边界经 [#188](https://github.com/Chevy7/ditto/pull/188) 合入，正式更正暂缓。无整版新分。见[查源与恢复回执](../../runbooks/local-240/receipts.md)、[正式分项空表](../../runbooks/local-240/acceptance.md)及[走查准备](../../runbooks/local-240/observation.md)。由 [240](local-240.md#执行顺序与分工) 补证并独立复评，真人证据仍缺。
+**[D7 与 R6 复核](../../runbooks/local-236/README.md)**　D7 设计 74.05、测试 74.35，Nielsen 均为 24/40。R6 两位新观察者分别为 79.00、77.55 和 27/40、26/40。
+
+**[240 分项决策表](../../runbooks/local-240/handoff.md)**　2026-12-29，R10 [#189](https://github.com/Chevy7/ditto/pull/189)、解禁拒错与目录边界 [#188](https://github.com/Chevy7/ditto/pull/188)、工作台 [#190](https://github.com/Chevy7/ditto/pull/190)、图表与导航 [#191](https://github.com/Chevy7/ditto/pull/191) 已合入。56 项中 25 项通过、4 项失败、27 项待证。工作台 `9721ca1d5` 的独立 AI 设计 77.85、测试 79.80，Nielsen 25/40、26/40。图表与导航修复合入 `7fd93f2e7`，无整版新分。暂缓正式更正、切版与跟跑。真人首答 0/15。按[分项准备单](../../runbooks/local-240/acceptance.md)保留各项未授权和未实测状态。参见[查源与恢复回执](../../runbooks/local-240/receipts.md)、[走查准备](../../runbooks/local-240/observation.md)及[原票](local-240.md#执行顺序与分工)。
 
 | 何时 | 只有维护者能决定或提供的内容 | 提交给维护者前的准备 | 当前结论 |
 | --- | --- | --- | --- |
