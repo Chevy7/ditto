@@ -1079,7 +1079,7 @@ function SignalsPageSession({
 									? selectedSignal.manual_industry_weight * 100
 									: undefined
 							}
-							isHistoricalReadOnly={writesUnavailable}
+							writesUnavailable={writesUnavailable}
 							onOpenVeto={() => openVetoForRow(selectedSignal)}
 							onOpen1RResize={() => {
 								const calculator = calcSectionRef.current;

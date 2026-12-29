@@ -62,7 +62,7 @@ export interface SignalPlanExecutionPanelProps {
 	readonly defaultStopPrice: number | null;
 	readonly defaultTargetPrice: number | null;
 	readonly existingIndustryWeightPct?: number | undefined;
-	readonly isHistoricalReadOnly: boolean;
+	readonly writesUnavailable: boolean;
 	readonly awaitingFacts?: boolean;
 	readonly manualLedgerEvents?: readonly ManualAccountEvent[] | undefined;
 	readonly onOpenVeto: () => void;
@@ -103,7 +103,7 @@ export function SignalPlanExecutionPanel({
 	defaultStopPrice,
 	defaultTargetPrice,
 	existingIndustryWeightPct,
-	isHistoricalReadOnly,
+	writesUnavailable,
 	awaitingFacts = false,
 	manualLedgerEvents,
 	onOpenVeto,
@@ -226,7 +226,7 @@ export function SignalPlanExecutionPanel({
 
 	// Persist unconfirmed draft inputs only on explicit user edits so async hydration never overwrites sessionStorage.
 	const persistDraft = (nextShares: string, nextPrice: string, nextExecutedAt: string) => {
-		if (hasConfirmedPending || isHistoricalReadOnly) return;
+		if (hasConfirmedPending || writesUnavailable) return;
 		const res = writeScopedSessionDraft(
 			draftScope,
 			{ shares: nextShares, price: nextPrice, executedAt: nextExecutedAt },
@@ -490,7 +490,7 @@ export function SignalPlanExecutionPanel({
 	const confirmMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可确认成交");
+			if (writesUnavailable) throw new Error("当前只读，无法确认成交");
 			if (quantityError || !canEnterFill) throw new Error(quantityError ?? "无未确认余量");
 			if (!Number.isFinite(draftPriceNum) || draftPriceNum <= 0) {
 				throw new Error("本笔成交价必须大于 0");
@@ -623,7 +623,7 @@ export function SignalPlanExecutionPanel({
 	const bookMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可登记成交");
+			if (writesUnavailable) throw new Error("当前只读，无法登记成交");
 			if (!plan?.confirmed_pending) throw new Error("请先勾选「已成交」确认本笔后再登记");
 			// Pass edited executed_at directly into /book so backend atomically overrides confirmed_pending without 409
 			const normalizedTime = checkedTime();
@@ -660,7 +660,7 @@ export function SignalPlanExecutionPanel({
 	const undoLastLegMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销登记");
+			if (writesUnavailable) throw new Error("当前只读，无法撤销登记");
 			if (!plan) throw new Error("当前无可撤销记录");
 			const targetLeg = activeLegs[activeLegs.length - 1];
 			if (!targetLeg) throw new Error("当前无可撤销的有效已登记成交");
@@ -689,7 +689,7 @@ export function SignalPlanExecutionPanel({
 	const stopRemainingMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可停止执行余量");
+			if (writesUnavailable) throw new Error("当前只读，无法停止执行余量");
 			if (!plan) throw new Error("当前无已保存执行计划");
 			return stopSignalPlanRemaining(plan.plan_id, {
 				reason: "用户主动停止执行剩余未确认数量",
@@ -714,7 +714,7 @@ export function SignalPlanExecutionPanel({
 	const deletePlanMutation = useMutation({
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async (target: SignalPlanDetailResponse) => {
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可删除计划");
+			if (writesUnavailable) throw new Error("当前只读，无法删除计划");
 			if (target !== plan || target.account_id !== accountId || target.confirmed_pending || target.legs.length)
 				throw new Error("计划已变化，请重新核对");
 			return deleteSignalPlan(target.plan_id, { account_id: accountId, expected_plan_version: target.plan_version });
@@ -806,7 +806,7 @@ export function SignalPlanExecutionPanel({
 		date: valuationClock.as_of_date,
 		phase: valuationClock.phase,
 		generation: valuationClock.lake_generation_id,
-		historical: isHistoricalReadOnly,
+		historical: origin?.historical ?? clockMode === "historical",
 	});
 	const riskSearch = {
 		...valuationClock,
@@ -862,7 +862,9 @@ export function SignalPlanExecutionPanel({
 					{plan?.earliest_executable_date ?? signal.intended_trade_date}
 					{bookedShares > 0 && <span> · {progressText}</span>}
 				</p>
-				{quantityError ? null : router ? (
+				{!accountId ? (
+					<span className="col-start-2 row-start-1 text-sm text-(--text-secondary)">选择手工账户后可查看组合风险</span>
+				) : quantityError ? null : router ? (
 					<Link
 						to="/portfolio/risk"
 						search={riskSearch}
@@ -981,7 +983,7 @@ export function SignalPlanExecutionPanel({
 						disabled={
 							hasConfirmedPending ||
 							!!unverified ||
-							isHistoricalReadOnly ||
+							writesUnavailable ||
 							(!recordingWithoutAllocation && remainingBeforeConfirm <= 0)
 						}
 						value={draftSharesStr}
@@ -1020,7 +1022,7 @@ export function SignalPlanExecutionPanel({
 						disabled={
 							hasConfirmedPending ||
 							!!unverified ||
-							isHistoricalReadOnly ||
+							writesUnavailable ||
 							(!recordingWithoutAllocation && remainingBeforeConfirm <= 0)
 						}
 						value={draftPriceStr}
@@ -1110,7 +1112,7 @@ export function SignalPlanExecutionPanel({
 						size="xs"
 						variant="outline"
 						type="button"
-						disabled={!validStop || isHistoricalReadOnly || busy || draftPriceNum !== planPriceNum || !validNewBuy}
+						disabled={!validStop || writesUnavailable || busy || draftPriceNum !== planPriceNum || !validNewBuy}
 						onClick={() => applyProposal(draftSharesNum, Number(alternateStop).toFixed(precision))}
 					>
 						按替代止损复算
@@ -1194,7 +1196,7 @@ export function SignalPlanExecutionPanel({
 								variant="default"
 								data-testid="plan-shrink-1r-btn"
 								disabled={
-									isHistoricalReadOnly ||
+									writesUnavailable ||
 									busy ||
 									comparisonMatrix.shrink.shares === 0 ||
 									draftPriceNum !== planPriceNum ||
@@ -1228,7 +1230,7 @@ export function SignalPlanExecutionPanel({
 							ariaLabel="已成交"
 							label="已成交"
 							checked={hasConfirmedPending}
-							disabled={busy || isHistoricalReadOnly || (!hasConfirmedPending && (!canEnterFill || !!quantityError))}
+							disabled={busy || writesUnavailable || (!hasConfirmedPending && (!canEnterFill || !!quantityError))}
 							onCheckedChange={(checked) => {
 								if (busy) return;
 								if (checked) {
@@ -1257,7 +1259,7 @@ export function SignalPlanExecutionPanel({
 							data-testid="plan-executed-at-input"
 							type="text"
 							placeholder="10:15:00"
-							disabled={isHistoricalReadOnly || !!unverified}
+							disabled={writesUnavailable || !!unverified}
 							value={executedAtStr}
 							onChange={(e) => {
 								const next = e.currentTarget.value;
@@ -1274,7 +1276,7 @@ export function SignalPlanExecutionPanel({
 						size="sm"
 						variant="default"
 						data-testid="plan-book-leg-btn"
-						disabled={!hasConfirmedPending || isHistoricalReadOnly || busy}
+						disabled={!hasConfirmedPending || writesUnavailable || busy}
 						onClick={() => bookMutation.mutate()}
 					>
 						{bookMutation.isPending ? "登记中…" : `登记${signal.name.slice(0, 2)}${sideLabel} ${trialShares ?? "—"} 股`}
@@ -1296,7 +1298,7 @@ export function SignalPlanExecutionPanel({
 								size="sm"
 								variant="secondary"
 								data-testid="plan-withdraw-confirm-btn"
-								disabled={isHistoricalReadOnly || busy}
+								disabled={writesUnavailable || busy}
 								onClick={() => withdrawMutation.mutate()}
 							>
 								撤回本笔确认 · {signal.name.slice(0, 2)} {confirmedPendingShares} 股回到草稿，不改账本
@@ -1309,7 +1311,7 @@ export function SignalPlanExecutionPanel({
 										size="sm"
 										variant="secondary"
 										data-testid="plan-whole-veto-btn"
-										disabled={isHistoricalReadOnly || busy || plan?.status === "vetoed"}
+										disabled={writesUnavailable || busy || plan?.status === "vetoed"}
 										onClick={onOpenVeto}
 									>
 										整笔否决
@@ -1320,7 +1322,7 @@ export function SignalPlanExecutionPanel({
 									size="sm"
 									variant="outline"
 									data-testid="plan-1r-resize-btn"
-									disabled={isHistoricalReadOnly || busy}
+									disabled={writesUnavailable || busy}
 									onClick={onOpen1RResize}
 								>
 									1R 改量
@@ -1331,13 +1333,13 @@ export function SignalPlanExecutionPanel({
 										size="sm"
 										variant="destructive"
 										data-testid="plan-delete-pending-btn"
-										disabled={isHistoricalReadOnly || busy}
+										disabled={writesUnavailable || busy}
 										onClick={() => setDeleteTarget(plan)}
 									>
 										{deletePlanMutation.isPending ? "删除中…" : "删除待执行计划"}
 									</Button>
 								)}
-								{deleteTarget && deleteTarget === plan && !isHistoricalReadOnly && !busy && (
+								{deleteTarget && deleteTarget === plan && !writesUnavailable && !busy && (
 									<Dialog open onOpenChange={(open) => !open && setDeleteTarget(null)}>
 										<DialogContent role="alertdialog">
 											<DialogTitle>删除待执行计划？</DialogTitle>
@@ -1379,7 +1381,7 @@ export function SignalPlanExecutionPanel({
 							size="sm"
 							variant="outline"
 							data-testid="plan-stop-remaining-btn"
-							disabled={isHistoricalReadOnly || busy || stopRemainingMutation.isPending}
+							disabled={writesUnavailable || busy || stopRemainingMutation.isPending}
 							onClick={() => stopRemainingMutation.mutate()}
 						>
 							{stopRemainingMutation.isPending ? "处理中…" : "停止执行余量"}
@@ -1391,7 +1393,7 @@ export function SignalPlanExecutionPanel({
 							size="sm"
 							variant="outline"
 							data-testid="plan-undo-last-leg-btn"
-							disabled={hasConfirmedPending || isHistoricalReadOnly || busy}
+							disabled={hasConfirmedPending || writesUnavailable || busy}
 							title={hasConfirmedPending ? "存在待登记确认腿，已锁定撤销旧笔" : undefined}
 							onClick={() => undoLastLegMutation.mutate()}
 						>
@@ -1438,7 +1440,7 @@ export function SignalPlanExecutionPanel({
 												type="button"
 												size="xs"
 												variant="outline"
-												disabled={hasConfirmedPending || isHistoricalReadOnly || busy}
+												disabled={hasConfirmedPending || writesUnavailable || busy}
 												title={`撤后累计 ${cumAfterUndo} 股`}
 												onClick={() => undoLastLegMutation.mutate()}
 											>

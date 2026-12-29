@@ -46,6 +46,50 @@ afterEach(() => {
 });
 
 describe("SignalsPage historical live microstructure guard (#18)", () => {
+	it.each([false, true])("实时风险入口按账户和时点判断，独立资金仅限本页（有账户 %s）", async (hasAccount) => {
+		const date = LIVE_SIGNAL.signal_date;
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
+		if (!hasAccount) {
+			server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
+		}
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: date,
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [{ ...LIVE_SIGNAL, reference_price: 12 }],
+					},
+				}),
+			),
+		);
+		render(<SignalsPage initialViewMode="verify" />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByText("展开 1R 头寸试算器"));
+		const amount = await screen.findByLabelText("总资金");
+		const riskLink = () => screen.queryByRole("link", { name: /独立风险试算/ });
+		if (hasAccount) await waitFor(() => expect(riskLink()).toBeVisible());
+		fireEvent.change(amount, { target: { value: "1000000" } });
+		expect(amount).toHaveValue(1000000);
+		expect(screen.getByLabelText("本笔成交股数")).toBeDisabled();
+		if (!hasAccount) {
+			expect(riskLink()).toBeNull();
+			expect(screen.getByText(/选择手工账户后可查看组合风险/)).toBeVisible();
+			return;
+		}
+		const source = () => {
+			const href = screen.getByRole("link", { name: /独立风险试算/ }).getAttribute("href");
+			const back = new URL(href ?? "", location.origin).searchParams.get("returnTo");
+			return new URL(back ?? "", location.origin).searchParams;
+		};
+		expect(source().get("account_id")).toBeTruthy();
+		expect(source().has("historical")).toBe(false);
+		fireEvent.click(screen.getByRole("button", { name: "恢复账户权益" }));
+		expect(source().has("historical")).toBe(false);
+		act(() => useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE"));
+		await waitFor(() => expect(source().get("historical")).toBe("1"));
+	});
+
 	it("未选择手工账户时不把跨账户列表中的否决套给独立试算", async () => {
 		useQueryClockStore.getState().setLiveBoundary(LIVE_SIGNAL.signal_date, "POST_CLOSE");
 		server.use(
