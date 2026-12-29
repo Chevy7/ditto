@@ -151,6 +151,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 			/>,
 		);
 
+		expect(screen.getByTestId("account-performance-strip")).toHaveTextContent(
+			/账本 2026-05-01 ~ 2026-05-15.*行情查询上界 2026-05-14.*代际 2/,
+		);
 		expect(screen.getByTestId("account-perf-twr")).toHaveTextContent("−2.50%");
 		expect(screen.getByTestId("account-perf-xirr")).toHaveTextContent("0.00%");
 		expect(screen.getByTestId("account-perf-conservation-badge")).toHaveTextContent("7 项净值守恒 · 残差 0.00");

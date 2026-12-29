@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { server } from "@/test/setup-msw";
 import { SystemAlertCapsule } from "./system-alert-capsule";
 
@@ -54,7 +55,10 @@ function renderCapsule() {
 }
 
 describe("SystemAlertCapsule", () => {
-	afterEach(() => server.resetHandlers());
+	afterEach(() => {
+		server.resetHandlers();
+		useQueryClockStore.getState().reset();
+	});
 
 	it("counts every non-ready data use, links to /system and is critical when the system is", async () => {
 		serveHealth("critical", [
@@ -67,6 +71,13 @@ describe("SystemAlertCapsule", () => {
 		expect(capsule).toHaveTextContent("系统 2 条警示");
 		expect(capsule).toHaveAttribute("href", "/system");
 		expect(capsule.className).toContain("bg-(--color-risk-critical-bg)");
+		expect(capsule).toHaveAccessibleName(/数据用途未就绪/);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE"));
+		expect(screen.queryByTestId("system-alert-capsule")).toBeNull();
+		serveHealth("degraded", [readiness("selection", "degraded")]);
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(screen.queryByText("系统 2 条警示")).toBeNull();
+		expect(await screen.findByTestId("system-alert-capsule")).toHaveTextContent("系统 1 条警示");
 	});
 
 	it("is a warning while the system is only degraded and silent once it is healthy", async () => {

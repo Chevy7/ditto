@@ -243,12 +243,13 @@ function BacktestDirectory({
 				}
 			: result;
 	const catalogCounts = statusCountsQuery.isSuccess ? statusCountsQuery.data : undefined;
+	const catalogTotal = catalogCounts ? Object.values(catalogCounts).reduce((total, n) => total + n, 0) : null;
 	const completedCount = catalogCounts ? (catalogCounts["completed"] ?? 0) : null;
 	const activeCount = catalogCounts ? (catalogCounts["pending"] ?? 0) + (catalogCounts["running"] ?? 0) : null;
 	const filteredCatalogCount = !catalogCounts
 		? null
 		: status === "all"
-			? Object.values(catalogCounts).reduce((total, n) => total + n, 0)
+			? catalogTotal
 			: status === "active"
 				? activeCount
 				: (catalogCounts[status] ?? 0);
@@ -331,10 +332,11 @@ function BacktestDirectory({
 					<p className="text-sm text-(--text-secondary)" data-testid="compare-selection-count">
 						{compareIds.length}/{MAX_COMPARE_RUNS} 对比 ·{" "}
 						{catalogCounts
-							? `${completedCount} 已完成 · ${activeCount} 进行中`
+							? `${search.trim() ? "搜索范围" : "目录"} ${catalogTotal} 条 · ${completedCount} 已完成 · ${activeCount} 进行中 · ${catalogCounts["failed"] ?? 0} 失败 · ${catalogCounts["cancelled"] ?? 0} 取消`
 							: statusCountsQuery.isError
 								? "计数待核实"
 								: "正在读取计数"}
+						{query.isSuccess && ` · 本页 ${filtered.length} 条`}
 					</p>
 					{statusCountsQuery.isError && (
 						<div className="flex flex-wrap items-center gap-2 text-xs">

@@ -6,12 +6,13 @@ import {
 	backtestNavQueryOptions,
 	backtestReportQueryOptions,
 	backtestTradesPageQueryOptions,
+	type ObservedRunMode,
 	observedBacktestRunQueryOptions,
 } from "../queries/backtest-queries";
 
 export { backtestKeys };
 
-export function useBacktestRun(runId: string, mode: "follow" | "snapshot" = "snapshot") {
+export function useBacktestRun(runId: string, mode: ObservedRunMode = "snapshot") {
 	// The active page follows its run. Nested panels subscribe to the same
 	// cache entry and can still load a first snapshot when mounted alone.
 	return useQuery(observedBacktestRunQueryOptions(runId, mode));

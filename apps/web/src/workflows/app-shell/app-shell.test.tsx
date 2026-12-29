@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
+import { useBarReplay } from "@/hooks/use-bar-replay";
 import { server } from "@/test/setup-msw";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { AppShell } from "./app-shell";
@@ -103,6 +104,42 @@ describe("AppShell workflow", () => {
 		fireEvent.click(screen.getByTestId("query-clock-banner-return-live"));
 		expect(screen.queryByTestId("query-clock-time-travel-banner")).not.toBeInTheDocument();
 		expect(useQueryClockStore.getState().mode).toBe("live");
+	});
+
+	it("方括号在弹层与组字期间不穿透，关闭弹层后仍逐柱推演，退出推演后切全局交易日", async () => {
+		function Replay() {
+			const replay = useBarReplay({ bars: [1, 2, 3, 4].map((time) => ({ time, close: 10, volume: 0 })) });
+			return (
+				<button type="button" onClick={replay.toggleReplay}>
+					推演到 {replay.cutoffTime ?? "最新"}
+				</button>
+			);
+		}
+		renderWithQuery(
+			<AppShell>
+				<Replay />
+			</AppShell>,
+		);
+		const clock = screen.getByTestId("query-clock-pill");
+		await waitFor(() => expect(clock).toHaveTextContent("2026-10-16"));
+		const toggle = screen.getByText("推演到 最新");
+		fireEvent.click(toggle);
+		expect(toggle).toHaveTextContent("推演到 3");
+		fireEvent.keyDown(toggle, { key: "[", isComposing: true });
+		fireEvent.keyDown(toggle, { key: "]", keyCode: 229 });
+		expect(toggle).toHaveTextContent("推演到 3");
+		fireEvent.keyDown(window, { key: "?" });
+		const close = await screen.findByTestId("shortcut-cheatsheet-close");
+		fireEvent.keyDown(close, { key: "[" });
+		expect(clock).toHaveTextContent("2026-10-16");
+		expect(toggle).toHaveTextContent("推演到 3");
+		fireEvent.keyDown(window, { key: "Escape" });
+		fireEvent.keyDown(window, { key: "[" });
+		expect(toggle).toHaveTextContent("推演到 2");
+		expect(clock).toHaveTextContent("2026-10-16");
+		fireEvent.click(toggle);
+		fireEvent.keyDown(window, { key: "[" });
+		expect(clock).toHaveTextContent("2026-10-15");
 	});
 
 	it("opens executable Cmd+K command palette, runs Wave 1 refetch action, and supports ? cheatsheet & G+M navigation", async () => {
@@ -422,6 +459,29 @@ describe("AppShell workflow", () => {
 		} finally {
 			pane.remove();
 		}
+	});
+	it("keeps the user's new focus when the original queue link appears late", async () => {
+		const store = useNavigationTrailStore.getState();
+		store.pushFrame({
+			route: "/",
+			destination: "/portfolio/signals",
+			label: "今日驾驶舱",
+			focusSelector: '[data-testid="today-signal-badge"]',
+		});
+		store.popFrame();
+		renderWithQuery(
+			<AppShell>
+				<button type="button">查看账户</button>
+				<a href="/portfolio/signals" data-testid="today-signal-badge" hidden>
+					核对信号
+				</a>
+			</AppShell>,
+		);
+		const account = screen.getByRole("button", { name: "查看账户" });
+		act(() => account.focus());
+		screen.getByTestId("today-signal-badge").hidden = false;
+		await waitFor(() => expect(useNavigationTrailStore.getState().pendingRestore).toBeNull());
+		expect(account).toHaveFocus();
 	});
 	it("discards a bad saved selector without changing the destination", async () => {
 		const store = useNavigationTrailStore.getState();

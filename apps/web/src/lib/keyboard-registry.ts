@@ -302,20 +302,16 @@ function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
 			return;
 		}
 
-		if (key === "[") {
+		if (key === "[" || key === "]") {
+			if (
+				nativePopoverOwnsEscape() ||
+				(event.target instanceof Element && event.target.closest('[role="dialog"],[role="alertdialog"],dialog[open]'))
+			)
+				return;
 			const stepClock = findLatestHandler(state.subscribers, "onStepClock");
 			if (stepClock) {
 				event.preventDefault();
-				stepClock(-1);
-			}
-			return;
-		}
-
-		if (key === "]") {
-			const stepClock = findLatestHandler(state.subscribers, "onStepClock");
-			if (stepClock) {
-				event.preventDefault();
-				stepClock(1);
+				stepClock(key === "[" ? -1 : 1);
 			}
 			return;
 		}

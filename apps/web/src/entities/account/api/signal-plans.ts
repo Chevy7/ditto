@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { QuantDecimal } from "@/lib/quant-decimal";
 
 export type SignalPlanDetailResponse = components["schemas"]["SignalPlanDetailResponse"];
@@ -33,7 +34,13 @@ export type SaveOrderDraftBatchRequest = components["schemas"]["SaveOrderDraftBa
 
 export interface ListSignalPlansParams {
 	readonly valuation?:
-		| { readonly asOfDate: string; readonly phase: "PRE_OPEN" | "POST_CLOSE"; readonly ledgerHash?: string | undefined }
+		| {
+				readonly asOfDate: string;
+				readonly phase: "PRE_OPEN" | "POST_CLOSE";
+				readonly historical?: boolean;
+				/** Undefined requests verification from the journal. Null means the supplied snapshot was unverifiable. */
+				readonly ledgerHash?: string | null | undefined;
+		  }
 		| undefined;
 	readonly accountId?: string | undefined;
 	readonly signalDate?: string | undefined;
@@ -130,10 +137,45 @@ export function formatPlanProgressShort(progress: FormatPlanProgressInput): stri
 	return progress.progress_label || `计划 ${progress.planned_shares} 股`;
 }
 
+// The plan store preserves microseconds. Date.parse alone truncates a revision just after the cutoff.
+function planInstantMicros(value: string): bigint | null {
+	const match = /^(\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(
+		value,
+	);
+	if (!match || !isValidIsoCalendarDate(value.slice(0, 10))) return null;
+	const millis = Date.parse(`${match[1]}${match[3]}`);
+	return Number.isFinite(millis) ? BigInt(millis) * 1000n + BigInt((match[2] ?? "").padEnd(6, "0")) : null;
+}
+
 export async function listSignalPlans(
 	params: ListSignalPlansParams = {},
+	signal?: AbortSignal,
 ): Promise<readonly SignalPlanDetailResponse[]> {
+	const { accountId, valuation } = params;
+	let ledgerHash = valuation?.ledgerHash;
+	// Today has no ledger snapshot. Compare the plan projection against the visible
+	// historical events, never against the revision of the complete journal.
+	if (ledgerHash === null) throw new Error("无法核对历史账本");
+	// Cross-account screening can verify plan versions only. It must hide ledger progress.
+	if (valuation?.historical && accountId && !ledgerHash) {
+		const { snapshot } = await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
+			...(signal ? { signal } : {}),
+			params: {
+				path: { account_id: accountId },
+				query: { as_of_date: valuation.asOfDate, phase: valuation.phase, ledger_view: "historical" },
+			},
+		});
+		if (
+			snapshot.account_id !== accountId ||
+			snapshot.account_kind !== "manual" ||
+			snapshot.as_of !== ledgerDay(valuation.asOfDate, valuation.phase === "PRE_OPEN") ||
+			!snapshot.ledger_hash?.trim()
+		)
+			throw new Error("无法核对历史账本");
+		ledgerHash = snapshot.ledger_hash;
+	}
 	const data = await apiClient.get("/api/v1/portfolio/signal-plans", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				...(params.valuation ? { as_of_date: params.valuation.asOfDate, phase: params.valuation.phase } : {}),
@@ -147,9 +189,21 @@ export async function listSignalPlans(
 	if (
 		!Array.isArray(data.plans) ||
 		data.plans.some((plan) => params.accountId && plan.account_id !== params.accountId) ||
-		(params.valuation?.ledgerHash && params.valuation.ledgerHash !== data.ledger_hash)
+		(ledgerHash && ledgerHash !== data.ledger_hash)
 	)
 		throw new Error("计划与账户流水不一致，请重新核对");
+	if (valuation?.historical) {
+		// Mirror clock_to_shanghai_cutoff. A plan-only edit leaves the ledger hash unchanged.
+		const time = valuation.phase === "PRE_OPEN" ? "09:00:00" : "20:30:00";
+		const cutoff = planInstantMicros(`${valuation.asOfDate}T${time}+08:00`);
+		if (cutoff === null) throw new Error("历史计划的查询时点无效，请重新选择日期");
+		for (const plan of data.plans) {
+			const created = planInstantMicros(plan.created_at);
+			const updated = planInstantMicros(plan.updated_at);
+			if (created === null || updated === null || created > updated || updated > cutoff)
+				throw new Error("无法核对该时点的历史计划版本，请切换时点或返回实时核对");
+		}
+	}
 	return data.plans;
 }
 
@@ -431,6 +485,12 @@ export interface SizingCapitalBasisResult {
 	readonly paperOptions: readonly SizingPaperOption[];
 }
 
+function ledgerDay(day: string, preOpen: boolean) {
+	const bound = new Date(`${day}T00:00:00Z`);
+	if (preOpen) bound.setUTCDate(bound.getUTCDate() - 1);
+	return bound.toISOString().slice(0, 10);
+}
+
 function checkedEquity(
 	snapshot: {
 		account_id: string;
@@ -443,13 +503,11 @@ function checkedEquity(
 	accountId: string,
 	clock: { day: string; preOpen: boolean },
 ) {
-	const bound = new Date(`${clock.day}T00:00:00Z`);
-	if (clock.preOpen) bound.setUTCDate(bound.getUTCDate() - 1);
 	const equity = Number(snapshot.total_value);
 	if (
 		snapshot.account_id !== accountId ||
 		snapshot.account_kind !== kind ||
-		snapshot.as_of !== bound.toISOString().slice(0, 10) ||
+		snapshot.as_of !== ledgerDay(clock.day, clock.preOpen) ||
 		!snapshot.valuation_complete ||
 		!isNonNegativeDecimal(snapshot.total_value) ||
 		!(equity > 0)

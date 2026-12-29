@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -561,6 +561,41 @@ describe("BacktestListPage", () => {
 	});
 });
 
+it("identifies same-version runs before selecting one, distinguishing missing and zero benchmark summaries", async () => {
+	sessionStorage.clear();
+	const ids = ["a", "b", "c", "d"].map((ch) => "1".repeat(63) + ch);
+	const requests: string[] = [];
+	server.use(
+		http.get("/api/v1/backtests/runs", () =>
+			HttpResponse.json({
+				data: ids.map((id, i) => ({
+					...LIVE_RUNS[1],
+					run_id: id,
+					strategy_version: "2.1",
+					start_date: "2026-01-01",
+					end_date: i === 2 ? "2026-04-30" : "2026-05-11",
+					benchmark_return: i === 2 ? null : i === 1 ? 0 : 0.025,
+				})),
+			}),
+		),
+		http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
+			requests.push(String(params["id"]));
+			return HttpResponse.json({ data: mockBacktestReport });
+		}),
+	);
+	const user = userEvent.setup();
+	render(<BacktestListPage />, { wrapper });
+	const date = await screen.findByText("26-01-01 ~ 26-04-30");
+	const row = within(date.closest("tr")!);
+	expect(row.getByText(/v2.1/)).toBeVisible();
+	expect(row.getByText(/基准待核/)).toBeVisible();
+	expect(screen.getByText(/基准摘要.*0[.]00%$/)).toBeVisible();
+	await user.click(row.getByRole("button", { name: /…1111111c/ }));
+	expect(row.getByText(ids[2]!)).toBeVisible();
+	expect(row.getByRole("button", { name: `选择回测 ${ids[2]}` })).toHaveAttribute("aria-pressed", "false");
+	expect(requests.filter((x) => x !== ids[0])).toEqual([]);
+});
+
 it("reopens page two and the chosen run from the same 47-row catalogue", async () => {
 	const rows = Array.from({ length: 47 }, (_, i) => ({
 		run_id: `r-${i + 1}`,
@@ -599,7 +634,8 @@ it("reopens page two and the chosen run from the same 47-row catalogue", async (
 	const user = userEvent.setup();
 	const first = render(<BacktestListPage />, { wrapper });
 	expect(await screen.findByRole("button", { name: "选择回测 r-1" })).toBeInTheDocument();
-	expect(screen.getByText(/15 已完成/)).toBeInTheDocument();
+	expect(screen.getByText(/15 已完成/)).toHaveTextContent("47 条 · 15 已完成 · 1 进行中 · 23 失败 · 8 取消");
+	expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("本页 20 条");
 	await user.click(screen.getByRole("button", { name: "下一页" }));
 	await user.click(await screen.findByRole("button", { name: "选择回测 r-25" }));
 	first.unmount();

@@ -1,20 +1,23 @@
+import { useState } from "react";
 import { RankCrossingLegend, RankTrajectoryCell } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { IdentityText } from "@/components/ui/identity-text";
 import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
 import type {
 	ScreenerCandidateResponse,
 	ScreenerChangeItemResponse,
 	ScreenerChangeSourceResponse,
 } from "../api/screener";
-import { comparisonPriceDate } from "../model/screener-view-types";
+import { comparisonPriceDate, type ScreenerManualAccountOption } from "../model/screener-view-types";
 
 export interface ScreenerInspectorPaneProps {
 	readonly priceLabel: string;
 	readonly mode: "changes" | "run";
 	readonly focusedChange: ScreenerChangeItemResponse | null;
 	readonly focusedCandidate: ScreenerCandidateResponse | null;
-	readonly syncedPlan: SignalPlanDetailResponse | null;
+	readonly plans: readonly SignalPlanDetailResponse[] | undefined;
+	readonly manualAccounts: readonly ScreenerManualAccountOption[];
 	readonly k1: number;
 	readonly k2: number;
 	readonly maxRank: number;
@@ -22,6 +25,60 @@ export interface ScreenerInspectorPaneProps {
 	readonly isHistoricalReadOnly: boolean;
 	readonly onOpenPlanModal: (row: ScreenerChangeItemResponse, src: ScreenerChangeSourceResponse) => void;
 	readonly onOpenQuickChart: () => void;
+}
+
+function PlanDates({ plan }: { readonly plan: SignalPlanDetailResponse }) {
+	return (
+		<p className="font-tabular text-(--text-secondary)">
+			依据 {plan.basis_close_date} 收盘 · 最早执行 {plan.earliest_executable_date}
+		</p>
+	);
+}
+
+function PlanInspection({
+	plans,
+	manualAccounts,
+	isHistoricalReadOnly,
+}: Pick<ScreenerInspectorPaneProps, "plans" | "manualAccounts" | "isHistoricalReadOnly">) {
+	const [expanded, setExpanded] = useState(false);
+	const first = plans?.[0];
+	if (!plans || !first) return null;
+	const accountNames = new Map(manualAccounts.map((a) => [a.accountId, a.accountName]));
+	const sharedDates = plans.every(
+		(plan) =>
+			plan.basis_close_date === first.basis_close_date &&
+			plan.earliest_executable_date === first.earliest_executable_date,
+	);
+	return (
+		<section className="space-y-1 px-4 py-2 text-sm">
+			<Button type="button" size="sm" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+				{expanded ? "收起" : "核对"} {plans.length} 笔计划
+			</Button>
+			{!expanded && !isHistoricalReadOnly && plans.length === 1 && (
+				<p className="text-(--brand-accent-stamp-fg)">{formatPlanProgressShort(first.progress)}</p>
+			)}
+			{!expanded && (sharedDates ? <PlanDates plan={first} /> : <p>各笔依据日或执行日不同</p>)}
+			{expanded && (
+				<ul aria-label="已有计划" className="divide-y divide-(--border-subtle)">
+					{plans.map((plan) => (
+						<li key={plan.plan_id} className="space-y-0.5 break-all py-2 font-tabular">
+							<p>
+								账户 {accountNames.get(plan.account_id)} <IdentityText value={plan.account_id} /> ·{" "}
+								{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股
+							</p>
+							<PlanDates plan={plan} />
+							{!isHistoricalReadOnly && (
+								<p className="text-(--brand-accent-stamp-fg)">{formatPlanProgressShort(plan.progress)}</p>
+							)}
+							<p className="text-(--text-secondary)">
+								计划 <IdentityText value={plan.plan_id} /> · v{plan.plan_version}
+							</p>
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
+	);
 }
 
 /**
@@ -34,7 +91,8 @@ export function ScreenerInspectorPane({
 	mode,
 	focusedChange,
 	focusedCandidate,
-	syncedPlan,
+	plans,
+	manualAccounts,
 	k1,
 	k2,
 	maxRank,
@@ -140,12 +198,13 @@ export function ScreenerInspectorPane({
 							</li>
 						))}
 					</ul>
-					{syncedPlan && (
-						<p className="font-tabular text-(--brand-accent-stamp-fg)">
-							今日活跃计划进度：{formatPlanProgressShort(syncedPlan.progress)}
-						</p>
-					)}
 				</div>
+				<PlanInspection
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					key={focusedChange.instrument_id}
+					plans={plans}
+					manualAccounts={manualAccounts}
+				/>
 
 				{/* Primary Actions */}
 				<div className="mt-auto flex flex-col gap-2 px-4 py-3.5">
@@ -212,6 +271,12 @@ export function ScreenerInspectorPane({
 						</div>
 					</div>
 				</div>
+				<PlanInspection
+					isHistoricalReadOnly={isHistoricalReadOnly}
+					key={focusedCandidate.instrument_id}
+					plans={plans}
+					manualAccounts={manualAccounts}
+				/>
 				<div className="mt-auto flex items-center justify-between gap-2 px-4 py-3.5">
 					<Button type="button" size="xs" variant="outline" onClick={onOpenQuickChart} className="flex-1">
 						右侧快览 (Space)

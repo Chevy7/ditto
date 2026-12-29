@@ -1,4 +1,4 @@
-import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
+import { type BarPeriod, formatBarTimestamp } from "@/components/chart/cockpit/chart-data";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
@@ -86,6 +86,7 @@ export interface InstrumentChartToolbarProps {
 	readonly replaySupported: boolean;
 	readonly replayActive: boolean;
 	readonly replayCutoffIndex: number;
+	readonly replayCutoffTime: number | null;
 	readonly replayTotalBars: number;
 	readonly replayCanStepBack: boolean;
 	readonly replayCanStepForward: boolean;
@@ -234,7 +235,9 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 								</span>
 								<span data-answer-scope className="font-data text-(--text-tertiary)">
 									{props.mainPeriod === "daily" && "日线截至 "}
-									{effectiveAnswer.tradeDate}{" "}
+									{replayActive && props.replayCutoffTime !== null && intradaySelected
+										? formatBarTimestamp(props.replayCutoffTime, true)
+										: effectiveAnswer.tradeDate}{" "}
 									{props.mainPeriod === "daily"
 										? "收盘"
 										: props.mainPeriod === "weekly"
@@ -307,6 +310,10 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						options={BAR_PERIOD_OPTIONS}
 					/>
 				</div>
+
+				<span className="shrink-0 font-data text-(--text-secondary)">
+					{replayActive ? "[ / ] 本图逐柱" : "[ / ] 全局交易日"}
+				</span>
 
 				<div className="inline-flex items-center gap-1">
 					<Button
@@ -557,7 +564,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							data-testid="instrument-bar-replay-toggle"
 							onClick={onToggleReplay}
 						>
-							{replayActive ? `逐根推演 (${replayCutoffIndex + 1}/${replayTotalBars}) · 退出` : "逐根推演 [ / ]"}
+							{replayActive ? `逐根推演 (${replayCutoffIndex + 1}/${replayTotalBars}) · Esc 退出` : "逐根推演"}
 						</Button>
 						{replayActive && (
 							<>
@@ -565,6 +572,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 									type="button"
 									size="xs"
 									variant="outline"
+									aria-label="上一根 K 线"
 									disabled={!replayCanStepBack}
 									onClick={() => onStepReplay(-1)}
 								>
@@ -574,6 +582,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 									type="button"
 									size="xs"
 									variant="outline"
+									aria-label="下一根 K 线"
 									disabled={!replayCanStepForward}
 									onClick={() => onStepReplay(1)}
 								>

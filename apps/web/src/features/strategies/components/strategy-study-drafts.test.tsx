@@ -294,6 +294,80 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		});
 	});
 
+	it("keeps the 18 original months, bookmarks and unknown change after removing the only control", async () => {
+		let failed = false;
+		const draft = () => {
+			const scope = failed ? "failed_only" : "all_target_regime";
+			const rows = Array.from({ length: 18 }, (_, index) => {
+				const month = new Date(Date.UTC(2025, 6 + index, 1)).toISOString().slice(0, 7);
+				const raw = month === "2025-09" ? -0.02 : month === "2026-03" ? -0.03 : month === "2026-09" ? 0.1 : null;
+				return {
+					month,
+					raw_ic: raw ?? 0.04,
+					regime: raw === null ? "oscillation" : "crash",
+					post_filter_ic: null,
+					included: raw !== null && (!failed || raw < 0),
+				};
+			});
+			return {
+				study_id: "removed",
+				preset_key: "small-cap-quality-rev",
+				formula: "eq.close",
+				universe_scope: "csi800",
+				start_date: "2025-07-01",
+				end_date: "2026-12-15",
+				question_type: "crash_breadth",
+				validation_scope: scope,
+				ablated_months: [],
+				observation_months: rows.map((row) => row.month),
+				active_month: "2026-09",
+				origin_snapshot: { pinned_month: "2025-09", holding_period: 5, strategy_id: "strat-n3c", strategy_version: 2 },
+				updated_at: "2026-12-15T15:30:00Z",
+				scope_evaluation: {
+					validation_scope: scope,
+					target_regime: "crash",
+					rows,
+					paired_post_filter_month_count: 0,
+					paired_ratio_label: failed ? "0 / 2" : "0 / 3",
+					scope_ratio_label: failed ? "2 / 3" : "3 / 3",
+					included_count: failed ? 2 : 3,
+					mean_ic_delta: null,
+				},
+			};
+		};
+		server.use(
+			http.get("/api/v1/research/study-drafts", () => HttpResponse.json({ data: { drafts: [draft()] } })),
+			http.put("/api/v1/research/study-drafts/removed", async ({ request }) => {
+				const body = await request.json();
+				failed =
+					!!body &&
+					typeof body === "object" &&
+					"validation_scope" in body &&
+					body["validation_scope"] === "failed_only";
+				return HttpResponse.json({ data: draft() });
+			}),
+		);
+		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" initialStudyId="removed" initialMonth="2026-03" />);
+		const row = await screen.findByTestId("study-scope-row-2026-09");
+		const panel = screen.getByTestId("strategy-study-draft-panel");
+		expect(panel).toHaveTextContent("原策略 strat-n3c v2");
+		expect(panel).toHaveTextContent("工作室版本与保存时不同");
+		for (const [scope, label] of [
+			["all_target_regime", "0 / 3"],
+			["failed_only", "0 / 2"],
+			["all_target_regime", "0 / 3"],
+		] as const) {
+			if (failed !== (scope === "failed_only")) fireEvent.click(screen.getByTestId(`study-scope-toggle-${scope}`));
+			await waitFor(() => expect(screen.getByTestId("study-scope-paired-badge")).toHaveTextContent(label));
+			expect(screen.getAllByTestId(/^study-scope-row-/)).toHaveLength(18);
+			expect(screen.getByTestId("study-scope-row-2026-09")).toBe(row);
+			expect(row).toHaveTextContent("+0.100");
+			expect(panel).toHaveTextContent("保存时 2026-09 · 当前观察 2026-03 · 原固定 2025-09");
+			expect(panel).toHaveTextContent("缺同月有效对照，无法判断改善");
+			expect(screen.queryByRole("button", { name: /定位配对月/ })).toBeNull();
+		}
+	});
+
 	it("renders empty study drafts prompt and creates initial 3/3 study draft on click", async () => {
 		const user = userEvent.setup();
 		let created = false;
@@ -328,7 +402,11 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 					},
 				}),
 			),
-			http.post("/api/v1/research/study-drafts", () => {
+			http.post("/api/v1/research/study-drafts", async ({ request }) => {
+				expect(await request.json()).toMatchObject({
+					universe_scope: "all_stock",
+					origin_snapshot: { strategy_id: "strat-n3c", strategy_version: 1, asset_class: "stock", holding_period: 5 },
+				});
 				created = true;
 				return HttpResponse.json(
 					{

@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChartCockpitProps } from "@/components/chart";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan, vetoSignalPlan } from "@/entities/account";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
@@ -22,33 +23,52 @@ vi.mock("@/components/chart", async () => {
 	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
 	return {
 		...actual,
-		ChartCockpit: ({
+		ChartCockpit: function TestChart({
 			chartId,
 			series,
 			referenceLines,
 			trialLevels,
 			priceLabels,
 			identity,
+			initialView,
+			onViewClose,
 		}: {
+			readonly initialView?: ChartCockpitProps["initialView"];
+			readonly onViewClose?: ChartCockpitProps["onViewClose"];
 			readonly chartId: string;
 			readonly series: readonly { readonly bars: readonly unknown[] }[];
-			readonly trialLevels?: { readonly onTrialLevelChange?: (kind: "entry", value: number) => void } | null;
+			readonly trialLevels?: {
+				readonly entryLabel?: string;
+				readonly onTrialLevelChange?: (kind: "entry", value: number) => void;
+			} | null;
 			readonly referenceLines?: readonly { readonly id: string; readonly label: string }[];
 			readonly priceLabels?: readonly { readonly id: string; readonly label: string; readonly valueText: string }[];
 			readonly identity: { readonly period?: string | null };
-		}) => (
-			<div
-				data-testid={`mock-cockpit-${chartId}`}
-				data-period={identity.period ?? ""}
-				data-bar-count={String(series[0]?.bars.length ?? 0)}
-				data-ref-labels={(referenceLines ?? []).map((l) => l.label).join("|")}
-				data-price-labels={(priceLabels ?? []).map((l) => `${l.label} ${l.valueText}`).join("|")}
-			>
-				<button type="button" onClick={() => trialLevels?.onTrialLevelChange?.("entry", 60.01)}>
-					微调入场
-				</button>
-			</div>
-		),
+		}) {
+			useEffect(
+				() => () =>
+					onViewClose?.({
+						seriesDatasetKey: "fixture",
+						range: { from: -12.5, to: 2.1 },
+						pinnedTime: 1773100800,
+					}),
+				[onViewClose],
+			);
+			return (
+				<div
+					data-view={JSON.stringify(initialView)}
+					data-testid={`mock-cockpit-${chartId}`}
+					data-period={identity.period ?? ""}
+					data-bar-count={String(series[0]?.bars.length ?? 0)}
+					data-ref-labels={(referenceLines ?? []).map((l) => l.label).join("|")}
+					data-price-labels={(priceLabels ?? []).map((l) => `${l.label} ${l.valueText}`).join("|")}
+				>
+					<button type="button" onClick={() => trialLevels?.onTrialLevelChange?.("entry", 60.01)}>
+						微调{trialLevels?.entryLabel}
+					</button>
+				</div>
+			);
+		},
 	};
 });
 
@@ -67,6 +87,87 @@ afterEach(() => {
 });
 
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
+	it("从选股行重新进入保留周线，独立研究、其他观察日和显式日线互不继承", async () => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		const wrapper = createWrapper();
+		const input = { id: "1000001", source: "screener", observeDate: "2026-12-14" } as const;
+		const first = render(<InstrumentChartView {...input} />, { wrapper });
+		await screen.findByTestId("chart-decision-rail");
+		await user.click(screen.getByRole("button", { name: "周" }));
+		const expectPeriod = async (period: string) => {
+			await waitFor(() =>
+				expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", period),
+			);
+		};
+		await expectPeriod("weekly");
+		first.unmount();
+		const independent = render(<InstrumentChartView id={input.id} observeDate={input.observeDate} />, { wrapper });
+		await expectPeriod("daily");
+		independent.unmount();
+		const otherDay = render(<InstrumentChartView {...input} observeDate="2026-12-15" />, { wrapper });
+		await expectPeriod("daily");
+		otherDay.unmount();
+		const reopened = render(<InstrumentChartView {...input} />, { wrapper });
+		await expectPeriod("weekly");
+		const chart = () => screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		expect(chart().getAttribute("data-view")).toContain('"pinnedTime":1773100800');
+		reopened.unmount();
+		render(<InstrumentChartView {...input} initialPeriod="daily" />, { wrapper });
+		await expectPeriod("daily");
+		expect(chart()).not.toHaveAttribute("data-view");
+	});
+
+	it("同一路由切到无来源研究也重置周期，返回原证券还原", async () => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		const task = <InstrumentChartView id="1000001" source="screener" observeDate="2026-12-12" />;
+		const mounted = render(task, { wrapper: createWrapper() });
+		await screen.findByTestId("chart-decision-rail");
+		await user.click(screen.getByRole("button", { name: "周" }));
+		const chart = () => screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "weekly"));
+		mounted.rerender(<InstrumentChartView id="1000001" observeDate="2026-12-12" />);
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "daily"));
+		expect(chart()).not.toHaveAttribute("data-view");
+		mounted.rerender(task);
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "weekly"));
+	});
+	it("同一入口换数据版本后，旧视窗、周期和锚点同时失效", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		const task = { id: "1000001", source: "screener", observeDate: "2026-12-11" } as const;
+		const first = render(<InstrumentChartView {...task} initialPeriod="weekly" />, { wrapper: createWrapper() });
+		await screen.findByTestId("chart-decision-rail");
+		await screen.findByTestId("mock-cockpit-instrument-candles-1000001");
+		first.unmount();
+		server.use(
+			http.get("/api/v1/instruments/:id/chart", ({ request }) =>
+				HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						period: new URL(request.url).searchParams.get("period"),
+						adjustment: "none",
+						bars: [],
+						sources: ["tushare"],
+						source_snapshot_ids: ["new-version"],
+						calendar_snapshot_ids: ["calendar-exact-1"],
+						as_of: "2026-12-15T08:00:00Z",
+						knowledge_cutoff: "2026-12-15T08:00:00Z",
+						publication_cutoff: "2026-12-15T08:00:00Z",
+						missing_sessions: [],
+						missing_adjustment_sessions: [],
+						latest_price_date: null,
+						stale_reason: null,
+					},
+				}),
+			),
+		);
+		render(<InstrumentChartView {...task} />, { wrapper: createWrapper() });
+		await screen.findByText(/数据快照已变化/);
+		const chart = () => screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "daily"));
+		expect(chart()).not.toHaveAttribute("data-view");
+	});
 	it("defaults to '明日候选' from Screener, saves observation to SQLite, switches to '已有计划' in-place preserving timeframe/window, and hides switcher when only one object exists", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
@@ -134,6 +235,8 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 
 		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"
 		expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		expect(rail).toHaveTextContent("计划卖出价");
+		expect(rail).toHaveTextContent("试算卖出 / 止损");
 		expect(rail).toHaveTextContent("12-15 计划 · 依据 12-14 收盘");
 		expect(rail).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
 		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
@@ -145,17 +248,17 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		);
 		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
 		expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001").getAttribute("data-ref-labels")).toContain(
-			"计划入场",
+			"计划卖出",
 		);
 		expect(screen.getByTestId("chart-dual-object-switch-btn")).toHaveTextContent("切回明日候选");
 
 		const readLabels = () =>
 			screen.getByTestId("mock-cockpit-instrument-candles-1000001").getAttribute("data-price-labels");
-		expect(readLabels()).toContain("计划+试算入场 60.00");
+		expect(readLabels()).toContain("计划+试算卖出 60.00");
 		expect(readLabels()).toContain("计划+试算止损 55.00");
-		await user.click(screen.getByRole("button", { name: "微调入场" }));
-		expect(readLabels()).toContain("计划入场 60.00");
-		expect(readLabels()).not.toContain("计划+试算入场");
+		await user.click(screen.getByRole("button", { name: "微调试算卖出" }));
+		expect(readLabels()).toContain("计划卖出 60.00");
+		expect(readLabels()).not.toContain("计划+试算卖出");
 		expect(readLabels()).toContain("计划+试算止损 55.00");
 
 		// When only ONE object exists (no today plan), switcher MUST NOT render
@@ -213,6 +316,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		"no-account",
 		"vetoed",
 		"historical",
+		"late-booking",
 		"wrong-date",
 		"future-close",
 		"wrong-version",
@@ -237,7 +341,30 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		if (kind === "future-close") useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
 		if (kind.startsWith("screener") || kind === "live")
 			useQueryClockStore.getState().setLiveBoundary("2026-12-16", "PRE_OPEN");
-		if (kind === "historical") useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		if (kind === "historical" || kind === "late-booking") {
+			useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+			server.use(
+				http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+					const query = new URL(request.url).searchParams;
+					if (
+						query.get("ledger_view") !== "historical" ||
+						query.get("phase") !== "POST_CLOSE" ||
+						query.get("as_of_date") !== date
+					)
+						return HttpResponse.error();
+					return HttpResponse.json({
+						data: {
+							snapshot: {
+								account_id: "manual-a",
+								account_kind: "manual",
+								as_of: date,
+								ledger_hash: kind === "late-booking" ? "before" : "account-ledger:sha256:189c7d3e5f284f55",
+							},
+						},
+					});
+				}),
+			);
+		}
 		if (kind !== "no-plan") {
 			await upsertSignalPlan({
 				plan_id: "chart-plan",
@@ -280,6 +407,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			"no-account": "原计划已过期",
 			vetoed: "该计划已否决",
 			historical: "历史只读",
+			"late-booking": "计划或候选读取失败",
 			"wrong-date": "原计划已过期",
 			"future-close": "原计划已过期",
 			"wrong-version": "原计划已过期",
@@ -288,6 +416,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			live: "12-15 计划 · 依据 12-14 收盘",
 		};
 		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
+		if (kind === "late-booking") expect(screen.queryByTestId("instrument-meta-plan-progress")).not.toBeInTheDocument();
 		if (kind === "live" || kind === "historical") {
 			expect(chartReads.length).toBeGreaterThan(0);
 			for (const r of chartReads) expect([r.get("as_of_date"), r.get("phase")]).toEqual([date, "POST_CLOSE"]);

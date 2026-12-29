@@ -26,6 +26,7 @@ import { FactorMonthlyIcSlider } from "./factor-monthly-ic-slider";
 import { FactorResearchQuestionsPanel } from "./factor-research-questions-panel";
 import { RollingRidgeWeightsChart } from "./rolling-ridge-weights-chart";
 import type { ScratchpadEntry } from "./scratchpad-storage";
+import type { StudyProcessing } from "./study-evaluation";
 
 export interface FactorQuickChartSelection {
 	readonly instrumentId: number;
@@ -68,7 +69,8 @@ export interface FactorQuadrantDiagnosticsProps {
 	readonly onOpenQuickChart?: (selection: FactorQuickChartSelection) => void;
 	readonly presetKey?: string | undefined;
 	readonly assetClass?: "stock" | "etf" | undefined;
-	readonly universeScope?: string | undefined;
+	readonly universeScope: string;
+	readonly processing: StudyProcessing;
 	readonly startDate?: string | undefined;
 	readonly endDate?: string | undefined;
 	readonly validationTarget?: string;
@@ -147,7 +149,8 @@ export function FactorQuadrantDiagnostics({
 	onOpenQuickChart,
 	presetKey = "custom-factor",
 	assetClass = "stock",
-	universeScope = "csi800",
+	universeScope,
+	processing,
 	startDate = "2024-01-01",
 	endDate = "2026-10-15",
 	validationTarget = "急跌",
@@ -717,6 +720,7 @@ export function FactorQuadrantDiagnostics({
 								presetKey={presetKey}
 								assetClass={assetClass}
 								universeScope={universeScope}
+								processing={processing}
 								startDate={startDate}
 								endDate={endDate}
 								regimeHighlight={regimeHighlight}
@@ -847,6 +851,7 @@ export function FactorQuadrantDiagnostics({
 								presetKey={presetKey}
 								assetClass={assetClass}
 								universeScope={universeScope}
+								processing={processing}
 								startDate={startDate}
 								endDate={endDate}
 								regimeHighlight={regimeHighlight}

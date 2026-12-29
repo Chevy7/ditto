@@ -36,12 +36,12 @@ export function useInstrumentPlan(
 	const exact = source === "signals" || Boolean(planId);
 	const linked = !exact || Boolean(planId && accountId && planVersion && (source !== "signals" || anchor));
 	const owner = accountId ?? context?.today_plan_object?.account_id ?? undefined;
-	const enabled = valid && linked && Boolean(date);
+	const enabled = valid && linked && Boolean(date) && (!historical || !!owner);
 	const progress = useSignalPlansProgress({
-		isReopening: exact,
+		isReopening: exact || historical,
 		accountId: owner,
 		instrumentId: valid ? instrumentId : undefined,
-		...(date ? { valuation: { asOfDate: date, phase } } : {}),
+		...(date ? { valuation: { asOfDate: date, phase, historical } } : {}),
 		enabled,
 	});
 	const wanted = planId ?? context?.today_plan_object?.plan_id;
@@ -68,7 +68,9 @@ export function useInstrumentPlan(
 	const choices = due.length ? due : rows;
 	const syncedPlan = !failed && choices.length === 1 ? choices[0] : undefined;
 	const dualContext =
-		context && (failed || exact) && (!syncedPlan || context.today_plan_object?.plan_id !== syncedPlan.plan_id)
+		context &&
+		(failed || exact || historical) &&
+		(!syncedPlan || context.today_plan_object?.plan_id !== syncedPlan.plan_id)
 			? { ...context, today_plan_object: null, has_both_objects: false }
 			: (context ?? null);
 	return { syncedPlan, dualContext, fetching, failed, retry, clockDate: date ?? anchor };

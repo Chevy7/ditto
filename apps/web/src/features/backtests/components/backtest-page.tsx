@@ -615,7 +615,7 @@ function ReportWorkspace({
 							>
 								<WorkbenchPanel
 									title="多运行区间与固定日对比台"
-									description="12-03 定案：实/虚/点线型 + 右端直标 + 框选区间（pp 差值）+ 固定日按证券并排逐笔与费用。"
+									description="按线型和右端标签辨认运行。框选区间核对收益差（百分点），固定交易日后可按证券比对成交与费用。"
 								>
 									{routeSearch.invalidRuns ? (
 										<p role="alert">对比链接中的报告标识无效、重复或超过 8 份。请回到回测目录重新选择。</p>

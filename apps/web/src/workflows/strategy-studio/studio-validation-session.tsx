@@ -92,7 +92,7 @@ function useSubmission(strategyId: string) {
 function ValidationSession(props: Props) {
 	const { ticket, restored, sending, error, start, reconcile } = useSubmission(props.strategyId);
 	const id = ticket?.runId ?? "";
-	const detail = useBacktestRun(id, "follow");
+	const detail = useBacktestRun(id, ticket?.key === restored.ticket?.key ? "follow" : "studio");
 	const run = detail.data;
 	const mismatch =
 		run &&

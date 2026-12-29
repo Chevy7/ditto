@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
+	undoLastSignalPlanLeg,
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
 } from "@/entities/account";
@@ -296,9 +297,143 @@ describe("Reopening a dated signal", () => {
 	});
 });
 
+// The shared plan fixture writes legs, but its default ledger only contains opening cash.
+// Reflect the expected postings independently on the account read, with the actual attempt keys.
+function serveFillLedger(
+	planId: string,
+	signal: typeof EXIT_SIGNAL,
+	fills: readonly { shares: number; time: string }[],
+) {
+	const events: Record<string, unknown>[] = [];
+	let index = 0;
+	const entry = (seq: number) => `manual-evt-${planId}-${seq}`;
+	server.use(
+		http.post(`/api/v1/portfolio/signal-plans/${planId}/:action`, ({ request, params }) => {
+			const base = {
+				account_id: "manual-a",
+				account_kind: "manual",
+				trade_date: signal.signal_date,
+				idempotency_key: request.headers.get("Idempotency-Key"),
+			};
+			if (params["action"] === "book") {
+				const fill = fills[index++];
+				if (!fill) throw new Error("Unexpected booking");
+				events.push({
+					...base,
+					event_type: "sell",
+					event_id: entry(index),
+					signal_id: signal.signal_id,
+					instrument_id: signal.instrument_id,
+					price: String(signal.reference_price),
+					quantity: String(fill.shares),
+					executed_at: fill.time,
+				});
+			} else if (params["action"] === "undo-last-leg") {
+				events.push({
+					...base,
+					event_type: "reversal",
+					event_id: `rev-${entry(index)}`,
+					reverses_event_id: entry(index),
+				});
+			}
+		}),
+		http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+			HttpResponse.json({
+				data: {
+					snapshot: {
+						account_id: "manual-a",
+						account_kind: "manual",
+						as_of: signal.signal_date,
+						valuation_complete: true,
+						total_value: "100000.00",
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						cash: { available: "80885.00" },
+						positions: [],
+					},
+					events,
+				},
+			}),
+		),
+	);
+}
+
 describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview & 3 Presets", () => {
+	it("keeps invalid fill quantities editable without calculating or confirming them and rechecks the booked remainder", async () => {
+		const user = userEvent.setup();
+		const signal = { ...EXIT_SIGNAL, signal_id: "sell-quantity", instrument_id: 771008, reference_price: 106.9 };
+		serveFillLedger("p-quantity", signal, [{ shares: 300, time: "10:15:00" }]);
+		await upsertSignalPlan({
+			plan_id: "p-quantity",
+			account_id: "manual-a",
+			signal_id: signal.signal_id,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 106.9,
+			stop_price: 96.9,
+		});
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signals: [signal], signal_date: signal.signal_date, active_strategy_count: 1, veto_count: 0 },
+				}),
+			),
+		);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		const panel = await screen.findByTestId("signal-plan-execution-panel");
+		const input = within(panel).getByLabelText("本笔成交股数");
+		const confirm = within(panel).getByTestId("plan-confirm-checkbox");
+		const edit = (value: string) => fireEvent.change(input, { target: { value } });
+		const assertInvalid = (value: string, max: number) => {
+			edit(value);
+			expect(input).toHaveDisplayValue(value);
+			expect(input).toHaveAttribute("aria-invalid", "true");
+			expect(input).toHaveAccessibleDescription(new RegExp(`1.*${max} 股`));
+			expect(confirm).toHaveAttribute("aria-disabled", "true");
+			expect(within(panel).queryByRole("link", { name: /风险/ })).toBeNull();
+			expect(panel).not.toHaveTextContent("若登记");
+			expect(within(panel).getByTestId("plan-1r-ratio-4dp")).not.toHaveTextContent("%");
+			expect(within(panel).queryByRole("table")).toBeNull();
+		};
+		for (const value of ["", "0", "701", "300700", "0.5"]) assertInvalid(value, 700);
+		edit("300");
+		expect(input).not.toHaveAttribute("aria-invalid", "true");
+		expect(panel).toHaveTextContent("若登记本笔草稿后余 400 股");
+		expect(within(panel).getByRole("table")).toHaveTextContent("¥32,070");
+		expect(within(panel).getByRole("link", { name: /风险/ }).getAttribute("href")).toContain("shares=300");
+		await user.click(confirm);
+		await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toBeEnabled());
+		server.use(
+			http.get(
+				"/api/v1/portfolio/accounts/manual-a/ledger",
+				() => HttpResponse.json({ detail: "ledger unavailable" }, { status: 503 }),
+				{ once: true },
+			),
+		);
+		await user.click(screen.getByTestId("plan-book-leg-btn"));
+		const retry = await screen.findByRole("button", { name: "重新读取账户与计划" });
+		expect(screen.getByTestId("signals-feedback")).toHaveTextContent(/登记回执.*待核/);
+		expect(screen.getByTestId("signals-feedback")).not.toHaveTextContent("已同步");
+		expect(panel).not.toBeVisible();
+		await user.click(retry);
+		await waitFor(() => expect(panel).toHaveTextContent("已登记 300 股，当前剩余 400 股"));
+		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("已核对登记回执"));
+		assertInvalid("401", 400);
+		edit("400");
+		expect(panel).toHaveTextContent("若登记本笔草稿后余 0 股");
+		expect(within(panel).getByRole("table")).toHaveTextContent("¥42,760");
+	});
+
 	it("executes 700-share multi-fill conservation, hides veto/resize on confirm, preserves Tab muscle memory, distinguishes withdraw vs immutable reversal undo", async () => {
 		const user = userEvent.setup();
+		serveFillLedger("plan-exit-700", EXIT_SIGNAL, [
+			{ shares: 400, time: "10:15:00" },
+			{ shares: 200, time: "10:40:00" },
+			{ shares: 200, time: "10:40:00" },
+		]);
 		await upsertSignalPlan({
 			plan_id: "plan-exit-700",
 			account_id: "manual-a",
@@ -985,18 +1120,25 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		server.use(
 			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) => {
 				const url = new URL(request.url);
+				const historical = url.searchParams.get("ledger_view") === "historical";
 				return HttpResponse.json({
 					data: {
 						snapshot: {
 							account_id: String(params["accountId"]),
-							account_type: "manual",
-							as_of_date: url.searchParams.get("as_of_date") ?? "2026-12-15",
+							account_kind: "manual",
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+							as_of: url.searchParams.get("as_of_date") ?? "2026-12-15",
 							valuation_complete: true,
 							total_value: "250000.00",
-							cash: { available: "238000.00", frozen: "0.00", settled: "238000.00", unsettled: "0.00" },
+							cash: {
+								available: historical ? "208000.00" : "238000.00",
+								frozen: "0.00",
+								settled: "238000.00",
+								unsettled: "0.00",
+							},
 							positions: [],
 						},
-						events: [{ event_id: "evt-sell", event_type: "sell", trade_date: "2026-12-15" }],
+						events: historical ? [] : [{ event_id: "evt-sell", event_type: "sell", trade_date: "2026-12-15" }],
 					},
 				});
 			}),
@@ -1059,6 +1201,179 @@ it("keeps an unknown plan read out of the new-plan path and retries the same acc
 	await user.click(retry);
 	await waitFor(() => expect(screen.getByTestId("plan-confirm-checkbox")).toBeEnabled());
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际");
+});
+
+it.each([
+	["book", "other request"],
+	["book", "wrong signal"],
+	["book", "wrong price"],
+	["undo-last-leg", "other request"],
+	["undo-last-leg", "wrong original entry"],
+] as const)(
+	"keeps a lost %s locked on %s until the original key and plan agree, without a second POST",
+	async (operation, mismatch) => {
+		const reversing = operation === "undo-last-leg";
+		const user = userEvent.setup();
+		const account = "manual-a";
+		const signal = { ...EXIT_SIGNAL, instrument_id: 771010, signal_id: "lost-receipt" };
+		const plan = await upsertSignalPlan({
+			plan_id: "lost-book",
+			signal_id: signal.signal_id,
+			account_id: account,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+		});
+		await confirmSignalPlanLeg(plan.plan_id, { shares: 400, price: 60, executed_at: "10:15:00" });
+		await bookSignalPlanLeg(plan.plan_id);
+		const confirmed = await confirmSignalPlanLeg(plan.plan_id, { shares: 200, price: 60, executed_at: "10:40:00" });
+		const booked = await bookSignalPlanLeg(plan.plan_id);
+		const undo = await undoLastSignalPlanLeg(plan.plan_id);
+		const before = reversing ? booked.plan : confirmed;
+		const updated = { ...(reversing ? undo.plan : booked.plan), plan_version: before.plan_version + 1 };
+		const event = {
+			event_id: reversing ? undo.restored_draft.reversal_entry_id : booked.booked_leg.manual_entry_id,
+			event_type: reversing ? "reversal" : "sell",
+			account_id: account,
+			account_kind: "manual",
+			signal_id: reversing ? null : signal.signal_id,
+			instrument_id: reversing ? null : signal.instrument_id,
+			quantity: reversing ? "0" : "2E+2",
+			price: reversing ? "0.0000" : "60.0000",
+			trade_date: signal.signal_date,
+			executed_at: reversing ? null : "10:40:00",
+			reverses_event_id: reversing ? booked.booked_leg.manual_entry_id : null,
+		};
+		let key: string | null = null;
+		let verified = false;
+		let writes = 0;
+		const hash = () => (key ? "account-ledger:sha256:189c7d3e5f284f56" : "account-ledger:sha256:189c7d3e5f284f55");
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signals: [signal], signal_date: signal.signal_date, active_strategy_count: 1, veto_count: 0 },
+				}),
+			),
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: account,
+							account_kind: "manual",
+							as_of: signal.signal_date,
+							valuation_complete: true,
+							total_value: "100000.00",
+							ledger_hash: hash(),
+							cash: { available: !!key !== reversing ? "46000" : "34000" },
+							positions: [],
+						},
+						events: key
+							? [
+									{
+										...event,
+										idempotency_key: !verified && mismatch === "other request" ? "other-request" : key,
+										...(!verified && mismatch === "wrong signal" ? { signal_id: "different" } : {}),
+										...(!verified && mismatch === "wrong price" ? { price: "60.0100" } : {}),
+										...(!verified && mismatch === "wrong original entry" ? { reverses_event_id: "earlier" } : {}),
+									},
+								]
+							: [],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [key ? updated : before], ledger_hash: hash() } }),
+			),
+			http.post(`/api/v1/portfolio/signal-plans/lost-book/${operation}`, ({ request }) => {
+				writes++;
+				key = request.headers.get("Idempotency-Key");
+				return HttpResponse.error();
+			}),
+		);
+		const view = render(<SignalsPage />, { wrapper: createWrapper() });
+		const action = await screen.findByTestId(reversing ? "plan-undo-last-leg-btn" : "plan-book-leg-btn");
+		await waitFor(() => expect(action).toBeEnabled());
+		await user.click(action);
+		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("结果未知"));
+		const verify = await screen.findByRole("button", { name: "核对回执" });
+		expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeDisabled();
+		expect(screen.getByTestId("plan-confirm-checkbox")).toHaveAttribute("aria-disabled", "true");
+		verified = true;
+		await user.click(verify);
+		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent(event.event_id));
+		expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "核对回执" })).toBeNull();
+		expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
+		if (reversing) {
+			expect(screen.getByTestId("plan-undo-last-leg-btn")).toHaveTextContent("撤销第 1 笔");
+			expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
+			view.unmount();
+			render(<SignalsPage />, { wrapper: createWrapper() });
+			await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200));
+			expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:40:00");
+		}
+		expect(writes).toBe(1);
+	},
+);
+
+it("does not apply a delayed confirmation to another selected signal or its draft", async () => {
+	const user = userEvent.setup();
+	let resolve = () => {};
+	const promise = new Promise<void>((resume) => {
+		resolve = resume;
+	});
+	const signal = { ...EXIT_SIGNAL, instrument_id: 771011, signal_id: "delayed" };
+	await upsertSignalPlan({
+		plan_id: "delayed",
+		account_id: "manual-a",
+		signal_id: signal.signal_id,
+		signal_date: signal.signal_date,
+		basis_close_date: "2026-10-14",
+		earliest_executable_date: signal.signal_date,
+		instrument_id: signal.instrument_id,
+		side: "sell",
+		planned_shares: 700,
+		plan_price: 60,
+	});
+	let reads = 0;
+	let writes = 0;
+	server.use(
+		http.get("/api/v1/portfolio/signals/today", () =>
+			HttpResponse.json({
+				data: {
+					signals: [signal, BUY_SMIC_SIGNAL],
+					signal_date: signal.signal_date,
+					active_strategy_count: 1,
+					veto_count: 0,
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/signal-plans", () => {
+			reads++;
+		}),
+		http.post("/api/v1/portfolio/signal-plans/delayed/confirm", async () => {
+			writes++;
+			await promise;
+		}),
+	);
+	render(<SignalsPage />, { wrapper: createWrapper() });
+	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(700));
+	await user.click(screen.getByTestId("plan-confirm-checkbox"));
+	await waitFor(() => expect(writes).toBe(1));
+	await user.click(screen.getByText("中芯国际"));
+	await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际"));
+	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "113" } });
+	const previous = reads;
+	resolve();
+	await waitFor(() => expect(reads).toBeGreaterThan(previous));
+	await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+	expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(113);
+	expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
+	expect(screen.queryByText(/已确认本笔成交待登记/)).toBeNull();
 });
 
 it("keeps the old clock input on a stale withdrawal and only adopts the replacement after explicit reread", async () => {
@@ -1157,8 +1472,8 @@ it("creates a first same-day plan from the actual prior close, then rejects an u
 		{ wrapper: createWrapper() },
 	);
 	const confirm = await screen.findByTestId("plan-confirm-checkbox");
-	await waitFor(() => expect(confirm).toBeEnabled());
 	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(0));
+	expect(confirm).toHaveAttribute("aria-disabled", "true");
 	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "100" } });
 	fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:21:00" } });
 	await user.click(confirm);
@@ -1196,6 +1511,128 @@ it.each([
 			draftShares: 500,
 		});
 		expect(result.shrink?.shares ?? null).toBe(expected);
+	},
+);
+
+it.each([1012.03, 1012.04])(
+	"shows the 7.04 ETF fee and guards both exports with exactly %s available",
+	async (cash) => {
+		const user = userEvent.setup();
+		const row = {
+			...BUY_SMIC_SIGNAL,
+			signal_id: "fee-etf",
+			instrument_id: 510300,
+			ticker: "510300.SH",
+			name: "沪深300ETF",
+			asset_class: "etf",
+			price_increment: 0.001,
+			reference_price: 10.05,
+		};
+		await upsertSignalPlan({
+			plan_id: "fee",
+			account_id: "manual-a",
+			signal_id: row.signal_id,
+			signal_date: row.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: row.signal_date,
+			instrument_id: row.instrument_id,
+			side: "buy",
+			planned_shares: 100,
+			plan_price: 10.05,
+			stop_price: 10,
+		});
+		const short = cash === 1012.03;
+		const hash = "account-ledger:sha256:189c7d3e5f284f55";
+		const order = {
+			instrument_id: 510300,
+			plan_id: "fee",
+			ticker: row.ticker,
+			name: row.name,
+			side: "buy",
+			quantity: 100,
+			price: "10.05",
+			price_increment: "0.001",
+			estimated_fee: "7.04",
+		};
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signals: [row],
+						signal_date: row.signal_date,
+						active_strategy_count: 1,
+						veto_count: 0,
+						lake_generation_id: 18,
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-a",
+							account_kind: "manual",
+							as_of: row.signal_date,
+							valuation_complete: true,
+							total_value: "100000.00",
+							ledger_hash: hash,
+							cash: { available: String(cash) },
+							positions: [],
+						},
+						events: [],
+					},
+				}),
+			),
+			http.post<Record<string, string>, { phase: string; as_of_date: string }>(
+				"/api/v1/portfolio/signals/batch-simulate",
+				async ({ request }) => {
+					const { phase, as_of_date } = await request.json();
+					return HttpResponse.json({
+						data: {
+							phase,
+							as_of_date,
+							account_id: "manual-a",
+							lake_generation_id: 18,
+							ledger_hash: hash,
+							starting_cash: cash,
+							baseline_confirmed_cash: cash,
+							full_batch_cash: cash - 1005,
+							buys_first_cash: cash - 1005,
+							leave_one_out_cash_options: [
+								{ ...order, fixed_cash_delta: 0, cash_after_removing: cash, removable_shares: 100 },
+							],
+							order_check: {
+								signal_date: row.signal_date,
+								fee_rate: "0.007",
+								required_cash: "1012.04",
+								pending_buy_reserve: "0",
+								shortfall: short ? "0.01" : "0",
+								reasons: short ? ["可用现金缺 0.01 元。未登记卖款不计入"] : [],
+								rows: [order],
+							},
+						},
+					});
+				},
+			),
+		);
+		render(
+			<SignalsPage
+				initialViewMode="batch"
+				receipt={{ accountId: "manual-a", signalId: row.signal_id, signalDate: row.signal_date }}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const select = await screen.findByTestId("signal-batch-check-fee-etf");
+		fireEvent.change(screen.getByLabelText("指令预估费率百分比"), { target: { value: "0.70" } });
+		await user.click(select);
+		const summary = screen.getByTestId("signals-order-check");
+		await waitFor(() => expect(summary).toHaveTextContent(short ? "可用现金缺 0.01 元" : "100 × 10.050"));
+		for (const id of ["signals-basket-copy-btn", "signals-basket-export-csv-btn"]) {
+			if (short) expect(screen.getByTestId(id)).toBeDisabled();
+			else expect(screen.getByTestId(id)).toBeEnabled();
+		}
+		expect(summary).toHaveTextContent("含费共需 ¥1012.04");
+		if (!short) expect(summary).toHaveTextContent("预估费用 ¥7.04");
 	},
 );
 
@@ -1240,7 +1677,18 @@ it("adopts 349 shares from a 500-share plan and rechecks that exact quantity for
 	});
 	const shrink = await screen.findByTestId("plan-shrink-1r-btn");
 	await waitFor(() => expect(shrink).toBeEnabled());
-	await user.click(shrink);
+	const quantity = screen.getByTestId("plan-draft-shares-input");
+	fireEvent.change(screen.getByLabelText("替代止损申报价"), { target: { value: "47.15" } });
+	fireEvent.change(quantity, { target: { value: "199" } });
+	expect(quantity).not.toHaveAttribute("aria-invalid", "true");
+	expect(screen.getByTestId("plan-confirm-checkbox")).not.toHaveAttribute("aria-disabled", "true");
+	const substitute = screen.getByRole("button", { name: "按替代止损复算" });
+	expect(substitute).toBeDisabled();
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("新买入须从 200 股起");
+	fireEvent.change(quantity, { target: { value: "200" } });
+	expect(substitute).toBeEnabled();
+	fireEvent.change(quantity, { target: { value: "500" } });
+	await user.click(screen.getByTestId("plan-shrink-1r-btn"));
 	expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(349);
 	expect(
 		screen.getByTestId("signal-plan-execution-panel").querySelector('a[href*="portfolio/risk"]')?.getAttribute("href"),

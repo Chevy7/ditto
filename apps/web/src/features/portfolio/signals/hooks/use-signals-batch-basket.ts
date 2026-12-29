@@ -385,6 +385,7 @@ export function useSignalsBatchBasket({
 	const receipt = eligibleForCheck && !check.isError && !check.isFetching ? check.data?.order_check : null;
 	const exportableBasketRows = receipt && !receipt.reasons.length ? receipt.rows : [];
 	const removedLabels = removed.map((id) => rowsById.get(id)?.ticker).filter(Boolean);
+	const requiredCash = receipt ? `含费共需 ¥${QuantDecimal.from(receipt.required_cash).toFixed(2)}` : "";
 	const orderSummary =
 		(removedLabels.length ? `已移出 ${removedLabels.join("、")} · ` : "") +
 		(blocked
@@ -396,8 +397,17 @@ export function useSignalsBatchBasket({
 				: !receipt
 					? "正在核对申报条件…"
 					: receipt.reasons.length
-						? `本次核验未通过 · ${receipt.reasons.join(" · ")}`
-						: `预留待登记 ¥${Number(receipt.pending_buy_reserve).toFixed(2)} · 含费共需 ¥${Number(receipt.required_cash).toFixed(2)} · ${receipt.rows.map((row) => `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${formatTickPrice(Number(row.price), resolvePricePrecision({ priceIncrement: Number(row.price_increment) }))}`).join(" · ")}`);
+						? `本次核验未通过 · ${receipt.reasons.join(" · ")}${Number(receipt.shortfall) > 0 ? ` · ${requiredCash}` : ""}`
+						: `预留待登记 ¥${QuantDecimal.from(receipt.pending_buy_reserve).toFixed(2)} · ${requiredCash} · ${receipt.rows
+								.map((row) => {
+									const price = formatTickPrice(
+										Number(row.price),
+										resolvePricePrecision({ priceIncrement: Number(row.price_increment) }),
+									);
+									const fee = QuantDecimal.from(row.estimated_fee);
+									return `${row.ticker} ${row.side === "buy" ? "买" : "卖"} ${row.quantity} × ${price}${fee.gt(0) ? `，预估费用 ¥${fee.toFixed(2)}` : ""}`;
+								})
+								.join(" · ")}`);
 	// Invalidate in-flight actions on every change of selection, screen, quote or ledger, including A → B → A.
 	const identity = JSON.stringify([checkBody, ledgerHash, basketFormat, batchSelectedIds, eligibleForCheck, scope]);
 	const revision = useRef(0);

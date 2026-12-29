@@ -2,6 +2,7 @@ import { type ReactNode, useMemo } from "react";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { LiveQuoteItemResponse } from "@/entities/instrument";
 import type { PaperAccountLedger, PaperExecutionReceipt, PaperSessionRead } from "../../api/paper-accounts";
+import { formatQuantity } from "./manual-account-positions-table";
 import { formatPaperMoney, isOperatorGivenSource } from "./paper-order-composer";
 
 export function PaperMetric({
@@ -281,7 +282,7 @@ export function PaperHoldingsSection({
 									<tr key={pos.instrument_id}>
 										<td className="py-2 pr-3 font-semibold text-(--text-primary)">{pos.instrument_id}</td>
 										<td className="py-2 pr-3 text-right text-(--text-secondary)">
-											{pos.quantity} / {pos.available_quantity}
+											{formatQuantity(pos.quantity)} / {formatQuantity(pos.available_quantity)} 股
 										</td>
 										<td className="py-2 pr-3 text-right">
 											<div className="flex flex-col items-end">

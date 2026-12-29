@@ -118,6 +118,7 @@ export function useSignalsWorkbench(
 		signalsQueries.manualLedger(reconcile ? effectiveManualId : "", effectiveSimAsOfDate, "POST_CLOSE", {
 			isReopening: !!receipt,
 			markToMarket: false,
+			historical: false,
 		}),
 	);
 	const sameDayTrade =
@@ -130,14 +131,16 @@ export function useSignalsWorkbench(
 		signalsQueries.manualLedger(effectiveManualId, effectiveSimAsOfDate, effectiveSimPhase, {
 			isReopening: !!receipt,
 			markToMarket: true,
+			historical: isHistoricalReadOnly,
 		}),
 	);
+	const snapshot = manualLedgerQuery.data?.snapshot;
 	const plansProgress = useSignalPlansProgress({
 		accountId: effectiveManualId || undefined,
 		enabled: Boolean(
 			signalDate &&
 				effectiveManualId &&
-				(!receipt ||
+				((!receipt && !isHistoricalReadOnly) ||
 					(manualLedgerQuery.isSuccess &&
 						!manualLedgerQuery.isFetching &&
 						(!reconcile || (liveLedger.isSuccess && !liveLedger.isFetching)))),
@@ -146,7 +149,14 @@ export function useSignalsWorkbench(
 		valuation: {
 			asOfDate: effectiveSimAsOfDate,
 			phase: effectiveSimPhase,
-			ledgerHash: manualLedgerQuery.data?.snapshot.ledger_hash,
+			historical: isHistoricalReadOnly,
+			ledgerHash:
+				isHistoricalReadOnly &&
+				(snapshot?.account_id !== effectiveManualId ||
+					snapshot.account_kind !== "manual" ||
+					!snapshot.ledger_hash?.trim())
+					? null
+					: snapshot?.ledger_hash,
 		},
 	});
 	const signalsQuery = useQuery(
@@ -345,7 +355,9 @@ export function useSignalsWorkbench(
 		effectiveStartingCash: sizer.effectiveStartingCash,
 		effectiveCapitalNum: sizer.effectiveCapitalNum,
 		riskPctStr: sizer.riskPctStr,
-		signals,
+		signals: isHistoricalReadOnly
+			? signals.filter((row) => row.direction !== "hold" || getPlanForSignal(row))
+			: signals,
 		selectedSignal,
 		selectedPlan,
 		getPlanForSignal,
@@ -587,6 +599,10 @@ export function useSignalsWorkbench(
 		basketFormat: basket.basketFormat,
 		setBasketFormat: basket.setBasketFormat,
 		hypothetical: sizer.hypothetical,
+		manualLedgerEvents:
+			!factsPending && !factsError && manualLedgerQuery.data?.snapshot.account_id === effectiveManualId
+				? manualLedgerQuery.data.events
+				: undefined,
 		valuationComplete: manualLedgerQuery.data?.snapshot.valuation_complete === true,
 		activeManualAccountName,
 		availableCash: sizer.effectiveStartingCash,

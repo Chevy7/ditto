@@ -118,7 +118,9 @@ export function BacktestRunInspector({
 							<dd className="font-data tabular-nums text-(--text-primary)">{formatTurnoverCost(selected)}</dd>
 							<dt className="text-(--text-secondary)">基准收益</dt>
 							<dd className="font-data tabular-nums text-(--text-primary)">
-								{selected.benchmarkReturn === null ? "未发布" : `摘要 ${selected.benchmarkReturn}% · 待核轨迹`}
+								{selected.benchmarkReturn === null
+									? "摘要缺失 · 待核轨迹"
+									: `摘要 ${selected.benchmarkReturn}% · 待核轨迹`}
 							</dd>
 							{progress && (
 								<>

@@ -17,7 +17,12 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { formatPlanProgressShort, needsSignalReview } from "@/entities/account";
+import {
+	formatPlanProgressShort,
+	missingSignalPackage,
+	needsSignalReview,
+	type SignalQueueHealth,
+} from "@/entities/account";
 import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
@@ -55,6 +60,7 @@ export interface SignalsQuickChartSlotProps {
 }
 
 export interface SignalsPageProps {
+	readonly signalHealth?: SignalQueueHealth | undefined;
 	readonly receipt?: SignalReceipt | undefined;
 	readonly initialViewMode?: SignalsViewMode;
 	readonly onViewModeChange?: (mode: SignalsViewMode) => void;
@@ -109,6 +115,7 @@ export function SignalsPage(props: SignalsPageProps = {}) {
 }
 
 function SignalsPageSession({
+	signalHealth,
 	receipt,
 	initialViewMode = "verify",
 	onViewModeChange,
@@ -152,7 +159,9 @@ function SignalsPageSession({
 	const writesUnavailable =
 		isHistoricalReadOnly || wb.hypothetical || wb.factsPending || !!wb.factsError || !!wb.conflict;
 	const isSignalsError = signalsQuery.isError;
-	const planCountsReady = signalsQuery.isSuccess && !wb.factsPending && !wb.factsError && !wb.conflict;
+	// The API short-circuits future requests with zero placeholders, not a verified empty package.
+	const countsUnknown = !signalsQuery.isSuccess || signalDate > wb.effectiveSimAsOfDate;
+	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
@@ -333,7 +342,7 @@ function SignalsPageSession({
 									ariaLabel={`加入批量试算 ${row.ticker}`}
 									testId={`signal-batch-check-${row.signal_id}`}
 									checked={batchSelectedIds.includes(row.signal_id)}
-									disabled={isRowVetoed}
+									disabled={isRowVetoed || (isHistoricalReadOnly && row.direction === "hold" && !plan)}
 									onClick={(e) => e.stopPropagation()}
 									onCheckedChange={() => toggleBatchSelection(row.signal_id)}
 								/>
@@ -383,19 +392,25 @@ function SignalsPageSession({
 								</span>
 								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
 							</span>
-							<details
-								className="hidden max-w-48 font-tabular whitespace-normal text-(--text-secondary) @max-[1050px]/queue:block"
-								onClick={(e) => e.stopPropagation()}
-								onKeyDown={(e) => {
-									if (e.key === " " || e.key === "Enter") e.stopPropagation();
-								}}
-							>
-								<summary className="cursor-pointer">
-									较实盘 {fmtSignalWeightPoints(row.weight_delta_vs_manual)} 个百分点
-								</summary>
-								模型 {(row.target_weight * 100).toFixed(1)}% · 模拟 {(row.paper_current_weight * 100).toFixed(1)}% ·
-								实盘 {(row.manual_current_weight * 100).toFixed(1)}%
-							</details>
+							{isHistoricalReadOnly ? (
+								<span className="hidden font-tabular @max-[1050px]/queue:block">
+									模型 {(row.target_weight * 100).toFixed(1)}%
+								</span>
+							) : (
+								<details
+									className="hidden max-w-48 font-tabular whitespace-normal text-(--text-secondary) @max-[1050px]/queue:block"
+									onClick={(e) => e.stopPropagation()}
+									onKeyDown={(e) => {
+										if (e.key === " " || e.key === "Enter") e.stopPropagation();
+									}}
+								>
+									<summary className="cursor-pointer">
+										较实盘 {fmtSignalWeightPoints(row.weight_delta_vs_manual)} 个百分点
+									</summary>
+									模型 {(row.target_weight * 100).toFixed(1)}% · 模拟 {(row.paper_current_weight * 100).toFixed(1)}% ·
+									实盘 {(row.manual_current_weight * 100).toFixed(1)}%
+								</details>
+							)}
 							{plan && progressLabel && (
 								<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-44">
 									<ShareConservationBar
@@ -417,16 +432,20 @@ function SignalsPageSession({
 			},
 			{
 				id: "weights",
-				header: "模型 / 模拟 / 实盘权重",
+				header: isHistoricalReadOnly ? "模型权重" : "模型 / 模拟 / 实盘权重",
 				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
 				render: (row) => (
 					<div className="flex items-center justify-end gap-1 font-tabular text-sm">
 						<span className="text-(--chart-combo-model)">{(row.target_weight * 100).toFixed(1)}%</span>
-						<span className="text-(--text-tertiary)">/</span>
-						<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
-						<span className="text-(--text-tertiary)">/</span>
-						<span className="text-(--chart-combo-manual)">{(row.manual_current_weight * 100).toFixed(1)}%</span>
+						{!isHistoricalReadOnly && (
+							<>
+								<span className="text-(--text-tertiary)">/</span>
+								<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
+								<span className="text-(--text-tertiary)">/</span>
+								<span className="text-(--chart-combo-manual)">{(row.manual_current_weight * 100).toFixed(1)}%</span>
+							</>
+						)}
 					</div>
 				),
 			},
@@ -435,9 +454,14 @@ function SignalsPageSession({
 				header: "较实盘（百分点）",
 				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
-				sortable: true,
-				accessor: (row) => row.weight_delta_vs_manual,
-				render: (row) => <span className="font-tabular">{fmtSignalWeightPoints(row.weight_delta_vs_manual)}</span>,
+				sortable: !isHistoricalReadOnly,
+				accessor: (row) => (isHistoricalReadOnly ? null : row.weight_delta_vs_manual),
+				render: (row) =>
+					isHistoricalReadOnly ? (
+						"—"
+					) : (
+						<span className="font-tabular">{fmtSignalWeightPoints(row.weight_delta_vs_manual)}</span>
+					),
 			},
 			{
 				id: "price",
@@ -825,6 +849,11 @@ function SignalsPageSession({
 				</div>
 			)}
 
+			{hasSignals && isHistoricalReadOnly && (
+				<p className="px-2 text-sm text-(--text-secondary)">
+					信号包未标明账本版本，无法核对历史账户权重。仅展示模型目标，持有信号无计划时不推断买卖方向。
+				</p>
+			)}
 			{hasSignals && wb.viewMode !== "verify" && (
 				<LotDiscretizationStrip
 					diagnostics={wb.lotDiagnostics}
@@ -878,6 +907,16 @@ function SignalsPageSession({
 					</p>
 				) : !hasSignals ? (
 					<SignalsEmptyState
+						reason={missingSignalPackage({
+							date: signalDate,
+							historical: isHistoricalReadOnly,
+							filtered: !!wb.strategyFilter || wb.nettedPortfolioOnly || wb.auctionAnomalyOnly,
+							active:
+								!countsUnknown && !signalsQuery.isFetching && signalsQuery.data?.signal_date === signalDate
+									? signalsQuery.data.active_strategy_count
+									: undefined,
+							health: signalHealth,
+						})}
 						standaloneCalcOpen={wb.standaloneCalcOpen}
 						onToggleStandaloneCalc={wb.setStandaloneCalcOpen}
 						capital={effectiveCapitalStr}
@@ -952,8 +991,12 @@ function SignalsPageSession({
 			<>
 				{!wb.hypothetical && (
 					<p className="text-sm text-(--text-secondary)">
-						{wb.valuationComplete ? "实盘账户权益" : "账户估值不全 · 1R 待核"} · {wb.activeManualAccountName} ·
-						编辑后转为独立假设
+						{!wb.valuationComplete
+							? "账户估值不全 · 1R 待核"
+							: wb.effectiveSimPhase === "PRE_OPEN"
+								? "盘前账户权益 · 未含当日流水"
+								: "实盘账户权益"}{" "}
+						· {wb.activeManualAccountName} · 编辑后转为独立假设
 					</p>
 				)}
 				<PreTrade1RCalculator
@@ -997,44 +1040,49 @@ function SignalsPageSession({
 					</p>
 				) : null}
 				<div hidden={wb.factsPending || Boolean(wb.factsError)} inert={wb.factsPending || Boolean(wb.factsError)}>
-					<SignalPlanExecutionPanel
-						origin={originFor(selectedSignal)}
-						onSaveReview={wb.saveReview}
-						key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
-						awaitingFacts={wb.factsPending || !!wb.factsError}
-						valuationDate={wb.effectiveSimAsOfDate}
-						valuationPhase={wb.effectiveSimPhase}
-						generation={signalsQuery.data?.lake_generation_id}
-						signal={selectedSignal}
-						plan={selectedPlan}
-						accountId={effectiveManualId}
-						totalEquity={effectiveCapitalNum}
-						proposal={wb.activeProposal}
-						staleProposal={wb.staleProposal}
-						onProposalChange={wb.changeProposal}
-						defaultPlannedShares={
-							selectedSignal.direction === "buy"
-								? wb.activeSuggestedShares
-								: (wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0)
-						}
-						defaultStopPrice={Number(activePlan.stop) || null}
-						defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
-						existingIndustryWeightPct={
-							!wb.hypothetical && selectedSignal.manual_industry_weight != null
-								? selectedSignal.manual_industry_weight * 100
-								: undefined
-						}
-						isHistoricalReadOnly={writesUnavailable}
-						onOpenVeto={() => openVetoForRow(selectedSignal)}
-						onOpen1RResize={() => {
-							const calculator = calcSectionRef.current;
-							if (!calculator) return;
-							calculator.open = true;
-							calculator.querySelector("summary")?.focus();
-							calculator.scrollIntoView?.({ block: "nearest" });
-						}}
-						onFeedback={wb.setFeedback}
-					/>
+					{isHistoricalReadOnly && !selectedPlan && selectedSignal.direction === "hold" ? (
+						<p className="p-3 text-sm">{selectedSignal.name} · 持有，暂无可核对的交易计划</p>
+					) : (
+						<SignalPlanExecutionPanel
+							origin={originFor(selectedSignal)}
+							onSaveReview={wb.saveReview}
+							key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
+							manualLedgerEvents={wb.manualLedgerEvents}
+							awaitingFacts={wb.factsPending || !!wb.factsError}
+							valuationDate={wb.effectiveSimAsOfDate}
+							valuationPhase={wb.effectiveSimPhase}
+							generation={signalsQuery.data?.lake_generation_id}
+							signal={selectedSignal}
+							plan={selectedPlan}
+							accountId={effectiveManualId}
+							totalEquity={effectiveCapitalNum}
+							proposal={wb.activeProposal}
+							staleProposal={wb.staleProposal}
+							onProposalChange={wb.changeProposal}
+							defaultPlannedShares={
+								selectedSignal.direction === "buy"
+									? wb.activeSuggestedShares
+									: (wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0)
+							}
+							defaultStopPrice={Number(activePlan.stop) || null}
+							defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
+							existingIndustryWeightPct={
+								!isHistoricalReadOnly && !wb.hypothetical && selectedSignal.manual_industry_weight != null
+									? selectedSignal.manual_industry_weight * 100
+									: undefined
+							}
+							isHistoricalReadOnly={writesUnavailable}
+							onOpenVeto={() => openVetoForRow(selectedSignal)}
+							onOpen1RResize={() => {
+								const calculator = calcSectionRef.current;
+								if (!calculator) return;
+								calculator.open = true;
+								calculator.querySelector("summary")?.focus();
+								calculator.scrollIntoView?.({ block: "nearest" });
+							}}
+							onFeedback={wb.setFeedback}
+						/>
+					)}
 				</div>
 
 				{!wb.factsPending && !wb.factsError && preTradeCalculatorNode && (
@@ -1145,7 +1193,7 @@ function SignalsPageSession({
 				clockAsOfDate={wb.clockAsOfDate}
 				liveQuotesActive={liveQuotes.isActive}
 				liveQuotesFetching={liveQuotes.isLiveFetching}
-				countsUnknown={!signalsQuery.isSuccess}
+				countsUnknown={countsUnknown}
 				hasSignals={hasSignals}
 				activeStrategyCount={signalsQuery.data?.active_strategy_count ?? 0}
 				totalSignalsCount={baseSignals.length}

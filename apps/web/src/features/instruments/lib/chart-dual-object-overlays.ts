@@ -6,6 +6,10 @@ import { formatLevelPrice } from "@/lib/format-market";
 import type { InstrumentDualContextResponse } from "../api/dual-context";
 import { tradeDateToUnix } from "./chart-mapping";
 
+export function tradeLevelAction(side: "sell" | "buy" | undefined) {
+	return side === "sell" ? "卖出" : "入场";
+}
+
 export type ChartObjectMode = "tomorrow_candidate" | "today_plan";
 
 /**
@@ -70,6 +74,7 @@ export function buildDualObjectChartOverlays(
 	const refs: ReferenceLineSpec[] = [];
 	const labels: CollisionPriceLabelSpec[] = [];
 	if (activeObjectMode === "today_plan") {
+		const action = tradeLevelAction(syncedPlan?.side ?? dualContext?.today_plan_object?.side);
 		const planPrice = syncedPlan
 			? Number(syncedPlan.plan_price)
 			: dualContext?.today_plan_object
@@ -90,14 +95,14 @@ export function buildDualObjectChartOverlays(
 		if (planPrice !== null && Number.isFinite(planPrice) && planPrice > 0) {
 			refs.push({
 				id: "dual-plan-entry",
-				label: "计划入场",
+				label: `计划${action}`,
 				price: planPrice,
 				color: "var(--brand-accent)",
 				lineStyle: "solid",
 			});
 			labels.push({
 				id: "dual-lbl-entry",
-				label: presentation.entry === planPrice ? "计划+试算入场" : "计划入场",
+				label: `计划${presentation.entry === planPrice ? "+试算" : ""}${action}`,
 				price: planPrice,
 				valueText: formatLevelPrice(planPrice, digits),
 				color: "var(--brand-accent)",

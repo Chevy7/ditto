@@ -14,11 +14,13 @@ import {
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import type { EtfNavResponse } from "../api/indicator-overlays";
 import type { BarAdjustment, InstrumentChart } from "../api/instrument-workspace";
+import type { chartVisit } from "../stores/chart-session";
 import { InstrumentChartMultiLayout } from "./instrument-chart-multi-layout";
 import type { ChartBenchmarkKey, ChartLayoutMode } from "./instrument-chart-toolbar";
 
 export interface InstrumentChartCanvasProps {
 	readonly id: string;
+	readonly visit: ReturnType<typeof chartVisit> | null;
 	readonly displayName: string;
 	readonly isEtf: boolean;
 	readonly period: BarPeriod;
@@ -37,6 +39,7 @@ export interface InstrumentChartCanvasProps {
 	readonly multiPinnedTime: number | null;
 	readonly onPinTimeChange: (time: number | null) => void;
 	readonly limitBand: { readonly prevClose: number; readonly limitRatio: number } | null;
+	readonly trialEntryLabel: string;
 	readonly activeTrialEntry: number | null;
 	readonly activeTrialStop: number | null;
 	readonly onTrialLevelChange: (kind: "entry" | "stop", price: number) => void;
@@ -68,6 +71,7 @@ export interface InstrumentChartCanvasProps {
 
 export function InstrumentChartCanvas({
 	id,
+	visit,
 	displayName,
 	isEtf,
 	period,
@@ -86,6 +90,7 @@ export function InstrumentChartCanvas({
 	multiPinnedTime,
 	onPinTimeChange,
 	limitBand,
+	trialEntryLabel,
 	activeTrialEntry,
 	activeTrialStop,
 	onTrialLevelChange,
@@ -160,6 +165,9 @@ export function InstrumentChartCanvas({
 
 	const primaryChartNode = (
 		<ChartCockpit
+			key={visit?.identity}
+			initialView={visit?.initialView}
+			onViewClose={visit?.onViewClose}
 			chartId={`instrument-candles-${id}`}
 			rangeId={`instrument-${id}`}
 			ariaLabel={`${displayName} ${usingIntraday ? period : dailyQueryPeriod === "daily" ? "日" : dailyQueryPeriod === "weekly" ? "周" : "月"}K 线（${(usingIntraday ? intradayAdj : effectiveAdjustment) === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
@@ -178,6 +186,7 @@ export function InstrumentChartCanvas({
 				activeTrialEntry !== null || activeTrialStop !== null
 					? {
 							entry: activeTrialEntry,
+							entryLabel: trialEntryLabel,
 							stop: activeTrialStop,
 							tickSize: pricePrecision?.minMove ?? (isEtf ? 0.001 : 0.01),
 							onTrialLevelChange,

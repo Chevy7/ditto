@@ -14,6 +14,8 @@ import { describeApiError } from "@/lib/api-error-text";
 import { EVALUATION_COST_BPS, type FactorEvaluateResult } from "../api/factor-lab";
 import { evaluateMonthlyPressure } from "../queries/factor-lab-queries";
 import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
+import type { StudyProcessing } from "./study-evaluation";
+import { StudyPressureSummary } from "./study-pressure-summary";
 
 export interface FactorResearchQuestionsPanelProps {
 	readonly result: FactorEvaluateResult;
@@ -21,6 +23,7 @@ export interface FactorResearchQuestionsPanelProps {
 	readonly presetKey: string;
 	readonly assetClass?: "stock" | "etf" | undefined;
 	readonly universeScope: string;
+	readonly processing: StudyProcessing;
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly costBps?: number | null | undefined;
@@ -72,6 +75,7 @@ export function FactorResearchQuestionsPanel({
 	presetKey,
 	assetClass = "stock",
 	universeScope,
+	processing,
 	startDate,
 	endDate,
 	costBps = EVALUATION_COST_BPS,
@@ -100,6 +104,7 @@ export function FactorResearchQuestionsPanel({
 	const observations = useMemo(() => buildMonthlyIcObservations(result.monthlyIc, regimeOptions), [result.monthlyIc]);
 
 	const targetMonths = observations.filter((o) => o.regime === validationTarget);
+	const pinned = observations.find((o) => o.ym === pinnedMonth);
 	const selected = observations.find((o) => o.ym === observationMonth) ?? observations.at(-1);
 	const current = hoverMonth ? (observations.find((o) => o.ym === hoverMonth) ?? selected) : selected;
 	const points = observations.flatMap((o) =>
@@ -172,8 +177,9 @@ export function FactorResearchQuestionsPanel({
 				ablated_months: ablationActive && ablationResult ? [...ablationResult.ablation.ablated_months] : [],
 				// Bookmarks are bounded. The server indexes every observation in the original snapshot.
 				observation_months: selected ? [selected.ym] : [],
-				active_month: pinnedMonth ?? selected?.ym ?? null,
+				active_month: selected?.ym ?? null,
 				origin_snapshot: {
+					...processing,
 					target_regime: validationTarget,
 					pinned_month: pinnedMonth,
 					validation_excluded_months: excludedMonths,
@@ -207,7 +213,7 @@ export function FactorResearchQuestionsPanel({
 	const savedDraftReceipt = saveDraftMutation.data;
 	// Build Q4/Q5 inversion zoom inset bars strictly from monthly observations or ablation (never copy full-sample annualReturn)
 	const q4Q5Inset = useMemo(() => {
-		const activeObs = current;
+		const activeObs = pinned ?? current;
 		if (activeObs?.q4Return != null && activeObs?.q5Return != null) {
 			return {
 				month: activeObs.ym,
@@ -217,7 +223,7 @@ export function FactorResearchQuestionsPanel({
 			};
 		}
 		return null;
-	}, [current]);
+	}, [current, pinned]);
 
 	const handleToggleAblation = () => {
 		if (ablationActive) {
@@ -343,7 +349,6 @@ export function FactorResearchQuestionsPanel({
 									? "观察月"
 									: "末月预览"}{" "}
 						<strong className="text-(--text-primary)">{current?.ym ?? "—"}</strong>
-						{pinnedMonth && <span> · 已固定 {pinnedMonth}</span>}
 						{current && ` · IC ${formatSigned(current.meanIc)} · ${current.regime} · ${current.regimeReason ?? ""}`}
 						{current && (
 							<span>
@@ -363,6 +368,11 @@ export function FactorResearchQuestionsPanel({
 								{ablationActive && ablationResult?.ablation.ablated_months.includes(current.ym)
 									? " · 压力收益置零"
 									: ""}
+							</span>
+						)}
+						{pinned && (
+							<span className="block text-(--text-primary)">
+								已固定 {pinned.ym} · IC {formatSigned(pinned.meanIc)}
 							</span>
 						)}
 					</span>
@@ -457,7 +467,7 @@ export function FactorResearchQuestionsPanel({
 					{q4Q5Inset ? (
 						<HoldingDecayZeroBars
 							title={q4Q5Inset.gapPp > 0 ? "Q4 / Q5 倒挂" : "Q4 / Q5 同月收益"}
-							subtitle={`窗口 ${q4Q5Inset.month}`}
+							subtitle={`${pinned ? "固定月" : "窗口"} ${q4Q5Inset.month}`}
 							items={[
 								{
 									key: "Q4",
@@ -484,7 +494,7 @@ export function FactorResearchQuestionsPanel({
 					) : (
 						<div className="space-y-1">
 							<h4 className="font-semibold text-(--text-primary)">Q4 / Q5 同月收益</h4>
-							<p className="text-(--text-tertiary)">当前月缺少 Q4 或 Q5 收益，无法判断倒挂。</p>
+							<p className="text-(--text-tertiary)">{pinned ? "固定月" : "当前月"}缺少 Q4 或 Q5 收益，无法判断倒挂。</p>
 						</div>
 					)}
 				</article>
@@ -498,22 +508,7 @@ export function FactorResearchQuestionsPanel({
 						<h4 className="font-semibold text-(--text-primary)">收益是否依赖表现最好的两个月？</h4>
 						<p className="text-(--text-secondary)">将 Q5 收益最高的两个月置零，比较两条净值曲线。</p>
 						{ablationActive && ablationResult ? (
-							<div
-								data-testid="factor-ablation-summary"
-								className="space-y-1 rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) p-2 font-data text-xs tabular-nums text-(--text-primary)"
-							>
-								<div>收益置零 · {ablationResult.ablation.ablated_months.join("、") || "—"}</div>
-								<div>
-									全样本 {(ablationResult.ablation.full_total_return_rate * 100).toFixed(2)}% → 压力{" "}
-									{(ablationResult.ablation.ablated_total_return_rate * 100).toFixed(2)}%
-								</div>
-								<div className="font-semibold text-(--status-warn-fg)">
-									压力变化 {formatSigned(-ablationResult.ablation.return_reduction_pp, 2)} pp
-									{ablationResult.ablation.concentration_share_ratio !== null
-										? `（集中度占比 ${(ablationResult.ablation.concentration_share_ratio * 100).toFixed(1)}%）`
-										: ""}
-								</div>
-							</div>
+							<StudyPressureSummary ablation={ablationResult.ablation} />
 						) : (
 							<p className="text-(--text-tertiary)">按当前评估的 Q5 月收益试算，验证范围保持不变。</p>
 						)}

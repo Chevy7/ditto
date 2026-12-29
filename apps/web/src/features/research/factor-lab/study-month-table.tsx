@@ -4,6 +4,8 @@ import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { soleStudyPair, studyContext, studyQuestion, studyTopic, toDisplayRegime } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { factorLabQueries } from "../queries/factor-lab-queries";
+import { originalStudyLabel } from "./study-evaluation";
+import { StudyPressureSummary } from "./study-pressure-summary";
 
 function signed(value: number | null) {
 	return value === null ? "—" : `${value > 0 ? "+" : ""}${value.toFixed(3)}`;
@@ -35,6 +37,7 @@ export function StudyMonthTable({
 		return (
 			<p role="status" className="px-4 py-2">
 				原研究的验证条件待核，保留草稿。重新评估将生成独立结果。
+				<span className="block text-xs">{originalStudyLabel(draft)}</span>
 			</p>
 		);
 	return (
@@ -61,7 +64,7 @@ export function StudyMonthTable({
 						{signed(paired.raw_ic)} → {signed(paired.post_filter_ic)} ·{" "}
 					</>
 				) : null}
-				配对变化 {signed(scope.mean_ic_delta)}
+				{scope.mean_ic_delta == null ? "配对变化未知，无法判断改善" : `配对变化 ${signed(scope.mean_ic_delta)}`}
 				{missing.length > 0 && <> · 缺同月对照 {missing.map((row) => row.month).join("、")}</>}
 			</p>
 			<p>
@@ -77,6 +80,12 @@ export function StudyMonthTable({
 							? describeApiError(pressure.error)
 							: "缺少保存时的 Q5 月点或资产类别，无法复算压力曲线"}
 				</p>
+			)}
+			{pressure.data && (
+				<details>
+					<summary className="cursor-pointer">查看保存时的压力试算 · 置零 {draft.ablated_months.join("、")}</summary>
+					<StudyPressureSummary ablation={pressure.data.ablation} />
+				</details>
 			)}
 			<div className="max-h-56 overflow-auto">
 				<table className="w-full text-left tabular-nums">

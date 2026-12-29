@@ -3,7 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceSplitLayout } from "@/components/layout";
-import { useSignalPlansProgress } from "@/entities/account";
+import { type SignalPlanDetailResponse, signalPlanQueries } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 
@@ -203,10 +203,13 @@ export function ScreenerPage({
 		: observationDate < effectiveClockDate
 			? "POST_CLOSE"
 			: clockPhase;
-	const signalPlans = useSignalPlansProgress({
-		enabled: Boolean(effectiveClockDate),
-		valuation: effectiveClockDate ? { asOfDate: effectiveClockDate, phase: clockPhase } : undefined,
-	});
+	// Candidates follow the observation date. Existing plans follow the workspace clock across accounts.
+	const signalPlans = useQuery(
+		signalPlanQueries.list(
+			{ valuation: { asOfDate: effectiveClockDate, phase: clockPhase, historical: isHistoricalReadOnly } },
+			{ enabled: Boolean(effectiveClockDate), isReopening: isHistoricalReadOnly },
+		),
+	);
 	const latestRun =
 		savedRun?.trade_date === observationDate && savedRun.as_of_phase === observationPhase ? savedRun : null;
 	const prevClock = useRef({ clockMode, effectiveClockDate, clockPhase });
@@ -504,10 +507,24 @@ export function ScreenerPage({
 	}, [activeTab, changeItems, runCandidates, latestRun]);
 
 	const temporalContext = activeTab === "run" ? latestRun?.temporal_context : changesQuery.data?.temporal_context;
-	const activeTodayPlansCount = useMemo(
-		() => signalPlans.plans.filter((p) => p.status !== "vetoed").length,
-		[signalPlans.plans],
-	);
+	const { plansByInstrumentId, planSummary } = useMemo(() => {
+		const plansByInstrumentId = new Map<number, SignalPlanDetailResponse[]>();
+		if (!effectiveClockDate) return { plansByInstrumentId, planSummary: "计划时点待核" };
+		if (signalPlans.isError) return { plansByInstrumentId, planSummary: "计划读取失败，请刷新核对" };
+		if (!signalPlans.data || signalPlans.fetchStatus !== "idle")
+			return { plansByInstrumentId, planSummary: "正在核对计划" };
+		let active = 0;
+		for (const plan of signalPlans.data) {
+			const group = plansByInstrumentId.get(plan.instrument_id);
+			if (group) group.push(plan);
+			else plansByInstrumentId.set(plan.instrument_id, [plan]);
+			if (plan.status !== "vetoed") active++;
+		}
+		const planSummary = isHistoricalReadOnly
+			? `历史计划 · 可见版本 ${signalPlans.data.length} 笔，登记进度请按账户核对`
+			: `今日计划 · 依据前一交易日收盘（各期活跃 ${active} 笔）`;
+		return { plansByInstrumentId, planSummary };
+	}, [effectiveClockDate, isHistoricalReadOnly, signalPlans.data, signalPlans.fetchStatus, signalPlans.isError]);
 
 	const router = useRouter({ warn: false });
 	const openChart = useCallback(
@@ -603,7 +620,7 @@ export function ScreenerPage({
 			activeTab={activeTab}
 			observationDate={observationDate}
 			temporalContext={temporalContext}
-			activeTodayPlansCount={activeTodayPlansCount}
+			planSummary={planSummary}
 			statusInfo={statusInfo}
 			fixedCrossingThresholds={fixedCrossingThresholds}
 			feedback={feedback}
@@ -615,7 +632,7 @@ export function ScreenerPage({
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
 			selectedInstrumentId={selectedInstrumentId}
-			plansByInstrumentId={signalPlans.byInstrumentId}
+			plansByInstrumentId={plansByInstrumentId}
 			isHistoricalReadOnly={isHistoricalReadOnly}
 			clockAsOfDate={clockAsOfDate}
 			screenerId={screenerId}
@@ -632,7 +649,8 @@ export function ScreenerPage({
 			mode={activeTab}
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
-			syncedPlan={focusedInstrumentId !== null ? (signalPlans.byInstrumentId.get(focusedInstrumentId) ?? null) : null}
+			manualAccounts={manualAccounts}
+			plans={focusedInstrumentId !== null ? plansByInstrumentId.get(focusedInstrumentId) : undefined}
 			k1={focusedChange?.sources[0]?.entry_rank_threshold ?? fixedCrossingThresholds.k1}
 			k2={focusedChange?.sources[0]?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 			maxRank={fixedCrossingThresholds.maxRank}

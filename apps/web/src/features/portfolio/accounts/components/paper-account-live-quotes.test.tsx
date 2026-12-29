@@ -44,7 +44,7 @@ const LEDGER_WITH_HOLDING: PaperLedger = {
 		positions: [
 			{
 				instrument_id: 600519,
-				quantity: "100",
+				quantity: "1E+2",
 				available_quantity: "100",
 				average_cost: "1500.00",
 				last_price: "1510.00",
@@ -119,6 +119,7 @@ describe("Spec A9: PaperAccountWorkspace 5s live quotes polling & zero-network c
 
 		expect(await screen.findByTestId("paper-live-reference-badge")).toHaveTextContent("盘中实时参考");
 		expect(await screen.findByTestId("paper-position-live-600519")).toHaveTextContent("1520.50");
+		expect(screen.getByRole("region", { name: "模拟账户持仓" })).toHaveTextContent("100 / 100 股");
 		expect(liveQuotesHitCount).toBeGreaterThanOrEqual(1);
 	});
 

@@ -22,6 +22,14 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
+function delayedRead() {
+	let resolve: () => void = () => undefined;
+	const promise = new Promise<void>((release) => {
+		resolve = release;
+	});
+	return { promise, resolve };
+}
+
 describe("DomainSubNav", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -53,9 +61,9 @@ describe("DomainSubNav", () => {
 		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
 	});
 
-	it("hides cached live pending counts in historical mode and restores them on return until refresh fails", async () => {
+	it("shows cross-day counts only after a successful live read, including a quick return from history", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		client.setQueryData(signalPlanKeys.list(), [
+		const plans = [
 			{ plan_id: "future", instrument_id: 42, status: "pending", progress: { remaining_shares: 700 } },
 			{
 				plan_id: "stopped",
@@ -71,23 +79,60 @@ describe("DomainSubNav", () => {
 				progress: { remaining_shares: 0, confirmed_pending_shares: 700 },
 			},
 			{ plan_id: "blocked", instrument_id: 45, status: "vetoed", progress: { remaining_shares: 100 } },
-		]);
+		];
+		const url = "/api/v1/portfolio/signal-plans";
+		server.use(http.get(url, () => HttpResponse.json({ plans })));
 		const badge = () => screen.queryByTestId("sub-nav-signals-pending-badge");
 		render(
 			<QueryClientProvider client={client}>
 				<DomainSubNav activeDomain="portfolio" />
 			</QueryClientProvider>,
 		);
-		expect(badge()).toHaveTextContent("跨日 2");
+		await waitFor(() => expect(badge()).toHaveTextContent("跨日 2"));
 		act(() => useQueryClockStore.getState().enterHistorical("2026-06-01", "PRE_OPEN"));
 		expect(badge()).toBeNull();
 		expect(screen.getByRole("link", { name: "次日信号" })).toHaveAttribute("href", "/portfolio/signals");
+		const retry = delayedRead();
+		server.use(
+			http.get(url, async () => {
+				await retry.promise;
+				return new HttpResponse(null, { status: 503 });
+			}),
+		);
 		act(() => useQueryClockStore.getState().returnToLive());
-		expect(badge()).toHaveTextContent("跨日 2");
+		expect(badge()).toBeNull();
+		retry.resolve();
+		await waitFor(() => expect(client.getQueryState(signalPlanKeys.list())?.status).toBe("error"));
+		expect(badge()).toBeNull();
+		server.use(http.get(url, () => HttpResponse.json({ plans: plans.slice(0, 1) })));
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-01", "PRE_OPEN"));
+		act(() => useQueryClockStore.getState().returnToLive());
+		await waitFor(() => expect(badge()).toHaveTextContent("跨日 1"));
 		expect(badge()).toHaveAttribute("title", "全账户跨日有未确认余量的计划，含已停执余量，排除已否决");
-		server.use(http.get("/api/v1/portfolio/signal-plans", () => new HttpResponse(null, { status: 503 })));
-		await client.refetchQueries({ queryKey: signalPlanKeys.list() });
-		await waitFor(() => expect(badge()).toBeNull());
+	});
+
+	it("discards a live response started before the trip through history", async () => {
+		const late = delayedRead();
+		let reads = 0;
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", async () => {
+				const previous = ++reads === 1;
+				if (previous) await late.promise;
+				const plan = { plan_id: "p", instrument_id: 42, status: "pending", progress: { remaining_shares: 100 } };
+				return HttpResponse.json({ plans: previous ? [plan, { ...plan, plan_id: "late" }] : [plan] });
+			}),
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<DomainSubNav activeDomain="portfolio" />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(reads).toBe(1));
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-01", "PRE_OPEN"));
+		act(() => useQueryClockStore.getState().returnToLive());
+		late.resolve();
+		expect(await screen.findByTestId("sub-nav-signals-pending-badge")).toHaveTextContent("跨日 1");
 	});
 
 	it("renders all persistent System sub-navigation tabs", () => {

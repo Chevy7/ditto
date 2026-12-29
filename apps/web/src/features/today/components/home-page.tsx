@@ -14,6 +14,7 @@ import {
 	indexSignalPlans,
 	needsSignalReview,
 	refreshManualAccount,
+	type SignalQueueHealth,
 	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
@@ -60,6 +61,7 @@ export interface TodayQuickChartSlotProps {
 }
 
 export interface HomePageProps {
+	readonly signalHealth?: SignalQueueHealth | undefined;
 	readonly availableAccounts?: readonly HomeAccountOption[];
 	readonly accountsDegraded?: boolean;
 	readonly accountsLoading?: boolean;
@@ -84,6 +86,7 @@ function accountGap(loading: boolean, degraded: boolean, historical: boolean, ac
 }
 
 export function HomePage({
+	signalHealth,
 	availableAccounts = [],
 	accountsDegraded = false,
 	accountsLoading = false,
@@ -161,9 +164,13 @@ export function HomePage({
 	);
 
 	const rememberQueue = (entry: string) =>
-		useNavigationTrailStore
-			.getState()
-			.pushFrame({ route: "/", label: "今日驾驶舱", selectionKey: entry, focusSelector: `[data-testid="${entry}"]` });
+		useNavigationTrailStore.getState().pushFrame({
+			route: "/",
+			destination: "/portfolio/signals",
+			label: "今日驾驶舱",
+			selectionKey: entry,
+			focusSelector: `[data-testid="${entry}"]`,
+		});
 	const openInstrumentFullScreen = useCallback(
 		(instrumentId: number, observeDate?: string | null) => {
 			useNavigationTrailStore.getState().pushFrame({
@@ -217,7 +224,19 @@ export function HomePage({
 		clockMode,
 		asOfDate: clockAsOfDate,
 	});
-	const queueAccount = vm?.accountPnl?.accountKind === "manual" ? vm.accountPnl.accountId : "";
+	const accountNotice = clockCheck
+		? { label: "业务时钟待核", action: null }
+		: summaryQuery.isError
+			? { label: "账户估值待核", action: null }
+			: vm?.accountPnl && !accountsLoading && !accountsDegraded
+				? null
+				: accountGap(
+						accountsLoading,
+						accountsDegraded,
+						clockMode === "historical",
+						availableAccounts.length > 0 || Boolean(vm?.pendingCorporateActions.length),
+					);
+	const queueAccount = !accountNotice && vm?.accountPnl?.accountKind === "manual" ? vm.accountPnl.accountId : "";
 	// Resolve today's queue against the active business clock. The market summary
 	// can reflect an older close even while the ledger has newer events.
 	const queueDate = useQueryClockStore(
@@ -237,11 +256,13 @@ export function HomePage({
 	const packageDate = packages.data?.has_package || packages.data?.signals.length ? packages.data.signal_date : null;
 	const signalPlansProgress = useSignalPlansProgress({
 		accountId: queueAccount,
-
-		valuation: { asOfDate: queueDate, phase },
+		isReopening: true,
+		valuation: { asOfDate: queueDate, phase, historical: clockMode === "historical" },
 		enabled: !!queueAccount && !!queueDate,
 	});
 	const plans = signalPlansProgress.query;
+	const progressReady =
+		plans.isSuccess && plans.fetchStatus === "idle" && packages.isSuccess && packages.fetchStatus === "idle";
 	const planHoldings = useMemo(
 		() => new Map(vm?.accountPnl?.contributions.map((c) => [c.instrumentId, c])),
 		[vm?.accountPnl],
@@ -255,32 +276,34 @@ export function HomePage({
 		() => indexSignalPlans(packages.data?.signals ?? [], signalPlansProgress.plans),
 		[packages.data?.signals, signalPlansProgress.plans],
 	);
-	const accountNotice = summaryQuery.isError
-		? { label: "账户估值待核", action: null }
-		: vm?.accountPnl
-			? null
-			: accountGap(
-					accountsLoading,
-					accountsDegraded,
-					clockMode === "historical",
-					availableAccounts.length > 0 || Boolean(vm?.pendingCorporateActions.length),
-				);
 	const queue = buildSignalQueue({
 		accountNotice: accountNotice?.label,
-		paper: vm?.accountPnl?.accountKind === "paper",
+		paper: !accountNotice && vm?.accountPnl?.accountKind === "paper",
 		accountId: queueAccount,
 		date: queueDate,
 		phase,
 		historical: clockMode === "historical",
 		generation: packages.data?.lake_generation_id,
-		active: packages.data?.active_strategy_count ?? 0,
+		active: packages.data?.signal_date === queueDate ? packages.data.active_strategy_count : undefined,
+		health: signalHealth,
 		packageDate,
-		busy: packages.isPending || packages.isFetching || (!!packageDate && (plans.isPending || plans.isFetching)),
+		busy: packages.isPending || packages.fetchStatus !== "idle" || (!!packageDate && !progressReady),
 		failed: packages.isError || (!!packageDate && plans.isError),
 		total: packages.data?.signals.length ?? 0,
 		pending: (packages.data?.signals ?? []).flatMap((row) => {
 			const plan = links.bySignal.get(row.signal_id) ?? null;
-			return needsSignalReview(row, plan) ? [{ signalId: row.signal_id, name: row.name || row.ticker, plan }] : [];
+			return needsSignalReview(row, plan)
+				? [
+						{
+							signalId: row.signal_id,
+							name: row.name || row.ticker,
+							plan,
+							intendedDate: row.intended_trade_date,
+							suspended: row.is_suspended,
+							confirmedPending: plan?.progress.confirmed_pending_shares ?? 0,
+						},
+					]
+				: [];
 		}),
 	});
 	const priorityDecision = accountNotice
@@ -457,14 +480,14 @@ export function HomePage({
 					<h1 className="ditto-page-title font-semibold text-(--text-primary)">今日驾驶舱</h1>
 					{vm?.asOfDate && (
 						<span className="font-tabular text-xs text-(--text-tertiary)">
-							业务日 {vm.asOfDate}
-							{vm.accountPnl ? ` · ${vm.accountPnl.accountName}` : null}
+							{queueDate && !clockCheck ? `业务钟 ${queueDate} ${phase === "PRE_OPEN" ? "盘前" : "盘后"} · ` : null}
+							摘要 {vm.asOfDate} {vm.phase === "PRE_OPEN" ? "盘前" : "盘后"}
 						</span>
 					)}
 					<DataLineageCapsule summary={vm?.dataLineageSummary} testId="today-data-lineage-capsule" />
 				</div>
 				<div className="flex items-center gap-3 text-sm text-(--text-tertiary)">
-					{!accountNotice && clockMode !== "historical" && preOpenRequestItems.length > 0 && (
+					{vm?.accountPnl && clockMode !== "historical" && preOpenRequestItems.length > 0 && (
 						<Button
 							type="button"
 							size="xs"
@@ -815,12 +838,12 @@ export function HomePage({
 							onToggleQuickChart={openQuickChartFor}
 							liveQuotes={liveQuotes.quoteByInstrumentId}
 							liveQuotesActive={liveQuotes.isActive}
-							planByInstrumentId={signalPlansProgress.byInstrumentId}
+							planByInstrumentId={progressReady ? signalPlansProgress.byInstrumentId : undefined}
 						/>
 					)}
 
 					{/* Synced Multi-Fill Execution Plan Progress Strip */}
-					{signalPlansProgress.plans.length > 0 && (
+					{progressReady && signalPlansProgress.plans.length > 0 && (
 						<div
 							data-testid="today-execution-plans-strip"
 							className="flex flex-wrap items-center gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-sm"
@@ -838,11 +861,10 @@ export function HomePage({
 											? `${holding.name} ${holding.tsCode}`
 											: instrumentCaption(otherNames, plan.instrument_id);
 								const signalId = row?.signal_id ?? (plan.signal_date !== packageDate ? plan.signal_id : null);
-								if (!signalId || plans.isFetching || plans.isError || packages.isFetching || packages.isError)
+								if (!signalId)
 									return (
 										<span key={plan.plan_id} data-testid={`today-plan-progress-${plan.plan_id}`}>
-											{plan.signal_date} · {caption} · {formatPlanProgressShort(plan.progress)} ·{" "}
-											{plans.isFetching || packages.isFetching ? "核对中" : "未能唯一匹配原信号"}
+											{plan.signal_date} · {caption} · {formatPlanProgressShort(plan.progress)} · 未能唯一匹配原信号
 										</span>
 									);
 								return (

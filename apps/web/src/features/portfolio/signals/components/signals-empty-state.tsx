@@ -2,9 +2,11 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { PreTrade1RCalculator } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import type { missingSignalPackage } from "@/entities/account";
 import type { SignalPlanParams } from "../model/signals-view-model";
 
 export interface SignalsEmptyStateProps {
+	readonly reason: ReturnType<typeof missingSignalPackage>;
 	readonly standaloneCalcOpen: boolean;
 	readonly onToggleStandaloneCalc: (open: boolean) => void;
 	readonly capital: string;
@@ -20,6 +22,7 @@ export interface SignalsEmptyStateProps {
  * with collapsible standalone 1R calculator clearly labeled as unlinked to signals.
  */
 export function SignalsEmptyState({
+	reason,
 	standaloneCalcOpen,
 	onToggleStandaloneCalc,
 	capital,
@@ -36,23 +39,19 @@ export function SignalsEmptyState({
 				<div className="mx-auto flex size-10 items-center justify-center rounded-full border border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)">
 					<DittoIcon name="lightning" size={18} />
 				</div>
-				<h2 className="text-base font-semibold text-(--text-primary)">当前信号日暂无 Active 策略目标信号</h2>
-				<p className="text-xs text-(--text-secondary)">
-					可在策略库激活策略，并在 Wave 2 盘后自动产出次日待执行调仓队列；无信号时不展示虚假仓位建议。
-				</p>
+				<h2 className="text-base font-semibold text-(--text-primary)">当前信号日未见信号包</h2>
+				<p className="text-sm text-(--text-secondary)">{reason.label}</p>
 				<div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-					{router ? (
-						<Button asChild size="sm" variant="default">
-							<Link to="/research/strategies">前往策略库激活策略</Link>
-						</Button>
-					) : (
-						<a
-							href="/research/strategies"
-							className="inline-flex h-8 items-center rounded-(--radius-3) bg-(--brand-accent) px-3 text-xs font-medium text-(--brand-accent-fg)"
-						>
-							前往策略库激活策略
-						</a>
-					)}
+					<Button asChild size="sm">
+						{router ? (
+							<Link to="/research/strategies">{reason.strategyAction}</Link>
+						) : (
+							<a href="/research/strategies">{reason.strategyAction}</a>
+						)}
+					</Button>
+					<Button asChild size="sm" variant="outline">
+						{router ? <Link to="/system">查看用途截止与只读诊断</Link> : <a href="/system">查看用途截止与只读诊断</a>}
+					</Button>
 				</div>
 			</div>
 

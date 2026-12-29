@@ -3,6 +3,7 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	backtestDisplayTitle,
 	backtestStatusLabel,
@@ -86,8 +87,8 @@ export function BacktestRunsTable({
 							>
 								{backtestDisplayTitle(run)}
 							</button>
-							<span className="block truncate font-data text-xs text-(--text-tertiary)">
-								v{run.strategyVersion || "—"}
+							<span className="block max-w-56 break-all font-data text-xs text-(--text-tertiary)">
+								v{run.strategyVersion || "—"} · <IdentityText value={run.runId} />
 								{notice ? ` · ${notice}` : ""}
 							</span>
 						</div>
@@ -103,7 +104,14 @@ export function BacktestRunsTable({
 				id: "window",
 				header: "可比区间",
 				render: (run) => (
-					<span className="font-data text-xs tabular-nums text-(--text-secondary)">{formatRunWindow(run)}</span>
+					<div className="font-data text-xs tabular-nums text-(--text-secondary)">
+						<span>{formatRunWindow(run)}</span>
+						{run.status === "completed" && (
+							<span className="block text-(--text-tertiary)">
+								{run.benchmarkReturn === null ? "基准待核" : `基准摘要 ${run.benchmarkReturn.toFixed(2)}%`}
+							</span>
+						)}
+					</div>
 				),
 			},
 			{

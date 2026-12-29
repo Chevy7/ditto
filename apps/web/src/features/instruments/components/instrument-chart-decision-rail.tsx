@@ -13,6 +13,7 @@ import type {
 	InstrumentObservationResponse,
 } from "../api/dual-context";
 import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
+import { tradeLevelAction } from "../lib/chart-dual-object-overlays";
 
 export interface InstrumentChartDecisionRailProps {
 	readonly reviewHref?: string | undefined;
@@ -308,7 +309,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						{activeTodayPlanMeta && (
 							<dl className="grid grid-cols-2 gap-2 border-y border-(--border-subtle) py-2 font-data tabular-nums">
 								<div>
-									<dt className="text-(--text-tertiary)">计划入场价</dt>
+									<dt className="text-(--text-tertiary)">计划{tradeLevelAction(activeTodayPlanMeta.side)}价</dt>
 									<dd className="text-(--text-primary)">
 										¥{formatLevelPrice(Number(activeTodayPlanMeta.plan_price), props.quoteDigits)}
 									</dd>
@@ -396,7 +397,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 					</div>
 					<dl className="grid grid-cols-2 gap-1.5 font-data tabular-nums">
 						<div>
-							<dt className="text-(--text-tertiary)">试算入场 / 止损</dt>
+							<dt className="text-(--text-tertiary)">试算{tradeLevelAction(activeTodayPlanMeta?.side)} / 止损</dt>
 							<dd className="text-(--text-primary)">
 								{formatLevelPrice(Number(trialEntry), props.quoteDigits)} /{" "}
 								{formatLevelPrice(Number(trialStop), props.quoteDigits)}

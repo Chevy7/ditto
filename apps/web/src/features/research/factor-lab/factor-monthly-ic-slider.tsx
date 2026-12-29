@@ -106,6 +106,7 @@ export function FactorMonthlyIcSlider({
 		return observations.length - 1;
 	}, [hoverMonth, observationMonth, observations]);
 
+	const pinned = observations.find((o) => o.ym === pinnedMonth);
 	const activeObs = activeIndex >= 0 ? observations[activeIndex] : null;
 
 	// Focus slider immediately when arriving via ?month=YYYY-MM (Today card or Cmd+K jump)
@@ -159,17 +160,20 @@ export function FactorMonthlyIcSlider({
 				</div>
 				<div
 					data-testid="factor-monthly-ic-readout"
-					className="flex items-center gap-2 font-data text-xs text-(--text-secondary) tabular-nums"
+					className="flex flex-wrap items-baseline gap-x-2 font-data text-xs text-(--text-secondary) tabular-nums"
 				>
 					<strong className="text-(--text-primary)">
 						{hoverMonth === activeObs.ym ? "悬停" : activeObs.ym === observationMonth ? "观察月" : "末月预览"}{" "}
-						{activeObs.ym}
+						{activeObs.ym} IC {formatSigned(activeObs.meanIc)}
 					</strong>
-					{pinnedMonth && <span>已固定 {pinnedMonth}</span>}
-					<span>IC {formatSigned(activeObs.meanIc)}</span>
 					<span>
 						({activeObs.days}日 · {activeObs.regime})
 					</span>
+					{pinned && (
+						<span>
+							已固定 {pinned.ym} IC {formatSigned(pinned.meanIc)}
+						</span>
+					)}
 				</div>
 			</div>
 

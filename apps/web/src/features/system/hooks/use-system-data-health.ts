@@ -77,9 +77,9 @@ export function useSystemTradingCalendar(exchange = "SSE") {
 	return query;
 }
 
-export function useSystemDataHealth() {
+export function useSystemDataHealth(options?: { readonly refetchOnMount: "always" }) {
 	const queryClient = useQueryClient();
-	const query = useQuery(systemQueries.dataHealth());
+	const query = useQuery(systemQueries.dataHealth(options));
 	useSystemTradingCalendar();
 
 	const asOfDate = query.data?.current_clock.as_of_date;

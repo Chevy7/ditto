@@ -25,16 +25,20 @@ export const signalPackageQuery = (params: {
 			params.phase,
 			params.isLatestVisible ?? false,
 		] as const,
-		queryFn: () =>
-			fetchTodaySignals({
-				...(params.isLatestVisible ? { isLatestVisible: true } : {}),
-				asOfDate: params.clockAsOfDate,
-				phase: params.phase,
-				signalDate: params.signalDate,
-				manualAccountId: params.manualAccountId,
-				paperAccountId: params.paperAccountId,
-				strategyId: params.strategyId,
-			}),
+		queryFn: ({ signal }) =>
+			fetchTodaySignals(
+				{
+					...(params.isLatestVisible ? { isLatestVisible: true } : {}),
+					asOfDate: params.clockAsOfDate,
+					phase: params.phase,
+					signalDate: params.signalDate,
+					manualAccountId: params.manualAccountId,
+					paperAccountId: params.paperAccountId,
+					strategyId: params.strategyId,
+				},
+				signal,
+			),
+		...(params.isLatestVisible ? { staleTime: 0 } : {}),
 		enabled: Boolean(params.signalDate),
 		refetchOnMount: params.isReopening ? "always" : true,
 	});

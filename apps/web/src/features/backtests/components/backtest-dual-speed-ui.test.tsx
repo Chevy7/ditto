@@ -283,8 +283,12 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 
 		const toggleBtn = screen.getByTestId("toggle-pinned-day-trades");
 		fireEvent.click(toggleBtn);
+		const result = screen.getByTestId("pinned-day-trades-panel");
+		expect(result).toHaveFocus();
+		toggleBtn.focus();
 
 		const summary = await screen.findByTestId("pinned-day-fee-summary");
+		expect(toggleBtn).toHaveFocus();
 		expect(summary).toHaveTextContent("35.06 元");
 		expect(summary).toHaveTextContent("40.06 元");
 		expect(summary).toHaveTextContent("+5.00 元");
@@ -668,6 +672,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 
 	it.each([true, false])("retries pinned fills without inventing zero costs (saved bill: %s)", async (saved) => {
 		let failOnce = true;
+		const requests: string[] = [];
 		server.use(
 			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
 				HttpResponse.json({
@@ -693,8 +698,9 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					},
 				}),
 			),
-			http.get("*/api/v1/backtests/runs/:runId/trades", () => {
-				if (failOnce) {
+			http.get("*/api/v1/backtests/runs/:runId/trades", ({ params }) => {
+				requests.push(String(params["runId"]));
+				if (params["runId"] === "run-base" && failOnce) {
 					failOnce = false;
 					return HttpResponse.json({ detail: "db locked" }, { status: 503 });
 				}
@@ -726,6 +732,14 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 			expect(screen.queryByTestId("pinned-day-trades-zero")).not.toBeInTheDocument();
 		}
 
+		expect(requests.filter((x) => x === "run-var")).toHaveLength(1);
+		expect(requests.filter((x) => x === "run-base")).toHaveLength(2);
+		const panel = screen.getByTestId("pinned-day-trades-panel");
+		fireEvent.keyDown(panel, { key: "Escape" });
+		expect(panel).not.toBeInTheDocument();
+		const trigger = screen.getByTestId("toggle-pinned-day-trades");
+		await waitFor(() => expect(trigger).toHaveFocus());
+		fireEvent.click(trigger);
 		// Keyboard stepping moves pinned date cleanly
 		const inspector = screen.getByTestId("pinned-date-inspector");
 		fireEvent.keyDown(inspector, { key: "ArrowRight" });

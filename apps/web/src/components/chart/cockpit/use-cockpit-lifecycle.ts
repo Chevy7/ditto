@@ -346,6 +346,15 @@ export function useCockpitLifecycle(params: {
 		});
 
 		return () => {
+			const range = lastVisibleRangeRef.current;
+			if (range && prevDatasetKeyRef.current) {
+				propsRef.current.onViewClose?.({
+					seriesDatasetKey: prevDatasetKeyRef.current,
+					range,
+					pinnedTime: pinnedTimeRef.current,
+				});
+			}
+			lastVisibleRangeRef.current = null;
 			detachSeriesPrimitives();
 			leave();
 			chart.remove();
@@ -427,7 +436,7 @@ export function useCockpitLifecycle(params: {
 			trialLines.push({
 				id: "trial-entry-drag",
 				price: trialLevels.entry,
-				label: `◇ 试算入场 ${formatLevelPrice(trialLevels.entry, trialDigits(pricePrecision?.precision, trialLevels.tickSize))}`,
+				label: `◇ ${trialLevels.entryLabel ?? "试算入场"} ${formatLevelPrice(trialLevels.entry, trialDigits(pricePrecision?.precision, trialLevels.tickSize))}`,
 				color: "var(--status-warn-fg)",
 				lineStyle: "dashed",
 			});
@@ -448,6 +457,7 @@ export function useCockpitLifecycle(params: {
 		referenceLines,
 		series,
 		trialLevels?.entry,
+		trialLevels?.entryLabel,
 		trialLevels?.stop,
 		trialLevels?.tickSize,
 		pricePrecision?.precision,
@@ -586,9 +596,13 @@ export function useCockpitLifecycle(params: {
 		const chart = chartRef.current;
 		if (!chart) return;
 		const isSameDataset = prevDatasetKeyRef.current === seriesDatasetKey;
+		const initialView = propsRef.current.initialView;
 		const preservedRange = isSameDataset
 			? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current)
-			: null;
+			: initialView?.seriesDatasetKey === seriesDatasetKey
+				? initialView.range
+				: null;
+		if (!isSameDataset) lastVisibleRangeRef.current = null;
 		prevDatasetKeyRef.current = seriesDatasetKey;
 
 		detachSeriesPrimitives();
@@ -922,6 +936,7 @@ export function useCockpitLifecycle(params: {
 		priceZones,
 		primarySeriesRef,
 		publishPaneHeights,
+		propsRef,
 		series,
 		seriesDatasetKey,
 		sessionSeamBands,

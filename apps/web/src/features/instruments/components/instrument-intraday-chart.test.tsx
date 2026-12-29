@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -250,6 +250,26 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 		const main = await screen.findByTestId("mock-cockpit-instrument-candles-1");
 		await waitFor(() => expect(main.getAttribute("data-aria")).toContain("15mK 线（原始价）"));
 		expect(screen.getByTestId("chart-range-adj-popover-trigger")).toHaveTextContent("分钟原始 · 日线（后复权）");
+	});
+
+	it("先说明方括号作用域，逐根显示上海时间，Esc 退出后恢复全局交易日", async () => {
+		const user = userEvent.setup();
+		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("mock-cockpit-instrument-candles-1")).toHaveAttribute("data-period", "15m"),
+		);
+		const toolbar = screen.getByTestId("instrument-chart-toolbar-row2");
+		const replay = screen.getByTestId("instrument-bar-replay-toggle");
+		expect(toolbar).toHaveTextContent("[ / ] 全局交易日");
+		await user.click(replay);
+		expect(toolbar).toHaveTextContent("[ / ] 本图逐柱");
+		expect(toolbar).not.toHaveTextContent("全局交易日");
+		expect(screen.getByTestId("instrument-chart-toolbar-row1")).toHaveTextContent("13:30");
+		fireEvent.keyDown(replay, { key: "[" });
+		expect(screen.getByTestId("instrument-chart-toolbar-row1")).toHaveTextContent("13:15");
+		fireEvent.keyDown(replay, { key: "Escape" });
+		expect(replay).toHaveAttribute("aria-pressed", "false");
+		expect(toolbar).toHaveTextContent("[ / ] 全局交易日");
 	});
 
 	it("switches 日 → 60m → 15m → 5m, toggles VPOC/VWAP/reference lines, and suppresses VPOC during minute replay", async () => {

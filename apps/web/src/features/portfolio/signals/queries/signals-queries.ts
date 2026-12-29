@@ -28,15 +28,24 @@ export const signalsQueries = {
 		accountId: string,
 		signalDate: string,
 		phase: QueryClockPhase,
-		{ isReopening, markToMarket }: { isReopening: boolean; markToMarket: boolean },
-	) =>
-		queryOptions({
-			queryKey: [...tradingKeys.manualLedger(accountId, signalDate), phase, markToMarket],
-			queryFn: () => fetchManualAccountLedger(accountId, signalDate, undefined, { phase, markToMarket }),
+		{ isReopening, markToMarket, historical }: { isReopening: boolean; markToMarket: boolean; historical: boolean },
+	) => {
+		// PlanLedger and batch simulation exclude same-day events at PRE_OPEN.
+		// An omitted view reads the current journal through that cutoff. "working" includes today's entries.
+		const ledgerView = historical ? "historical" : phase === "PRE_OPEN" ? undefined : "working";
+		return queryOptions({
+			queryKey: [...tradingKeys.manualLedger(accountId, signalDate), ledgerView, phase, markToMarket],
+			queryFn: () =>
+				fetchManualAccountLedger(accountId, signalDate, undefined, {
+					phase,
+					markToMarket,
+					...(ledgerView ? { ledgerView } : {}),
+				}),
 			enabled: Boolean(accountId && signalDate),
 			refetchOnMount: isReopening ? "always" : true,
 			retry: false,
-		}),
+		});
+	},
 	vetoes: (params: {
 		readonly signalDate: string;
 		readonly clockMode: string;

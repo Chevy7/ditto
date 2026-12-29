@@ -15,7 +15,7 @@ export const signalPlanQueries = {
 	) =>
 		queryOptions({
 			queryKey: signalPlanKeys.list(params),
-			queryFn: () => listSignalPlans(params),
+			queryFn: ({ signal }) => listSignalPlans(params, signal),
 			enabled: options?.enabled ?? true,
 			staleTime: options?.isReopening ? 0 : 15_000,
 			refetchOnMount: options?.isReopening ? "always" : true,

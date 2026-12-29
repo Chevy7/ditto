@@ -24,6 +24,42 @@ function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
 	return "neutral";
 }
 
+function InstrumentCell({
+	row,
+	plans,
+	historical,
+	mode,
+}: {
+	readonly row: ScreenerChangeItemResponse | ScreenerCandidateResponse;
+	readonly plans: readonly SignalPlanDetailResponse[] | undefined;
+	readonly historical: boolean;
+	readonly mode: ScreenerViewTab;
+}) {
+	const single = plans?.length === 1 ? plans[0] : undefined;
+	return (
+		<div className="flex flex-col gap-0.5">
+			<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
+			<span className="max-w-40 whitespace-normal break-all text-sm text-(--color-foreground-secondary)">
+				{row.name}
+			</span>
+			{plans && (
+				<span
+					data-testid={
+						single ? `screener-${mode === "changes" ? "today" : "run"}-plan-progress-${row.instrument_id}` : undefined
+					}
+					className="max-w-44 whitespace-normal rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-sm text-(--brand-accent-stamp-fg)"
+				>
+					{single
+						? historical
+							? `原计划 ${single.planned_shares} 股`
+							: `已有计划 · ${formatPlanProgressShort(single.progress)}`
+						: `${plans.length} 笔计划 · 逐笔核对`}
+				</span>
+			)}
+		</div>
+	);
+}
+
 export interface ScreenerResultsPaneProps {
 	readonly priceLabel: string;
 	readonly restoredInstrument?: number | null;
@@ -38,7 +74,7 @@ export interface ScreenerResultsPaneProps {
 		  }
 		| null
 		| undefined;
-	readonly activeTodayPlansCount: number;
+	readonly planSummary: string;
 	readonly statusInfo: { readonly label: string; readonly hint: string } | null;
 	readonly fixedCrossingThresholds: { readonly k1: number; readonly k2: number; readonly maxRank: number };
 	readonly feedback: { readonly kind: "ok" | "error"; readonly text: string } | null;
@@ -50,7 +86,7 @@ export interface ScreenerResultsPaneProps {
 	readonly focusedChange: ScreenerChangeItemResponse | null;
 	readonly focusedCandidate: ScreenerCandidateResponse | null;
 	readonly selectedInstrumentId: number | null;
-	readonly plansByInstrumentId: ReadonlyMap<number, SignalPlanDetailResponse>;
+	readonly plansByInstrumentId: ReadonlyMap<number, readonly SignalPlanDetailResponse[]>;
 	readonly isHistoricalReadOnly: boolean;
 	readonly clockAsOfDate: string | null;
 	readonly screenerId: string;
@@ -67,7 +103,7 @@ export function ScreenerResultsPane({
 	temporalContext,
 	observationPhase,
 	hasObservation,
-	activeTodayPlansCount,
+	planSummary,
 	statusInfo,
 	fixedCrossingThresholds,
 	feedback,
@@ -105,25 +141,14 @@ export function ScreenerResultsPane({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ticker,
-				render: (row) => {
-					const syncedPlan = plansByInstrumentId.get(row.instrument_id);
-					return (
-						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
-							<span className="max-w-40 whitespace-normal break-all text-sm text-(--color-foreground-secondary)">
-								{row.name}
-							</span>
-							{syncedPlan && (
-								<span
-									data-testid={`screener-today-plan-progress-${row.instrument_id}`}
-									className="max-w-44 whitespace-normal rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-sm text-(--brand-accent-stamp-fg)"
-								>
-									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
-								</span>
-							)}
-						</div>
-					);
-				},
+				render: (row) => (
+					<InstrumentCell
+						historical={isHistoricalReadOnly}
+						row={row}
+						plans={plansByInstrumentId.get(row.instrument_id)}
+						mode="changes"
+					/>
+				),
 			},
 			{
 				id: "rank_crossing",
@@ -258,6 +283,7 @@ export function ScreenerResultsPane({
 			fixedCrossingThresholds.maxRank,
 			observationDate,
 			priceLabel,
+			isHistoricalReadOnly,
 			plansByInstrumentId,
 			router,
 		],
@@ -281,25 +307,14 @@ export function ScreenerResultsPane({
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (row) => row.ticker,
-				render: (row) => {
-					const syncedPlan = plansByInstrumentId.get(row.instrument_id);
-					return (
-						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
-							<span className="max-w-40 whitespace-normal break-all text-sm text-(--color-foreground-secondary)">
-								{row.name}
-							</span>
-							{syncedPlan && (
-								<span
-									data-testid={`screener-run-plan-progress-${row.instrument_id}`}
-									className="max-w-44 whitespace-normal rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-sm text-(--brand-accent-stamp-fg)"
-								>
-									今日计划 · {formatPlanProgressShort(syncedPlan.progress)}
-								</span>
-							)}
-						</div>
-					);
-				},
+				render: (row) => (
+					<InstrumentCell
+						historical={isHistoricalReadOnly}
+						row={row}
+						plans={plansByInstrumentId.get(row.instrument_id)}
+						mode="run"
+					/>
+				),
 			},
 			{
 				id: "rank_crossing",
@@ -365,6 +380,7 @@ export function ScreenerResultsPane({
 			fixedCrossingThresholds.k1,
 			fixedCrossingThresholds.k2,
 			fixedCrossingThresholds.maxRank,
+			isHistoricalReadOnly,
 			plansByInstrumentId,
 		],
 	);
@@ -390,10 +406,7 @@ export function ScreenerResultsPane({
 					<span aria-hidden="true" className="shrink-0 text-(--border-default)">
 						|
 					</span>
-					<span className="text-(--text-secondary)">
-						{isHistoricalReadOnly ? "当期计划 · 依据前一交易日收盘" : "今日计划 · 依据前一交易日收盘"}（活跃{" "}
-						{activeTodayPlansCount} 笔）
-					</span>
+					<span className="text-(--text-secondary)">{planSummary}</span>
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 					{statusInfo && activeTab === "changes" && (

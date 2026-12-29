@@ -655,7 +655,16 @@ export function UnifiedAccountsPage({
 					<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
 						{headerEquity}
 					</p>
-					<span className="text-xs text-(--text-secondary)">{headerSubtext}</span>
+					<span className="text-xs text-(--text-secondary)">
+						{headerSubtext}
+						{currentTab === "manual" && manualReady && (
+							<>
+								{" "}
+								· {ledgerView === "historical" ? "历史只读" : "工作账本"} {effectiveAsOf}{" "}
+								{clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}
+							</>
+						)}
+					</span>
 				</div>
 
 				<div

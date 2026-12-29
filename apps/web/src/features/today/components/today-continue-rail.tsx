@@ -1,7 +1,7 @@
 import { defaultParseSearch, Link } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
+import { type ResearchStudyDraftResponse, studyQuestion } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import {
 	type BacktestRouteSearch,
@@ -67,12 +67,6 @@ export function resolveSafeContinueRoute(href: string): SafeContinueRoute {
 	if (pathname === "/markets") return { to: "/markets" };
 	return { to: "/research/backtests", search: parseBacktestRouteSearch(rawSearch) };
 }
-
-const QUESTION_TYPE_LABELS: Readonly<Record<string, string>> = {
-	crash_breadth: "急跌广度反例验证",
-	regime_shift: "风格切换反例验证",
-	concentration_ablation: "头部集中度剔除验证",
-};
 
 export interface TodayContinueRailProps {
 	readonly snapshot?: RecentResearchSnapshot | null;
@@ -159,9 +153,7 @@ export function TodayContinueRail({
 
 				{featuredStudy && counterexampleMonth && (
 					<div data-testid="today-counterexample-research-card" className="space-y-1">
-						<p className="font-medium text-(--text-primary)">
-							{QUESTION_TYPE_LABELS[featuredStudy.question_type] ?? featuredStudy.question_type}
-						</p>
+						<p className="font-medium text-(--text-primary)">{studyQuestion(featuredStudy)}</p>
 						<p className="truncate font-data text-xs text-(--text-tertiary)">
 							{featuredStudy.formula} · {counterexampleMonth}
 						</p>

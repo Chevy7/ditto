@@ -88,31 +88,43 @@ export function backtestClassicRecipesQueryOptions() {
 	});
 }
 
+export type ObservedRunMode = "follow" | "snapshot" | "studio";
+
 export function backtestRunDetailQueryOptions(
 	runId: string,
 	options?: {
 		readonly enabled?: boolean | undefined;
-		readonly pollInProgress?: boolean | undefined;
+		readonly pollInProgress?: boolean | "studio" | undefined;
 		readonly retry?: boolean | number | "inherit" | undefined;
 	},
 ) {
-	const pollInProgress = Boolean(options?.pollInProgress);
+	const pollInProgress = options?.pollInProgress;
 	const retry = options?.retry;
 	return queryOptions({
 		queryKey: backtestKeys.run(runId),
 		queryFn: ({ signal }) => fetchBacktestRun(runId, signal),
 		enabled: Boolean(runId) && (options?.enabled ?? true),
 		refetchInterval: pollInProgress
-			? (query) => (isBacktestInProgress(query.state.data?.status) ? 2000 : false)
+			? (query) => {
+					if (!isBacktestInProgress(query.state.data?.status)) return false;
+					// Only the first three successful reads of a studio run can trigger a short wait.
+					// The shared query keeps this bound across focus changes and reopens.
+					return pollInProgress === "studio" && query.state.status === "success" && query.state.dataUpdateCount <= 3
+						? 500
+						: 2000;
+				}
 			: false,
 		...(retry === "inherit" ? {} : { retry: retry ?? false }),
 	});
 }
 
-export function observedBacktestRunQueryOptions(runId: string, mode: "follow" | "snapshot") {
-	const follow = mode === "follow";
+export function observedBacktestRunQueryOptions(runId: string, mode: ObservedRunMode) {
+	const follow = mode !== "snapshot";
 	return queryOptions({
-		...backtestRunDetailQueryOptions(runId, { pollInProgress: follow, retry: "inherit" }),
+		...backtestRunDetailQueryOptions(runId, {
+			pollInProgress: mode === "studio" ? "studio" : follow,
+			retry: "inherit",
+		}),
 		refetchOnMount: follow ? "always" : false,
 		refetchOnWindowFocus: follow,
 		refetchOnReconnect: follow,
