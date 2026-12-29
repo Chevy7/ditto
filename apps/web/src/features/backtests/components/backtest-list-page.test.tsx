@@ -236,11 +236,16 @@ describe("BacktestListPage", () => {
 		expect(screen.queryByTestId("backtest-inline-anchor-delta")).not.toBeInTheDocument();
 		expect(divergences).toBe(0);
 	});
-	it.each([404, 503])("checks the cached inspector reading against a required-report NAV %i", async (status) => {
+	it.each([
+		[404, 200],
+		[404, 503],
+		[503, 200],
+	] as const)("checks both catalog readings after NAV %i and report %i", async (status, retryStatus) => {
 		const ids = ["pair-base", "pair-var"];
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const reads: string[] = [];
 		let unavailable = false;
+		let reportFailed = false;
 		useBacktestComparison.setState({ runIds: ids });
 		server.use(
 			http.get("/api/v1/backtests/runs", () =>
@@ -248,6 +253,8 @@ describe("BacktestListPage", () => {
 			),
 			http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
 				reads.push(`${params["id"]}/report`);
+				if (reportFailed && params["id"] === "pair-var")
+					return HttpResponse.json({ detail: "unavailable" }, { status: 503 });
 				return HttpResponse.json({ data: { ...mockBacktestReport, run_id: params["id"] } });
 			}),
 			http.get("/api/v1/backtests/runs/:id/nav", ({ params }) => {
@@ -280,8 +287,21 @@ describe("BacktestListPage", () => {
 			expect(summary).toHaveTextContent("分歧当日差");
 		}
 		unavailable = false;
+		if (retryStatus === 503) {
+			reportFailed = true;
+			reads.length = 0;
+			await userEvent.click(retry);
+			await waitFor(() => expect(summary).toHaveTextContent("报告读取失败"));
+			const chart = screen.getByTestId("backtest-inline-compare");
+			expect(chart).toHaveTextContent("报告读取失败");
+			for (const panel of [summary, chart]) expect(panel).not.toHaveTextContent("报告缺失");
+			expect(summary).not.toHaveTextContent("分歧当日差");
+			expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
+			expect(reads).toEqual(["pair-var/report"]);
+			reportFailed = false;
+		}
 		reads.length = 0;
-		await userEvent.click(retry);
+		await userEvent.click(screen.getByRole("button", { name: "重试读取变体净值" }));
 		await screen.findByTestId("backtest-inline-anchor-delta");
 		expect(summary).toHaveTextContent("分歧当日差");
 		expect(reads.sort()).toEqual(status === 404 ? ["pair-var/nav", "pair-var/report"] : ["pair-var/nav"]);

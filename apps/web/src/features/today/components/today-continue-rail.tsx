@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { defaultParseSearch, Link } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
@@ -29,7 +29,9 @@ type SafeContinueRoute =
 function extractSearchRecord(href: string): Record<string, unknown> {
 	try {
 		const url = new URL(href, "http://ditto.local");
-		return Object.fromEntries(url.searchParams.entries());
+		return url.pathname === "/research/factors"
+			? Object.fromEntries(url.searchParams.entries())
+			: defaultParseSearch(url.search);
 	} catch {
 		return {};
 	}

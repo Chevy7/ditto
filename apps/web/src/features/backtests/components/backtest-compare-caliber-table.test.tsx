@@ -21,7 +21,7 @@ afterEach(() => {
 	useQueryClockStore.getState().reset();
 });
 
-it.each(["historical", "session", "standalone"])(
+it.each(["historical", "session", "standalone", "automatic"])(
 	"opens the full comparison then its report in the same %s workspace",
 	async (mode) => {
 		vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
@@ -65,7 +65,7 @@ it.each(["historical", "session", "standalone"])(
 					runs={runs}
 					rows={metricsRows(runs, new Map())}
 					reports={new Map()}
-					origin={mode === "standalone" ? "snapshot" : "catalog"}
+					origin={mode === "standalone" ? "snapshot" : mode === "automatic" ? "automatic" : "catalog"}
 					selectedBaselineId="bt-002"
 					selectedVariantId="bt-001"
 					commonStart="2026-01-02"
@@ -93,9 +93,13 @@ it.each(["historical", "session", "standalone"])(
 				: {
 						...session,
 						tab: "overview",
-						runs: "bt-001,bt-002,bt-003",
-						baseline: "bt-002",
-						variant: "bt-001",
+						...(mode === "automatic"
+							? { comparison: "automatic" }
+							: {
+									runs: "bt-001,bt-002,bt-003",
+									baseline: "bt-002",
+									variant: "bt-001",
+								}),
 						from: "2026-01-02",
 						to: "2026-01-07",
 						pinnedDate: "2026-01-05",

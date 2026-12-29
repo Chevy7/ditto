@@ -18,7 +18,13 @@ export function useReportComparison() {
 
 export type InlineComparison =
 	| { readonly state: "pending" | "blocked"; readonly notice: ReactNode }
-	| { readonly state: "ready" | "missing"; readonly members: readonly string[]; readonly notice: string };
+	| { readonly state: "ready"; readonly members: readonly string[]; readonly notice: string }
+	| {
+			readonly state: "missing";
+			readonly members: readonly string[];
+			readonly failedReportIds: readonly string[];
+			readonly notice: string;
+	  };
 
 // The comparison NAV endpoint requires a published report. An empty series is a successful [].
 export function isMissingReport(error: unknown) {
@@ -63,12 +69,17 @@ export function useInlineComparison(runs: readonly BacktestRun[]): InlineCompari
 		return { run, reportOutcome };
 	});
 	const partition = partitionByComparability(entries);
-	const missing = runs.filter((_, index) => isMissingReport(pairNav[index]?.error));
+	const missing = entries.filter((_, index) => isMissingReport(pairNav[index]?.error));
 	if (missing.length) {
+		const failedReportIds = missing
+			.filter(({ reportOutcome }) => reportOutcome.state === "failed")
+			.map(({ run }) => run.runId);
+		const reason = failedReportIds.length ? "报告读取失败" : "报告缺失";
 		return {
 			state: "missing",
-			members: [...new Set([...partition.members, ...missing.map((run) => run.runId)])],
-			notice: "报告缺失，暂不显示首分歧。请在净值对比中重试。",
+			members: [...new Set([...partition.members, ...missing.map(({ run }) => run.runId)])],
+			failedReportIds,
+			notice: `${reason}，暂不显示首分歧。请在净值对比中重试。`,
 		};
 	}
 	const conflict = partition.excluded.find((item) => item.runId === runs[0]?.runId || item.runId === runs[1]?.runId);

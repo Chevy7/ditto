@@ -34,10 +34,11 @@ export function ComparisonReportLink({
 	const ids = clock || origin === "automatic" ? [] : runIds;
 	const search = {
 		tab: "overview" as const,
-		...(ids.length > 0 && {
+		...(!clock && {
+			...(origin === "automatic" && { comparison: "automatic" as const }),
 			...(origin === "catalog" && { comparison: "session" as const }),
-			...(baseline && { baseline }),
-			...(variant && { variant }),
+			...(ids.length > 0 && baseline && { baseline }),
+			...(ids.length > 0 && variant && { variant }),
 			...(isValidIsoCalendarDate(from) && { from }),
 			...(isValidIsoCalendarDate(to) && { to }),
 			...(pinnedDate && isValidIsoCalendarDate(pinnedDate) && { pinnedDate }),

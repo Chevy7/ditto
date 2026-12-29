@@ -1,3 +1,4 @@
+import { defaultParseSearch } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	buildBacktestCompareHref,
@@ -60,11 +61,27 @@ describe("recent-research storage & search helpers", () => {
 		});
 	});
 
-	it("restores eight full run identities, rejecting extra, duplicate and malformed members", () => {
-		const ids = Array.from({ length: 8 }, (_, i) => String(i).repeat(64));
-		const href = buildBacktestCompareHref({ primaryRunId: ids[0] ?? "", tab: "compare", runs: ids, compareTab: true });
-		const parsed = parseBacktestRouteSearch(Object.fromEntries(new URL(href, "http://localhost").searchParams));
+	it.each([8, 64])("restores eight numeric identities of length %i without reversing the manual pair", (size) => {
+		const ids = Array.from({ length: 8 }, (_, i) => String(i).repeat(size));
+		const href = buildBacktestCompareHref({
+			primaryRunId: ids[0] ?? "",
+			tab: "compare",
+			runs: ids,
+			baseline: ids[6] ?? "",
+			variant: ids[5] ?? "",
+			compareTab: true,
+		});
+		const parsed = parseBacktestRouteSearch(defaultParseSearch(new URL(href, "http://localhost").search));
 		expect(parsed.runs?.split(",")).toEqual(ids);
+		expect(parsed).toMatchObject({ baseline: ids[6], variant: ids[5], compareTab: "1" });
+	});
+	it("rejects explicit malformed directions instead of selecting a default", () => {
+		for (const bad of ["?", 12345678, "", "A,B", " A", null]) {
+			expect(parseBacktestRouteSearch({ runs: "A,B,C", baseline: bad, variant: "B" }).invalidRuns).toBe(true);
+			expect(parseBacktestRouteSearch({ runs: "A,B,C", variant: bad }).invalidRuns).toBe(true);
+		}
+	});
+	it("rejects extra, duplicate and malformed members", () => {
 		for (const runs of ["A,B,C,D,E,F,G,H,I", "A,B,A", "A,,B", `A,${"b".repeat(129)}`]) {
 			expect(parseBacktestRouteSearch({ runs }).invalidRuns).toBe(true);
 		}

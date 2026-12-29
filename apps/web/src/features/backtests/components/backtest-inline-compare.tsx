@@ -194,7 +194,9 @@ export function BacktestInlineCompare({
 								<>
 									<span role="status" className="text-(--status-warn-fg)">
 										{isMissingReport(query.error)
-											? "报告缺失，无法核对净值"
+											? caliber.state === "missing" && caliber.failedReportIds.includes(run.runId)
+												? "报告读取失败，无法核对净值"
+												: "报告缺失，无法核对净值"
 											: query.isError
 												? "净值读取失败"
 												: "净值序列无效"}

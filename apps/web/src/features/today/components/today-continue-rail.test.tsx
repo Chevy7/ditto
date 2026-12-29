@@ -6,7 +6,8 @@ import { resolveSafeContinueRoute, TodayContinueRail } from "./today-continue-ra
 
 const capturedLinks: Array<{ to: string; params?: unknown; search?: unknown }> = [];
 
-vi.mock("@tanstack/react-router", () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	Link: ({
 		to,
 		params,
@@ -112,6 +113,19 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 		expect(wrote).toBe(false);
 	});
 
+	it("continues a manual pair of numeric reports with the same direction as the router", () => {
+		const href = buildBacktestCompareHref({
+			primaryRunId: "11111111",
+			tab: "compare",
+			runs: ["11111111", "22222222", "33333333"],
+			baseline: "33333333",
+			variant: "22222222",
+		});
+		expect(resolveSafeContinueRoute(href)).toMatchObject({
+			to: "/research/backtests/$id",
+			search: { tab: "compare", runs: "11111111,22222222,33333333", baseline: "33333333", variant: "22222222" },
+		});
+	});
 	it("round-trips percent-encoded colon run IDs cleanly through resolveSafeContinueRoute", () => {
 		const href = buildBacktestCompareHref({
 			primaryRunId: "run:2025:1",

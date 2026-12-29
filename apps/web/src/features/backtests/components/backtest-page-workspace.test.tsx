@@ -257,7 +257,7 @@ describe("BacktestPage governed workspace", () => {
 		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-live-001 − bt-a");
 		const href = screen.getByRole("link", { name: "bt-live-001" }).getAttribute("href") ?? "";
 		const target = new URL(href, "http://localhost");
-		expect(target.searchParams.get("comparison")).not.toBe("session");
+		expect(target.searchParams.get("comparison")).toBe("automatic");
 		expect(target.searchParams.has("runs")).toBe(false);
 		expect(target.searchParams.get("tab")).toBe("overview");
 	});
@@ -320,22 +320,24 @@ describe("BacktestPage governed workspace", () => {
 			clock.reset();
 		}
 	});
-	it("ignores a live URL comparison and cursor in a historical report", async () => {
-		const clock = useQueryClockStore.getState();
-		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
-		clock.enterHistorical("2026-09-18", "POST_CLOSE");
-		const view = render(
-			<BacktestPage routeSearch={{ tab: "compare", runs: "live-primary,live-other", pinnedDate: "2026-10-14" }} />,
-			{ wrapper },
-		);
-		try {
-			expect(await screen.findByTestId("backtest-compare-tab-panel")).toHaveTextContent("bt-live-001");
-			expect(view.container).not.toHaveTextContent("2026-10-14");
-		} finally {
-			view.unmount();
-			clock.reset();
-		}
-	});
+	it.each([{ runs: "live-primary,live-other" }, { comparison: "automatic" }] as const)(
+		"ignores a live URL comparison %o and cursor in a historical report",
+		async (origin) => {
+			const clock = useQueryClockStore.getState();
+			clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+			clock.enterHistorical("2026-09-18", "POST_CLOSE");
+			const view = render(<BacktestPage routeSearch={{ tab: "compare", ...origin, pinnedDate: "2026-10-14" }} />, {
+				wrapper,
+			});
+			try {
+				expect(await screen.findByTestId("backtest-compare-tab-panel")).toHaveTextContent("bt-live-001");
+				expect(view.container).not.toHaveTextContent("2026-10-14");
+			} finally {
+				view.unmount();
+				clock.reset();
+			}
+		},
+	);
 	it("adds the actual run to the shared comparison and removes it from the detail", async () => {
 		const user = userEvent.setup();
 		render(<BacktestPage />, { wrapper });

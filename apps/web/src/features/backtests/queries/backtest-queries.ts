@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { ApiError } from "@/api/errors";
 import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
 import {
 	fetchBacktestAudit,
@@ -130,6 +131,8 @@ export function backtestNavQueryOptions(
 	return queryOptions({
 		queryKey: backtestKeys.nav(runId),
 		queryFn: () => fetchBacktestNav(runId),
+		// Retain a first-load 404 until the report is rechecked. A pending NAV would expose the cached comparison.
+		retryOnMount: ({ state }) => !(state.error instanceof ApiError && state.error.status === 404),
 		enabled: Boolean(runId),
 		...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
 		...(options?.throwOnError !== undefined ? { throwOnError: options.throwOnError } : {}),

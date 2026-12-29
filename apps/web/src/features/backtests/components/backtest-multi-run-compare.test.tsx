@@ -206,6 +206,51 @@ describe("BacktestMultiRunCompare", () => {
 		},
 	);
 
+	it("keeps a cold required-report NAV 404 blocked across remount until the report is retried", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+		const reads: string[] = [];
+		let releaseNav = () => {};
+		const pendingNav = new Promise<void>((resolve) => {
+			releaseNav = resolve;
+		});
+		let missing = true;
+		server.use(
+			http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
+				const id = String(params["id"]);
+				reads.push(`${id}/report`);
+				return HttpResponse.json({ data: reportDto(id) });
+			}),
+			http.get("/api/v1/backtests/runs/:id/nav", async ({ request, params }) => {
+				const id = String(params["id"]);
+				reads.push(`${id}/nav`);
+				if (missing && id === "run-b" && new URL(request.url).searchParams.get("require_report") === "true") {
+					await pendingNav;
+					return HttpResponse.json({ detail: "Report not found" }, { status: 404 });
+				}
+				return HttpResponse.json({ data: [{ trade_date: "2026-01-05", nav: 100 }] });
+			}),
+		);
+		const comparison = (
+			<QueryClientProvider client={client}>
+				<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} startWithFirstPair />
+			</QueryClientProvider>
+		);
+		const view = render(comparison);
+		await screen.findByTestId("full-period-decision");
+		releaseNav();
+		await screen.findByRole("button", { name: "重试核对报告与净值" });
+		view.unmount();
+		reads.length = 0;
+		missing = false;
+		render(comparison);
+		expect(screen.queryByTestId("full-period-decision")).toBeNull();
+		for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "重试核对报告与净值" }));
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("run-b − run-a");
+		expect(reads).toEqual(["run-b/report", "run-b/nav"]);
+		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeEnabled();
+	});
+
 	it.each([true, false])(
 		"withdraws the chosen pair on a required-report NAV 404 and retries only that run (catalog %s)",
 		async (startWithFirstPair) => {

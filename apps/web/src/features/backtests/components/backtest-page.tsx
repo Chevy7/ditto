@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { defaultParseSearch, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { StageProgressBar } from "@/components/data";
@@ -92,11 +92,12 @@ function ReportWorkspace({
 	const urlSearch = useMemo<BacktestRouteSearch>(() => {
 		if (propRouteSearch) return propRouteSearch;
 		if (typeof window === "undefined" || !window.location.search) return {};
-		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
+		return parseBacktestRouteSearch(defaultParseSearch(window.location.search));
 	}, [propRouteSearch]);
 	// A standalone cursor describes a report. A live comparison URL belongs to the live workspace.
 	const routeSearch: BacktestRouteSearch =
-		clock && (urlSearch.runs || urlSearch.baseline || urlSearch.variant)
+		clock &&
+		(urlSearch.comparison || urlSearch.runs || urlSearch.invalidRuns || urlSearch.baseline || urlSearch.variant)
 			? { tab: urlSearch.tab ?? "overview" }
 			: urlSearch;
 	const queryClient = useQueryClient();
