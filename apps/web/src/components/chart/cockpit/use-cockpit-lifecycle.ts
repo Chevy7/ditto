@@ -129,7 +129,8 @@ export function useCockpitLifecycle(params: {
 	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
 	const lastVisibleRangeRef = useRef<LogicalRange | null>(null);
-	const restoringRangeRef = useRef<ChartCockpitProps["initialView"]>(undefined);
+	// Until the first frame, restore either the saved window or the initial fit.
+	const restoringRangeRef = useRef<ChartCockpitProps["initialView"] | "fit">(undefined);
 	const prevDatasetKeyRef = useRef<string | null>(null);
 	const attachedSeriesPrimitivesRef = useRef<{
 		readonly series: ISeriesApi<SeriesType, Time>;
@@ -272,13 +273,16 @@ export function useCockpitLifecycle(params: {
 		});
 		chart.subscribeClick((param: MouseEventParams<Time>) => {
 			const seconds = typeof param.time === "number" ? param.time : null;
-			if (seconds === null || !param.point) return;
+			if (!param.point) return;
 			const activeTool = drawingToolRef.current;
 			if (activeTool !== "pointer") {
+				// The main price scale also spans the empty space before the first candle.
+				if (param.paneIndex !== undefined && param.paneIndex !== 0) return;
 				const primary = primarySeriesRef.current;
 				const coordToPrice =
 					primary && typeof primary.coordinateToPrice === "function" ? primary.coordinateToPrice(param.point.y) : null;
-				const fallbackPrice = readoutAtIndex(readoutIndexRef.current, seconds)?.values[0] ?? null;
+				const fallbackPrice =
+					seconds === null ? null : (readoutAtIndex(readoutIndexRef.current, seconds)?.values[0] ?? null);
 				const price = coordToPrice !== null && Number.isFinite(coordToPrice) ? coordToPrice : fallbackPrice;
 				if (price !== null && Number.isFinite(price)) {
 					if (activeTool === "horizontal") {
@@ -289,6 +293,7 @@ export function useCockpitLifecycle(params: {
 						setDrawingTool("pointer");
 						return;
 					}
+					if (seconds === null) return;
 					const pending = pendingAnchorRef.current;
 					if (!pending) {
 						pendingAnchorRef.current = { time: seconds, price };
@@ -323,6 +328,7 @@ export function useCockpitLifecycle(params: {
 					return;
 				}
 			}
+			if (seconds === null) return;
 			const hit = propsRef.current.markers?.find((marker) => marker.time === seconds);
 			if (hit) {
 				propsRef.current.onMarkerClick?.(hit);
@@ -348,7 +354,10 @@ export function useCockpitLifecycle(params: {
 		});
 
 		return () => {
-			const range = restoringRangeRef.current?.range ?? lastVisibleRangeRef.current;
+			const range =
+				restoringRangeRef.current === "fit"
+					? lastVisibleRangeRef.current
+					: (restoringRangeRef.current?.range ?? lastVisibleRangeRef.current);
 			restoringRangeRef.current = undefined;
 			if (range && prevDatasetKeyRef.current) {
 				propsRef.current.onViewClose?.({
@@ -604,11 +613,13 @@ export function useCockpitLifecycle(params: {
 		// series update before then would read and restore the provisional window.
 		if (!isSameDataset) {
 			lastVisibleRangeRef.current = null;
-			restoringRangeRef.current = initialView?.seriesDatasetKey === seriesDatasetKey ? initialView : undefined;
+			restoringRangeRef.current = initialView?.seriesDatasetKey === seriesDatasetKey ? initialView : "fit";
 		}
 		const preservedRange =
-			restoringRangeRef.current?.range ??
-			(isSameDataset ? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current) : null);
+			restoringRangeRef.current === "fit"
+				? null
+				: (restoringRangeRef.current?.range ??
+					(isSameDataset ? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current) : null));
 		prevDatasetKeyRef.current = seriesDatasetKey;
 
 		detachSeriesPrimitives();

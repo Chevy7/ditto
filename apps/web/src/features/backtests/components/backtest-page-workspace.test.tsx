@@ -202,6 +202,31 @@ describe("BacktestPage governed workspace", () => {
 		useBacktestComparison.setState({ runIds: [], pair: null, error: null });
 	});
 
+	it.each([
+		["weekly", "周频"],
+		["monthly", "月频"],
+		["daily", "日频"],
+		["custom", "custom"],
+	])("shows the catalog name before the raw ID and keeps the %s schedule identifiable", async (freq, expected) => {
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-live-001", () =>
+				HttpResponse.json({
+					data: { ...RUN, strategy_name: "动量质量 v3.3", strategy_id: "strat-n3-alpha", strategy_version: "33" },
+				}),
+			),
+			http.get("/api/v1/backtests/runs/bt-live-001/report", () =>
+				HttpResponse.json({ data: { ...REPORT, rebalance_freq: freq } }),
+			),
+		);
+		render(<BacktestPage />, { wrapper });
+		const identity = await screen.findByTestId("backtest-detail-identity");
+		const heading = screen.getByRole("heading", { level: 1 });
+		expect(heading).toHaveTextContent(/^动量质量 v3\.3 修订 33.*strat-n3-alpha/);
+		expect(heading).toBeVisible();
+		await waitFor(() => expect(identity).toHaveTextContent(`调仓 ${expected}`));
+		expect(identity).toHaveTextContent(RUN.run_id);
+	});
+
 	it("does not substitute the current selection for an invalid snapshot", async () => {
 		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
 		render(<BacktestPage routeSearch={{ tab: "compare", invalidRuns: true }} />, { wrapper });

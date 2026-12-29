@@ -594,6 +594,38 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-use-review")).toHaveTextContent("修复：manual_vendor_check");
 	});
 
+	it("withdraws unverified counters and a pending switch after a failed refresh, then retries read-only", async () => {
+		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-business-status-hero");
+		const watermarks = screen.getByTestId("system-tab-watermarks");
+		const countLabel = watermarks.textContent;
+		expect(watermarks).toHaveTextContent(/\d/);
+		fireEvent.click(screen.getByTestId("system-action-fallback"));
+		expect(screen.getByTestId("system-fallback-confirm")).toBeInTheDocument();
+		server.use(
+			http.get(
+				"/api/v1/system/data-health",
+				() => HttpResponse.json({ detail: "health store offline" }, { status: 503 }),
+				{ once: true },
+			),
+		);
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("无法加载数据健康状态");
+		for (const tab of ["watermarks", "dq", "drift"]) {
+			expect(screen.getByTestId(`system-tab-${tab}`)).not.toHaveTextContent(/\d/);
+		}
+		expect(screen.queryByText(/本地库/)).not.toBeInTheDocument();
+		expect(screen.queryByTestId("system-fallback-confirm")).not.toBeInTheDocument();
+		expect(screen.getByTestId("system-action-fallback")).toBeDisabled();
+		expect(screen.getByText(/已下载的报告/)).toHaveTextContent("表水位矩阵");
+		fireEvent.click(screen.getByText("诊断详情"));
+		expect(screen.getByText(/HTTP 503/)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await screen.findByTestId("system-business-status-hero");
+		expect(screen.getByTestId("system-tab-watermarks").textContent).toBe(countLabel);
+		expect(screen.queryByTestId("system-fallback-confirm")).not.toBeInTheDocument();
+	});
+
 	it("renders fail-closed error state when data-health API fails and keeps fallback disabled", async () => {
 		server.use(
 			http.get("/api/v1/system/data-health", () =>
@@ -602,6 +634,7 @@ describe("SystemPage v2", () => {
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
 		expect(await screen.findByRole("alert")).toHaveTextContent("无法加载数据健康状态");
+		expect(screen.getByText(/已下载的报告/)).toHaveTextContent("重试只读取状态");
 		expect(screen.getByTestId("system-action-fallback")).toBeDisabled();
 	});
 

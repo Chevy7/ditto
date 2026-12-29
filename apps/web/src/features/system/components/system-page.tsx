@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
@@ -72,7 +72,11 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const [triggeringWave, setTriggeringWave] = useState<string | null>(null);
 	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
 
-	const health = healthQuery.data;
+	// A failed refetch retains data in the query cache. Never present those readings as current.
+	const health = healthQuery.isError || healthQuery.isPaused ? undefined : healthQuery.data;
+	useEffect(() => {
+		if (!health) setPendingFallbackConfirm(false);
+	}, [health]);
 	const fuyaoSource = health?.upstream_sources.find(
 		(source) => source.provider === "fuyao" || source.provider === "fuyao_fallback",
 	);
@@ -295,7 +299,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					</Button>
 				</div>
 			</div>
-			{pendingFallbackConfirm && (
+			{pendingFallbackConfirm && health && (
 				<div
 					role="alertdialog"
 					aria-label="确认切换应急数据源"
@@ -345,14 +349,25 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		);
 	}
 
-	if (healthQuery.isError || !health) {
+	if (!health) {
 		return (
 			<section aria-label="数据与调度" className="flex h-full flex-col bg-(--surface-panel-base)">
 				<div className="border-b border-(--border-subtle)">{header}</div>
 				<div className="p-(--density-panel-padding)">
 					<p role="alert" className="text-sm text-(--status-danger-fg)">
-						无法加载数据健康状态：{describeApiError(healthQuery.error, "请检查本地后端服务")}
+						无法加载数据健康状态，暂时无法确认数据截止日和调度进度。
 					</p>
+					<p className="mt-2 max-w-prose text-sm text-(--text-secondary)">
+						仍可核对已下载的报告。确认本地服务可用后重试，再到「表水位矩阵」核对业务日。重试只读取状态，不会启动补跑。
+					</p>
+					<details className="mt-2 max-w-prose text-xs text-(--text-secondary)">
+						<summary className="cursor-pointer">诊断详情</summary>
+						<p className="mt-1 wrap-anywhere">
+							{healthQuery.isPaused
+								? "连接暂停，恢复后重新读取。"
+								: describeApiError(healthQuery.error, "请检查本地后端服务")}
+						</p>
+					</details>
 					<Button type="button" size="xs" variant="outline" className="mt-3" onClick={refreshSystem}>
 						重试
 					</Button>

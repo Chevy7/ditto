@@ -22,7 +22,14 @@ import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest } from "..
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
 import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
-import { backtestStatusLabel, backtestStatusVariant, formatRunTime, runOutcome, runProgress } from "../lib/run-display";
+import {
+	backtestDisplayTitle,
+	backtestStatusLabel,
+	backtestStatusVariant,
+	formatRunTime,
+	runOutcome,
+	runProgress,
+} from "../lib/run-display";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 
 import { type BacktestRun, type BacktestTradeRecord, isBacktestInProgress, legacyBacktestUsage } from "../types";
@@ -91,6 +98,19 @@ function WorkbenchPanel({
 			{children}
 		</section>
 	);
+}
+
+function rebalanceLabel(frequency: string): string {
+	switch (frequency) {
+		case "daily":
+			return "日频";
+		case "weekly":
+			return "周频";
+		case "monthly":
+			return "月频";
+		default:
+			return frequency;
+	}
 }
 
 function RunIdentity({ runId }: { readonly runId: string }) {
@@ -294,6 +314,7 @@ function ReportWorkspace({
 	}
 
 	const run = runQuery.data;
+	const displayTitle = backtestDisplayTitle(run);
 	const report = reportQuery.data;
 	const inProgress = isBacktestInProgress(run.status);
 	const progress = runProgress(run);
@@ -376,11 +397,15 @@ function ReportWorkspace({
 								data-testid="backtest-detail-identity"
 								className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs"
 							>
-								<h1 className="shrink-0 font-heading ditto-page-title font-semibold text-(--color-foreground)">
-									{run.strategyId}{" "}
+								<h1
+									className="min-w-0 break-all font-heading ditto-page-title font-semibold text-(--color-foreground)"
+									title={run.strategyId}
+								>
+									{displayTitle}{" "}
 									<span className="font-data font-normal text-(--color-foreground-secondary)">
-										v{run.strategyVersion || "—"}
+										修订 {run.strategyVersion || "—"}
 									</span>
+									{displayTitle !== run.strategyId && <span className="sr-only"> · {run.strategyId}</span>}
 								</h1>
 								<StatusBadge
 									label={backtestStatusLabel(run.status)}
@@ -395,7 +420,9 @@ function ReportWorkspace({
 											: ""}
 								</span>
 								{report?.rebalanceFreq && (
-									<span className="font-data text-(--color-foreground-secondary)">调仓 {report.rebalanceFreq}</span>
+									<span className="font-data text-(--color-foreground-secondary)">
+										调仓 {rebalanceLabel(report.rebalanceFreq)}
+									</span>
 								)}
 								{benchmarkLabel && (
 									<span className="font-data text-(--color-foreground-secondary)">基准 {benchmarkLabel}</span>
