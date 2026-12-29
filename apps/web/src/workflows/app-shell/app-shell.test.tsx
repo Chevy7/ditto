@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ import { AppShell } from "./app-shell";
 
 const mockNavigate = vi.fn();
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/" });
+let mockHistory = createMemoryHistory();
 
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
@@ -20,7 +22,7 @@ vi.mock("@tanstack/react-router", async () => {
 		useNavigate: () => mockNavigate,
 		useLocation: () => mockUseLocation(),
 		useMatches: () => [],
-		useRouter: () => ({ routesById: {} }),
+		useRouter: () => ({ routesById: {}, history: mockHistory }),
 		Link: ({ children, to, ...props }: { children: ReactNode; to: string; [key: string]: unknown }) => (
 			<a href={to} {...props}>
 				{children}
@@ -69,6 +71,41 @@ describe("AppShell workflow", () => {
 		document.documentElement.setAttribute("data-theme", "mist");
 		document.documentElement.removeAttribute("data-market-region");
 		mockUseLocation.mockReturnValue({ pathname: "/" });
+		mockHistory = createMemoryHistory();
+	});
+
+	it("returns focus to the same signal on each Back after a Forward traversal", async () => {
+		const old = window.history.state;
+		const origin = "/portfolio/signals";
+		const destination = "/instruments/100001";
+		mockHistory = createMemoryHistory({ initialEntries: [origin] });
+		mockUseLocation.mockImplementation(() => mockHistory.location);
+		window.history.replaceState(mockHistory.location.state, "");
+		try {
+			renderWithQuery(
+				<AppShell>
+					<a href={destination} data-trail-selection-key="sig-700">
+						看图
+					</a>
+				</AppShell>,
+			);
+			act(() =>
+				useNavigationTrailStore
+					.getState()
+					.pushFrame({ route: origin, destination, label: "信号", selectionKey: "sig-700" }),
+			);
+			const link = screen.getByText("看图");
+			act(() => mockHistory.push(destination));
+			act(() => mockHistory.back());
+			await waitFor(() => expect(link).toHaveFocus());
+			link.blur();
+			act(() => mockHistory.forward());
+			expect(link).not.toHaveFocus();
+			act(() => mockHistory.back());
+			await waitFor(() => expect(link).toHaveFocus());
+		} finally {
+			window.history.replaceState(old, "");
+		}
 	});
 
 	it("mounts 4-wave QueryClock pill, switches to historical time-travel banner, and returns to live", async () => {

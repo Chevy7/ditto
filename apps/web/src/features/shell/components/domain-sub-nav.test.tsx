@@ -61,6 +61,15 @@ describe("DomainSubNav", () => {
 		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
 	});
 
+	it("reveals a partially visible tab on keyboard focus without centering the page", () => {
+		mockUseLocation.mockReturnValue({ pathname: "/portfolio/accounts" });
+		render(<DomainSubNav activeDomain="portfolio" />);
+		const link = screen.getByRole("link", { name: "组合风险" });
+		link.scrollIntoView = vi.fn();
+		link.focus();
+		expect(link.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+	});
+
 	it("shows cross-day counts only after a successful live read, including a quick return from history", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const plans = [

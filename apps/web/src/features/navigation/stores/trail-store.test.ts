@@ -67,16 +67,57 @@ describe("useNavigationTrailStore (V15 global trail back-stack)", () => {
 			expect(back).not.toHaveBeenCalled();
 			expect(returnThroughHistory(origin)).toBe(true);
 			expect(back).toHaveBeenCalledOnce();
-			consumeHistoryReturn();
+			const source = { pathname: origin, state: { __TSR_index: 11 } };
+			const chart = { pathname: entry, state: { __TSR_index: 12 } };
+			consumeHistoryReturn(source, chart);
 			expect(useNavigationTrailStore.getState().frames).toHaveLength(1);
 			window.history.replaceState({ __TSR_index: 11 }, "", origin);
-			consumeHistoryReturn();
-			consumeHistoryReturn();
+			consumeHistoryReturn(chart, source);
+			consumeHistoryReturn(chart, source);
 			expect(useNavigationTrailStore.getState().frames).toHaveLength(0);
 			expect(useNavigationTrailStore.getState().pendingRestore?.route).toBe(origin);
 		} finally {
 			window.history.replaceState(old, "", url);
 			back.mockRestore();
+		}
+	});
+
+	it.each([
+		["the same chart", "signals", "chart", true],
+		["a different chart entry at the same path and index", "signals", "unrelated", false],
+		["a different origin at the same path and index", "other-signals", "chart", false],
+	] as const)("restores the original link after Back → Forward → Back for %s", (_, sourceKey, key, shouldRestore) => {
+		const old = window.history.state;
+		const url = window.location.href;
+		const origin = { pathname: "/portfolio/signals", state: { __TSR_index: 1, __TSR_key: "signals" } };
+		const chart = { pathname: "/instruments/100001", state: { __TSR_index: 2, __TSR_key: "chart" } };
+		const next = { ...chart, state: { ...chart.state, __TSR_key: key } };
+		const store = useNavigationTrailStore.getState();
+		try {
+			window.history.replaceState(origin.state, "", origin.pathname);
+			store.pushFrame({
+				route: origin.pathname,
+				destination: chart.pathname,
+				label: "次日信号",
+				selectionKey: "sig-n3-exit-700",
+			});
+			consumeHistoryReturn(chart, origin);
+			expect(store.consumePendingRestore()?.selectionKey).toBe("sig-n3-exit-700");
+			consumeHistoryReturn({ ...origin, state: { ...origin.state, __TSR_key: sourceKey } }, next);
+			expect(store.consumePendingRestore()).toBeNull();
+			consumeHistoryReturn(next, origin);
+			const restored = store.consumePendingRestore();
+			if (!shouldRestore) {
+				expect(restored).toBeNull();
+				return;
+			}
+			if (!restored) throw new Error("Second Back lost the chart origin");
+			document.body.innerHTML = '<a href="#" data-trail-selection-key="sig-n3-exit-700">看图</a>';
+			restoreTrailFrameDom(restored);
+			expect(document.activeElement).toBe(document.querySelector("a"));
+			expect(store.consumePendingRestore()).toBeNull();
+		} finally {
+			window.history.replaceState(old, "", url);
 		}
 	});
 

@@ -129,6 +129,7 @@ export function useCockpitLifecycle(params: {
 	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
 	const lastVisibleRangeRef = useRef<LogicalRange | null>(null);
+	const restoringRangeRef = useRef<ChartCockpitProps["initialView"]>(undefined);
 	const prevDatasetKeyRef = useRef<string | null>(null);
 	const attachedSeriesPrimitivesRef = useRef<{
 		readonly series: ISeriesApi<SeriesType, Time>;
@@ -194,6 +195,7 @@ export function useCockpitLifecycle(params: {
 					}
 				: {}),
 			timeScale: {
+				lockVisibleTimeRangeOnResize: !!propsRef.current.initialView,
 				borderColor: initialTheme.axisLine,
 				// Align the first date inside the plot for end-labelled research series.
 				fixLeftEdge: showRightEndLabels && !decisionMargin && !timeVisible,
@@ -346,7 +348,8 @@ export function useCockpitLifecycle(params: {
 		});
 
 		return () => {
-			const range = lastVisibleRangeRef.current;
+			const range = restoringRangeRef.current?.range ?? lastVisibleRangeRef.current;
+			restoringRangeRef.current = undefined;
 			if (range && prevDatasetKeyRef.current) {
 				propsRef.current.onViewClose?.({
 					seriesDatasetKey: prevDatasetKeyRef.current,
@@ -597,12 +600,15 @@ export function useCockpitLifecycle(params: {
 		if (!chart) return;
 		const isSameDataset = prevDatasetKeyRef.current === seriesDatasetKey;
 		const initialView = propsRef.current.initialView;
-		const preservedRange = isSameDataset
-			? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current)
-			: initialView?.seriesDatasetKey === seriesDatasetKey
-				? initialView.range
-				: null;
-		if (!isSameDataset) lastVisibleRangeRef.current = null;
+		// The library applies setVisibleLogicalRange on its next frame. A second
+		// series update before then would read and restore the provisional window.
+		if (!isSameDataset) {
+			lastVisibleRangeRef.current = null;
+			restoringRangeRef.current = initialView?.seriesDatasetKey === seriesDatasetKey ? initialView : undefined;
+		}
+		const preservedRange =
+			restoringRangeRef.current?.range ??
+			(isSameDataset ? (chart.timeScale().getVisibleLogicalRange() ?? lastVisibleRangeRef.current) : null);
 		prevDatasetKeyRef.current = seriesDatasetKey;
 
 		detachSeriesPrimitives();
@@ -920,7 +926,11 @@ export function useCockpitLifecycle(params: {
 				timeScale.fitContent();
 			}
 		}
-		window.requestAnimationFrame(publishPaneHeights);
+		const frame = window.requestAnimationFrame(() => {
+			restoringRangeRef.current = undefined;
+			publishPaneHeights();
+		});
+		return () => window.cancelAnimationFrame(frame);
 	}, [
 		asOf,
 		bands,

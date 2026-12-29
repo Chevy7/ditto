@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { useContext } from "react";
+import { type FocusEvent, useContext } from "react";
 import { useSignalPlansProgress } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
@@ -63,6 +63,7 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 		<nav
 			aria-label={`${domain.label}子导航`}
 			data-slot="domain-sub-nav"
+			aria-description="空间不足时可左右滚动，按 Tab 键逐项切换"
 			className="flex h-full min-w-0 items-center gap-1 overflow-x-auto"
 		>
 			{domain.subNav.map((item) => {
@@ -73,8 +74,11 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						to={item.path}
 						aria-current={active ? "page" : undefined}
 						onClick={clearTrail}
+						onFocus={(event: FocusEvent<HTMLAnchorElement>) =>
+							event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })
+						}
 						className={[
-							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
+							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 max-xl:px-1.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							active
 								? "border-b-2 border-(--text-primary) font-semibold text-(--text-primary)"
 								: "border-b-2 border-transparent font-medium text-(--text-tertiary) hover:text-(--text-primary)",

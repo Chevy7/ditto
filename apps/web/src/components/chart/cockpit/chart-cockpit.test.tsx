@@ -209,6 +209,34 @@ describe("ChartCockpit DOM 合同", () => {
 		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
 	});
 
+	it("keeps the saved window through a same-frame series refresh, then follows user zoom", async () => {
+		const range = { from: -12.52 as Logical, to: 2.31 as Logical };
+		const initialView = { seriesDatasetKey: "spec-close|close:3:100:300", range, pinnedTime: 100 };
+		const chart = () => (
+			<ChartCockpit
+				chartId="spec-close"
+				rangeId="spec-range"
+				ariaLabel="演示收盘价图表（fixture）"
+				series={[...SERIES]}
+				identity={{ dataSourceName: "fixture", snapshotId: "snap-full-id" }}
+				initialView={initialView}
+			/>
+		);
+		const view = render(chart());
+		expect(createChart).toHaveBeenLastCalledWith(
+			expect.anything(),
+			expect.objectContaining({ timeScale: expect.objectContaining({ lockVisibleTimeRangeOnResize: true }) }),
+		);
+		// The chart reports the default window until the first animation frame.
+		view.rerender(chart());
+		expect(setVisibleLogicalRange).toHaveBeenLastCalledWith(range);
+		await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())));
+		const zoomed = { from: -3 as Logical, to: 1 as Logical };
+		timeScaleStub.getVisibleLogicalRange.mockReturnValueOnce(zoomed);
+		view.rerender(chart());
+		expect(setVisibleLogicalRange).toHaveBeenLastCalledWith(zoomed);
+	});
+
 	it("does not pin a live or missing primary candle even when the comparison has a close", () => {
 		renderCockpit({
 			onViewClose: vi.fn(),
