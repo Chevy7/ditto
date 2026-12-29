@@ -434,7 +434,7 @@ describe("Reopening a dated signal", () => {
 			expect(result.current.feePercent).toBe("0");
 		},
 	);
-	it.each(["replaced", "replaced at same size", "removed", "resized"])(
+	it.each(["replaced", "replaced at same size", "removed", "resized", "replaced during selection"])(
 		"blocks a freshly checked plan when it is %s under the same signal",
 		async (change) => {
 			const original = await createBasketPlan("manual-a", 700);
@@ -453,13 +453,19 @@ describe("Reopening a dated signal", () => {
 			};
 			let current: typeof original | null = original;
 			let checks = 0;
+			const delayed = change === "replaced during selection";
+			let release: () => void = () => {};
+			const refresh = new Promise<void>((resolve) => {
+				release = resolve;
+			});
 			server.use(
 				today([basketSignal]),
-				http.get("/api/v1/portfolio/signal-plans", () =>
-					HttpResponse.json({
+				http.get("/api/v1/portfolio/signal-plans", async () => {
+					if (delayed && current !== original) await refresh;
+					return HttpResponse.json({
 						data: { plans: current ? [current] : [], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" },
-					}),
-				),
+					});
+				}),
 				http.post("/api/v1/portfolio/signals/batch-simulate", () => {
 					checks++;
 					return undefined;
@@ -471,11 +477,20 @@ describe("Reopening a dated signal", () => {
 			});
 			const select = await screen.findByTestId("signal-batch-check-waiting");
 			await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
-			fireEvent.click(select);
-			await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("700 × 50.00"));
+			if (!delayed) {
+				fireEvent.click(select);
+				await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("700 × 50.00"));
+			}
 			const before = checks;
 			current = change === "removed" ? null : replacement;
-			await act(() => client.invalidateQueries({ queryKey: signalPlanKeys.all }));
+			const reading = client.invalidateQueries({ queryKey: signalPlanKeys.all });
+			if (delayed) {
+				await screen.findByText("正在更新账户和计划…");
+				fireEvent.click(select);
+				expect(select).toBeChecked();
+				release();
+			}
+			await act(() => reading);
 			await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
 			expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
 			expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();

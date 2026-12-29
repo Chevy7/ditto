@@ -103,7 +103,7 @@ export function useSignalsBatchBasket({
 	const selectionFor = useCallback(
 		(signalId: string) => {
 			const row = rowsById.get(signalId);
-			if (!row || factsPending || factsFailed) return { signalId, binding: undefined };
+			if (!row) return { signalId, binding: undefined };
 			const plan = getPlanForSignal(row);
 			return {
 				signalId,
@@ -118,16 +118,22 @@ export function useSignalsBatchBasket({
 				]),
 			};
 		},
-		[rowsById, factsPending, factsFailed, getPlanForSignal, generation],
+		[rowsById, getPlanForSignal, generation],
 	);
-	const [selection, setSelection] = useState(() => initialSelection?.map(selectionFor) ?? []);
+	// Manual clicks bind to what is visible, even during a background refresh.
+	const [selection, setSelection] = useState(() =>
+		(initialSelection ?? []).map((signalId) =>
+			factsPending || factsFailed ? { signalId, binding: undefined } : selectionFor(signalId),
+		),
+	);
 	const batchSelectedIds = useMemo(() => selection.map((item) => item.signalId), [selection]);
 	// Initial receipt IDs can precede their first successful directory and plan read.
 	useLayoutEffect(() => {
+		if (factsPending || factsFailed) return;
 		if (!selection.some((item) => item.binding === undefined && selectionFor(item.signalId).binding !== undefined))
 			return;
 		setSelection((prev) => prev.map((item) => (item.binding === undefined ? selectionFor(item.signalId) : item)));
-	}, [selection, selectionFor]);
+	}, [selection, selectionFor, factsPending, factsFailed]);
 	type Exclusion = Pick<ReviewLine, "signalId" | "instrumentId" | "planId" | "version">;
 	const [exclusions, setExclusions] = useState<readonly Exclusion[]>(
 		() => restored?.filter((row) => row.excluded) ?? [],
@@ -267,14 +273,14 @@ export function useSignalsBatchBasket({
 	const toggleBatchSelection = useCallback(
 		(signalId: string) => {
 			const deselect = batchSelectedIds.includes(signalId);
-			if (!deselect && hasPendingReceipt(signalId)) return;
+			if (!deselect && (!rowsById.has(signalId) || hasPendingReceipt(signalId))) return;
 			setBatchRevision((rev) => rev + 1);
 			setRemoved((prev) => (deselect ? [...prev, signalId] : prev.filter((id) => id !== signalId)));
 			setSelection((prev) =>
 				deselect ? prev.filter((item) => item.signalId !== signalId) : [...prev, selectionFor(signalId)],
 			);
 		},
-		[batchSelectedIds, hasPendingReceipt, selectionFor],
+		[batchSelectedIds, hasPendingReceipt, selectionFor, rowsById],
 	);
 
 	const removeFromBatch = useCallback((signalId: string) => {
@@ -283,12 +289,12 @@ export function useSignalsBatchBasket({
 
 	const restoreToBatch = useCallback(
 		(signalId: string) => {
-			if (hasPendingReceipt(signalId)) return;
+			if (!rowsById.has(signalId) || hasPendingReceipt(signalId)) return;
 			setSelection((prev) =>
 				prev.some((item) => item.signalId === signalId) ? prev : [...prev, selectionFor(signalId)],
 			);
 		},
-		[hasPendingReceipt, selectionFor],
+		[hasPendingReceipt, selectionFor, rowsById],
 	);
 
 	const lost = orderSignals.length !== batchSelectedIds.length;
