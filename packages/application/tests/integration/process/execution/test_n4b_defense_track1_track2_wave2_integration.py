@@ -40,7 +40,7 @@ from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
     run_strategy_track2,
 )
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -259,6 +259,7 @@ def _seed_cross_asset_lake(
     missing_equity_bar: tuple[int, date] | None = None,
     missing_etf_bar: date | None = None,
     initial_etf_close: float = 100.0,
+    etf_limit_day: date | None = None,
 ) -> _LakeFixture:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
@@ -337,6 +338,11 @@ def _seed_cross_asset_lake(
         ]
     if missing_etf_bar is not None:
         etf_rows = [row for row in etf_rows if row["trade_date"] != missing_etf_bar]
+    if etf_limit_day is not None:
+        row = next(r for r in etf_rows if r["trade_date"] == etf_limit_day)
+        row.update(
+            open=110.044, high=110.044, low=110.0439995, close=110.044, up_limit=110.044
+        )
     writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
@@ -879,6 +885,7 @@ def _netting_example(
     )
     client = SQLiteClient(fx.pools[1])
     coordinator = PortfolioNettingCoordinator(
+        panel_builder=fx.panel_builder,
         stores=Wave2AutomationStores(
             strategy_store=fx.strategy_store,
             signal_store=fx.signal_store,
@@ -1029,22 +1036,68 @@ def test_netting_current_weekly_risks_and_price_conflicts(
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("missing", "etf"), [(True, False), (False, False), (False, True)]
+    ("missing", "etf", "source"),
+    [
+        (True, False, "absent"),
+        (False, False, "ready"),
+        (False, False, "other-stock"),
+        (False, True, "absent"),
+        (False, False, "absent"),
+        (False, False, "failed"),
+    ],
 )
 def test_netting_hold_only_requires_a_current_bar(
-    tmp_path: Path, missing: bool, etf: bool
+    tmp_path: Path, missing: bool, etf: bool, source: str
 ) -> None:
     day = date(2025, 2, 11)
     fx = _seed_cross_asset_lake(
-        tmp_path, num_days=3, missing_equity_bar=(1, day) if missing else None
+        tmp_path,
+        num_days=3,
+        missing_equity_bar=(1, day) if missing else None,
+        etf_limit_day=day if etf else None,
     )
     try:
         auto, manual, _, daily = _netting_example(fx, weekly_first=True, etf=etf)
         cash = fx.signal_store.save_package(replace(daily, items=()))
-        if missing:
-            with pytest.raises(AppProcessError, match="缺少有效参考价"):
+        if source != "absent":
+            LakePartitionWriter(
+                lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
+            ).write_partition(
+                "corp_share_unlock_events",
+                pl.DataFrame(
+                    [
+                        {
+                            "instrument_id": 2 if source == "other-stock" else 1,
+                            "event_key": "unlock",
+                            "available_date": day,
+                            "superseded_date": date.max,
+                            "is_cancelled": False,
+                            "unlock_date": day,
+                            "ann_date": fx.days[0],
+                            "unlock_shares": 1000.0,
+                            "unlock_share_ratio": 0.1,
+                            "holder_name": "甲",
+                            "share_type": "首发原股东限售股份",
+                        }
+                    ]
+                ),
+                partition_key="all",
+            )
+        if source == "failed":
+            fx.catalog_store.record_ingestion_run(
+                IngestionRunInput(
+                    wave="wave2",
+                    dataset_key="corp_share_unlock_events",
+                    target_date=day,
+                    status="failed",
+                    update_watermark_status="failed",
+                )
+            )
+        if missing or (not etf and source in {"failed", "absent"}):
+            reason = "缺少有效参考价" if missing else "corp_share_unlock_events"
+            with pytest.raises(AppProcessError, match=reason):
                 manual.generate_netted_signals("mixed", signal_date=day)
-            with pytest.raises(AppProcessError, match="缺少有效参考价"):
+            with pytest.raises(AppProcessError, match=reason):
                 auto.generate_active_portfolio_packages(
                     clock=QueryClock.post_close(day),
                     pkg_by_strategy={cash.strategy_id: cash},
@@ -1063,9 +1116,10 @@ def test_netting_hold_only_requires_a_current_bar(
             assert (item.direction, item.target_weight, item.reference_price) == (
                 "hold",
                 0.2,
-                100.08 if etf else 12.10,
+                110.044 if etf else 12.10,
             )
-            assert not item.is_one_word_limit
+            assert item.is_one_word_limit is etf
+            assert item.has_recent_unlock_30d is (source == "ready")
     finally:
         fx.close()
 

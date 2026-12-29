@@ -44,6 +44,7 @@ from ditto_data.lake.corporate_events import (
     classify_and_dedup_repurchases,
     enrich_event_lifecycle_columns,
     filter_implemented_etf_dividends,
+    unresolved_repurchase,
 )
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
@@ -2495,3 +2496,30 @@ def test_repurchase_same_key_conflicts_are_not_ordered_by_provider(
             ):
                 read()
         rows = original
+
+
+@pytest.mark.parametrize("expiry", [None, date(2026, 12, 31)])
+def test_repurchase_terminal_tie_keeps_both_disclosures_in_either_order(
+    expiry: date | None,
+) -> None:
+    day = date(2026, 12, 3)
+    events = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "event_key": ["1:repurchase:1"] * 2 + ["1:repurchase:2"],
+            "ann_date": [day] * 3,
+            "stage": ["实施", "完成", "实施"],
+            "cutoff_date": [date(2026, 11, 30)] * 3,
+            "expiration_date": [expiry] * 3,
+            "amount": [0.0, None, 20.0],
+        }
+    )
+    for rows in (events, events.reverse()):
+        result = classify_and_dedup_repurchases(rows).with_columns(
+            unresolved_repurchase().alias("pending")
+        )
+        assert set(result.select("event_key", "stage", "amount", "pending").rows()) == {
+            ("1:repurchase:1", "实施", 0.0, True),
+            ("1:repurchase:1", "完成", None, True),
+            ("1:repurchase:2", "实施", 20.0, False),
+        }

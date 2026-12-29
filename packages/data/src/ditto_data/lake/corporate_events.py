@@ -316,10 +316,20 @@ def unlinked_repurchase() -> pl.Expr:
 
 
 def unresolved_repurchase() -> pl.Expr:
-    """Same-stage disclosures on one announcement day have no reliable order."""
+    """Same-day cumulative reports can compete even when one says completed."""
+    stage = pl.col("stage").cast(pl.String).str.strip_chars()
+    # The stage describes progress, not the order of publication. Preserve
+    # both identities before a terminal row can split a round by input order.
+    comparable_stage = (
+        pl.when(stage.is_in(list(_REPURCHASE_ACTUAL_STAGES)))
+        .then(pl.lit("实施"))
+        .otherwise(stage)
+    )
     return (
         unlinked_repurchase()
-        | pl.struct("instrument_id", "event_key", "ann_date", "stage").is_duplicated()
+        | pl.struct(
+            "instrument_id", "event_key", "ann_date", comparable_stage.alias("stage")
+        ).is_duplicated()
     )
 
 

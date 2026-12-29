@@ -195,6 +195,7 @@ class EodSignalGenerator:
             if portfolio_netter is not None
             else PortfolioNettingCoordinator(
                 stores=stores,
+                panel_builder=panel_builder,
                 lake_query=lake_query,
                 clock_fn=resolved_clock_fn,
             )

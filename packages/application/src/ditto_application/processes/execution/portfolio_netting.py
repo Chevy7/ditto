@@ -15,10 +15,6 @@ from typing import Final, Literal
 
 import numpy as np
 import polars as pl
-from ditto_data.lake.price_limits import (
-    derive_etf_limit_flags,
-    derive_stock_limit_flags,
-)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market import adjusted_closes
 from ditto_data.services.lake_market_lookup import (
@@ -26,8 +22,9 @@ from ditto_data.services.lake_market_lookup import (
     load_industry_map,
 )
 from ditto_data.services.market_types import AdjType
-from ditto_kernel.lake_alignment import EvaluationSpine, EventWindowSpec
-from ditto_kernel.query_clock import ClockPhase, QueryClock
+from ditto_features.panel.panel_builder import FactorPanelBuilder, PanelBuildRequest
+from ditto_features.panel.tradable_mask import TradableMaskConfig
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -234,7 +231,7 @@ def carry_forward_signal_package(
 def _load_missing_quotes(
     req: NettedPortfolioPackageRequest,
     quotes: dict[int, list[EodSignalItem]],
-    lake_query: LakeQueryService,
+    panel_builder: FactorPanelBuilder,
 ) -> None:
     """Refresh held names absent from today's member signals in bounded batches."""
     missing = {
@@ -247,50 +244,36 @@ def _load_missing_quotes(
     }
     if not missing:
         return
-    instrument_ids = sorted(missing)
     day = req.signal_date
-    clock = QueryClock.post_close(day)
-    for dataset in ("eq_bar_daily", "etf_bar_daily"):
-        bars = lake_query.query(
-            dataset,
-            clock=clock,
-            start_date=day,
-            end_date=day,
-            instrument_ids=instrument_ids,
+    for asset in ("stock", "etf"):
+        ids = tuple(
+            iid
+            for iid in sorted(missing)
+            if (meta := req.inst_meta.get(iid)) is None or meta.asset_class == asset
         )
+        if not ids:
+            continue
+        degraded: list[str] = []
+        panel = panel_builder.build_panel(
+            PanelBuildRequest(
+                clock=QueryClock.post_close(day),
+                start_date=day,
+                end_date=day,
+                asset_class=asset,
+                instrument_ids=ids,
+                mask_config=TradableMaskConfig(exclude_recent_unlock_30d=True),
+                degraded_datasets_out=degraded,
+            )
+        )
+        if panel.is_empty():
+            continue
+        bars = panel.filter(pl.col("trade_date") == day)
         if bars.is_empty():
             continue
-        bars = bars.filter(pl.col("trade_date") == day)
-        if bars.is_empty():
-            continue
-        if "is_one_word_limit" not in bars.columns and dataset == "eq_bar_daily":
-            bars = derive_stock_limit_flags(bars)
-        elif "is_one_word_limit" not in bars.columns and {"high", "low"} <= set(
-            bars.columns
-        ):
-            bars = derive_etf_limit_flags(bars).with_columns(
-                (
-                    (pl.col("high") == pl.col("low"))
-                    & (pl.col("high") > 0)
-                    & (pl.col("is_limit_up") | pl.col("is_limit_down"))
-                ).alias("is_one_word_limit")
+        if degraded:
+            raise AppProcessError(
+                f"{day} 组合持仓风险数据未就绪。请核对 {', '.join(degraded)}。"
             )
-        if dataset == "eq_bar_daily":
-            events = lake_query.query_aligned(
-                "corp_share_unlock_events",
-                spine=EvaluationSpine(
-                    frame=bars.select("instrument_id", "trade_date"),
-                    decision_phase=ClockPhase.POST_CLOSE,
-                ),
-                clock=clock,
-                event_window=EventWindowSpec(
-                    anchor_col="unlock_date",
-                    offset_start=-15,
-                    offset_end=30,
-                    aggs=(("*", "any", "has_recent_unlock_30d"),),
-                ),
-            )
-            bars = bars.with_columns(events.get_column("has_recent_unlock_30d"))
         for row in bars.iter_rows(named=True):
             iid = int(row["instrument_id"])
             quotes.setdefault(iid, []).append(
@@ -312,14 +295,14 @@ def _load_missing_quotes(
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
     *,
-    lake_query: LakeQueryService | None = None,
+    panel_builder: FactorPanelBuilder | None = None,
 ) -> tuple[EodSignalPackage, StrategyPortfolioNettingResult]:
     """Assemble a unified cross-strategy netted EodSignalPackage for a portfolio."""
     strategy_targets, strategy_currents, quotes, weighted_scores = (
         _extract_netting_weight_maps(req)
     )
-    if lake_query is not None:
-        _load_missing_quotes(req, quotes, lake_query)
+    if panel_builder is not None:
+        _load_missing_quotes(req, quotes, panel_builder)
     netting = net_strategy_targets(
         member_weights=req.member_weights,
         strategy_target_weights=strategy_targets,
@@ -427,6 +410,7 @@ class PortfolioNettingCoordinator:
         *,
         stores: Wave2AutomationStores,
         lake_query: LakeQueryService,
+        panel_builder: FactorPanelBuilder,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._strategy_store = stores.strategy_store
@@ -437,6 +421,7 @@ class PortfolioNettingCoordinator:
         self._portfolio_store = stores.portfolio_store
         self._member_returns_loader = stores.member_returns_loader
         self._lake_query = lake_query
+        self._panel_builder = panel_builder
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._rebuilder = AccountLedgerRebuilder()
 
@@ -520,7 +505,7 @@ class PortfolioNettingCoordinator:
                     industry_map=ind_map,
                     total_capital_cny=total_capital_cny,
                 ),
-                lake_query=self._lake_query,
+                panel_builder=self._panel_builder,
             )
             if degraded_datasets and netted_pkg.degraded_datasets != degraded_datasets:
                 netted_pkg = replace(netted_pkg, degraded_datasets=degraded_datasets)

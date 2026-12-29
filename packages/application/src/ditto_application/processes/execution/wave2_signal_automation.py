@@ -83,6 +83,7 @@ class Wave2EodSignalAutomation:
         resolved_clock_fn = (
             clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         )
+        self.panel_builder = panel_builder
         self.readiness_gate = SignalReadinessGate(
             strategy_store=stores.strategy_store,
             paper_store=stores.paper_store,

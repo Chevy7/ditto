@@ -559,7 +559,7 @@ class StrategyPortfolioService:
                 industry_map=ind_map,
                 total_capital_cny=total_capital_cny,
             ),
-            lake_query=self._lake_query,
+            panel_builder=self._wave2.panel_builder,
         )
         if persist:
             pkg = self._signal_store.save_package(pkg)
