@@ -20,7 +20,11 @@ import polars as pl
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.layout import get_lake_dataset_spec
-from ditto_data.lake.reader import LakePartitionReader, PartitionRevision
+from ditto_data.lake.reader import (
+    LakePartitionReader,
+    PartitionRevision,
+    verify_unlock_partition,
+)
 from ditto_data.lake.schemas import empty_lake_frame
 
 __all__ = [
@@ -67,7 +71,7 @@ class LakeHotCache:
         max_memory_bytes: int | None = None,
         hot_tail_years: int = DEFAULT_HOT_TAIL_YEARS,
     ) -> None:
-        self._reader = reader
+        self._reader = reader.for_catalog(catalog_store)
         self._catalog_store = catalog_store
         self._max_memory_bytes = (
             max(1, int(max_memory_bytes))
@@ -219,7 +223,19 @@ class LakeHotCache:
         """Return dataset DataFrame, incrementally reloading only changed partitions."""
         spec = get_lake_dataset_spec(dataset_key)
         with self._lock:
-            disk_partitions = self._reader.list_partitions(dataset_key)
+            latest_gens: dict[str, int] | None = None
+            if dataset_key == "corp_share_unlock_events":
+                entry = self._catalog_store.latest_partition_generation(
+                    dataset_key, "all"
+                )
+                path = spec.partition_path(self._reader.lake_root, "all")
+                verify_unlock_partition(path, entry)
+                if entry is None:
+                    return empty_lake_frame(dataset_key)
+                latest_gens = {"all": entry.lake_generation_id}
+                disk_partitions = ("all",)
+            else:
+                disk_partitions = self._reader.list_partitions(dataset_key)
             if years is not None and spec.partitioned_by_year:
                 allowed = {str(y) for y in years}
                 target_partitions = tuple(p for p in disk_partitions if p in allowed)
@@ -229,7 +245,8 @@ class LakeHotCache:
             if not target_partitions:
                 return empty_lake_frame(dataset_key)
 
-            latest_gens = self._catalog_store.partition_generations(dataset_key)
+            if latest_gens is None:
+                latest_gens = self._catalog_store.partition_generations(dataset_key)
             frames = self._sync_cached_partitions(
                 dataset_key=dataset_key,
                 disk_partitions=disk_partitions,

@@ -44,6 +44,7 @@ from ditto_apps.registry.infra.workstation_storage import (
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.contracts import build_parquet_lineage_metadata
 from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -2191,6 +2192,72 @@ def test_unlock_threshold_is_per_day_and_includes_separate_share_types(
         ]
         assert [e["float_ratio"] for e in later["share_float_events"]] == [ratio, 0.06]
         assert "LARGE_SHARE_UNLOCK" in later["risk_flags"]
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_unlock_same_generation_swap_cannot_change_alerts_or_detail(
+    tmp_path: Path,
+) -> None:
+    client, ctx = _make_client(tmp_path)
+    dataset = "corp_share_unlock_events"
+    calendar = "/api/v1/markets/calendar"
+    risk = "/api/v1/instruments/603501/risk-profile"
+    clock = {"as_of_date": "2026-12-15", "phase": "PRE_OPEN"}
+    params = {
+        **clock,
+        "category": "share_unlock",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+    }
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [603501],
+            "unlock_date": [date(2026, 12, 18)],
+            "ann_date": [date(2026, 12, 14)],
+            "holder_name": ["甲"],
+            "share_type": ["首发"],
+            "unlock_shares": [50.0],
+            "unlock_share_ratio": [0.025],
+            "is_cancelled": [False],
+        }
+    )
+    try:
+        receipt = ctx["writer"].write_partition(
+            dataset,
+            enrich_event_lifecycle_columns(
+                dataset, rows, reference_store=ctx["reference"]
+            ),
+        )
+        month = client.get(calendar, params=params).json()["data"]
+        [event] = month["events"]
+        assert event["float_share"] == 50
+        assert event["holding_alert_active"]
+        detail = {
+            **clock,
+            "lake_generation_id": month["lake_generation_id"],
+            **{k: event[k] for k in ("event_id", "event_date", "category")},
+        }
+        original = receipt.path.read_bytes()
+        replacement = tmp_path / "substitution.parquet"
+        pl.read_parquet(receipt.path).with_columns(
+            pl.lit(5000.0).alias("unlock_shares")
+        ).write_parquet(replacement, metadata=build_parquet_lineage_metadata(dataset))
+        replacement.replace(receipt.path)
+        for url, request in (
+            (calendar, params),
+            (calendar + "/detail", detail),
+            (risk, clock),
+        ):
+            response = client.get(url, params=request)
+            assert response.status_code == 422, response.text
+            assert response.json()["error_code"] == "LAKE_ALIGNMENT_CONTRACT_ERROR"
+        receipt.path.write_bytes(original)
+        restored = client.get(calendar, params=params).json()["data"]
+        assert restored["events"] == month["events"]
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()

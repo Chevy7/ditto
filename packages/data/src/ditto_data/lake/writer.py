@@ -15,7 +15,6 @@ Protocol (ADR 0021):
 
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
 from collections.abc import Generator
@@ -52,6 +51,7 @@ from ditto_data.lake.layout import (
     get_lake_dataset_spec,
     validate_lake_root,
 )
+from ditto_data.lake.reader import partition_sha256, verify_unlock_partition
 from ditto_data.lake.schemas import validate_and_align_frame
 
 __all__ = [
@@ -149,14 +149,6 @@ def _fsync_dir(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _extract_date_bounds(
@@ -577,6 +569,12 @@ class LakePartitionWriter:
             )
         ):
             return None
+        if spec.dataset_key == "corp_share_unlock_events":
+            # An external restore can race the merge. Check the exact receipt
+            # again before recording a successful zero-row run.
+            verify_unlock_partition(
+                spec.partition_path(self._lake_root, partition_key), latest_gen
+            )
         if opts.run_id is not None:
             self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
@@ -663,7 +661,7 @@ class LakePartitionWriter:
                     f"expected {final_frame.height}, got {verified_rows}"
                 )
                 raise RuntimeError(msg)
-            checksum = _file_sha256(tmp_path)
+            checksum = partition_sha256(tmp_path)
             tmp_path.replace(target_path)
             _fsync_dir(target_path.parent)
             return checksum
@@ -713,6 +711,14 @@ class LakePartitionWriter:
                     "from source before merging"
                 )
                 raise UnverifiedSourceUnitError(msg)
+            if dataset_key == "corp_share_unlock_events":
+                committed = self._catalog_store.latest_partition_generation(
+                    dataset_key, partition_key
+                )
+                # An explicit full rebuild can start in a fresh directory or
+                # replace a legacy file without a receipt. Neither may be merged.
+                if eff_merge or (committed is not None and target_path.is_file()):
+                    verify_unlock_partition(target_path, committed)
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )

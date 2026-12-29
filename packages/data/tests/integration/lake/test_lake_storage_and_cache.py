@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections.abc import Sequence
 from datetime import date
@@ -9,13 +10,15 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow, LakeCatalogStore
+from ditto_data.lake import reader as lake_reader
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService, collect_query_partitions
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteReceipt
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.lake_alignment import LakeAlignmentContractError
 from ditto_kernel.query_clock import QueryClock
 
 
@@ -379,3 +382,213 @@ def test_hot_cache_concurrent_reloads_keep_consistent_generations(
     pl.DataFrame({"only_one_col": [1]}).write_parquet(bad_path)
     insp = reader.inspect_lake_files()
     assert any("missing columns" in err for err in insp.schema_errors)
+
+
+_UNLOCK = "corp_share_unlock_events"
+
+
+def _unlock(quantity: float, instrument: int = 1) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [instrument],
+            "unlock_date": [date(2026, 12, 18)],
+            "ann_date": [date(2026, 12, 16)],
+            "available_date": [date(2026, 12, 17)],
+            "superseded_date": [date.max],
+            "event_key": [f"holder-{instrument}"],
+            "is_cancelled": [False],
+            "share_type": ["首发"],
+            "holder_name": ["甲"],
+            "unlock_shares": [quantity],
+            "unlock_share_ratio": [0.025],
+        }
+    )
+
+
+def _other_unlock_partition(tmp_path: Path) -> LakeWriteReceipt:
+    return LakePartitionWriter(
+        lake_root=tmp_path / "other" / "lake",
+        catalog_store=LakeCatalogStore(tmp_path / "other" / "state"),
+    ).write_partition(_UNLOCK, _unlock(5000.0))
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("instrument", [1, 2], ids=["same-size", "added"])
+def test_unlock_replay_does_not_adopt_an_interrupted_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, instrument: int
+) -> None:
+    state = tmp_path / "state"
+    root = tmp_path / "lake"
+    store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+    first = writer.write_partition(_UNLOCK, _unlock(50.0))
+    original = first.path.read_bytes()
+    next_row = _unlock(5000.0, instrument)
+
+    def interrupt(record: object) -> None:
+        raise OSError("catalog commit interrupted")
+
+    monkeypatch.setattr(store, "commit_lake_write", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        writer.write_partition(_UNLOCK, next_row, merge_existing=True)
+    uncommitted = first.path.read_bytes()
+    assert uncommitted != original
+
+    reopened = LakeCatalogStore(state)
+    retry = LakePartitionWriter(lake_root=root, catalog_store=reopened)
+    for _ in range(2):
+        with pytest.raises(LakeAlignmentContractError, match="解禁"):
+            retry.write_partition(_UNLOCK, next_row, merge_existing=True)
+    assert first.path.read_bytes() == uncommitted
+    assert reopened.latest_generation_id() == first.lake_generation_id
+    assert reopened.latest_partition_checksums(_UNLOCK) == {
+        "all": first.checksum_sha256
+    }
+
+    first.path.write_bytes(original)
+    updated = retry.write_partition(_UNLOCK, next_row, merge_existing=True)
+    assert updated.lake_generation_id > first.lake_generation_id
+    assert (updated.rows_added, updated.rows_modified) == (
+        (0, 1) if instrument == 1 else (1, 0)
+    )
+    before = first.path.stat()
+    replay = retry.write_partition(_UNLOCK, next_row, merge_existing=True)
+    assert replay.lake_generation_id == updated.lake_generation_id
+    assert replay.checksum_sha256 == updated.checksum_sha256
+    assert first.path.stat().st_ino == before.st_ino
+    assert first.path.stat().st_mtime_ns == before.st_mtime_ns
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_unlock_same_generation_substitution_is_not_visible_to_queries_or_scans(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state"
+    root = tmp_path / "lake"
+    store = LakeCatalogStore(state)
+    first = LakePartitionWriter(lake_root=root, catalog_store=store).write_partition(
+        _UNLOCK, _unlock(50.0)
+    )
+    reader = LakePartitionReader(root)
+    cache = LakeHotCache(reader=reader, catalog_store=store)
+    query = LakeQueryService(cache=cache, reference_store=ReferenceStore(state))
+    clock = QueryClock.pre_open(date(2026, 12, 17))
+    columns = ["unlock_shares"]
+    assert query.query(_UNLOCK, clock=clock, columns=columns).item() == 50
+    planned = cache.reader.scan_dataset(_UNLOCK, columns=columns)
+    # The second file has a valid footer and the same row count and generation.
+    alternate = _other_unlock_partition(tmp_path)
+    assert alternate.lake_generation_id == first.lake_generation_id
+    original = first.path.read_bytes()
+    alternate.path.replace(first.path)
+    assert planned.collect().item() == 50
+    assert query.verified_partition_checksums({_UNLOCK: ["all"]}) is None
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        query.query(_UNLOCK, clock=clock, columns=columns)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        cache.reader.scan_dataset(_UNLOCK, columns=columns).collect()
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        cache.reader.read_dataset(_UNLOCK)
+
+    restarted = LakeHotCache(
+        reader=LakePartitionReader(root), catalog_store=LakeCatalogStore(state)
+    )
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        restarted.get_dataset(_UNLOCK)
+    first.path.write_bytes(original)
+    assert query.query(_UNLOCK, clock=clock, columns=columns).item() == 50
+    assert (
+        restarted.reader.scan_dataset(_UNLOCK, columns=columns).collect().item() == 50
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("missing", ["catalog", "file"])
+def test_unlock_half_missing_is_neither_empty_nor_a_merge_base(
+    tmp_path: Path, missing: str
+) -> None:
+    root = tmp_path / "lake"
+    store = LakeCatalogStore(tmp_path / "state")
+    row = _unlock(50.0)
+    first = LakePartitionWriter(lake_root=root, catalog_store=store).write_partition(
+        _UNLOCK, row
+    )
+    if missing == "catalog":
+        store = LakeCatalogStore(tmp_path / "new-state")
+    else:
+        first.path.rename(tmp_path / "original.parquet")
+    cache = LakeHotCache(reader=LakePartitionReader(root), catalog_store=store)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        cache.get_dataset(_UNLOCK)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        cache.reader.read_dataset(_UNLOCK)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        cache.reader.scan_dataset(_UNLOCK).collect()
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        writer.write_partition(_UNLOCK, row, merge_existing=True)
+    assert first.path.is_file() == (missing == "catalog")
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_unlock_repeated_reads_hash_each_revision_only_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "lake"
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+    row = _unlock(50.0)
+    receipt = writer.write_partition(_UNLOCK, row)
+    cache = LakeHotCache(reader=LakePartitionReader(root), catalog_store=store)
+    original = receipt.path.read_bytes()
+    reads: list[Path] = []
+    digest = lake_reader.partition_sha256
+
+    def counted(path: Path) -> str:
+        reads.append(path)
+        return digest(path)
+
+    monkeypatch.setattr(lake_reader, "partition_sha256", counted)
+    for _ in range(2):
+        assert cache.get_dataset(_UNLOCK).height == 1
+        assert cache.reader.scan_dataset(_UNLOCK).collect().height == 1
+        assert writer.write_partition(_UNLOCK, row).lake_generation_id == 1
+    assert reads == [receipt.path]
+    receipt.path.write_bytes(b"broken")
+    for _ in range(2):
+        with pytest.raises(LakeAlignmentContractError, match="解禁"):
+            cache.get_dataset(_UNLOCK)
+    assert len(reads) == 2
+    receipt.path.write_bytes(original)
+    assert cache.get_dataset(_UNLOCK).item(0, "unlock_shares") == 50
+    assert len(reads) == 3
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_unlock_restore_during_replay_cannot_issue_a_stale_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    row = _unlock(50.0)
+    first = writer.write_partition(_UNLOCK, row)
+    substitute = _other_unlock_partition(tmp_path)
+    watermark = store.get_watermark
+
+    def swap_at_watermark(dataset_key: str) -> DatasetWatermarkRow | None:
+        substitute.path.replace(first.path)
+        return watermark(dataset_key)
+
+    monkeypatch.setattr(store, "get_watermark", swap_at_watermark)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        writer.write_partition(_UNLOCK, row, merge_existing=True)
+    assert store.latest_generation_id() == first.lake_generation_id
+    assert (
+        hashlib.sha256(first.path.read_bytes()).hexdigest()
+        == substitute.checksum_sha256
+    )
