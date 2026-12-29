@@ -19,12 +19,12 @@ from dataclasses import dataclass
 import polars as pl
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
-from ditto_data.lake.layout import get_lake_dataset_spec
-from ditto_data.lake.reader import (
-    LakePartitionReader,
+from ditto_data.lake._partition_integrity import (
     PartitionRevision,
     verify_unlock_partition,
 )
+from ditto_data.lake.layout import get_lake_dataset_spec
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
 
 __all__ = [

@@ -44,6 +44,7 @@ from ditto_data.lake._align import (
     resolve_cold_projection,
     validate_spine_and_clock,
 )
+from ditto_data.lake._partition_integrity import PartitionRevision
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import (
@@ -52,7 +53,6 @@ from ditto_data.lake.layout import (
     get_lake_dataset_spec,
 )
 from ditto_data.lake.protocols import BarSpineDatasetKey
-from ditto_data.lake.reader import PartitionRevision
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
 __all__ = ["LakeQueryService", "collect_query_partitions"]

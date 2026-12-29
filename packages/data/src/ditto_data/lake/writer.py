@@ -35,6 +35,16 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCommitRecord,
     WatermarkStatus,
 )
+from ditto_data.lake._partition_integrity import (
+    PartitionRevision,
+    open_partition,
+    partition_sha256,
+    require_unlock_revision,
+    source_revision,
+    unverified_unlock_shares,
+    verify_unlock_partition,
+    verify_unlock_source,
+)
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
@@ -51,7 +61,6 @@ from ditto_data.lake.layout import (
     get_lake_dataset_spec,
     validate_lake_root,
 )
-from ditto_data.lake.reader import partition_sha256, verify_unlock_partition
 from ditto_data.lake.schemas import validate_and_align_frame
 
 __all__ = [
@@ -140,6 +149,13 @@ class LakeWriteReceipt:
     rows_removed: int
     rows_modified: int
     source: str
+
+
+@dataclass(frozen=True, slots=True)
+class _UnlockBase:
+    frame: pl.DataFrame
+    revision: PartitionRevision
+    verified_units: bool
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -537,6 +553,32 @@ class LakePartitionWriter:
         ):
             yield
 
+    def _read_unlock_base(
+        self, path: Path, partition_key: str, *, merge: bool
+    ) -> _UnlockBase | None:
+        # Pin the same file for units, receipt and rows. Only a full rebuild
+        # may replace legacy data without a receipt or repopulate a missing file.
+        with open_partition(path) as source:
+            committed = self._catalog_store.latest_partition_generation(
+                "corp_share_unlock_events", partition_key
+            )
+            if source is None:
+                if merge:
+                    verify_unlock_source(path, None, committed)
+                return None
+            revision = source_revision(source)
+            verified_units = not unverified_unlock_shares(source)
+            if merge and not verified_units:
+                raise UnverifiedSourceUnitError(
+                    "Unverified unlock_shares units: rebuild the partition "
+                    "from source before merging"
+                )
+            if merge or committed is not None:
+                verify_unlock_source(path, source, committed)
+            frame = pl.read_parquet(source)
+        require_unlock_revision(path, revision)
+        return _UnlockBase(frame, revision, verified_units)
+
     def _try_zero_change_short_circuit(
         self,
         *,
@@ -612,6 +654,7 @@ class LakePartitionWriter:
         partition_key: str,
         final_frame: pl.DataFrame,
         target_path: Path,
+        starting_revision: PartitionRevision | None,
     ) -> str:
         fd, tmp_name = tempfile.mkstemp(
             dir=target_path.parent,
@@ -662,6 +705,10 @@ class LakePartitionWriter:
                 )
                 raise RuntimeError(msg)
             checksum = partition_sha256(tmp_path)
+            if dataset_key == "corp_share_unlock_events":
+                # A concurrent restore may have installed a file even if this
+                # was a first write. Never overwrite it with a stale merge.
+                require_unlock_revision(target_path, starting_revision)
             tmp_path.replace(target_path)
             _fsync_dir(target_path.parent)
             return checksum
@@ -696,32 +743,16 @@ class LakePartitionWriter:
             partition_key=partition_key,
             timeout=opts.lock_timeout,
         ):
-            if (
-                eff_merge
-                and dataset_key == "corp_share_unlock_events"
-                and target_path.is_file()
-                and validate_parquet_lineage_metadata(
-                    dataset_key, pl.read_parquet_metadata(target_path)
-                )
-            ):
-                # A successful incremental write would stamp a new, misleading
-                # scale on the whole single-file partition, including old rows.
-                msg = (
-                    "Unverified unlock_shares units: rebuild the partition "
-                    "from source before merging"
-                )
-                raise UnverifiedSourceUnitError(msg)
+            unlock_base = None
             if dataset_key == "corp_share_unlock_events":
-                committed = self._catalog_store.latest_partition_generation(
-                    dataset_key, partition_key
+                unlock_base = self._read_unlock_base(
+                    target_path, partition_key, merge=eff_merge
                 )
-                # An explicit full rebuild can start in a fresh directory or
-                # replace a legacy file without a receipt. Neither may be merged.
-                if eff_merge or (committed is not None and target_path.is_file()):
-                    verify_unlock_partition(target_path, committed)
-            existing: pl.DataFrame | None = (
-                pl.read_parquet(target_path) if target_path.is_file() else None
-            )
+                existing = unlock_base.frame if unlock_base is not None else None
+            else:
+                existing = (
+                    pl.read_parquet(target_path) if target_path.is_file() else None
+                )
             existing_aligned: pl.DataFrame | None = (
                 validate_and_align_frame(dataset_key, existing)
                 if existing is not None and existing.height > 0
@@ -814,8 +845,12 @@ class LakePartitionWriter:
                 and modified == 0
                 and existing_aligned.height == final_frame.height
                 and existing.schema == final_frame.schema
-                and not validate_parquet_lineage_metadata(
-                    dataset_key, pl.read_parquet_metadata(target_path)
+                and (
+                    unlock_base.verified_units
+                    if unlock_base is not None
+                    else not validate_parquet_lineage_metadata(
+                        dataset_key, pl.read_parquet_metadata(target_path)
+                    )
                 )
             ):
                 receipt = self._try_zero_change_short_circuit(
@@ -835,6 +870,7 @@ class LakePartitionWriter:
                 partition_key=partition_key,
                 final_frame=final_frame,
                 target_path=target_path,
+                starting_revision=unlock_base.revision if unlock_base else None,
             )
 
             generation_id = self._catalog_store.commit_lake_write(

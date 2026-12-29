@@ -3,20 +3,30 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from collections.abc import Sequence
 from datetime import date
+from io import BufferedReader
 from pathlib import Path
 
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow, LakeCatalogStore
-from ditto_data.lake import reader as lake_reader
+from ditto_data.lake import _partition_integrity
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.contracts import (
+    build_parquet_lineage_metadata,
+    parse_parquet_lineage_metadata,
+)
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService, collect_query_partitions
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter, LakeWriteReceipt
+from ditto_data.lake.writer import (
+    LakePartitionWriter,
+    LakeWriteOptions,
+    LakeWriteReceipt,
+)
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.lake_alignment import LakeAlignmentContractError
 from ditto_kernel.query_clock import QueryClock
@@ -546,13 +556,13 @@ def test_unlock_repeated_reads_hash_each_revision_only_once(
     cache = LakeHotCache(reader=LakePartitionReader(root), catalog_store=store)
     original = receipt.path.read_bytes()
     reads: list[Path] = []
-    digest = lake_reader.partition_sha256
+    digest = _partition_integrity.partition_sha256
 
-    def counted(path: Path) -> str:
-        reads.append(path)
-        return digest(path)
+    def counted(source: Path | BufferedReader) -> str:
+        reads.append(source if isinstance(source, Path) else Path(source.name))
+        return digest(source)
 
-    monkeypatch.setattr(lake_reader, "partition_sha256", counted)
+    monkeypatch.setattr(_partition_integrity, "partition_sha256", counted)
     for _ in range(2):
         assert cache.get_dataset(_UNLOCK).height == 1
         assert cache.reader.scan_dataset(_UNLOCK).collect().height == 1
@@ -592,3 +602,81 @@ def test_unlock_restore_during_replay_cannot_issue_a_stale_receipt(
         hashlib.sha256(first.path.read_bytes()).hexdigest()
         == substitute.checksum_sha256
     )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("old_units", [False, True], ids=["same-unit", "old-unit"])
+def test_unlock_restore_between_verification_and_merge_does_not_relabel_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_units: bool
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    first = writer.write_partition(_UNLOCK, _unlock(50.0))
+    substitute = _other_unlock_partition(tmp_path).path
+    if old_units:
+        metadata = build_parquet_lineage_metadata(_UNLOCK)
+        contracts = parse_parquet_lineage_metadata(metadata)
+        contracts["unlock_shares"]["vendor_scale"] = 10_000
+        metadata["ditto.field_contracts"] = json.dumps(contracts)
+        _unlock(5000.0).write_parquet(substitute, metadata=metadata)
+    restored = substitute.read_bytes()
+    read = pl.read_parquet
+    quantities: list[float] = []
+
+    def restore_before_read(source: Path | BufferedReader) -> pl.DataFrame:
+        substitute.replace(first.path)
+        frame = read(source)
+        quantities.append(frame.item(0, "unlock_shares"))
+        return frame
+
+    monkeypatch.setattr(pl, "read_parquet", restore_before_read)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        writer.write_partition(
+            _UNLOCK, _unlock(75.0, instrument=2), merge_existing=True
+        )
+    assert quantities == [50.0]
+    assert first.path.read_bytes() == restored
+    assert store.latest_generation_id() == first.lake_generation_id
+    assert store.latest_partition_checksums(_UNLOCK) == {"all": first.checksum_sha256}
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("initial", ["present", "absent", "identical"])
+def test_unlock_restore_during_staging_cannot_be_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial: str
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+    path = LAKE_DATASET_SPECS[_UNLOCK].partition_path(root, "all")
+    if initial != "absent":
+        writer.write_partition(_UNLOCK, _unlock(50.0))
+    generation = store.latest_generation_id()
+    watermark = store.get_watermark(_UNLOCK)
+    checksums = store.latest_partition_checksums(_UNLOCK)
+    substitute = _other_unlock_partition(tmp_path).path
+    if initial == "identical":
+        substitute.write_bytes(path.read_bytes())
+    restored = substitute.read_bytes()
+    schema = pl.read_parquet_schema
+
+    def restore_while_staged(staged: Path) -> dict[str, pl.DataType]:
+        substitute.replace(path)
+        return schema(staged)
+
+    monkeypatch.setattr(pl, "read_parquet_schema", restore_while_staged)
+    with pytest.raises(LakeAlignmentContractError, match="解禁"):
+        writer.write_partition(
+            _UNLOCK,
+            _unlock(75.0, instrument=2),
+            merge_existing=True,
+            options=LakeWriteOptions(run_id="staged-merge"),
+        )
+    assert path.read_bytes() == restored
+    assert not list(path.parent.glob("*.tmp"))
+    assert store.latest_generation_id() == generation
+    assert store.get_watermark(_UNLOCK) == watermark
+    assert store.latest_partition_checksums(_UNLOCK) == checksums
+    assert not store.list_ingestion_runs(dataset_key=_UNLOCK)
