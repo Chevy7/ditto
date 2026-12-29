@@ -73,7 +73,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		if (selectedWaveKey && health.waves.some((w) => w.wave === selectedWaveKey)) {
 			return selectedWaveKey;
 		}
-		return health.waves[0]?.wave ?? null;
+		return health.waves.find((wave) => wave.cutoff_status === "overdue")?.wave ?? health.waves[0]?.wave ?? null;
 	}, [health?.waves, selectedWaveKey]);
 
 	const selectedWave = useMemo(
@@ -372,8 +372,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					<SystemOverviewRight
 						health={health}
 						selectedWave={selectedWave}
-						triggeringWave={triggeringWave}
-						waveMutationPending={triggerWaveMutation.isPending}
+						onInspectWatermarks={() => handleTabChange("watermarks")}
 						pruningCache={pruneCacheMutation.isPending}
 						bootstrapStatus={bootstrapStatusQuery.data}
 						bootstrapStartDate={bootstrapStartDate}
@@ -395,7 +394,6 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 								},
 							);
 						}}
-						onTriggerWave={handleTriggerWave}
 						onPruneIntradayCache={handlePruneIntradayCache}
 					/>
 				}

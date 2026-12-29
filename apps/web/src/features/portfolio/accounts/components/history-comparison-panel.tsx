@@ -511,17 +511,17 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	// 会话仍须选齐（服务端同口径校验）。缺哪类腿由结果区的占位卡解释。
 	const paperDeclared = paperAccountId !== "";
 	const anyLegDeclared = strategyId !== "" || paperDeclared || manualAccountId !== "";
-	const canSubmit =
-		anyLegDeclared &&
-		(!paperDeclared || paperSessionId !== "") &&
-		(!etfAllocationId || Boolean(new URLSearchParams(window.location.search).get("etfVersion"))) &&
-		startDate !== "" &&
-		endDate !== "" &&
-		startDate <= endDate &&
-		cutoff !== "" &&
-		Number.isFinite(capital) &&
-		capital > 0 &&
-		snapshots.length > 0;
+	const versionsInput = useRef<HTMLInputElement>(null);
+	const missing = [
+		!anyLegDeclared && "至少选择一个比较对象",
+		paperDeclared && !paperSessionId && "选择 Paper 会话",
+		etfAllocationId && !new URLSearchParams(window.location.search).get("etfVersion") && "从已发布的 ETF 版本重新进入",
+		(!startDate || !endDate) && "补齐日期区间",
+		endDate && startDate > endDate && "结束日期不能早于开始日期",
+		!cutoff && "填写知识截止",
+		(!Number.isFinite(capital) || capital <= 0) && "初始资本须为正数",
+	].filter(Boolean);
+	const canSubmit = missing.length === 0 && snapshots.length > 0;
 
 	// 入口预填身份与目录核对：预填的账户/策略不存在时明确解释，不静默换选。
 	const focusMismatch =
@@ -722,6 +722,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
 					规范数据版本（逗号分隔）
 					<input
+						ref={versionsInput}
 						aria-label="比较规范数据版本"
 						className={INPUT_CLASS}
 						placeholder="已发布的规范数据版本 ID"
@@ -754,6 +755,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 						type="button"
 						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs font-medium text-(--color-foreground) disabled:opacity-50"
 						disabled={!canSubmit}
+						aria-describedby={canSubmit ? undefined : "comparison-requirements"}
 						data-testid="history-comparison-submit"
 						onClick={() => {
 							if (!canSubmit) return;
@@ -787,10 +789,30 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					</button>
 				</div>
 			</div>
+			{!canSubmit && (
+				<div
+					id="comparison-requirements"
+					role="status"
+					className="space-y-1 px-4 pb-3 text-xs text-(--color-foreground-secondary)"
+				>
+					{missing.length > 0 && <p>{missing.join(" · ")}</p>}
+					{snapshots.length === 0 && (
+						<p>
+							<button
+								type="button"
+								className="mr-2 font-medium text-(--color-foreground) underline underline-offset-4"
+								onClick={() => versionsInput.current?.focus()}
+							>
+								填写规范数据版本
+							</button>
+							从同一截止时点的账户历史结果中核对并复制版本 ID。版本无法确认时请暂停比较。
+						</p>
+					)}
+				</div>
+			)}
 			{identity === null && (
 				<p className="px-4 pb-4 text-xs text-(--color-foreground-tertiary)">
-					选择要比较的腿（至少一条）与区间后提交；缺失的腿不阻止已有腿比较。 Paper/Manual
-					账本修订默认由服务端解析并绑定进结果身份，加载后可在腿卡片按显示修订钉住重放。
+					只比较已选对象。Paper 和 Manual 账本修订随结果保存，可在各自卡片中钉住后重放。
 				</p>
 			)}
 			{(pinnedPaper !== null || pinnedManual !== null) && (

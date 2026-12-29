@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { SharedZeroCashAxis, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,7 +56,6 @@ export function SignalBatchSimulationPanel({
 	onFeedback,
 }: SignalBatchSimulationPanelProps) {
 	const queryClient = useQueryClient();
-	const [compareExpanded, setCompareExpanded] = useState(false);
 	// The comparison unmounts while recalculating. Keep focus in this scope
 	// only until the opposite action for the same signal becomes available.
 	const scopeRef = useRef<HTMLParagraphElement>(null);
@@ -171,10 +170,7 @@ export function SignalBatchSimulationPanel({
 						variant="default"
 						data-testid="signals-batch-compare-btn"
 						disabled={selectedCount === 0 || isSimulating || awaitingReceipt}
-						onClick={() => {
-							setCompareExpanded(true);
-							onRunCompare();
-						}}
+						onClick={onRunCompare}
 					>
 						{isSimulating ? "试算中…" : "逐笔比较"}
 					</Button>
@@ -223,21 +219,33 @@ export function SignalBatchSimulationPanel({
 					</button>
 				);
 			})}
-			{simulation && after != null && compareExpanded && (
+			{simulation && after != null && (
 				<div className="space-y-1.5 text-sm font-tabular">
-					<div className="flex flex-wrap items-baseline justify-between gap-1 border-t border-(--border-subtle) pt-1.5">
-						<span className="text-base font-semibold">
-							{main?.can_remove
-								? `当前范围 ¥${fmtCny(simulation.full_batch_cash)} · ${main.name} · 预览暂不计入余 ${main.removable_shares} 股（${after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥${fmtCny(Math.abs(simulation.full_batch_cash - after))}）`
-								: `当前试算 · 勾选 ${selectedCount} 笔 · ${executionScope}`}
-						</span>
-						<strong
-							data-testid="batch-headline"
-							className={`text-3xl font-semibold leading-tight ${after < 0 ? "text-(--status-danger-fg)" : "text-(--text-primary)"}`}
-						>
-							{main?.can_remove ? "未应用预览 · " : removed.length ? "当前范围 · " : ""}
-							{after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
-						</strong>
+					<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-(--border-subtle) pt-1.5">
+						{main?.can_remove ? (
+							<>
+								<h2 className="text-xl font-semibold leading-tight whitespace-nowrap">
+									当前范围 ¥{fmtCny(simulation.full_batch_cash)}
+								</h2>
+								<span className="text-(--text-secondary)">
+									{main.name || main.ticker} · 预览暂不计入余 {main.removable_shares} 股 （
+									{after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥
+									{fmtCny(Math.abs(simulation.full_batch_cash - after))}）
+								</span>
+								<span data-testid="batch-headline" className="font-medium text-(--text-secondary)">
+									未应用预览 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
+								</span>
+							</>
+						) : (
+							<>
+								<h2 data-testid="batch-headline" className="text-xl font-semibold leading-tight">
+									当前范围 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
+								</h2>
+								<span className="text-(--text-secondary)">
+									当前试算 · 勾选 {selectedCount} 笔 · {executionScope}
+								</span>
+							</>
+						)}
 					</div>
 					<p>
 						账本可用 ¥{fmtCny(simulation.starting_cash)}

@@ -47,5 +47,5 @@ export const todayQueries = {
 				return { stock, etf, commonDate };
 			},
 		}),
-	studyDrafts: () => researchWorkspaceQueries.studyDrafts(undefined, { retry: false }),
+	studyDrafts: (enabled = true) => researchWorkspaceQueries.studyDrafts(undefined, { retry: false, enabled }),
 };

@@ -69,6 +69,7 @@ export function resolveSafeContinueRoute(href: string): SafeContinueRoute {
 }
 
 export interface TodayContinueRailProps {
+	readonly historical?: boolean;
 	readonly snapshot?: RecentResearchSnapshot | null;
 	readonly studyDrafts?: readonly ResearchStudyDraftResponse[] | undefined;
 	readonly watchlistAlerts?: readonly WatchlistAlertResponse[] | undefined;
@@ -90,6 +91,7 @@ export interface TodayContinueRailProps {
 
 /** Research and watchlist evidence, followed by data readiness for the active clock. */
 export function TodayContinueRail({
+	historical = false,
 	snapshot,
 	studyDrafts,
 	watchlistAlerts = [],
@@ -100,7 +102,10 @@ export function TodayContinueRail({
 	onFocusInstrument,
 	onToggleQuickChart,
 }: TodayContinueRailProps) {
-	const resolved = useMemo(() => snapshot ?? readRecentResearchSnapshot(), [snapshot]);
+	const resolved = useMemo(
+		() => (historical ? null : (snapshot ?? readRecentResearchSnapshot())),
+		[historical, snapshot],
+	);
 	const continueTarget = useMemo(() => (resolved ? resolveSafeContinueRoute(resolved.href) : null), [resolved]);
 	const featuredStudy = useMemo(
 		() =>
@@ -128,99 +133,112 @@ export function TodayContinueRail({
 			data-info-unit="today-continue-research"
 			className="flex h-full min-h-0 flex-col bg-(--surface-canvas) text-xs"
 		>
-			{/* Section 2: Pending Research Review */}
-			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
-				<div className="flex items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">待复查的研究</h2>
-					{featuredStudy && counterexampleMonth ? (
-						<Link
-							to="/research/factors"
-							search={{ month: counterexampleMonth, studyId: featuredStudy.study_id }}
-							data-testid="today-counterexample-jump-link"
-							data-trail-selection-key={featuredStudy.study_id}
-							onClick={() => pushTodayTrail(featuredStudy.study_id, '[data-testid="today-counterexample-jump-link"]')}
-							className="inline-flex items-center gap-1 text-xs font-medium text-(--text-link) hover:underline"
-						>
-							<span>查看反证月份</span>
-							<DittoIcon name="arrow-right" size={12} />
-						</Link>
-					) : (
-						<Link to="/research/factors" className="text-xs text-(--text-link) hover:underline">
-							因子实验室
-						</Link>
-					)}
-				</div>
-
-				{featuredStudy && counterexampleMonth && (
-					<div data-testid="today-counterexample-research-card" className="space-y-1">
-						<p className="font-medium text-(--text-primary)">{studyQuestion(featuredStudy)}</p>
-						<p className="truncate font-data text-xs text-(--text-tertiary)">
-							{featuredStudy.formula} · {counterexampleMonth}
-						</p>
-					</div>
-				)}
-
-				{resolved && continueTarget ? (
-					<div className="space-y-1.5 pt-1">
-						<p className="text-(--text-tertiary)">继续上次研究</p>
-						<p className="truncate font-medium text-(--text-primary)">{resolved.title}</p>
-						<p className="font-tabular text-xs text-(--text-tertiary)">
-							{resolved.kind === "factor" ? "因子研究" : "回测对比"} · 区间 {resolved.dateRange}
-							{resolved.pinnedDate ? ` · 钉住 ${resolved.pinnedDate}` : ""}
-						</p>
-						{continueTarget.to === "/research/backtests/$id" ? (
-							<Link
-								to="/research/backtests/$id"
-								params={continueTarget.params}
-								search={continueTarget.search}
-								data-trail-selection-key="today-continue-cta"
-								onClick={() => pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')}
-								className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-							>
-								<span>一键续研</span>
-								<DittoIcon name="arrow-right" size={12} />
-							</Link>
-						) : continueTarget.to === "/research/backtests" ? (
-							<Link
-								to="/research/backtests"
-								search={continueTarget.search}
-								data-trail-selection-key="today-continue-cta"
-								onClick={() => pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')}
-								className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-							>
-								<span>一键续研</span>
-								<DittoIcon name="arrow-right" size={12} />
-							</Link>
-						) : continueTarget.to === "/research/factors" ? (
+			{historical ? (
+				<section className="space-y-1 border-b border-(--border-subtle) px-4 py-3.5">
+					<h2 className="ditto-sec-title text-(--text-primary)">研究书签 · 历史只读</h2>
+					<p className="text-(--text-secondary)">无法核实书签与草稿的历史版本。返回实时后可续研。</p>
+				</section>
+			) : (
+				<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
+					<div className="flex items-center justify-between gap-2">
+						<h2 className="ditto-sec-title text-(--text-primary)">待复查的研究</h2>
+						{featuredStudy && counterexampleMonth ? (
 							<Link
 								to="/research/factors"
-								search={continueTarget.search}
-								data-trail-selection-key="today-continue-cta"
-								onClick={() => pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')}
-								className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+								search={{ month: counterexampleMonth, studyId: featuredStudy.study_id }}
+								data-testid="today-counterexample-jump-link"
+								data-trail-selection-key={featuredStudy.study_id}
+								onClick={() => pushTodayTrail(featuredStudy.study_id, '[data-testid="today-counterexample-jump-link"]')}
+								className="inline-flex items-center gap-1 text-xs font-medium text-(--text-link) hover:underline"
 							>
-								<span>一键续研</span>
+								<span>查看反证月份</span>
 								<DittoIcon name="arrow-right" size={12} />
 							</Link>
 						) : (
-							<Link
-								to="/markets"
-								data-trail-selection-key="today-continue-cta"
-								onClick={() => pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')}
-								className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-							>
-								<span>一键续研</span>
-								<DittoIcon name="arrow-right" size={12} />
+							<Link to="/research/factors" className="text-xs text-(--text-link) hover:underline">
+								因子实验室
 							</Link>
 						)}
 					</div>
-				) : (
-					!featuredStudy && (
-						<p className="text-(--text-tertiary)">暂无待复查研究草稿，可从左侧研究域开启因子或回测分析。</p>
-					)
-				)}
-			</section>
 
+					{featuredStudy && counterexampleMonth && (
+						<div data-testid="today-counterexample-research-card" className="space-y-1">
+							<p className="font-medium text-(--text-primary)">{studyQuestion(featuredStudy)}</p>
+							<p className="truncate font-data text-xs text-(--text-tertiary)">
+								{featuredStudy.formula} · {counterexampleMonth}
+							</p>
+						</div>
+					)}
+
+					{resolved && continueTarget ? (
+						<div className="space-y-1.5 pt-1">
+							<p className="text-(--text-tertiary)">继续上次研究</p>
+							<p className="truncate font-medium text-(--text-primary)">{resolved.title}</p>
+							<p className="font-tabular text-xs text-(--text-tertiary)">
+								{resolved.kind === "factor" ? "因子研究" : "回测对比"} · 区间 {resolved.dateRange}
+								{resolved.pinnedDate ? ` · 钉住 ${resolved.pinnedDate}` : ""}
+							</p>
+							{continueTarget.to === "/research/backtests/$id" ? (
+								<Link
+									to="/research/backtests/$id"
+									params={continueTarget.params}
+									search={continueTarget.search}
+									data-trail-selection-key="today-continue-cta"
+									onClick={() =>
+										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
+									}
+									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+								>
+									<span>一键续研</span>
+									<DittoIcon name="arrow-right" size={12} />
+								</Link>
+							) : continueTarget.to === "/research/backtests" ? (
+								<Link
+									to="/research/backtests"
+									search={continueTarget.search}
+									data-trail-selection-key="today-continue-cta"
+									onClick={() =>
+										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
+									}
+									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+								>
+									<span>一键续研</span>
+									<DittoIcon name="arrow-right" size={12} />
+								</Link>
+							) : continueTarget.to === "/research/factors" ? (
+								<Link
+									to="/research/factors"
+									search={continueTarget.search}
+									data-trail-selection-key="today-continue-cta"
+									onClick={() =>
+										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
+									}
+									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+								>
+									<span>一键续研</span>
+									<DittoIcon name="arrow-right" size={12} />
+								</Link>
+							) : (
+								<Link
+									to="/markets"
+									data-trail-selection-key="today-continue-cta"
+									onClick={() =>
+										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
+									}
+									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+								>
+									<span>一键续研</span>
+									<DittoIcon name="arrow-right" size={12} />
+								</Link>
+							)}
+						</div>
+					) : (
+						!featuredStudy && (
+							<p className="text-(--text-tertiary)">暂无待复查研究草稿，可从左侧研究域开启因子或回测分析。</p>
+						)
+					)}
+				</section>
+			)}
 			{/* Section 3: Recent Holding Events & Watchlist Alerts */}
 			<section className="space-y-2 border-b border-(--border-subtle) px-4 py-3.5">
 				<div className="flex items-center justify-between gap-2">

@@ -755,6 +755,12 @@ describe("Today v2 (HomePage)", () => {
 		expect(rail).toHaveTextContent("因子");
 		expect(rail).toHaveTextContent("ETF 动量 20D vs 60D 对比");
 		expect(screen.getByRole("link", { name: /一键续研/ })).toHaveAttribute("href", "/research/backtests/bt-001");
+		act(() => useQueryClockStore.setState({ mode: "historical", asOfDate: "2025-06-01", phase: "PRE_OPEN" }));
+		await waitFor(() => expect(rail).not.toHaveTextContent("ETF 动量 20D vs 60D 对比"));
+		expect(rail).toHaveTextContent("返回实时");
+		expect(screen.queryByRole("link", { name: /一键续研/ })).toBeNull();
+		act(() => useQueryClockStore.getState().returnToLive());
+		await waitFor(() => expect(rail).toHaveTextContent("ETF 动量 20D vs 60D 对比"));
 		unmount();
 
 		// Corrupt JSON in localStorage falls back cleanly to cold-start links

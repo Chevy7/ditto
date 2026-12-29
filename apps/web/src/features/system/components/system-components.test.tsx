@@ -70,7 +70,7 @@ describe("SystemPage v2", () => {
 							latest_status: "failed",
 							last_run_at: "2026-12-25T15:30:00Z",
 							last_dataset_success_at: "2026-12-25T12:33:00Z",
-							next_run_at: "2026-12-28T12:15:00Z",
+							next_run_at: i === 1 ? null : "2026-12-28T12:15:00Z",
 							ready_datasets: 0,
 							total_datasets: 2,
 							failed_datasets: [],
@@ -132,7 +132,7 @@ describe("SystemPage v2", () => {
 			fireEvent.keyDown(row, { key: "Enter" });
 			const panel = screen.getByTestId("system-wave-inspector");
 			expect(panel).toHaveTextContent(`调度 ${wave}`);
-			expect(panel).toHaveTextContent("下次目标 2026-12-28 20:15");
+			if (wave !== "wave1") expect(panel).toHaveTextContent("下次目标 2026-12-28 20:15");
 			expect(panel).toHaveTextContent("表最后成功 2026-12-25 20:33");
 			if (wave === "wave4") expect(panel).toHaveTextContent("2026-12-25 的数据尚未到计划时刻");
 			if (wave === "wave2") expect(panel).toHaveTextContent("2026-12-25 的数据已补齐");
@@ -140,10 +140,14 @@ describe("SystemPage v2", () => {
 				expect(row).toHaveTextContent("目标数据日 2026-12-25 · 到期未就绪");
 				expect(panel).toHaveTextContent("2026-12-25 的数据已到期，尚未就绪");
 				expect(panel).not.toHaveTextContent("计划时刻已过");
+				expect(panel).toHaveTextContent("未取得下次运行时间");
+				expect(panel).toHaveTextContent("调度状态待核");
 			} else {
 				expect(panel).not.toHaveTextContent("已到期，尚未就绪");
 			}
 		}
+		fireEvent.click(screen.getByRole("button", { name: "核对表水位" }));
+		expect(await screen.findByTestId("system-tab-watermarks")).toHaveAttribute("aria-pressed", "true");
 		expect(writes).toEqual([]);
 	});
 

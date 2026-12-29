@@ -1793,3 +1793,33 @@ def test_aligned_lake_reader_cn_macro_vintages_and_intervals_edge_cases(
         columns=("l1_code",),
     )
     assert future_ind["l1_code"].to_list() == [None]
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_same_day_repurchase_keys_survive_replay_in_any_input_order(
+    closing: bool,
+) -> None:
+    first = date(2026, 4, 1)
+    second = date(2026, 4, 10)
+    earlier, later = date(2027, 3, 30), date(2027, 4, 24)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 5,
+            "ann_date": [first, second, second, second, second],
+            "stage": ["预案", "完成" if closing else "实施", "预案", "预案", "预案"],
+            "expiration_date": [first, first, None, earlier, later],
+        }
+    )
+
+    def keys(rows: pl.DataFrame) -> dict[tuple[object, ...], str]:
+        tagged = sessionize_repurchase_events(rows)
+        return {
+            row[:-1]: row[-1]
+            for row in tagged.select(*frame.columns, "event_key").iter_rows()
+        }
+
+    result = keys(frame)
+    assert result == keys(frame.reverse())
+    assert result[(1, second, "预案", earlier)] != result[(1, second, "预案", later)]
+    if closing:
+        assert result[(1, second, "完成", first)] == result[(1, first, "预案", first)]

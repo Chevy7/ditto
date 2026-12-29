@@ -105,6 +105,26 @@ def unlock_total(column: str) -> pl.Expr:
     )
 
 
+def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
+    """
+    Flag possible reuse of a lot within one active security-day.
+
+    Equal lots in a single tranche can belong to different holders. Across
+    announcements the holder may have been renamed. Across types the same
+    holder may be duplicated. Neither is authority to delete a row.
+    """
+    if "unlock_shares" not in columns:
+        return pl.lit(False)
+    day = ["instrument_id", "unlock_date"]
+    lot = [*day, "unlock_shares"]
+    repeated = pl.lit(False)
+    if "ann_date" in columns:
+        repeated = pl.col("ann_date").n_unique().over(lot) > 1
+    if {"holder_name", "share_type"} <= columns:
+        repeated |= pl.col("share_type").n_unique().over(*lot, "holder_name") > 1
+    return (pl.col("unlock_shares") > 0) & repeated
+
+
 def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Aggregate ``corp_share_unlock_events`` by ``(instrument_id, unlock_date)``.
@@ -160,21 +180,27 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
             else pl.lit(None, dtype=pl.String).alias("share_type")
         ),
     ]
-    return (
-        # Keep ties in source order for matching month previews and day details.
-        frame.sort(sort_cols, maintain_order=True)
+    # Only inspect versions visible and active at the decision clock. Retain
+    # the original batches for drill-down, but never value a disputed total.
+    daily = (
+        frame.with_columns(_ambiguous_unlock_lots(cols).alias("_overlap"))
+        .sort(sort_cols, maintain_order=True)
         .group_by(["instrument_id", "unlock_date"], maintain_order=True)
-        .agg(aggs)
-        .select(
-            "instrument_id",
-            "ticker",
-            "ann_date",
-            "unlock_date",
-            "unlock_shares",
-            "unlock_share_ratio",
-            "holder_name",
-            "share_type",
-        )
+        .agg(*aggs, pl.col("_overlap").any())
+    )
+    disputed = pl.col("_overlap") | (pl.col("unlock_share_ratio") > 1).fill_null(False)
+    return daily.with_columns(
+        pl.when(~disputed).then(pl.col(field)).alias(field)
+        for field in ("unlock_shares", "unlock_share_ratio")
+    ).select(
+        "instrument_id",
+        "ticker",
+        "ann_date",
+        "unlock_date",
+        "unlock_shares",
+        "unlock_share_ratio",
+        "holder_name",
+        "share_type",
     )
 
 
@@ -403,19 +429,16 @@ def _order_same_day_repurchase_rows(
     if not (has_terminal and has_new_plan):
         return bucket
 
-    def _close_first_key(row: dict[str, object]) -> tuple[int, int]:
+    def _close_first_key(row: dict[str, object]) -> int:
         stage_s = str(row.get("stage") or "").strip()
         is_term = _is_repurchase_completed(stage_s) or _is_repurchase_cancelled(stage_s)
         if is_term:
-            group = 0
-        elif stage_s in _REPURCHASE_NEW_PLAN_STAGES:
-            group = 2
-        else:
-            group = 1
-        raw_id = row["_orig_row_id"]
-        row_idx = raw_id if isinstance(raw_id, int) else 0
-        return (group, row_idx)
+            return 0
+        if stage_s in _REPURCHASE_NEW_PLAN_STAGES:
+            return 2
+        return 1
 
+    # Python's stable sort preserves the canonical order within each group.
     return sorted(bucket, key=_close_first_key)
 
 
@@ -435,7 +458,10 @@ def _order_repurchase_rows_for_sessionizing(
         sort_cols.append("ann_date")
     if "cutoff_date" in cols:
         sort_cols.append("cutoff_date")
-    sort_cols.extend(["_stage_rank", "_orig_row_id"])
+    # Resolve ties by remaining primary-key fields. Physical order can change
+    # on each merge, even for instruments outside the incoming date window.
+    sort_cols.append("_stage_rank")
+    sort_cols.extend(c for c in ("stage", "expiration_date") if c in cols)
     stage_list = indexed.select(stage_expr.alias("_stage"))["_stage"].to_list()
     ranks = [_repurchase_stage_rank(str(s)) for s in stage_list]
     return indexed.with_columns(pl.Series("_stage_rank", ranks, dtype=pl.Int64)).sort(
@@ -756,27 +782,27 @@ def enrich_event_lifecycle_columns(
 
     out = _ensure_event_stage_column(dataset_key, out)
 
-    unique_dates = (
-        out.select(["event_key", "available_date"])
-        .drop_nulls()
-        .unique()
-        .sort(["event_key", "available_date"])
-        .with_columns(
-            pl.col("available_date")
-            .shift(-1)
-            .over("event_key")
-            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
-            .alias("_next_superseded")
-        )
-    )
-    out = out.drop("superseded_date") if "superseded_date" in out.columns else out
-    return (
-        out.join(unique_dates, on=["event_key", "available_date"], how="left")
-        .with_columns(
-            pl.col("_next_superseded")
-            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
+    # Keep the payload in place. A full hash join on long event keys costs
+    # several GiB on the unlock partition. Only sort the two lifecycle columns.
+    key = pl.col("event_key")
+    visible = pl.col("available_date")
+    ends = (
+        out.select("event_key", "available_date")
+        .with_row_index()
+        .sort("event_key", "available_date")
+        .select(
+            "index",
+            # Equal dates share one successor. Every key ends with a sentinel,
+            # so backward fill cannot cross keys, even on the last open.
+            pl.when(key.is_null() | visible.is_null() | key.ne_missing(key.shift(-1)))
+            .then(OPEN_ENDED_EVENT_SENTINEL)
+            .when(visible != visible.shift(-1))
+            .then(visible.shift(-1))
+            .backward_fill()
             .cast(pl.Date)
-            .alias("superseded_date")
+            .alias("superseded_date"),
         )
-        .drop("_next_superseded")
+        .sort("index")
     )
+    out = out.drop("superseded_date", strict=False)
+    return out.with_columns(ends["superseded_date"])

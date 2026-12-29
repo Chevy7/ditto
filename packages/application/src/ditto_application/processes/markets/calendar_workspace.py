@@ -540,6 +540,8 @@ class MarketsCalendarService:
             ratio_txt = (
                 f"占比 {format_unlock_ratio(flt_ratio)}"
                 if flt_ratio is not None
+                else "解禁合计待核 · 请核对公告批次"
+                if flt_share is None
                 else ""
             )
             holder = str(row.get("holder_name") or "")

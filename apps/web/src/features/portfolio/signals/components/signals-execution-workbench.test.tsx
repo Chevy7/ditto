@@ -103,6 +103,58 @@ describe("Reopening a dated signal", () => {
 			}),
 		);
 
+	it("finds the original partially booked sell from the empty live queue without guessing its date or account", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		const signal = EXIT_SIGNAL;
+		const plan = await upsertSignalPlan({
+			plan_id: "prior-sell",
+			account_id: "manual-b",
+			signal_id: signal.signal_id,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+		});
+		await confirmSignalPlanLeg(plan.plan_id, { shares: 300, price: 60, executed_at: "10:15:00" });
+		const booked = await bookSignalPlanLeg(plan.plan_id);
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: ["manual-a", "manual-b"].map((id) => ({
+							account_id: id,
+							account_name: id === "manual-a" ? "甲账户" : "乙账户",
+							kind: "manual",
+						})),
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: "2026-10-16", signals: [], active_strategy_count: 1, has_package: false },
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) =>
+				HttpResponse.json({
+					data: {
+						plans: new URL(request.url).searchParams.has("account_id") ? [] : [booked.plan],
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+					},
+				}),
+			),
+		);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		const link = await screen.findByRole("link", { name: /乙账户.*2026-10-15.*卖出.*已登记 300.*余 400 股/ });
+		expect(link).toHaveAttribute("href", expect.stringContaining("account_id=manual-b"));
+		expect(link).toHaveAttribute("href", expect.stringContaining("plan_id=prior-sell"));
+		expect(link).toHaveAttribute("href", expect.stringContaining(`plan_version=${booked.plan.plan_version}`));
+		act(() => useQueryClockStore.getState().enterHistorical("2026-10-15", "PRE_OPEN"));
+		expect(screen.queryByRole("link", { name: /乙账户.*已登记/ })).toBeNull();
+	});
+
 	it("never assigns one unlabelled plan to two strategies after filtering", async () => {
 		await upsertSignalPlan({
 			plan_id: "lone-legacy",
@@ -146,6 +198,37 @@ describe("Reopening a dated signal", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("超出当前历史时点");
 		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 		expect(reads).toEqual([]);
+	});
+	it("isolates an old draft after another plan takes the same signal and version", async () => {
+		const first = await upsertSignalPlan({
+			plan_id: "deleted-plan",
+			signal_id: origin.signalId,
+			account_id: origin.accountId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+		});
+		let current = first;
+		server.use(
+			today([BUY_SMIC_SIGNAL]),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [current], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } }),
+			),
+		);
+		const page = <SignalsPage receipt={origin} />;
+		const before = render(page, { wrapper: createWrapper() });
+		const input = await screen.findByTestId("plan-draft-shares-input");
+		await waitFor(() => expect(input).toHaveValue(200));
+		fireEvent.change(input, { target: { value: "113" } });
+		before.unmount();
+		current = { ...first, plan_id: "new-plan" };
+		render(page, { wrapper: createWrapper() });
+		await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200));
+		expect(screen.getByTestId("signal-plan-draft-warning")).toHaveTextContent(/2026-10-15.*v1.*未自动套用/);
 	});
 	it("always checks the latest plan after a second tab writes into a warm return", async () => {
 		server.use(today([BUY_SMIC_SIGNAL]));
@@ -672,6 +755,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("预览暂不计入余 400 股");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/当前范围 ¥122,885.*少 ¥24,000/);
+		expect(screen.getByRole("heading", { name: "当前范围 ¥122,885.00" })).toBeVisible();
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
@@ -686,6 +770,21 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.keyboard("{Enter}");
 		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("全选执行后");
 		expect(screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ })).toHaveFocus();
+
+		// A checked row can still exclude its unconfirmed shares. Keep the distinction on return.
+		const execution = screen.getByTestId("signal-plan-execution-panel");
+		expect(execution).toHaveTextContent("本批计入 700 股");
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("button", { name: "核对" }));
+		expect(exitBatchCb).toBeChecked();
+		expect(execution).toHaveTextContent(/本批计入 300 股.*暂不计入 400 股/);
+		expect(screen.getByTestId("signal-row-progress-1000001")).toHaveTextContent("本批暂不计入 400 股");
+		expect(execution).toHaveTextContent("本笔确认 300 股 · 尚未入账");
+		await user.click(within(execution).getByRole("button", { name: "查看批量范围" }));
+		expect(screen.getByTestId("batch-scope")).toHaveFocus();
+		await user.click(await screen.findByRole("button", { name: /恢复贵州茅台未确认余量/ }));
+		expect(execution).toHaveTextContent("本批计入 700 股");
+		expect(screen.getByTestId("signal-row-progress-1000001")).not.toHaveTextContent("本批暂不计入");
 
 		// Open Veto Preview on BUY_SMIC_SIGNAL (NOT in batch -> mode="not_in_batch", batch cash delta = ¥0.00)
 		await user.click(screen.getByTestId("signal-veto-btn-sig-buy-smic"));
@@ -1333,7 +1432,7 @@ it.each([
 					queueCount: 1,
 				}
 			: undefined;
-		const view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		let view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
 		const action = await screen.findByTestId(reversing ? "plan-undo-last-leg-btn" : "plan-book-leg-btn");
 		await waitFor(() => expect(action).toBeEnabled());
 		await user.click(action);
@@ -1346,6 +1445,11 @@ it.each([
 			await user.click(retry);
 		}
 		if (queued) await screen.findByText(/当前 0 笔待核对/);
+		await screen.findByRole("button", { name: "核对回执" });
+		view.unmount();
+		view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("原回执尚未核实");
 		const verify = await screen.findByRole("button", { name: "核对回执" });
 		expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeDisabled();
 		expect(screen.getByTestId("plan-confirm-checkbox")).toHaveAttribute("aria-disabled", "true");
@@ -1364,8 +1468,10 @@ it.each([
 			expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
 			view.unmount();
 			render(<SignalsPage />, { wrapper: createWrapper() });
-			await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200));
-			expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:40:00");
+			await waitFor(() => {
+				expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
+				expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:40:00");
+			});
 		}
 		expect(writes).toBe(1);
 	},
@@ -1588,6 +1694,8 @@ it("keeps the old clock input on a stale withdrawal and only adopts the replacem
 	const retry = await screen.findByRole("button", { name: "重新核对计划" });
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/计划已冲突，未重发.*10:11:00/);
 	expect(withdraw).toBeDisabled();
+	expect(screen.getByTestId("signal-quantity-headline")).toHaveTextContent("旧版计划");
+	expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
 	await user.click(retry);
 	await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("200 股"));
 	expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:20:00");
@@ -1716,9 +1824,13 @@ it.each([
 	},
 );
 
-it.each([1012.03, 1012.04])(
-	"shows the 7.04 ETF fee and guards both exports with exactly %s available",
-	async (cash) => {
+it.each([
+	[1012.03, true],
+	[1012.04, true],
+	[1012.03, false],
+] as const)(
+	"shows the 7.04 ETF fee and guards both exports with exactly %s available, valuation complete %s",
+	async (cash, complete) => {
 		const user = userEvent.setup();
 		const row = {
 			...BUY_SMIC_SIGNAL,
@@ -1775,7 +1887,7 @@ it.each([1012.03, 1012.04])(
 							account_id: "manual-a",
 							account_kind: "manual",
 							as_of: row.signal_date,
-							valuation_complete: true,
+							valuation_complete: complete,
 							total_value: "100000.00",
 							ledger_hash: hash,
 							cash: { available: String(cash) },
@@ -1809,7 +1921,10 @@ it.each([1012.03, 1012.04])(
 								required_cash: "1012.04",
 								pending_buy_reserve: "0",
 								shortfall: short ? "0.01" : "0",
-								reasons: short ? ["可用现金缺 0.01 元。未登记卖款不计入"] : [],
+								reasons: [
+									...(complete ? [] : ["第 1 行 510300.SH 账户估值不完整。无法核算风险预算和行业上限"]),
+									...(short ? ["可用现金缺 0.01 元。未登记卖款不计入"] : []),
+								],
 								rows: [order],
 							},
 						},
@@ -1835,6 +1950,12 @@ it.each([1012.03, 1012.04])(
 		}
 		expect(summary).toHaveTextContent("含费共需 ¥1012.04");
 		if (!short) expect(summary).toHaveTextContent("预估费用 ¥7.04");
+		if (!complete) {
+			const limits = within(summary).getByText(/查看 2 项限制/);
+			expect(limits).toBeVisible();
+			await user.click(limits);
+			expect(within(summary).getByRole("list")).toHaveTextContent("第 1 行 510300.SH 账户估值不完整");
+		}
 	},
 );
 

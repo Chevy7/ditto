@@ -11,6 +11,7 @@ import { useQueryClockStore } from "@/features/shell";
 import { parseFactorLabRouteSearch, saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { server } from "@/test/setup-msw";
 import * as factorLabApi from "../api/factor-lab";
+import { universeKeys } from "../queries/universe-queries";
 import { FactorLabPage } from "./factor-lab-page";
 
 const mockNavigate = vi.fn();
@@ -35,12 +36,6 @@ vi.mock("@/components/chart", () => ({
 			aria-label={ariaLabel}
 		/>
 	),
-}));
-
-vi.mock("../hooks/use-universes", () => ({
-	useUniverses: () => ({ isLoading: false, isError: false, data: [] }),
-	useUniverseMembers: () => ({ isLoading: false, isError: false, data: [] }),
-	useUniverseCommands: () => ({ create: { mutate: vi.fn(), isPending: false, isError: false, error: null } }),
 }));
 
 vi.mock("../hooks/use-factor-catalog", () => ({
@@ -412,7 +407,9 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		);
 		renderWithQuery(<FactorLabPage resumeFromRecent />);
 		fireEvent.click(screen.getByTestId("factor-lab-resumed-rerun-btn"));
-		expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("原资产池 deleted_pool 尚未匹配");
+		await waitFor(() =>
+			expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("原资产池 deleted_pool 尚未匹配"),
+		);
 		fireEvent.click(screen.getByRole("button", { name: "收起" }));
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
@@ -485,6 +482,166 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(mockNavigate).not.toHaveBeenCalled();
 	});
 
+	it("reloads the requested study instead of using a cached copy after its formula changes or it disappears", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60000 } } });
+		const open = () =>
+			render(
+				<QueryClientProvider client={client}>
+					<FactorLabPage initialStudyId="changing" />
+				</QueryClientProvider>,
+			);
+		let formula: string | null = "eq.close";
+		server.use(
+			http.get("/api/v1/research/study-drafts/changing", () =>
+				formula === null
+					? new HttpResponse(null, { status: 404 })
+					: HttpResponse.json({
+							data: {
+								study_id: "changing",
+								formula,
+								universe_scope: "all_stock",
+								start_date: "2026-01-01",
+								end_date: "2026-06-05",
+								validation_scope: "full",
+								origin_snapshot: {
+									holding_period: 20,
+									mask: factorLabApi.DEFAULT_FACTOR_MASK,
+									preprocess: factorLabApi.DEFAULT_FACTOR_PREPROCESS,
+									regime_dimension: "erp",
+								},
+								observation_months: [],
+								ablated_months: [],
+								requires_reevaluation: true,
+							},
+						}),
+			),
+		);
+		const first = open();
+		await screen.findByText(/原研究的验证条件待核/);
+		first.unmount();
+		formula = "eq.open";
+		const changed = open();
+		await waitFor(() =>
+			expect(screen.getByRole("textbox", { name: /Polars 跨表 DSL 表达式/ })).toHaveTextContent("eq.open"),
+		);
+		changed.unmount();
+		formula = null;
+		open();
+		await screen.findByText(/指定研究草稿读取失败/);
+		expect(screen.queryByText(/原研究的验证条件待核/)).toBeNull();
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+	});
+	it("rechecks a restored pool at the saved cutoff without editing the study or falling back to another pool", async () => {
+		const pool = { universe_id: "saved", name: "原池", universe_type: "custom" };
+		const other = { ...pool, universe_id: "other" };
+		let available = false;
+		let members: number[] | null = [1, 3];
+		const dates: string[] = [];
+		server.use(
+			http.get("/api/v1/research/study-drafts/pool", () =>
+				HttpResponse.json({
+					data: {
+						study_id: "pool",
+						preset_key: "s",
+						universe_scope: "saved",
+						start_date: "2025-11-03",
+						end_date: "2026-06-05",
+						formula: "eq.close",
+						origin_snapshot: {
+							asset_class: "stock",
+							holding_period: 20,
+							regime_dimension: "erp",
+							mask: factorLabApi.DEFAULT_FACTOR_MASK,
+							preprocess: factorLabApi.DEFAULT_FACTOR_PREPROCESS,
+							member_digest: "17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0",
+						},
+						validation_scope: "full",
+						observation_months: ["2026-03"],
+						ablated_months: [],
+						scope_evaluation: {
+							validation_scope: "full",
+							rows: [{ month: "2026-03", raw_ic: 0.02, post_filter_ic: null, included: true }],
+							mean_ic_delta: null,
+						},
+					},
+				}),
+			),
+			http.get("/api/v1/markets/universes", () => HttpResponse.json({ data: available ? [other, pool] : [other] })),
+			http.get("/api/v1/markets/universes/saved/members", ({ request }) => {
+				dates.push(new URL(request.url).searchParams.get("as_of_date") ?? "");
+				return members
+					? HttpResponse.json({ data: members.map((instrument_id) => ({ instrument_id })) })
+					: new HttpResponse(null, { status: 503 });
+			}),
+		);
+		useQueryClockStore.setState({ mode: "historical", asOfDate: "2026-05-08", phase: "POST_CLOSE" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+		const open = () =>
+			render(
+				<QueryClientProvider client={client}>
+					<FactorLabPage initialStudyId="pool" initialMonth="2026-03" />
+				</QueryClientProvider>,
+			);
+		const first = open();
+		const run = () => fireEvent.click(screen.getByTestId("factor-eval-run"));
+		const retry = async () => fireEvent.click(await screen.findByRole("button", { name: "重查原池" }));
+		await waitFor(() => expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("原资产池 saved 尚未匹配"));
+		run();
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		expect(await screen.findByRole("dialog")).toHaveTextContent("原池 saved · 截至 2026-06-05");
+		await userEvent.keyboard("{Escape}");
+		available = true;
+		await retry();
+		await screen.findByText(/原池成员已变化/);
+		run();
+		members = [2, 1];
+		await retry();
+		await screen.findByText(/原池成员已核对/);
+		fireEvent.click(screen.getByText("查看成员依据"));
+		expect(screen.getByText("1,2")).toBeVisible();
+		members = null;
+		await retry();
+		await waitFor(() => expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent(/读取失败/));
+		expect(screen.queryByText(/原池成员已核对/)).toBeNull();
+		run();
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+		members = [1, 2];
+		await retry();
+		await screen.findByText(/原池成员已核对/);
+		expect(screen.getByTestId("saved-observation-2026-03")).toHaveAttribute("aria-selected", "true");
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		await screen.findByText(/成员 2 只（截至 2026-06-05）/);
+		await userEvent.keyboard("{Escape}");
+		expect([...new Set(dates)]).toEqual(["2026-06-05"]);
+		run();
+		await waitFor(() => expect(factorLabApi.evaluateFactorExpression).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(factorLabApi.evaluateFactorExpression).mock.calls[0]?.[0]).toMatchObject({
+			expression: "eq.close",
+			holdingPeriod: 20,
+			instrumentIds: [1, 2],
+			endDate: "2026-06-05",
+		});
+		await screen.findByTestId("factor-collapsed-summary-bar");
+		available = false;
+		await act(() => client.invalidateQueries({ queryKey: universeKeys.list() }));
+		await waitFor(() =>
+			expect(screen.getByTestId("factor-collapsed-summary-bar")).toHaveTextContent("原池待核 · saved"),
+		);
+		expect(screen.getByTestId("factor-collapsed-summary-bar")).not.toHaveTextContent("A 股全市场");
+		first.unmount();
+		available = true;
+		members = [];
+		const empty = open();
+		await waitFor(() => expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("无有效成员"));
+		run();
+		empty.unmount();
+		available = false;
+		open();
+		await waitFor(() => expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("原资产池 saved 尚未匹配"));
+		run();
+		expect(factorLabApi.evaluateFactorExpression).toHaveBeenCalledTimes(1);
+	});
 	it("reopens the exact stored month without broadening a missing custom universe", async () => {
 		const user = userEvent.setup();
 		server.use(

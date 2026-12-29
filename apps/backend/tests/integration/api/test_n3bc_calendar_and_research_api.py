@@ -2261,3 +2261,90 @@ def test_unlock_same_generation_swap_cannot_change_alerts_or_detail(
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("second_type", "second_holder", "second_qty", "second_ratio"),
+    [
+        ("战略配售", "甲", 4_290_000, 0.025),
+        ("首发", "更名后", 4_290_000, 0.025),
+        ("战略配售", "乙", 78_581_985, 0.99),
+    ],
+)
+def test_unlock_overlap_withholds_totals_until_withdrawal(
+    tmp_path: Path,
+    second_type: str,
+    second_holder: str,
+    second_qty: int,
+    second_ratio: float,
+) -> None:
+    """A second batch must not turn 2.5% into a spurious large-unlock signal."""
+    client, ctx = _make_client(tmp_path)
+    dataset = "corp_share_unlock_events"
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [603501] * 3,
+            "unlock_date": [date(2026, 12, 18)] * 3,
+            "ann_date": [date(2026, 12, d) for d in (11, 14, 15)],
+            "holder_name": ["甲", second_holder, second_holder],
+            "share_type": ["首发", second_type, second_type],
+            "unlock_shares": [4_290_000, second_qty, 0],
+            "unlock_share_ratio": [0.025, second_ratio, 0.0],
+            "is_cancelled": [False, False, True],
+        }
+    )
+    try:
+        ctx["writer"].write_partition(
+            dataset,
+            enrich_event_lifecycle_columns(
+                dataset, rows, reference_store=ctx["reference"]
+            ),
+        )
+        calendar = "/api/v1/markets/calendar"
+        for d in (14, 15, 16):
+            clock = {"as_of_date": f"2026-12-{d}", "phase": "PRE_OPEN"}
+            month = client.get(
+                calendar,
+                params={
+                    **clock,
+                    "category": "share_unlock",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-31",
+                    "holdings_only": True,
+                },
+            ).json()["data"]
+            [event] = month["events"]
+            detail = client.get(
+                calendar + "/detail",
+                params={
+                    **clock,
+                    "lake_generation_id": month["lake_generation_id"],
+                    **{k: event[k] for k in ("event_id", "event_date", "category")},
+                },
+            ).json()["data"]
+            risk = client.get(
+                "/api/v1/instruments/603501/risk-profile", params=clock
+            ).json()["data"]
+            [mine] = risk["share_float_events"]
+            assert event["holding_alert_active"]
+            assert "SHARE_UNLOCK" in risk["risk_flags"]
+            assert "LARGE_SHARE_UNLOCK" not in risk["risk_flags"]
+            assert (
+                event["float_share"]
+                == mine["float_share"]
+                == (None if d == 15 else 4_290_000)
+            )
+            assert (
+                event["float_ratio"]
+                == mine["float_ratio"]
+                == (None if d == 15 else 0.025)
+            )
+            if d == 15:
+                assert event["estimated_unlock_value_cny"] is None
+                assert "待核" in event["summary"] == detail["summary"]
+                assert [b["record_count"] for b in detail["unlock_batches"]] == [1, 1]
+    finally:
+        ctx["trading_pool"].close_all()
+        ctx["meta_pool"].close_all()

@@ -135,8 +135,8 @@ export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatu
 	}
 	if (health.lake_initialized === false) {
 		return {
-			headline: "数据湖尚未初始化，完成冷启动回补即可看盘与回测",
-			detail: "偏好配置与手工账户管理已可用；在右侧启动首批日线数据回补即可进入研究。",
+			headline: "数据湖尚未初始化，先核对各用途缺口",
+			detail: "可管理偏好和手工账户。回补后逐项检查截止日、缺表和策略放行结果。",
 			tone: "warning",
 		};
 	}
@@ -148,7 +148,7 @@ export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatu
 	if (readDataHealthOutlook(health).tone === "healthy" && blockedLabels.length === 0) {
 		return {
 			headline: "可看盘，也可核对信号与深度复盘",
-			detail: `业务钟 ${businessDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 每日 4 波次自动同步`,
+			detail: `业务钟 ${businessDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 每日 4 波次计划`,
 			tone: "healthy",
 		};
 	}

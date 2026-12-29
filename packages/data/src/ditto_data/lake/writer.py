@@ -253,6 +253,29 @@ def _merge_date_bounds(
     return (min(mins) if mins else None), (max(maxs) if maxs else None)
 
 
+def _drift_windows(
+    spec: LakeDatasetSpec,
+    existing: pl.DataFrame,
+    incoming: pl.DataFrame,
+) -> Generator[tuple[pl.DataFrame, pl.DataFrame]]:
+    # Both aligned sides are sorted by instrument first, which is also part of
+    # every unlock PK. Cut only *after* the whole instrument, never within a
+    # revision chain. This bounds hash joins by a batch plus one instrument.
+    if spec.dataset_key == "corp_share_unlock_events":
+        block = LAKE_PARQUET_ROW_GROUP_SIZE
+        while max(existing.height, incoming.height) > block:
+            edge = min(
+                side.item(block - 1, "instrument_id")
+                for side in (existing, incoming)
+                if side.height > block
+            )
+            old_end = existing["instrument_id"].search_sorted(edge, side="right")
+            new_end = incoming["instrument_id"].search_sorted(edge, side="right")
+            yield existing.head(old_end), incoming.head(new_end)
+            existing, incoming = existing.slice(old_end), incoming.slice(new_end)
+    yield existing, incoming
+
+
 def _compute_drift(
     spec: LakeDatasetSpec,
     existing: pl.DataFrame | None,
@@ -273,34 +296,33 @@ def _compute_drift(
     pk_cols = list(spec.primary_key_columns)
     value_cols = [col for col in incoming.columns if col not in pk_cols]
 
-    old_keys = existing.select(pk_cols)
-    new_keys = incoming.select(pk_cols)
-
-    added_rows = incoming.join(old_keys, on=pk_cols, how="anti", nulls_equal=True)
-    removed_rows = existing.join(new_keys, on=pk_cols, how="anti", nulls_equal=True)
-    modified_count, sample_keys, modified_bounds = _compute_modified_rows(
-        existing, incoming, pk_cols, value_cols, spec.date_column
-    )
-    removed_bounds = (
-        _extract_date_bounds(removed_rows, spec.date_column)
-        if removed_rows.height > 0
-        else (None, None)
-    )
-    if modified_count > 0 or removed_rows.height > 0:
-        drift_date_range = _merge_date_bounds(modified_bounds, removed_bounds)
-    elif added_rows.height > 0:
-        drift_date_range = _extract_date_bounds(added_rows, spec.date_column)
-    else:
-        drift_date_range = (None, None)
-
-    return (
-        added_rows.height,
-        removed_rows.height,
-        modified_count,
-        latest_date,
-        drift_date_range,
-        sample_keys,
-    )
+    added = removed = modified = 0
+    samples: tuple[str, ...] = ()
+    changed_bounds: tuple[date | None, date | None] = (None, None)
+    added_bounds: tuple[date | None, date | None] = (None, None)
+    for old, new in _drift_windows(spec, existing, incoming):
+        added_rows = new.join(
+            old.select(pk_cols), on=pk_cols, how="anti", nulls_equal=True
+        )
+        removed_rows = old.join(
+            new.select(pk_cols), on=pk_cols, how="anti", nulls_equal=True
+        )
+        count, keys, bounds = _compute_modified_rows(
+            old, new, pk_cols, value_cols, spec.date_column
+        )
+        added += added_rows.height
+        removed += removed_rows.height
+        modified += count
+        samples = (samples + keys)[:5]
+        changed_bounds = _merge_date_bounds(
+            changed_bounds, bounds, _extract_date_bounds(removed_rows, spec.date_column)
+        )
+        if not (removed or modified):
+            added_bounds = _merge_date_bounds(
+                added_bounds, _extract_date_bounds(added_rows, spec.date_column)
+            )
+    drift_bounds = changed_bounds if removed or modified else added_bounds
+    return added, removed, modified, latest_date, drift_bounds, samples
 
 
 @contextmanager
@@ -744,12 +766,19 @@ class LakePartitionWriter:
             partition_key=partition_key,
             timeout=opts.lock_timeout,
         ):
-            unlock_base = None
+            starting_revision = None
+            unlock_verified = None
             if dataset_key == "corp_share_unlock_events":
                 unlock_base = self._read_unlock_base(
                     target_path, partition_key, merge=eff_merge
                 )
-                existing = unlock_base.frame if unlock_base is not None else None
+                if unlock_base is None:
+                    existing = None
+                else:
+                    existing = unlock_base.frame
+                    starting_revision = unlock_base.revision
+                    unlock_verified = unlock_base.verified_units
+                del unlock_base
             else:
                 existing = (
                     pl.read_parquet(target_path) if target_path.is_file() else None
@@ -759,6 +788,9 @@ class LakePartitionWriter:
                 if existing is not None and existing.height > 0
                 else existing
             )
+            # Keep only the aligned base and final rows alive during drift checks.
+            original_schema = existing.schema if existing is not None else None
+            del existing
             if (
                 eff_merge
                 and existing_aligned is not None
@@ -817,6 +849,7 @@ class LakePartitionWriter:
                 elif spec.visibility_rule == "event_available_date":
                     combined = enrich_event_lifecycle_columns(dataset_key, combined)
                 final_frame = validate_and_align_frame(dataset_key, combined)
+                del kept_existing, combined, effective_incoming, merged_existing
             else:
                 final_frame = validated_incoming
 
@@ -839,16 +872,15 @@ class LakePartitionWriter:
 
             if (
                 target_path.is_file()
-                and existing is not None
                 and existing_aligned is not None
                 and added == 0
                 and removed == 0
                 and modified == 0
                 and existing_aligned.height == final_frame.height
-                and existing.schema == final_frame.schema
+                and original_schema == final_frame.schema
                 and (
-                    unlock_base.verified_units
-                    if unlock_base is not None
+                    unlock_verified
+                    if unlock_verified is not None
                     else not validate_parquet_lineage_metadata(
                         dataset_key, pl.read_parquet_metadata(target_path)
                     )
@@ -862,7 +894,7 @@ class LakePartitionWriter:
                     eff_source=eff_source,
                     rows_fetched=frame.height,
                     opts=opts,
-                    starting_revision=unlock_base.revision if unlock_base else None,
+                    starting_revision=starting_revision,
                 )
                 if receipt is not None:
                     return receipt
@@ -872,7 +904,7 @@ class LakePartitionWriter:
                 partition_key=partition_key,
                 final_frame=final_frame,
                 target_path=target_path,
-                starting_revision=unlock_base.revision if unlock_base else None,
+                starting_revision=starting_revision,
             )
 
             generation_id = self._catalog_store.commit_lake_write(

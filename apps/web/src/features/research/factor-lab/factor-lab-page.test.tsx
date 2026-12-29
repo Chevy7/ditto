@@ -635,6 +635,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-universe-remove-member-1000001"));
 		expect(mockUniverseUpdate).toHaveBeenCalled();
 		fireEvent.click(screen.getByTestId("factor-universe-delete-btn"));
+		expect(mockUniverseRemove).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "确认删除 custom_core" }));
 		expect(mockUniverseRemove).toHaveBeenCalledWith("custom_core", expect.anything());
 	});
 });

@@ -212,7 +212,8 @@ def _validate_primary_keys(
                     + f"{col!r} contains null values"
                 )
                 raise ValueError(msg)
-    unique_count = aligned.select(pk_cols).unique().height
+    # Count exact composite keys without materializing every distinct row.
+    unique_count = aligned.select(pl.struct(pk_cols).n_unique()).item()
     if unique_count != aligned.height:
         msg = (
             f"L1 DQ reject for {dataset_key!r}: duplicate primary key rows "

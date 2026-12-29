@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { type RefObject, useLayoutEffect, useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import type { PinnedDaySecurityDiffRow } from "../lib/multi-run-mapping";
 
 export interface BacktestComparePinnedTradesProps {
+	readonly result: RefObject<HTMLElement | null>;
 	readonly pinnedDate: string;
 	readonly effectiveBaselineId: string | null;
 	readonly effectiveVariantId: string | null;
@@ -17,6 +18,7 @@ export interface BacktestComparePinnedTradesProps {
 }
 
 export function BacktestComparePinnedTrades({
+	result,
 	pinnedDate,
 	effectiveBaselineId,
 	effectiveVariantId,
@@ -28,10 +30,9 @@ export function BacktestComparePinnedTrades({
 	onRetry,
 	onClose,
 }: BacktestComparePinnedTradesProps) {
-	const result = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
 		result.current?.focus();
-	}, []);
+	}, [result]);
 	const rows = verifiedRows ?? [];
 	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
 	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);

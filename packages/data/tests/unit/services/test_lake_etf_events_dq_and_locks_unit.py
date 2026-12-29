@@ -2155,3 +2155,28 @@ def test_unlock_non_finite_inputs_do_not_produce_a_partial_amount() -> None:
     day = aggregate_share_float_by_unlock_date(frame)
     assert day.item(0, "unlock_share_ratio") is None
     assert day.item(0, "unlock_shares") is None
+
+
+@pytest.mark.unit
+def test_disputed_unlock_does_not_cancel_independent_lots_or_other_days() -> None:
+    day = date(2026, 12, 18)
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [101, 101, 102, 102, 101],
+            "unlock_date": [day] * 4 + [day + timedelta(days=3)],
+            "ann_date": [date(2026, 12, 10)] * 5,
+            "holder_name": ["甲", "甲", "甲", "乙", "甲"],
+            "share_type": ["首发", "战略", "首发", "战略", "首发"],
+            "unlock_shares": [50.0] * 5,
+            "unlock_share_ratio": [0.025] * 4 + [0.0],
+        }
+    )
+    for frame in (rows, rows.reverse()):
+        totals = aggregate_share_float_by_unlock_date(frame).sort(
+            "instrument_id", "unlock_date"
+        )
+        assert totals.select("unlock_shares", "unlock_share_ratio").rows() == [
+            (None, None),
+            (50.0, 0.0),
+            (100.0, 0.05),
+        ]

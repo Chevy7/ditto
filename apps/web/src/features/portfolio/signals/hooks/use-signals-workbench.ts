@@ -31,6 +31,7 @@ import {
 	type SignalsViewMode,
 } from "../model/signals-view-model";
 import { signalsQueries } from "../queries/signals-queries";
+import { updatePlanReceipt, usePlanReceipts } from "../stores/plan-receipts";
 import { useSignals1RSizer } from "./use-signals-1r-sizer";
 import { useSignalsBatchBasket } from "./use-signals-batch-basket";
 import { useSignalsVetoController } from "./use-signals-veto-controller";
@@ -247,7 +248,6 @@ export function useSignalsWorkbench(
 		receipt?.signalId === selectedSignalId &&
 		receipt.signalDate === signalDate &&
 		receipt.accountId === effectiveManualId;
-	const original = checkReceipt ? signals.find((row) => row.signal_id === receipt?.signalId) : undefined;
 	const settled =
 		manualLedgerQuery.isSuccess &&
 		!manualLedgerQuery.isFetching &&
@@ -259,29 +259,26 @@ export function useSignalsWorkbench(
 	const focusedId = selectedSignalId ?? signals[0]?.signal_id;
 	// A final fill drops out of Today's queue. Keep verification with the original account
 	// and signal even if a failed refresh or a change of selection unmounts its panel.
-	const [pendingReceipts, setPendingReceipts] = useState(() => new Map<string, PendingPlanReceipt>());
+	const { pending, storage } = usePlanReceipts();
+	const pendingReceipts = isHistoricalReadOnly ? undefined : pending;
+	const receiptStorage = isHistoricalReadOnly ? "ok" : storage;
 	const keyForSignal = useCallback(
 		(id: string | undefined) => JSON.stringify([effectiveManualId, signalDate, id]),
 		[effectiveManualId, signalDate],
 	);
 	const hasPendingReceipt = useCallback(
-		(id: string) => pendingReceipts.has(keyForSignal(id)),
-		[pendingReceipts, keyForSignal],
+		(id: string) => receiptStorage === "invalid" || !!pendingReceipts?.has(keyForSignal(id)),
+		[pendingReceipts, keyForSignal, receiptStorage],
 	);
 	const rowWriteBlocked = useCallback(
 		(id: string) => planIndex.unresolved.has(id) || hasPendingReceipt(id),
 		[planIndex.unresolved, hasPendingReceipt],
 	);
 	const receiptKey = keyForSignal(focusedId);
-	const pendingReceipt = pendingReceipts.get(receiptKey) ?? null;
+	const pendingReceipt = pendingReceipts?.get(receiptKey) ?? null;
 	const updateReceipt = useCallback(
 		(value: PendingPlanReceipt | null) => {
-			setPendingReceipts((prev) => {
-				const next = new Map(prev);
-				if (value) next.set(receiptKey, value);
-				else next.delete(receiptKey);
-				return next;
-			});
+			updatePlanReceipt(receiptKey, value);
 		},
 		[receiptKey],
 	);
@@ -289,12 +286,27 @@ export function useSignalsWorkbench(
 		pendingOnly && pendingReceipt
 			? signalsQuery.data?.signals.find((row) => row.signal_id === focusedId && row.signal_date === signalDate)
 			: undefined;
+	// A successful write can advance the version and remove the final fill from today's queue.
+	// On re-entry allow only the exact next version from this tab's pending intent into
+	// verification. All mutation controls remain locked until ledger and plan agree.
+	const intent = pendingReceipt?.kind === "submitting" ? pendingReceipt.intent : pendingReceipt;
+	const verifyingNextVersion = intent && receipt?.planId === intent.planId && receipt.version === intent.version - 1;
+	const original = checkReceipt
+		? (signals.find((row) => row.signal_id === receipt?.signalId) ?? (verifyingNextVersion ? verifyingRow : undefined))
+		: undefined;
+	const originalPlan = original ? getPlanForSignal(original) : null;
 	const conflict =
 		focusedId && planIndex.unresolved.has(focusedId)
 			? "计划归属或方向不明"
 			: checkReceipt && settled && receipt
 				? original
-					? receiptConflict(receipt, getPlanForSignal(original), signalsQuery.data?.lake_generation_id)
+					? receiptConflict(
+							verifyingNextVersion && originalPlan?.plan_version === intent.version
+								? { ...receipt, version: intent.version }
+								: receipt,
+							originalPlan,
+							signalsQuery.data?.lake_generation_id,
+						)
 					: "原信号已过期、不在筛选内或已处理"
 				: null;
 	useEffect(() => {
@@ -524,6 +536,7 @@ export function useSignalsWorkbench(
 
 	return {
 		clockAsOfDate,
+		receiptStorage,
 		planReceipt: { pending: pendingReceipt, update: updateReceipt },
 		hasPendingReceipt,
 		batchAwaitingReceipt: basket.awaitingReceipt,
@@ -634,6 +647,7 @@ export function useSignalsWorkbench(
 		activeManualAccountName,
 		availableCash: sizer.effectiveStartingCash,
 		orderSummary: basket.orderSummary,
+		orderIssues: basket.orderIssues,
 		feePercent: basket.feePercent,
 		setFeePercent: basket.setFeePercent,
 		exportableBasketRows: basket.exportableBasketRows,

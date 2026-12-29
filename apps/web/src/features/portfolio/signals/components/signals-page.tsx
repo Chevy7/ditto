@@ -122,6 +122,7 @@ function SignalsPageSession({
 	renderQuickChartSplit,
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
+	const focusBatch = useRef(false);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
 
@@ -156,7 +157,12 @@ function SignalsPageSession({
 	} = wb;
 
 	const writesUnavailable =
-		isHistoricalReadOnly || wb.hypothetical || wb.factsPending || !!wb.factsError || !!wb.conflict;
+		isHistoricalReadOnly ||
+		wb.receiptStorage === "invalid" ||
+		wb.hypothetical ||
+		wb.factsPending ||
+		!!wb.factsError ||
+		!!wb.conflict;
 	const isSignalsError = signalsQuery.isError;
 	// The API short-circuits future requests with zero placeholders, not a verified empty package.
 	const countsUnknown = !signalsQuery.isSuccess || signalDate > wb.effectiveSimAsOfDate;
@@ -307,6 +313,17 @@ function SignalsPageSession({
 		},
 		[originFor, router, wb.saveReview],
 	);
+	const batchBySignal = useMemo(
+		() =>
+			new Map(
+				(planCountsReady && !wb.reviewError && !wb.batchAwaitingReceipt ? wb.batchLines : []).map((line) => [
+					line.signalId,
+					line,
+				]),
+			),
+		[planCountsReady, wb.reviewError, wb.batchAwaitingReceipt, wb.batchLines],
+	);
+	const activeLine = selectedSignal ? batchBySignal.get(selectedSignal.signal_id) : undefined;
 	const columns = useMemo<readonly DittoTableColumn<SignalQueueRow>[]>(
 		() => [
 			{
@@ -322,6 +339,7 @@ function SignalsPageSession({
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
 					const checked = batchSelectedIds.includes(row.signal_id);
+					const batchLine = batchBySignal.get(row.signal_id);
 					const pending = wb.hasPendingReceipt(row.signal_id);
 					const glyphState =
 						plan?.progress.booked_shares && plan.progress.booked_shares > 0
@@ -426,7 +444,15 @@ function SignalsPageSession({
 										data-testid={`signal-row-progress-${row.instrument_id}`}
 										className="font-tabular text-sm text-(--brand-accent-stamp-fg)"
 									>
-										{progressLabel}
+										{progressLabel.split(" · ").map((part, index) => (
+											<span key={part} className="inline-block whitespace-nowrap">
+												{index > 0 && " · "}
+												{part}
+											</span>
+										))}
+										{batchLine?.excluded && (
+											<strong className="block whitespace-nowrap">本批暂不计入 {batchLine.availableShares} 股</strong>
+										)}
 									</span>
 								</div>
 							)}
@@ -646,6 +672,7 @@ function SignalsPageSession({
 		],
 		[
 			batchSelectedIds,
+			batchBySignal,
 			getPlanForSignal,
 			isHistoricalReadOnly,
 			writesUnavailable,
@@ -807,6 +834,13 @@ function SignalsPageSession({
 					</button>
 				</div>
 			)}
+			{wb.receiptStorage !== "ok" && (
+				<p role="alert" className="px-2 text-sm text-(--status-warn-fg)">
+					{wb.receiptStorage === "invalid"
+						? "本页待核回执损坏，暂停操作。请先在三账户账本逐笔核对已保存的计划与流水。"
+						: "浏览器无法保存待核回执。关闭或刷新前，请先核对账户流水和计划，避免重复提交。"}
+				</p>
+			)}
 			{wb.reviewError && (
 				<div role="alert" className="px-2 text-sm">
 					{wb.reviewError}{" "}
@@ -868,7 +902,15 @@ function SignalsPageSession({
 			)}
 
 			{showBatchBar && (
-				<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
+				<div
+					className="border-b border-(--border-subtle) p-(--density-panel-padding)"
+					ref={(node) => {
+						if (node && focusBatch.current) {
+							focusBatch.current = false;
+							node.querySelector<HTMLElement>('[data-testid="batch-scope"]')?.focus();
+						}
+					}}
+				>
 					{wb.comparisonError && (
 						<div role="alert" className="text-sm text-(--status-danger-fg)">
 							现金试算未更新 · {wb.comparisonError}，请重试逐笔比较。
@@ -913,6 +955,9 @@ function SignalsPageSession({
 					</p>
 				) : !hasSignals ? (
 					<SignalsEmptyState
+						signalDate={signalDate}
+						accounts={wb.manualAccounts}
+						liveDate={isHistoricalReadOnly ? undefined : wb.effectiveSimAsOfDate}
 						reason={missingSignalPackage({
 							date: signalDate,
 							historical: isHistoricalReadOnly,
@@ -1053,6 +1098,15 @@ function SignalsPageSession({
 					) : (
 						<SignalPlanExecutionPanel
 							verification={wb.planReceipt}
+							batchLine={activeLine}
+							onShowBatch={
+								wb.viewMode === "verify"
+									? () => {
+											focusBatch.current = true;
+											wb.setViewMode("batch");
+										}
+									: undefined
+							}
 							origin={originFor(selectedSignal)}
 							onSaveReview={wb.saveReview}
 							key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
@@ -1064,6 +1118,7 @@ function SignalsPageSession({
 							signal={selectedSignal}
 							plan={selectedPlan}
 							accountId={effectiveManualId}
+							accountName={wb.activeManualAccountName}
 							totalEquity={effectiveCapitalNum}
 							proposal={wb.activeProposal}
 							staleProposal={wb.staleProposal}
@@ -1228,6 +1283,7 @@ function SignalsPageSession({
 				onBasketFormatChange={wb.setBasketFormat}
 				exportableBasketCount={wb.exportableBasketRows.length}
 				orderSummary={wb.orderSummary}
+				orderIssues={wb.orderIssues}
 				feePercent={wb.feePercent}
 				onFeeChange={wb.setFeePercent}
 				batchSelectedCount={batchSelectedIds.length}

@@ -34,7 +34,6 @@ import {
 	type MacroRegimeDimensionParam,
 	type StrategyBlock2Draft,
 } from "../api/factor-lab";
-import type { UniverseDefinition } from "../api/universes";
 import {
 	useEvaluateFactorMutation,
 	useFactorCombineMutation,
@@ -190,8 +189,10 @@ export function FactorLabPage({
 	);
 	const [regimeDimension, setRegimeDimension] = useState<MacroRegimeDimensionParam>("erp");
 
-	const [pendingUniverse, setPendingUniverse] = useState<string | null>(initialResume?.universeId ?? null);
-	const [selectedUniverse, setSelectedUniverse] = useState<UniverseDefinition | null>(null);
+	const [requestedUniverseId, setRequestedUniverseId] = useState<string | null>(initialResume?.universeId ?? null);
+	const universesQuery = useUniverses();
+	const selectedUniverse = universesQuery.data?.find((pool) => pool.universeId === requestedUniverseId);
+	const pendingUniverse = selectedUniverse ? null : requestedUniverseId;
 	const missingRecentId = Boolean(initialResume?.universeName && !initialResume.universeId && !selectedUniverse);
 	const [resumedContext, setResumedContext] = useState<FactorResumeContext | null>(initialResume);
 	const [universeDrawerOpen, setUniverseDrawerOpen] = useState(false);
@@ -217,18 +218,18 @@ export function FactorLabPage({
 	const [ablationResult, setAblationResult] = useState<ConcentrationAblationResponse | null>(null);
 
 	const studyDraftQuery = useQuery(factorLabQueries.studyDraft(initialStudyId ?? ""));
-	const study = studyDraftQuery.data;
+	// A cached draft may belong to a previous revision. Hydrate only after the current read.
+	const study = studyDraftQuery.isFetchedAfterMount && studyDraftQuery.isSuccess ? studyDraftQuery.data : undefined;
 	const original = useMemo(() => (study ? studyInputs(study) : null), [study]);
-	const [independent, setIndependent] = useState(false);
+	const [trialScope, setTrialScope] = useState<string | null>(null);
 	const studyHydratedRef = useRef<string | null>(null);
 	useEffect(() => {
-		if (!initialStudyId || !studyDraftQuery.data || studyHydratedRef.current === initialStudyId) return;
+		if (!initialStudyId || !study || studyHydratedRef.current === initialStudyId) return;
 		studyHydratedRef.current = initialStudyId;
-		const draft = studyDraftQuery.data;
+		const draft = study;
 		setExpression(draft.formula);
-		setSelectedUniverse(null);
-		const source = draft.universe_scope;
-		setPendingUniverse(original?.market ? null : source);
+		setTrialScope(null);
+		setRequestedUniverseId(original?.market ? null : draft.universe_scope);
 		if (isValidIsoCalendarDate(draft.start_date)) setStartDate(draft.start_date);
 		if (isValidIsoCalendarDate(draft.end_date)) setEndDate(draft.end_date);
 		setRegimeHighlight(draft.regime_highlight ?? null);
@@ -250,7 +251,7 @@ export function FactorLabPage({
 		}
 		setValidationScope(draft.validation_scope);
 		setObservationMonth(initialMonth ?? draft.active_month ?? draft.observation_months.at(-1) ?? null);
-	}, [initialMonth, initialStudyId, studyDraftQuery.data, original]);
+	}, [initialMonth, initialStudyId, study, original]);
 
 	useEffect(() => {
 		if (initialMonth) {
@@ -279,32 +280,40 @@ export function FactorLabPage({
 		[universeMemberIds],
 	);
 	const memberDigest = useMemberDigest(members);
-	const samePool = study && !original?.market && selectedUniverse?.universeId === study.universe_scope;
-	const memberIssue =
-		samePool && members
-			? !original?.memberDigest
-				? "缺少原池成员依据"
-				: memberDigest === undefined
-					? "正在核对原池成员"
-					: memberDigest === null
-						? "无法核对原池成员"
-						: memberDigest !== original.memberDigest
-							? "原池成员已变化"
-							: null
-			: null;
-	const studyIssue = independent ? null : (original?.issue ?? memberIssue);
+	const originalPoolId = study ? (original?.market ? null : study.universe_scope) : initialResume?.universeId;
+	const originalCutoff = study?.end_date ?? initialResume?.endDate;
+	const samePool = originalPoolId && requestedUniverseId === originalPoolId;
+	const scope = JSON.stringify([requestedUniverseId, effectiveWindow.end, memberDigest]);
+	function poolReadFailure() {
+		if (!requestedUniverseId) return null;
+		if (universesQuery.isFetching) return "正在重查资产池目录";
+		if (universesQuery.isError || universesQuery.isPaused) return "资产池目录读取失败";
+		if (pendingUniverse) return `原资产池 ${pendingUniverse} 尚未匹配`;
+		if (universeMembersQuery.isFetching || universeMembersQuery.isLoading) return "正在核对截止日成员";
+		if (universeMembersQuery.isError || universeMembersQuery.isPaused || !universeMembersQuery.data)
+			return "截止日成员读取失败";
+		if (!members) return `资产池「${selectedUniverse?.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只）`;
+		return null;
+	}
+	const poolReadIssue = poolReadFailure();
+	function originalMembersIssue() {
+		if (!samePool || poolReadIssue) return null;
+		if (originalCutoff !== effectiveWindow.end) return "截止日已变化";
+		if (!original?.memberDigest) return "缺少原池成员依据";
+		if (memberDigest === undefined) return "正在核对原池成员";
+		if (memberDigest === null) return "无法核对原池成员";
+		return memberDigest === original.memberDigest ? null : "原池成员已变化";
+	}
+	const memberIssue = originalMembersIssue();
+	const studyIssue =
+		!study || trialScope === scope
+			? null
+			: originalPoolId && !samePool
+				? "已离开原资产池"
+				: (original?.issue ?? memberIssue);
 
 	const dictionaryQuery = useFactorSchemaDictionary();
 	const presetsQuery = useFactorPresets();
-	const universesQuery = useUniverses();
-	useEffect(() => {
-		if (!pendingUniverse || universesQuery.isFetching || universesQuery.isError) return;
-		const matched = universesQuery.data?.find((u) => u.universeId === pendingUniverse);
-		if (matched) {
-			setSelectedUniverse(matched);
-			setPendingUniverse(null);
-		}
-	}, [pendingUniverse, universesQuery.data, universesQuery.isFetching, universesQuery.isError]);
 	const evaluateMutation = useEvaluateFactorMutation();
 	const correlationMutation = useFactorCorrelationMutation();
 	const combineMutation = useFactorCombineMutation();
@@ -317,14 +326,15 @@ export function FactorLabPage({
 		holdingPeriod,
 		effectiveWindow.start,
 		effectiveWindow.end,
-		selectedUniverse?.universeId ?? null,
+		requestedUniverseId,
 		members,
 		mask,
 		preprocess,
 		regimeDimension,
 	]);
 	const evalInputsStale =
-		evalResult !== null && lastEvalSignature !== null && lastEvalSignature !== currentInputSignature;
+		evalResult !== null &&
+		(poolReadIssue !== null || (lastEvalSignature !== null && lastEvalSignature !== currentInputSignature));
 
 	const abortRef = useRef<AbortController | null>(null);
 	const corrAbortRef = useRef<AbortController | null>(null);
@@ -335,49 +345,12 @@ export function FactorLabPage({
 		readonly blockedReason: string | null;
 		readonly instrumentIds: readonly number[] | null;
 	} => {
-		if (initialStudyId && (!studyDraftQuery.data || studyDraftQuery.isError))
-			return { blockedReason: "尚未取得指定草稿，无法按原条件评估", instrumentIds: null };
+		if (initialStudyId && !study) return { blockedReason: "尚未取得指定草稿，无法按原条件评估", instrumentIds: null };
 		if (missingRecentId) return { blockedReason: "缺少原池编号，请在资产池中核实并重新选择。", instrumentIds: null };
-		if (pendingUniverse)
-			return {
-				blockedReason: `原资产池 ${pendingUniverse} 尚未匹配，请在资产池中核对截止日成员或另选池试算`,
-				instrumentIds: null,
-			};
+		if (poolReadIssue) return { blockedReason: poolReadIssue, instrumentIds: null };
 		if (studyIssue) return { blockedReason: `${studyIssue}，已暂停按原条件重算。`, instrumentIds: null };
-		if (!selectedUniverse) return { blockedReason: null, instrumentIds: null };
-		if (universeMembersQuery.isLoading || universeMembersQuery.isFetching) {
-			return {
-				blockedReason: `正在按分析截止日 ${effectiveWindow.end} 解析资产池「${selectedUniverse.name}」成员，请稍候重试。`,
-				instrumentIds: null,
-			};
-		}
-		if (universeMembersQuery.isError) {
-			return {
-				blockedReason: `资产池「${selectedUniverse.name}」成员读取失败，请重试。`,
-				instrumentIds: null,
-			};
-		}
-		if (universeMemberIds.length === 0) {
-			return {
-				blockedReason: `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只），请更换日期或资产池。`,
-				instrumentIds: null,
-			};
-		}
-		return { blockedReason: null, instrumentIds: universeMemberIds };
-	}, [
-		effectiveWindow.end,
-		initialStudyId,
-		studyDraftQuery.data,
-		studyDraftQuery.isError,
-		studyIssue,
-		missingRecentId,
-		pendingUniverse,
-		selectedUniverse,
-		universeMemberIds,
-		universeMembersQuery.isError,
-		universeMembersQuery.isFetching,
-		universeMembersQuery.isLoading,
-	]);
+		return { blockedReason: null, instrumentIds: selectedUniverse ? universeMemberIds : null };
+	}, [initialStudyId, study, studyIssue, poolReadIssue, missingRecentId, selectedUniverse, universeMemberIds]);
 
 	const runEvaluation = useCallback(
 		(override?: {
@@ -674,7 +647,18 @@ export function FactorLabPage({
 		return count;
 	}, [mask]);
 
-	const poolIssue = showPoolIssue ? resolveUniverseConstraint().blockedReason : null;
+	const poolIssue = poolReadIssue ?? (showPoolIssue && !studyIssue ? resolveUniverseConstraint().blockedReason : null);
+	const pendingPoolLabel = pendingUniverse ? `原池待核 · ${pendingUniverse}` : null;
+	const originalPool = originalPoolId ? `原池 ${originalPoolId} · 截至 ${originalCutoff}` : null;
+	const showOriginalPool = originalPoolId && (!evalResult || poolReadIssue);
+	const refreshingPool = universesQuery.isFetching || universeMembersQuery.isFetching;
+	const originalDigest = original?.memberDigest;
+	function refreshPool(id: string) {
+		setRequestedUniverseId(id);
+		setTrialScope(null);
+		void universesQuery.refetch();
+		if (id === selectedUniverse?.universeId) void universeMembersQuery.refetch();
+	}
 	return (
 		<div
 			data-testid="factor-lab-page"
@@ -758,37 +742,80 @@ export function FactorLabPage({
 
 			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
 
-			{poolIssue && (
-				<p role="alert" data-testid="factor-pool-issue" className="px-4 py-1 text-sm text-(--status-warn-fg)">
-					{poolIssue}
-				</p>
-			)}
-			{pendingUniverse && !showPoolIssue && (
-				<p role="status" className="px-4 py-1 text-xs">
-					原资产池 {pendingUniverse} 尚未匹配。保留原记录，请在资产池中核对截止日成员。
-				</p>
+			{(showOriginalPool || poolIssue) && (
+				<section
+					aria-label="研究资产池核对"
+					className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-sm"
+				>
+					{showOriginalPool && <strong>{originalPool}</strong>}
+					{poolIssue ? (
+						<p role="status" data-testid="factor-pool-issue" className="text-(--status-warn-fg)">
+							{poolIssue}
+							{!refreshingPool && "。修复后重查，换池会改变样本。"}
+						</p>
+					) : samePool && !memberIssue ? (
+						<span role="status">原池成员已核对 · {universeMemberIds.length} 只</span>
+					) : null}
+					{showOriginalPool ? (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={refreshingPool}
+							onClick={() => refreshPool(originalPoolId)}
+						>
+							{samePool ? "重查原池" : "选回原池"}
+						</Button>
+					) : (
+						requestedUniverseId && (
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								disabled={refreshingPool}
+								onClick={() => refreshPool(requestedUniverseId)}
+							>
+								重查当前池
+							</Button>
+						)
+					)}
+					{showOriginalPool && (
+						<details className="min-w-0 text-xs text-(--text-secondary)">
+							<summary className="cursor-pointer text-(--brand-accent)">查看成员依据</summary>
+							<p className="break-all">
+								保存时成员摘要 · {typeof originalDigest === "string" ? originalDigest : "未留存，无法证明成员相同"}
+							</p>
+							{samePool && !poolReadIssue && (
+								<>
+									<p className="break-all">
+										截至 {effectiveWindow.end} · 当前成员摘要 · {memberDigest ?? "待核"}
+									</p>
+									<p>当前成员编号 · {universeMemberIds.length} 只</p>
+									<p className="max-h-28 overflow-auto break-all font-data">{members}</p>
+								</>
+							)}
+							<p>仅核对成员编号，原数据版本仍待核。</p>
+						</details>
+					)}
+				</section>
 			)}
 			{study && !evalResult && <StudyMonthTable draft={study} month={observationMonth} onMonth={setObservationMonth} />}
 			{study && (
 				<div className="px-4 py-1 text-xs text-(--text-secondary)">
 					{evalResult && <p>独立试算，未应用到原策略 · {originalStudyLabel(study)}</p>}
-					{!evalResult &&
-						samePool &&
-						members &&
-						!memberIssue &&
-						!universeMembersQuery.isFetching &&
-						!universeMembersQuery.isError && <p>原池成员已核对 · {universeMemberIds.length} 只</p>}
-					{studyIssue && !pendingUniverse && (
+					{studyIssue && !poolReadIssue && (
 						<p role="status">
-							{studyIssue}，保留原判断。请在策略库核对来源或检查当前参数后另行试算。{" "}
+							{studyIssue}，保留原判断。重算前请核对当前参数与样本。{" "}
 							{memberDigest !== undefined && (
-								<Button type="button" size="xs" variant="outline" onClick={() => setIndependent(true)}>
+								<Button type="button" size="xs" variant="outline" onClick={() => setTrialScope(scope)}>
 									改用当前参数独立试算
 								</Button>
 							)}
 						</p>
 					)}
-					{!evalResult && !pendingUniverse && !studyIssue && <p>重算按当前数据独立试算，不修改已保存的研究与策略。</p>}
+					{!evalResult && !poolReadIssue && !studyIssue && (
+						<p>重算按当前数据独立试算，未核对原数据版本。已保存的研究与策略保持不变。</p>
+					)}
 				</div>
 			)}
 			{initialStudyId && studyDraftQuery.isError && (
@@ -833,7 +860,7 @@ export function FactorLabPage({
 							{expression}
 						</button>
 						<span className="text-xs text-(--text-secondary)">
-							{selectedUniverse ? selectedUniverse.name : assetClass === "etf" ? "ETF 池" : "A 股全市场"} ·{" "}
+							{selectedUniverse?.name ?? pendingPoolLabel ?? (assetClass === "etf" ? "ETF 池" : "A 股全市场")} ·{" "}
 							{effectiveWindow.start} ~ {effectiveWindow.end} · H={holdingPeriod}d
 							{!evalInputsStale &&
 								evalResult.holdingPeriod !== holdingPeriod &&
@@ -944,9 +971,7 @@ export function FactorLabPage({
 						activeUniverseLabel={
 							selectedUniverse
 								? `${selectedUniverse.name} (${universeMembersQuery.isLoading ? "…" : universeMemberIds.length})`
-								: pendingUniverse
-									? `原池待核 · ${pendingUniverse}`
-									: null
+								: pendingPoolLabel
 						}
 						evaluating={evaluateMutation.isPending}
 						errorLocation={errorLocation}
@@ -1155,12 +1180,13 @@ export function FactorLabPage({
 
 			<FactorUniverseDrawer
 				open={universeDrawerOpen}
+				originalPool={originalPool}
 				onOpenChange={setUniverseDrawerOpen}
 				selectedUniverseId={selectedUniverse?.universeId ?? null}
-				asOfDate={effectiveClockCutoff ?? effectiveWindow.end}
+				asOfDate={effectiveWindow.end}
 				onSelectUniverse={(universe) => {
-					setPendingUniverse(null);
-					setSelectedUniverse(universe);
+					setTrialScope(null);
+					setRequestedUniverseId(universe?.universeId ?? null);
 				}}
 			/>
 

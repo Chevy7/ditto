@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	RouterProvider,
+} from "@tanstack/react-router";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -298,6 +305,64 @@ describe("BacktestPage governed workspace", () => {
 		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-live-001");
 	});
 
+	it.each(["live", "historical"])("shows the report's %s note without leaving the comparison", async (mode) => {
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-12-27", "PRE_OPEN");
+		if (mode === "historical") clock.enterHistorical("2026-05-11", "PRE_OPEN");
+		const view = render(<BacktestPage routeSearch={{ tab: "compare" }} />, { wrapper });
+		const user = userEvent.setup();
+		try {
+			await user.click(await screen.findByRole("button", { name: "私人研究手记" }));
+			const note = await screen.findByTestId("private-notes-panel");
+			expect(note).toHaveTextContent("bt-live-001");
+			if (mode === "historical") expect(note).toHaveTextContent("快照日 2026-05-11");
+			await user.keyboard("{Escape}");
+			await waitFor(() => expect(screen.queryByTestId("private-notes-panel")).toBeNull());
+			expect(screen.getByTestId("backtest-compare-tab-panel")).toBeVisible();
+		} finally {
+			view.unmount();
+			clock.reset();
+		}
+	});
+	it("returns to the catalog within the historical session and keeps its selection on browser Back", async () => {
+		const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-12-27", "PRE_OPEN");
+		clock.enterHistorical("2026-05-11", "PRE_OPEN");
+		const store = comparisonStoreFor("2026-05-11:PRE_OPEN");
+		store.setState({ runIds: ["only-choice"], error: null });
+		const root = createRootRoute();
+		const catalog = createRoute({
+			getParentRoute: () => root,
+			path: "/research/backtests",
+			component: () => <p>当前目录</p>,
+		});
+		const detail = createRoute({
+			getParentRoute: () => root,
+			path: "/research/backtests/$id",
+			component: () => <BacktestPage routeSearch={{ tab: "compare" }} />,
+		});
+		const history = createMemoryHistory({ initialEntries: ["/research/backtests/bt-live-001"] });
+		const router = createRouter({ routeTree: root.addChildren([catalog, detail]), history });
+		const view = render(<RouterProvider router={router} />, { wrapper });
+		try {
+			expect(fireEvent.click(await screen.findByRole("link", { name: "回测目录" }))).toBe(false);
+			expect(await screen.findByText("当前目录")).toBeVisible();
+			expect(router.state.location.search).toEqual({});
+			history.back();
+			expect(await screen.findByTestId("backtest-compare-tab-panel")).toHaveTextContent("仅含 1 笔运行（only-choice）");
+			expect(useQueryClockStore.getState()).toMatchObject({
+				mode: "historical",
+				asOfDate: "2026-05-11",
+				phase: "PRE_OPEN",
+			});
+		} finally {
+			view.unmount();
+			store.setState({ runIds: [] });
+			clock.reset();
+			scroll.mockRestore();
+		}
+	});
 	it.each(["live", "historical"])("keeps a single %s selection separate from the report being viewed", async (mode) => {
 		const clock = useQueryClockStore.getState();
 		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");

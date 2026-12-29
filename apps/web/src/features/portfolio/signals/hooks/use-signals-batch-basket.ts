@@ -193,6 +193,7 @@ export function useSignalsBatchBasket({
 		const progress = getPlanForSignal(row)?.progress;
 		return {
 			signalId: row.signal_id,
+			excluded: !!item?.exclude_unconfirmed_remaining,
 			strategy: row.strategy_name || row.strategy_id,
 			availableShares:
 				item?.proposed_shares ?? progress?.actionable_remaining_shares ?? item?.remaining_unconfirmed_shares ?? 0,
@@ -397,6 +398,7 @@ export function useSignalsBatchBasket({
 	const exportableBasketRows = receipt && !receipt.reasons.length ? receipt.rows : [];
 	const removedLabels = removed.map((id) => rowsById.get(id)?.ticker).filter(Boolean);
 	const requiredCash = receipt ? `含费共需 ¥${QuantDecimal.from(receipt.required_cash).toFixed(2)}` : "";
+	const orderIssues = receipt && receipt.reasons.length > 1 ? receipt.reasons : [];
 	const orderSummary =
 		(removedLabels.length ? `已移出 ${removedLabels.join("、")} · ` : "") +
 		(blocked
@@ -408,7 +410,7 @@ export function useSignalsBatchBasket({
 				: !receipt
 					? "正在核对申报条件…"
 					: receipt.reasons.length
-						? `本次核验未通过 · ${receipt.reasons.join(" · ")}${Number(receipt.shortfall) > 0 ? ` · ${requiredCash}` : ""}`
+						? `本次核验未通过 · ${receipt.reasons[0]}${Number(receipt.shortfall) > 0 ? ` · ${requiredCash}${orderIssues.length ? ` · 可用现金缺 ${QuantDecimal.from(receipt.shortfall).toFixed(2)} 元，未登记卖款不计入` : ""}` : ""}`
 						: `预留待登记 ¥${QuantDecimal.from(receipt.pending_buy_reserve).toFixed(2)} · ${requiredCash} · ${receipt.rows
 								.map((row) => {
 									const price = formatTickPrice(
@@ -512,6 +514,7 @@ export function useSignalsBatchBasket({
 		clearBatchSimulation,
 		exportableBasketRows,
 		orderSummary,
+		orderIssues,
 		feePercent,
 		setFeePercent,
 		handleDownloadBasketCsv: () => issueOrder("download"),

@@ -8,8 +8,7 @@ import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, status
 export interface SystemOverviewRightProps {
 	readonly health: SystemDataHealth;
 	readonly selectedWave: WaveHealthSummary | null;
-	readonly triggeringWave: string | null;
-	readonly waveMutationPending: boolean;
+	readonly onInspectWatermarks: () => void;
 	readonly pruningCache: boolean;
 	readonly bootstrapStatus: BootstrapStatus | undefined;
 	readonly bootstrapStartDate: string;
@@ -18,7 +17,6 @@ export interface SystemOverviewRightProps {
 	readonly onBootstrapStartDateChange: (next: string) => void;
 	readonly onBootstrapEndDateChange: (next: string) => void;
 	readonly onStartBootstrap: () => void;
-	readonly onTriggerWave: (waveKey: string) => void;
 	readonly onPruneIntradayCache: () => void;
 }
 
@@ -48,8 +46,7 @@ function signalOutcome(dispatch: Dispatch) {
 export function SystemOverviewRight({
 	health,
 	selectedWave,
-	triggeringWave,
-	waveMutationPending,
+	onInspectWatermarks,
 	pruningCache,
 	bootstrapStatus,
 	bootstrapStartDate,
@@ -58,7 +55,6 @@ export function SystemOverviewRight({
 	onBootstrapStartDateChange,
 	onBootstrapEndDateChange,
 	onStartBootstrap,
-	onTriggerWave,
 	onPruneIntradayCache,
 }: SystemOverviewRightProps) {
 	const backupOutlook =
@@ -72,6 +68,7 @@ export function SystemOverviewRight({
 				}
 			: null;
 
+	const nextRun = sessionDateTime(selectedWave?.next_run_at ?? "");
 	const targetData = selectedWave?.expected_business_date
 		? `${selectedWave.expected_business_date} 的数据`
 		: "本批数据";
@@ -97,16 +94,27 @@ export function SystemOverviewRight({
 								size="sm"
 							/>
 						</div>
-						<Button
-							type="button"
-							size="xs"
-							variant="outline"
-							disabled={waveMutationPending}
-							onClick={() => onTriggerWave(selectedWave.wave)}
-						>
-							{triggeringWave === selectedWave.wave ? "执行中…" : "立即执行"}
+						<Button type="button" size="xs" variant="outline" onClick={onInspectWatermarks}>
+							核对表水位
 						</Button>
 					</div>
+					{selectedWave.cutoff_status === "overdue" && (
+						<p className="mt-1 font-medium text-(--status-warn-fg)">
+							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
+						</p>
+					)}
+					{!nextRun && (
+						<p className="mt-1 text-(--text-secondary)">
+							{!health.scheduler
+								? "调度状态待核"
+								: !health.scheduler.running
+									? "调度已停止"
+									: !health.scheduler.alive
+										? "调度心跳异常"
+										: "调度运行中"}{" "}
+							· 未取得下次运行时间。刷新后核对心跳与任务记录。
+						</p>
+					)}
 					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
 						<div>
 							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
@@ -128,19 +136,13 @@ export function SystemOverviewRight({
 							</span>
 						</div>
 						<div>
-							下次目标{" "}
-							<span className="text-(--text-primary)">
-								{sessionDateTime(selectedWave.next_run_at ?? "") ?? "待调度"}
-							</span>
+							下次目标 <span className="text-(--text-primary)">{nextRun ?? "待核"}</span>
 						</div>
 						<div>
 							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
 						</div>
 					</div>
 					{selectedWave.cutoff_status === "pending_window" && <p>{targetData}尚未到计划时刻，届时再核对。</p>}
-					{selectedWave.cutoff_status === "overdue" && (
-						<p>{targetData}已到期，尚未就绪。请核对表水位与任务记录，补跑后重验用途状态。</p>
-					)}
 					{selectedWave.cutoff_status === "caught_up" && <p>{targetData}已补齐，请在用途列表核实其他依赖。</p>}
 				</section>
 			)}

@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { defaultParseSearch, useParams } from "@tanstack/react-router";
+import { defaultParseSearch, Link, useParams, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { StageProgressBar } from "@/components/data";
@@ -56,6 +56,21 @@ export interface BacktestPageProps {
 	readonly routeSearch?: BacktestRouteSearch;
 	readonly onTabChange?: (tab: BacktestDetailTab) => void;
 	readonly onOpenTradeQuickChart?: (trade: BacktestTradeRecord) => void;
+}
+
+function CatalogLink({ active = false }: { readonly active?: boolean }) {
+	const router = useRouter({ warn: false });
+	const label = active ? "进行中的回测" : "回测目录";
+	const className = "shrink-0 font-medium text-(--brand-accent) underline";
+	return router ? (
+		<Link to="/research/backtests" search={active ? { status: "active" } : {}} className={className}>
+			{label}
+		</Link>
+	) : (
+		<a href={active ? "/research/backtests?status=active" : "/research/backtests"} className={className}>
+			{label}
+		</a>
+	);
 }
 
 function WorkbenchPanel({
@@ -279,6 +294,18 @@ function ReportWorkspace({
 
 	const delistingCount = report?.delistingValuation?.holdings.length ?? 0;
 	const benchmarkLabel = archivedBenchmarkLabel(report);
+	const noteDate = isHistoricalMode ? clockAsOfDate : (report?.periodEnd ?? run.endDate);
+	const inlineNotes = isHistoricalMode && tab === "overview";
+	const notes = noteDate && (
+		<PrivateResearchNotesPanel
+			key={`${run.runId}:${clockMode}:${noteDate}`}
+			snapshotAsOfDate={noteDate}
+			subjectType="backtest_run"
+			subjectId={run.runId}
+			isHistoricalMode={isHistoricalMode}
+			title={`回测私人研究手记（绑定快照日） · ${run.runId}`}
+		/>
+	);
 
 	return (
 		<section aria-label="回测结果工作台" className="flex h-full min-h-0 flex-col">
@@ -439,14 +466,16 @@ function ReportWorkspace({
 										独立报告 · 不属于 {clockAsOfDate} 当时可知信息 · 比较仅限本快照
 									</span>
 								)}
-								{!isHistoricalMode && (
+								{!inlineNotes && (
 									<button
 										type="button"
 										data-testid="backtest-private-notes-toggle"
-										onClick={() => setNotesOpen((v) => !v)}
+										disabled={!noteDate}
+										aria-haspopup="dialog"
+										onClick={() => setNotesOpen(true)}
 										className="ml-auto font-sans text-xs text-(--brand-accent) hover:underline"
 									>
-										{notesOpen ? "收起私人手记" : "私人研究手记"}
+										{noteDate ? "私人研究手记" : "手记日期待核"}
 									</button>
 								)}
 							</div>
@@ -483,12 +512,7 @@ function ReportWorkspace({
 												? `${runOutcome(run)} · 查看原请求与冻结来源`
 												: `${runOutcome(run)} · 查看原请求与冻结版本`)}
 									</span>
-									<a
-										href="/research/backtests?status=active"
-										className="shrink-0 font-medium text-(--brand-accent) hover:underline"
-									>
-										进行中的回测
-									</a>
+									<CatalogLink active />
 								</div>
 							)}
 						</div>
@@ -539,20 +563,7 @@ function ReportWorkspace({
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
-										{(isHistoricalMode || notesOpen) && (
-											<PrivateResearchNotesPanel
-												key={`${run.runId}:${clockMode}:${clockAsOfDate}`}
-												snapshotAsOfDate={
-													isHistoricalMode && clockAsOfDate
-														? clockAsOfDate
-														: (report?.periodEnd ?? new Date().toISOString().slice(0, 10))
-												}
-												subjectType="backtest_run"
-												subjectId={run.runId}
-												isHistoricalMode={isHistoricalMode}
-												title={`回测私人研究手记（绑定快照日） · ${run.runId}`}
-											/>
-										)}
+										{inlineNotes && notes}
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>
@@ -624,10 +635,7 @@ function ReportWorkspace({
 											<p>
 												当前对比集仅含 {activeCompareIds.length} 笔运行
 												{activeCompareIds.length > 0 ? `（${activeCompareIds.join(" · ")}）` : ""}。请前往{" "}
-												<a href="/research/backtests" className="text-(--brand-accent) underline">
-													回测目录
-												</a>{" "}
-												勾选 2–8 笔运行，或点击顶栏「加入对比」。
+												<CatalogLink /> 勾选 2–8 笔运行，或点击顶栏「加入对比」。
 											</p>
 										</div>
 									) : failedCompareRunIds.length > 0 ? (
@@ -761,6 +769,19 @@ function ReportWorkspace({
 					}
 				/>
 			</Tabs>
+
+			<Sheet open={notesOpen && !inlineNotes} onOpenChange={setNotesOpen}>
+				<SheetContent side="right" className="w-full max-w-xl space-y-4 overflow-y-auto p-4">
+					<SheetHeader>
+						<SheetTitle>私人研究手记</SheetTitle>
+						<SheetDescription>
+							绑定当前报告与{isHistoricalMode ? "历史快照日" : "报告截止日"} {noteDate}
+							。同一报告同日共用手记，内容不计入当时可知信息。
+						</SheetDescription>
+					</SheetHeader>
+					{notes}
+				</SheetContent>
+			</Sheet>
 
 			{/* Expandable Caliber & Raw Run ID Popover Sheet (keeps first-screen compact) */}
 			<Sheet open={caliberOpen} onOpenChange={setCaliberOpen}>

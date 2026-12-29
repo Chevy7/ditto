@@ -18,6 +18,7 @@ export interface FactorUniverseDrawerProps {
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
 	readonly selectedUniverseId: string | null;
+	readonly originalPool?: string | null;
 	readonly asOfDate: string;
 	readonly onSelectUniverse: (universe: UniverseDefinition | null) => void;
 }
@@ -26,12 +27,14 @@ export function FactorUniverseDrawer({
 	open,
 	onOpenChange,
 	selectedUniverseId,
+	originalPool,
 	asOfDate,
 	onSelectUniverse,
 }: FactorUniverseDrawerProps) {
 	const universesQuery = useUniverses();
 	const membersQuery = useUniverseMembers(selectedUniverseId ?? "", asOfDate);
 	const commands = useUniverseCommands();
+	const [deleteId, setDeleteId] = useState<string | null>(null);
 	const [newId, setNewId] = useState("");
 	const [newName, setNewName] = useState("");
 	const [memberPick, setMemberPick] = useState<InstrumentAutocompleteOption | null>(null);
@@ -45,8 +48,14 @@ export function FactorUniverseDrawer({
 	);
 	const isSelectedCustom = selectedUniverse !== null && selectedUniverse.universeType === "custom";
 
+	const membersLocked =
+		!membersQuery.data ||
+		membersQuery.isFetching ||
+		membersQuery.isError ||
+		commands.update.isPending ||
+		commands.remove.isPending;
 	const handleAddMember = () => {
-		if (!selectedUniverse || !memberPick) return;
+		if (membersLocked || !selectedUniverse || !memberPick) return;
 		const existing = (membersQuery.data ?? []).map((m) => String(m.instrumentId));
 		const nextCode = String(memberPick.instrumentId);
 		if (existing.includes(nextCode)) {
@@ -72,7 +81,7 @@ export function FactorUniverseDrawer({
 	};
 
 	const handleRemoveMember = (instrumentId: number) => {
-		if (!selectedUniverse) return;
+		if (membersLocked || !selectedUniverse) return;
 		const nextMembers = (membersQuery.data ?? [])
 			.filter((m) => m.instrumentId !== instrumentId)
 			.map((m) => String(m.instrumentId));
@@ -127,6 +136,7 @@ export function FactorUniverseDrawer({
 							size="xs"
 							variant={active ? "default" : "outline"}
 							onClick={() => {
+								setDeleteId(null);
 								if (active) {
 									onSelectUniverse(null);
 								} else {
@@ -145,21 +155,35 @@ export function FactorUniverseDrawer({
 	);
 
 	return (
-		<Sheet open={open} onOpenChange={onOpenChange}>
-			<SheetContent side="right" className="w-full max-w-lg overflow-y-auto">
+		<Sheet
+			open={open}
+			onOpenChange={(next) => {
+				setDeleteId(null);
+				onOpenChange(next);
+			}}
+		>
+			<SheetContent side="right" className="w-full max-w-lg overflow-y-auto p-4">
 				<SheetHeader>
-					<SheetTitle>资产池抽屉</SheetTitle>
-					<SheetDescription>选择或新建研究资产池以约束 Factor Lab 截面范围（替代原独立资产池页）。</SheetDescription>
+					<SheetTitle>研究资产池</SheetTitle>
+					<SheetDescription>按评估截止日 {asOfDate} 取成员。编辑会修改自定义池，换池会改变试算样本。</SheetDescription>
 				</SheetHeader>
 
 				<div className="mt-4 space-y-4">
+					{originalPool && (
+						<p className="text-sm">
+							<strong className="block">{originalPool}</strong>
+							{selectedUniverseId
+								? "请核对池编号与成员，匹配结果见研究月表上方。"
+								: "保留原研究。请补齐原池后返回月表重查，新建同名池无法恢复成员。"}
+						</p>
+					)}
 					{selectedUniverseId && (
 						<div className="space-y-2 rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-2 text-xs">
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<span>
 									当前池 <strong className="font-mono">{selectedUniverseId}</strong>
 									{membersQuery.isLoading
-										? " · 正在按 PIT 截止日解析成员…"
+										? " · 正在核对截止日成员…"
 										: membersQuery.isError
 											? " · 成员读取失败"
 											: membersQuery.data
@@ -175,23 +199,48 @@ export function FactorUniverseDrawer({
 											data-testid="factor-universe-delete-btn"
 											disabled={commands.remove.isPending}
 											onClick={() => {
+												if (deleteId !== selectedUniverseId) {
+													setDeleteId(selectedUniverseId);
+													return;
+												}
 												commands.remove.mutate(selectedUniverseId, {
 													onSuccess: () => {
-														onSelectUniverse(null);
-														setMemberFeedback(`已删除自定义资产池 ${selectedUniverseId}`);
+														setDeleteId(null);
+														onOpenChange(false);
 													},
 												});
 											}}
 										>
-											删除此池
+											{deleteId === selectedUniverseId ? `确认删除 ${selectedUniverseId}` : "删除此池"}
 										</Button>
 									)}
-									<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null)}>
+									{deleteId === selectedUniverseId && (
+										<Button type="button" size="xs" variant="outline" onClick={() => setDeleteId(null)}>
+											取消删除
+										</Button>
+									)}
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => {
+											setDeleteId(null);
+											onSelectUniverse(null);
+										}}
+									>
 										清除过滤
 									</Button>
 								</div>
 							</div>
 
+							{commands.remove.isError && (
+								<p role="alert">删除未确认，请先重查目录。{describeApiError(commands.remove.error)}</p>
+							)}
+							{membersQuery.isError && (
+								<Button type="button" size="xs" variant="outline" onClick={() => void membersQuery.refetch()}>
+									重查成员
+								</Button>
+							)}
 							{isSelectedCustom && (
 								<div
 									data-testid="factor-universe-member-editor"
@@ -214,13 +263,13 @@ export function FactorUniverseDrawer({
 											type="button"
 											size="xs"
 											data-testid="factor-universe-add-member-btn"
-											disabled={!memberPick || commands.update.isPending}
+											disabled={!memberPick || membersLocked}
 											onClick={handleAddMember}
 										>
 											加入成员
 										</Button>
 									</div>
-									{membersQuery.data && membersQuery.data.length > 0 && (
+									{!membersQuery.isError && membersQuery.data && membersQuery.data.length > 0 && (
 										<div className="flex flex-wrap gap-1">
 											{membersQuery.data.slice(0, 24).map((m) => (
 												<span
@@ -230,6 +279,7 @@ export function FactorUniverseDrawer({
 													#{m.instrumentId}
 													<button
 														type="button"
+														disabled={membersLocked}
 														aria-label={`移除成员 ${m.instrumentId}`}
 														data-testid={`factor-universe-remove-member-${m.instrumentId}`}
 														onClick={() => handleRemoveMember(m.instrumentId)}
