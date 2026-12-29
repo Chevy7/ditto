@@ -53,19 +53,25 @@ export function formatBase100(value: number): string {
 	return value.toFixed(2);
 }
 
-export function formatNavPointDiff(value: number): string {
+function signedReading(value: number, digits: number, unit: string): string {
+	const magnitude = Math.abs(value).toFixed(digits);
+	if (value !== 0 && Number(magnitude) === 0) {
+		return `${value > 0 ? "增加" : "减少"}不足 ${(10 ** -digits).toFixed(digits)}${unit}`;
+	}
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(2)} 点`;
+	return `${sign}${magnitude}${unit}`;
+}
+
+export function formatNavPointDiff(value: number): string {
+	return signedReading(value, 2, " 点");
 }
 
 export function formatSignedPp(value: number, digits = 4): string {
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(digits)} pp`;
+	return signedReading(value, digits, " pp");
 }
 
 export function formatSignedPct4(value: number): string {
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(4)}%`;
+	return signedReading(value, 4, "%");
 }
 
 /**
@@ -256,14 +262,16 @@ export function computeIntervalComparison(
 	const variantReturnPct =
 		varStart && varEnd && varSlice.length >= 2 ? ((varEnd.nav - varStart.nav) / varStart.nav) * 100 : null;
 
+	// Rebase exactly as the chart does. Only a matched pair can suppress numerical noise.
+	const navPointDiff = alignedEndpoints
+		? navPointSpread((varEnd.nav / varStart.nav) * 100, (baseEnd.nav / baseStart.nav) * 100)
+		: null;
 	const diffPp =
-		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
-			? variantReturnPct - baselineReturnPct
-			: null;
-	const navPointDiff =
-		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
-			? navPointSpread(100 + variantReturnPct, 100 + baselineReturnPct)
-			: null;
+		navPointDiff === null || baselineReturnPct === null || variantReturnPct === null
+			? null
+			: navPointDiff === 0
+				? 0
+				: variantReturnPct - baselineReturnPct;
 
 	return {
 		fromDate,

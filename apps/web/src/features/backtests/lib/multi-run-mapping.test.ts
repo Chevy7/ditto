@@ -225,6 +225,15 @@ describe("multi-run-mapping", () => {
 		expect(variantMinusBaselinePointSeries(base, matched).map((row) => row.close)).toEqual([0, 0]);
 		expect(variantMinusBaselinePointSeries(matched, base)[1]?.close).toBe(0);
 		expect(computeIntervalComparison(base, matched, "2026-04-13", "2026-04-21").navPointDiff).toBe(0);
+		const interval = (left: typeof base, right: typeof base) =>
+			computeIntervalComparison(left, right, "2026-04-13", "2026-04-21");
+		expect(interval(base, matched).diffPp).toBe(0);
+		expect(interval(matched, base).diffPp).toBe(0);
+		expect(interval(base, changed).diffPp).toBeGreaterThan(0);
+		expect(interval(changed, base).diffPp).toBeLessThan(0);
+		const a = series(100.008);
+		const b = series(100.00800000000008);
+		expect(interval(a, b).navPointDiff).toBe(variantMinusBaselinePointSeries(a, b)[1]?.close);
 		expect(variantMinusBaselinePointSeries(base, changed)[1]?.close).toBeGreaterThan(0);
 		expect(variantMinusBaselinePointSeries(changed, base)[1]?.close).toBeLessThan(0);
 	});
@@ -494,6 +503,10 @@ describe("multi-run-mapping", () => {
 		expect(formatSignedPct4(0)).toBe("0.0000%");
 		expect(formatSignedPp(0.25)).toBe("+0.2500 pp");
 		expect(formatSignedPp(0)).toBe("0.0000 pp");
+		expect(formatSignedPp(-1e-10)).toBe("减少不足 0.0001 pp");
+		expect(formatSignedPp(1e-10)).toBe("增加不足 0.0001 pp");
+		expect(formatNavPointDiff(-0.001)).toBe("减少不足 0.01 点");
+		expect(formatSignedPct4(0.00001)).toBe("增加不足 0.0001%");
 		expect(formatNavPointDiff(1.5)).toBe("+1.50 点");
 		expect(formatNavPointDiff(-0.25)).toBe("−0.25 点");
 		expect(formatNavPointDiff(0)).toBe("0.00 点");
