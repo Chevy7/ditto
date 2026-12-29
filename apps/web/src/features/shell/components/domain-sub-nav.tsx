@@ -44,6 +44,22 @@ function LivePendingBadge() {
 	);
 }
 
+function revealTab(tab: HTMLAnchorElement) {
+	tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function watchTabSizes(nav: HTMLElement | null) {
+	if (!nav || typeof ResizeObserver === "undefined") return;
+	// A late count can shift the focused tab without resizing that tab.
+	const observer = new ResizeObserver(() => {
+		const tab = document.activeElement;
+		if (tab instanceof HTMLAnchorElement && nav.contains(tab)) revealTab(tab);
+	});
+	observer.observe(nav);
+	for (const tab of nav.children) observer.observe(tab);
+	return () => observer.disconnect();
+}
+
 /**
  * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
  * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
@@ -61,6 +77,8 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 
 	return (
 		<nav
+			key={activeDomain}
+			ref={watchTabSizes}
 			aria-label={`${domain.label}子导航`}
 			data-slot="domain-sub-nav"
 			aria-description="空间不足时可左右滚动，按 Tab 键逐项切换"
@@ -74,9 +92,7 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						to={item.path}
 						aria-current={active ? "page" : undefined}
 						onClick={clearTrail}
-						onFocus={(event: FocusEvent<HTMLAnchorElement>) =>
-							event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })
-						}
+						onFocus={(event: FocusEvent<HTMLAnchorElement>) => revealTab(event.currentTarget)}
 						className={[
 							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 max-xl:px-1.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							active

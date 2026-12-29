@@ -90,9 +90,13 @@ describe("AppShell workflow", () => {
 				</AppShell>,
 			);
 			act(() =>
-				useNavigationTrailStore
-					.getState()
-					.pushFrame({ route: origin, destination, label: "信号", selectionKey: "sig-700" }),
+				useNavigationTrailStore.getState().pushFrame({
+					route: origin,
+					destination,
+					label: "信号",
+					selectionKey: "sig-700",
+					focusSelector: '[data-trail-selection-key="sig-700"]',
+				}),
 			);
 			const link = screen.getByText("看图");
 			act(() => mockHistory.push(destination));
@@ -101,7 +105,12 @@ describe("AppShell workflow", () => {
 			link.blur();
 			act(() => mockHistory.forward());
 			expect(link).not.toHaveFocus();
+			const pane = link.parentElement!;
+			link.remove();
 			act(() => mockHistory.back());
+			await new Promise((resolve) => window.requestAnimationFrame(resolve));
+			expect(useNavigationTrailStore.getState().pendingRestore?.selectionKey).toBe("sig-700");
+			pane.appendChild(link);
 			await waitFor(() => expect(link).toHaveFocus());
 		} finally {
 			window.history.replaceState(old, "");
