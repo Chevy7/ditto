@@ -1,4 +1,4 @@
-import { fsum } from "d3-array";
+import { ascending, fsum, rollups } from "d3-array";
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
 import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
@@ -271,7 +271,7 @@ export function computeIntervalComparison(
 
 export interface PinnedDaySideSummary {
 	readonly count: number;
-	readonly directions: string;
+	readonly directions: readonly { readonly code: string; readonly count: number; readonly quantity: number }[];
 	readonly directionLabel: string;
 	readonly quantity: number;
 	readonly billedFee: number;
@@ -330,12 +330,25 @@ function summarizeSide(
 		(entry) => entry.totalFee ?? fsum([entry.commission, entry.stampDuty, entry.transferFee]),
 	);
 	const slippage = fsum(trades, (trade) => trade.slippage ?? 0);
-	const directions = [...new Set(entries.map((entry) => entry.direction))];
+	// A page reorder must not manufacture a difference or hide a change to the net position.
+	const directions = rollups(
+		entries,
+		(group) => ({ count: group.length, quantity: fsum(group, (entry) => entry.quantity) }),
+		(entry) => entry.direction,
+	)
+		.map(([code, totals]) => ({ code, ...totals }))
+		.sort((left, right) => ascending(left.code, right.code));
 	const quantity = entries.reduce((acc, entry) => acc + entry.quantity, 0);
 	return {
 		count: entries.length,
-		directions: directions.join("/") || "—",
-		directionLabel: directions.map((side) => sideOf(side).label).join("/") || "—",
+		directions,
+		directionLabel:
+			directions
+				.map(({ code, count, quantity }) => {
+					const name = sideOf(code).label;
+					return directions.length === 1 ? name : `${name} ${count} 笔 ${quantity} 股`;
+				})
+				.join("/") || "—",
 		quantity,
 		billedFee,
 		commission,
@@ -381,7 +394,15 @@ export function buildPinnedDaySecurityComparison(params: {
 		const feeDiff = billedFeeDifference(variant.billedFee, baseline.billedFee);
 		const countDiff = variant.count - baseline.count;
 		const qtyDiff = variant.quantity - baseline.quantity;
-		const dirDiff = variant.directions !== baseline.directions;
+		const dirDiff =
+			variant.directions.length !== baseline.directions.length ||
+			baseline.directions.some((side, index) => {
+				const other = variant.directions[index];
+				return (
+					side.code !== other?.code ||
+					(baseline.directions.length > 1 && (side.count !== other.count || side.quantity !== other.quantity))
+				);
+			});
 		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || feeDiff !== 0;
 
 		const reasons: string[] = [];
@@ -389,7 +410,9 @@ export function buildPinnedDaySecurityComparison(params: {
 		if (dirDiff) {
 			const showSource = baseline.directionLabel === variant.directionLabel;
 			const label = (side: PinnedDaySideSummary) =>
-				showSource ? `${side.directionLabel}（${side.directions}）` : side.directionLabel;
+				showSource
+					? `${side.directionLabel}（${side.directions.map((entry) => entry.code).join("/")}）`
+					: side.directionLabel;
 			reasons.push(`方向 ${label(baseline)}→${label(variant)}`);
 		}
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);

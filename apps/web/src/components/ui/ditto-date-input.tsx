@@ -69,7 +69,8 @@ export function DittoDateInput({
 		if (min && isValidIsoDate(min) && bounded < min) bounded = min;
 		if (max && isValidIsoDate(max) && bounded > max) bounded = max;
 		setInvalid(false);
-		setDraft(bounded);
+		// The calendar may resolve this edit to the same controlled date. Retain no unaccepted draft.
+		setDraft(value);
 		onChange(bounded);
 		onDraftReadyChange?.(true);
 	};

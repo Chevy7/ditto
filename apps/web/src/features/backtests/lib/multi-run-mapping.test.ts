@@ -237,6 +237,30 @@ describe("multi-run-mapping", () => {
 			expect(row).toMatchObject({ hasDifference: true, diffSummary: "方向 买入（BUY）→买入（buy）" });
 		});
 
+		it("compares a mixed day by direction regardless of page order", () => {
+			const trades = [
+				{ ...freeFill, direction: "buy" },
+				{ ...freeFill, quantity: 200 },
+			];
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: trades,
+				variantTrades: trades.toReversed(),
+			});
+			expect(row).toMatchObject({ hasDifference: false, diffSummary: "两侧一致" });
+		});
+
+		it("distinguishes opposite net fills even with the same directions, count, gross quantity and fees", () => {
+			const buy = { ...freeFill, direction: "buy" };
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [buy, { ...freeFill, quantity: 200 }],
+				variantTrades: [{ ...buy, quantity: 200 }, freeFill],
+			});
+			expect(row?.hasDifference).toBe(true);
+			expect(row?.diffSummary).toMatch(/买入.*100 股.*卖出.*200 股→买入.*200 股.*卖出.*100 股/);
+		});
+
 		it("keeps identical fees equal when the same fills arrive in reverse order", () => {
 			const trades = [...Array<number>(10).fill(5.35), 35.1].map((amount) => ({
 				...freeFill,
