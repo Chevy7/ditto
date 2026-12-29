@@ -166,37 +166,99 @@ describe("BacktestMultiRunCompare", () => {
 		expect(screen.getByTestId("full-period-decision")).toHaveTextContent("run-b − run-a · 全期不可比较");
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).not.toContain("一致");
 	});
-	it.each([404, 503])("withdraws a cached comparison when the report re-read returns %i", async (status) => {
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const days = [{ trade_date: "2026-01-05", nav: 100 }];
-		let unavailable = false;
-		server.use(
-			...["run-a", "run-b", "run-c"].map((id) => navHandler(id, days)),
-			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
-				unavailable && params["runId"] === "run-b"
-					? HttpResponse.json({ detail: "unavailable" }, { status })
-					: HttpResponse.json({ data: reportDto(String(params["runId"])) }),
-			),
-		);
-		render(
-			<QueryClientProvider client={client}>
-				<BacktestMultiRunCompare runs={[run("run-a"), run("run-b"), run("run-c")]} startWithFirstPair />
-			</QueryClientProvider>,
-		);
-		const variant = await screen.findByTestId("compare-variant-select");
-		await waitFor(() => expect(variant).toHaveValue("run-b"));
-		const report = { queryKey: backtestKeys.report("run-b") };
-		unavailable = true;
-		await client.invalidateQueries(report);
-		const metrics = screen.getByTestId("multi-run-metrics").querySelector("[data-run-id='run-b']");
-		await waitFor(() => expect(metrics).toHaveTextContent(status === 404 ? "未发布" : "读取失败"));
-		expect(variant).toHaveValue("");
-		expect(screen.queryByTestId("full-period-decision")).not.toBeInTheDocument();
-		for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
-		unavailable = false;
-		await client.invalidateQueries(report);
-		await waitFor(() => expect(variant).toHaveValue("run-b"));
-	});
+	it.each([
+		[404, true],
+		[503, true],
+		[404, false],
+		[503, false],
+	] as const)(
+		"withdraws a cached comparison when the report re-read returns %i (catalog %s)",
+		async (status, catalog) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const days = [{ trade_date: "2026-01-05", nav: 100 }];
+			let unavailable = false;
+			server.use(
+				...["run-a", "run-b", "run-c"].map((id) => navHandler(id, days)),
+				http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+					unavailable && params["runId"] === "run-b"
+						? HttpResponse.json({ detail: "unavailable" }, { status })
+						: HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+				),
+			);
+			render(
+				<QueryClientProvider client={client}>
+					<BacktestMultiRunCompare runs={[run("run-a"), run("run-b"), run("run-c")]} startWithFirstPair={catalog} />
+				</QueryClientProvider>,
+			);
+			const variant = await screen.findByTestId("compare-variant-select");
+			await waitFor(() => expect(variant).toHaveValue("run-b"));
+			const report = { queryKey: backtestKeys.report("run-b") };
+			unavailable = true;
+			await client.invalidateQueries(report);
+			const metrics = screen.getByTestId("multi-run-metrics").querySelector("[data-run-id='run-b']");
+			await waitFor(() => expect(metrics).toHaveTextContent(status === 404 ? "未发布" : "读取失败"));
+			expect(variant).toHaveValue("");
+			expect(screen.queryByTestId("full-period-decision")).not.toBeInTheDocument();
+			for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+			unavailable = false;
+			await client.invalidateQueries(report);
+			await waitFor(() => expect(variant).toHaveValue("run-b"));
+		},
+	);
+
+	it.each([true, false])(
+		"withdraws the chosen pair on a required-report NAV 404 and retries only that run (catalog %s)",
+		async (startWithFirstPair) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const reads: string[] = [];
+			let missing = false;
+			server.use(
+				http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
+					const id = String(params["id"]);
+					reads.push(`${id}/report`);
+					return HttpResponse.json({ data: reportDto(id) });
+				}),
+				http.get("/api/v1/backtests/runs/:id/nav", ({ request, params }) => {
+					const id = String(params["id"]);
+					reads.push(`${id}/nav`);
+					if (missing && id === "run-b" && new URL(request.url).searchParams.get("require_report") === "true") {
+						return HttpResponse.json({ detail: "Report not found" }, { status: 404 });
+					}
+					return HttpResponse.json({ data: [{ trade_date: "2026-01-05", nav: 100 }] });
+				}),
+			);
+			const context = vi.fn();
+			render(
+				<QueryClientProvider client={client}>
+					<BacktestMultiRunCompare
+						runs={[run("run-a"), run("run-b"), run("run-c")]}
+						startWithFirstPair={startWithFirstPair}
+						onContextChange={context}
+					/>
+				</QueryClientProvider>,
+			);
+			const variant = await screen.findByTestId("compare-variant-select");
+			await waitFor(() => expect(variant).toHaveValue("run-b"));
+			await screen.findByTestId("full-period-decision");
+			await screen.findByTestId("evidence-save-btn");
+			missing = true;
+			await client.invalidateQueries({ queryKey: backtestKeys.nav("run-b") });
+			await waitFor(() => expect(variant).toHaveValue(""));
+			expect(screen.queryByTestId("full-period-decision")).toBeNull();
+			expect(screen.queryByTestId("evidence-save-btn")).toBeNull();
+			expect(context).toHaveBeenLastCalledWith(expect.objectContaining({ selectionBlocked: true }));
+			const table = screen.getByTestId("multi-run-metrics");
+			expect(table.querySelector("[data-run-id='run-b']")).toHaveTextContent("未发布");
+			expect(table.querySelector("[data-run-id='run-a']")).toHaveTextContent("18.20%");
+			for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+			missing = false;
+			reads.length = 0;
+			fireEvent.click(screen.getByRole("button", { name: "重试核对报告与净值" }));
+			await waitFor(() => expect(variant).toHaveValue("run-b"));
+			expect(reads.sort()).toEqual(["run-b/nav", "run-b/report"]);
+			expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("run-b − run-a");
+		},
+	);
 
 	it.each([404, 500])("never substitutes v2.1 when the requested v3.3 fails with %i", async (status) => {
 		const days = [
@@ -412,9 +474,7 @@ describe("BacktestMultiRunCompare", () => {
 
 	it("renders a structured empty state when every selected run has no persisted NAV", async () => {
 		server.use(
-			http.get("/api/v1/backtests/runs/:runId/nav", () =>
-				HttpResponse.json({ detail: "nav not found", error_code: "BACKTEST_NAV_NOT_FOUND" }, { status: 404 }),
-			),
+			http.get("/api/v1/backtests/runs/:runId/nav", () => HttpResponse.json({ data: [] })),
 			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
 				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
 			),
@@ -422,7 +482,7 @@ describe("BacktestMultiRunCompare", () => {
 		cockpitProps.length = 0;
 		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
 
-		const empty = await screen.findByText("所选回测均缺少净值报告。");
+		const empty = await screen.findByText("所选回测均无净值序列。");
 		expect(empty.closest("[data-state='nav-empty']")).toBeInTheDocument();
 		// 空态替代空白画布：cockpit 不挂载，图例位保留
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
@@ -459,9 +519,7 @@ describe("BacktestMultiRunCompare", () => {
 	it("distinguishes visible-only emptiness from an all-selected-empty selection", async () => {
 		server.use(
 			navHandler("run-a", [{ trade_date: "2026-01-05", nav: 1_000_000 }]),
-			http.get("/api/v1/backtests/runs/run-b/nav", () =>
-				HttpResponse.json({ detail: "nav not found", error_code: "BACKTEST_NAV_NOT_FOUND" }, { status: 404 }),
-			),
+			navHandler("run-b", []),
 			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
 				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
 			),
@@ -471,32 +529,43 @@ describe("BacktestMultiRunCompare", () => {
 			expect(screen.getByTestId("chart-cockpit-stub")).toBeInTheDocument();
 		});
 		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText("run-a"));
-		await screen.findByText("当前可见回测均缺少净值报告；隐藏的回测中仍有数据，点击图例恢复。");
+		await screen.findByText("当前可见回测均无净值序列；隐藏的回测中仍有数据，点击图例恢复。");
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
 	});
 
 	it("surfaces non-404 fetch failures with a retry instead of collapsing them to absent evidence", async () => {
 		let navBFailing = true;
+		const reads: string[] = [];
 		server.use(
 			navHandler("run-a", [{ trade_date: "2026-01-05", nav: 1_000_000 }]),
-			http.get("/api/v1/backtests/runs/run-b/nav", () =>
-				navBFailing
-					? HttpResponse.json({ detail: "boom", error_code: "NAV_500" }, { status: 500 })
-					: HttpResponse.json({ data: [{ trade_date: "2026-01-05", nav: 900_000 }] }),
-			),
+			http.get("/api/v1/backtests/runs/run-b/nav", () => {
+				reads.push("run-b");
+				return navBFailing
+					? HttpResponse.json({ detail: "boom", error_code: "NAV_503" }, { status: 503 })
+					: HttpResponse.json({ data: [{ trade_date: "2026-01-05", nav: 900_000 }] });
+			}),
+			http.get("/api/v1/backtests/runs/run-c/nav", () => {
+				reads.push("run-c");
+				return new HttpResponse(null, { status: 503 });
+			}),
+			http.get("/api/v1/backtests/runs/run-c/report", () => new HttpResponse(null, { status: 404 })),
 			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
 				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
 			),
 		);
 		cockpitProps.length = 0;
-		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b"), run("run-c")]} startWithFirstPair />, {
+			wrapper: createWrapper(),
+		});
 
 		const alert = await screen.findByRole("alert");
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("run-b − run-a");
 		expect(alert).toHaveAttribute("data-state", "fetch-error");
 		expect(alert).toHaveTextContent(/净值.*读取失败/u);
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
 
 		navBFailing = false;
+		reads.length = 0;
 		fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));
 		await waitFor(() => {
 			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -504,6 +573,7 @@ describe("BacktestMultiRunCompare", () => {
 		await waitFor(() => {
 			expect(cockpitProps.at(-1)?.series.map((spec) => spec.id)).toEqual(["run-a", "run-b"]);
 		});
+		expect(reads).toEqual(["run-b"]);
 	});
 
 	it("keeps surfacing a report failure even when the same run's nav is a 404 business state", async () => {

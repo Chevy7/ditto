@@ -37,13 +37,41 @@ export interface RecentResearchSnapshot {
 	readonly factorResumeContext?: FactorResumeContext | null;
 }
 
-export type BacktestDetailTab = "overview" | "report" | "trades" | "audit" | "compare" | "sweep";
+const BACKTEST_TABS = ["overview", "report", "trades", "audit", "compare", "sweep", "robustness"] as const;
+export type BacktestDetailTab = (typeof BACKTEST_TABS)[number];
+export const MAX_COMPARE_RUNS = 8;
+const RUN_ID_LIMIT = 128;
+
+export function isBacktestDetailTab(value: string): value is BacktestDetailTab {
+	return BACKTEST_TABS.some((tab) => tab === value);
+}
+
+export function validCompareRunIds(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length <= MAX_COMPARE_RUNS &&
+		value.every((id) => typeof id === "string" && !id.includes(",") && cleanSafeString(id, RUN_ID_LIMIT) === id) &&
+		new Set(value).size === value.length
+	);
+}
+
+function parseCompareRuns(value: unknown): Pick<BacktestRouteSearch, "runs" | "invalidRuns"> {
+	if (value === undefined) return {};
+	if (
+		typeof value === "string" &&
+		value.length <= MAX_COMPARE_RUNS * (RUN_ID_LIMIT + 1) - 1 &&
+		validCompareRunIds(value.split(","))
+	)
+		return { runs: value };
+	return { invalidRuns: true };
+}
 
 export interface BacktestRouteSearch {
 	readonly fromReview?: string;
 	readonly status?: "active";
 	readonly tab?: BacktestDetailTab;
 	readonly runs?: string;
+	readonly invalidRuns?: true;
 	readonly baseline?: string;
 	readonly variant?: string;
 	readonly from?: string;
@@ -68,7 +96,7 @@ export interface FactorLabRouteSearch {
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:,/-]+$/u;
 const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/u;
-const VALID_BACKTEST_TABS = new Set<string>(["overview", "report", "trades", "audit", "compare", "sweep"]);
+
 const VALID_FACTOR_TABS = new Set<string>(["scratchpad", "cross-section", "combiner"]);
 
 function cleanSafeString(value: unknown, maxLength = 256): string | undefined {
@@ -94,10 +122,10 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 	const fromReview = cleanSafeString(search["fromReview"], 128);
 	const status = search["status"] === "active" ? "active" : undefined;
 	const rawTab = typeof search["tab"] === "string" ? search["tab"].trim() : "";
-	const tab = VALID_BACKTEST_TABS.has(rawTab) ? (rawTab as BacktestDetailTab) : undefined;
-	const runs = cleanSafeString(search["runs"], 512);
-	const baseline = cleanSafeString(search["baseline"], 128);
-	const variant = cleanSafeString(search["variant"], 128);
+	const tab = isBacktestDetailTab(rawTab) ? rawTab : undefined;
+	const runs = search["invalidRuns"] === true ? { invalidRuns: true as const } : parseCompareRuns(search["runs"]);
+	const baseline = cleanSafeString(search["baseline"], RUN_ID_LIMIT);
+	const variant = cleanSafeString(search["variant"], RUN_ID_LIMIT);
 	const from = cleanIsoDate(search["from"]);
 	const to = cleanIsoDate(search["to"]);
 	const pinnedDate = cleanIsoDate(search["pinnedDate"]);
@@ -109,7 +137,7 @@ export function parseBacktestRouteSearch(search: Record<string, unknown>): Backt
 		...(fromReview ? { fromReview } : {}),
 		...(status ? { status } : {}),
 		...(tab ? { tab } : {}),
-		...(runs ? { runs } : {}),
+		...runs,
 		...(baseline ? { baseline } : {}),
 		...(variant ? { variant } : {}),
 		...(from ? { from } : {}),

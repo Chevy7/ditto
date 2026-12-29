@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestReport, BacktestRun } from "../types";
 import { legacyBacktestUsage } from "../types";
 import {
@@ -8,7 +9,6 @@ import {
 	formatSignedPct4,
 	formatSignedPp,
 	hasPinnedFeeEvidence,
-	MAX_COMPARE_RUNS,
 	metricsRows,
 	multiRunSeries,
 	runColor,

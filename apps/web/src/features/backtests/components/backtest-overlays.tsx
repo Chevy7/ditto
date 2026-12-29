@@ -10,6 +10,7 @@ import { comparisonLifetime } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
 import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
+import { ComparisonReportLink } from "./comparison-report-link";
 
 export type BacktestOverlayId = "export" | "handoff" | "compare";
 
@@ -149,9 +150,16 @@ export function BacktestCompareOverlay({
 						const query = queries[index];
 						return (
 							<li key={runId} className="flex flex-wrap items-center gap-2 text-xs">
-								<a href={`/research/backtests/${encodeURIComponent(runId)}`} className="break-all underline">
-									{runId}
-								</a>
+								<ComparisonReportLink
+									runId={runId}
+									runIds={runIds}
+									origin="catalog"
+									baseline={ctx.baselineRunId}
+									variant={ctx.variantRunId}
+									from={ctx.fromDate}
+									to={ctx.toDate}
+									pinnedDate={ctx.pinnedDate}
+								/>
 								{query?.isError ? (
 									<>
 										<span role="alert">读取失败：{describeApiError(query.error)}；保留在集合中。</span>

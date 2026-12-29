@@ -14,13 +14,12 @@ import { describeApiError } from "@/lib/api-error-text";
 import { ActionDiagnostic } from "@/lib/error-boundary";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { buildBacktestCompareHref, MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import { readScopedSessionDraft, writeScopedSessionDraft } from "@/lib/scoped-session-draft";
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { useInlineComparison, useReportClock, useReportComparison } from "../hooks/use-report-comparison";
-import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
 import { backtestStatusLabel } from "../lib/run-display";
 import {
 	backtestClassicRecipesQueryOptions,

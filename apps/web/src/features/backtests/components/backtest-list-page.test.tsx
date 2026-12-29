@@ -5,7 +5,9 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { mockBacktestReport } from "@/mocks/fixtures/backtest";
 import { server } from "@/test/setup-msw";
+import { backtestKeys } from "../queries/backtest-queries";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import { backtestReportNotice } from "../types";
 import { BacktestListPage } from "./backtest-list-page";
@@ -233,6 +235,56 @@ describe("BacktestListPage", () => {
 		expect(screen.getByTestId("backtest-inline-divergence")).toHaveTextContent("报告");
 		expect(screen.queryByTestId("backtest-inline-anchor-delta")).not.toBeInTheDocument();
 		expect(divergences).toBe(0);
+	});
+	it.each([404, 503])("checks the cached inspector reading against a required-report NAV %i", async (status) => {
+		const ids = ["pair-base", "pair-var"];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const reads: string[] = [];
+		let unavailable = false;
+		useBacktestComparison.setState({ runIds: ids });
+		server.use(
+			http.get("/api/v1/backtests/runs", () =>
+				HttpResponse.json({ data: ids.map((run_id) => ({ ...LIVE_RUNS[1], run_id })) }),
+			),
+			http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
+				reads.push(`${params["id"]}/report`);
+				return HttpResponse.json({ data: { ...mockBacktestReport, run_id: params["id"] } });
+			}),
+			http.get("/api/v1/backtests/runs/:id/nav", ({ params }) => {
+				reads.push(`${params["id"]}/nav`);
+				if (unavailable && params["id"] === "pair-var") return HttpResponse.json({ detail: "unavailable" }, { status });
+				return HttpResponse.json({
+					data: [
+						{ trade_date: "2026-01-05", nav: 100 },
+						{ trade_date: "2026-01-06", nav: 101 },
+					],
+				});
+			}),
+		);
+		render(
+			<QueryClientProvider client={client}>
+				<BacktestListPage />
+			</QueryClientProvider>,
+		);
+		const summary = await screen.findByTestId("backtest-inline-divergence");
+		await waitFor(() => expect(summary).toHaveTextContent("分歧当日差"));
+		await screen.findByTestId("backtest-inline-anchor-delta");
+		unavailable = true;
+		await client.invalidateQueries({ queryKey: backtestKeys.nav("pair-var") });
+		const retry = await screen.findByRole("button", { name: "重试读取变体净值" });
+		expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
+		if (status === 404) {
+			expect(summary).toHaveTextContent("报告缺失");
+			expect(summary).not.toHaveTextContent("分歧当日差");
+		} else {
+			expect(summary).toHaveTextContent("分歧当日差");
+		}
+		unavailable = false;
+		reads.length = 0;
+		await userEvent.click(retry);
+		await screen.findByTestId("backtest-inline-anchor-delta");
+		expect(summary).toHaveTextContent("分歧当日差");
+		expect(reads.sort()).toEqual(status === 404 ? ["pair-var/nav", "pair-var/report"] : ["pair-var/nav"]);
 	});
 	it("restores the original pair before showing a later page with a third version", async () => {
 		const selected = ["v3.3", "v3.4", "v2.1"];

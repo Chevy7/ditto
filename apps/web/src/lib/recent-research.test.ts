@@ -60,6 +60,16 @@ describe("recent-research storage & search helpers", () => {
 		});
 	});
 
+	it("restores eight full run identities, rejecting extra, duplicate and malformed members", () => {
+		const ids = Array.from({ length: 8 }, (_, i) => String(i).repeat(64));
+		const href = buildBacktestCompareHref({ primaryRunId: ids[0] ?? "", tab: "compare", runs: ids, compareTab: true });
+		const parsed = parseBacktestRouteSearch(Object.fromEntries(new URL(href, "http://localhost").searchParams));
+		expect(parsed.runs?.split(",")).toEqual(ids);
+		for (const runs of ["A,B,C,D,E,F,G,H,I", "A,B,A", "A,,B", `A,${"b".repeat(129)}`]) {
+			expect(parseBacktestRouteSearch({ runs }).invalidRuns).toBe(true);
+		}
+	});
+
 	it("rejects invalid dates and unknown tabs in search parsers", () => {
 		expect(
 			parseBacktestRouteSearch({
@@ -68,7 +78,7 @@ describe("recent-research storage & search helpers", () => {
 				pinnedDate: "not-a-date",
 				runs: "<script>",
 			}),
-		).toEqual({});
+		).toEqual({ invalidRuns: true });
 		expect(parseFactorLabRouteSearch({ factor: "mom_20d", tab: "combiner" })).toEqual({
 			factor: "mom_20d",
 			tab: "combiner",

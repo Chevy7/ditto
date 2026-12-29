@@ -14,6 +14,7 @@ import { describeApiError } from "@/lib/api-error-text";
 import {
 	type BacktestDetailTab,
 	type BacktestRouteSearch,
+	isBacktestDetailTab,
 	markIndependentCompareTab,
 	parseBacktestRouteSearch,
 } from "@/lib/recent-research";
@@ -51,10 +52,9 @@ const LazyBacktestRobustnessPanel = lazy(() =>
 	import("./backtest-robustness-panel").then((module) => ({ default: module.BacktestRobustnessPanel })),
 );
 
-type BacktestWorkspaceTab = BacktestDetailTab | "robustness";
-
 export interface BacktestPageProps {
 	readonly routeSearch?: BacktestRouteSearch;
+	readonly onTabChange?: (tab: BacktestDetailTab) => void;
 	readonly onOpenTradeQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
@@ -84,6 +84,7 @@ export function BacktestPage(props: BacktestPageProps = {}) {
 }
 function ReportWorkspace({
 	routeSearch: propRouteSearch,
+	onTabChange,
 	onOpenTradeQuickChart,
 	clock,
 }: BacktestPageProps & { clock: string | null }) {
@@ -129,6 +130,7 @@ function ReportWorkspace({
 	// Catalog URLs can outlive a removal or change of direction in this tab.
 	const sessionComparison =
 		!isIndependentTab &&
+		!routeSearch.invalidRuns &&
 		!routeSearch.judgmentId &&
 		!routeSearch.evidenceId &&
 		(routeSearch.comparison === "session" || (!routeSearch.runs && !routeSearch.baseline && !routeSearch.variant));
@@ -142,7 +144,12 @@ function ReportWorkspace({
 	const baselineId = (sessionComparison ? pair?.[0] : routeSearch.baseline) ?? null;
 	const variantId = (sessionComparison ? pair?.[1] : routeSearch.variant) ?? null;
 	const [compareNotice, setCompareNotice] = useState("");
-	const [tab, setTab] = useState<BacktestWorkspaceTab>(() => routeSearch.tab ?? "overview");
+	const [localTab, setLocalTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
+	const tab = onTabChange ? (routeSearch.tab ?? "overview") : localTab;
+	const setTab = onTabChange ?? setLocalTab;
+	function openTab(value: string) {
+		if (isBacktestDetailTab(value)) setTab(value);
+	}
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
 	const [caliberOpen, setCaliberOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState(false);
@@ -157,8 +164,8 @@ function ReportWorkspace({
 
 	// Keep active tab synced when navigating via Today 一键续研 or Judgment reopen
 	useEffect(() => {
-		if (routeSearch.tab) setTab(routeSearch.tab);
-	}, [routeSearch.tab]);
+		if (!onTabChange && routeSearch.tab) setLocalTab(routeSearch.tab);
+	}, [routeSearch.tab, onTabChange]);
 
 	const compareRunQueries = useQueries({
 		queries: activeCompareIds.map((targetId) =>
@@ -302,11 +309,7 @@ function ReportWorkspace({
 				</div>
 			</ShellHeaderExtension>
 
-			<Tabs
-				value={tab}
-				onValueChange={(value) => setTab(value as BacktestWorkspaceTab)}
-				className="min-h-0 flex-1 gap-0"
-			>
+			<Tabs value={tab} onValueChange={openTab} className="min-h-0 flex-1 gap-0">
 				<ObjectHubLayout
 					className="grid-rows-[auto_40px_minmax(0,1fr)_32px]"
 					meta={
@@ -374,7 +377,7 @@ function ReportWorkspace({
 								<span className="sr-only">{run.runId}</span>
 
 								<div className="ml-auto flex items-center gap-1.5">
-									{tab !== "compare" && urlCompareIds.length >= 2 && (
+									{tab !== "compare" && activeCompareIds.length >= 2 && (
 										<Button
 											type="button"
 											size="xs"
@@ -613,7 +616,9 @@ function ReportWorkspace({
 									title="多运行区间与固定日对比台"
 									description="12-03 定案：实/虚/点线型 + 右端直标 + 框选区间（pp 差值）+ 固定日按证券并排逐笔与费用。"
 								>
-									{activeCompareIds.length < 2 ? (
+									{routeSearch.invalidRuns ? (
+										<p role="alert">对比链接中的报告标识无效、重复或超过 8 份。请回到回测目录重新选择。</p>
+									) : activeCompareIds.length < 2 ? (
 										<div className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
 											<p>
 												当前对比集仅含 {activeCompareIds.length} 笔运行
@@ -660,7 +665,6 @@ function ReportWorkspace({
 													startWithFirstPair={isHistoricalMode || catalogComparison}
 													initialBaselineId={baselineId}
 													initialVariantId={variantId}
-													sessionComparison={sessionComparison}
 													onSelectPair={sessionComparison ? selectPair : undefined}
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
@@ -668,19 +672,7 @@ function ReportWorkspace({
 													activeSubTab={tab === "robustness" ? "compare" : tab}
 													suppressContinuePersist={isIndependentTab || isHistoricalMode}
 													onContextChange={setCompareCtx}
-													onRestoreEvidenceTab={(nextTab) => {
-														if (
-															nextTab === "overview" ||
-															nextTab === "report" ||
-															nextTab === "trades" ||
-															nextTab === "audit" ||
-															nextTab === "compare" ||
-															nextTab === "sweep" ||
-															nextTab === "robustness"
-														) {
-															setTab(nextTab);
-														}
-													}}
+													onRestoreEvidenceTab={openTab}
 												/>
 											</Suspense>
 											<BacktestJudgmentSection

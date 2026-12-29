@@ -65,7 +65,7 @@ it.each(["historical", "session", "standalone"])(
 					runs={runs}
 					rows={metricsRows(runs, new Map())}
 					reports={new Map()}
-					sessionComparison={mode !== "standalone"}
+					origin={mode === "standalone" ? "snapshot" : "catalog"}
 					selectedBaselineId="bt-002"
 					selectedVariantId="bt-001"
 					commonStart="2026-01-02"

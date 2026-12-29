@@ -530,6 +530,14 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					await user.keyboard("{Escape}");
 					expect(await open()).toHaveValue("run-c");
 					expect(screen.getByTestId("compare-variant-select")).toHaveValue("run-var");
+					const links = screen.getAllByRole("link", { name: "run-c" });
+					expect(links).toHaveLength(2);
+					for (const row of links) {
+						const overview = new URL(row.getAttribute("href") ?? "", location.origin);
+						expect(overview.searchParams.get("comparison")).toBe("session");
+						expect(overview.searchParams.get("tab")).toBe("overview");
+						expect(overview.searchParams.get("baseline")).toBe("run-c");
+					}
 					await user.keyboard("{Escape}");
 					expect(changes.at(-1)?.toSorted()).toEqual(["run-c", "run-var"]);
 					for (const link of [

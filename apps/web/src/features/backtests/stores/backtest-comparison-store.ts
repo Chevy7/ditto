@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
+import { MAX_COMPARE_RUNS, validCompareRunIds } from "@/lib/recent-research";
 
 const storageKey = "ditto.backtest-comparison.v1";
 export const comparisonLifetime = "当前标签页会话集合：刷新保留，关闭标签页后结束；未保存到服务端。";
@@ -11,27 +11,18 @@ interface Selection {
 	readonly pair: OrderedPair | null;
 }
 
-function validIds(value: unknown): value is string[] {
-	return (
-		Array.isArray(value) &&
-		value.length <= MAX_COMPARE_RUNS &&
-		value.every((id) => typeof id === "string" && id.trim().length > 0) &&
-		new Set(value).size === value.length
-	);
-}
-
 function restore(key: string): Selection & { error: string | null } {
 	try {
 		const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
-		if (validIds(saved)) return { runIds: saved, pair: null, error: null };
+		if (validCompareRunIds(saved)) return { runIds: saved, pair: null, error: null };
 		if (
 			saved &&
 			typeof saved === "object" &&
 			"runIds" in saved &&
-			validIds(saved.runIds) &&
+			validCompareRunIds(saved.runIds) &&
 			saved.runIds.length > 0 &&
 			"pair" in saved &&
-			validIds(saved.pair) &&
+			validCompareRunIds(saved.pair) &&
 			saved.pair.length === 2
 		) {
 			const [baseline, variant] = saved.pair;

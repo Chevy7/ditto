@@ -1,13 +1,12 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
-import { ApiError } from "@/api/errors";
 import { MacroMiniChart } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { BacktestRouteSearch } from "@/lib/recent-research";
-import type { InlineComparison } from "../hooks/use-report-comparison";
+import { type InlineComparison, isMissingReport, useRetryRequiredReport } from "../hooks/use-report-comparison";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { formatNav } from "../lib/nav-chart-mapping";
 import { validNav } from "../lib/report-evidence";
@@ -33,11 +32,12 @@ export function BacktestInlineCompare({
 	compareSearch,
 }: BacktestInlineCompareProps) {
 	const router = useRouter({ warn: false });
+	const retryRequiredReport = useRetryRequiredReport();
 	const dateAxis = useRef<SVGLineElement>(null);
 	const navQueries = useQueries({
 		queries: runs.map((run) => ({
 			...backtestNavQueryOptions(run.runId, { staleTime: 60_000, throwOnError: false }),
-			enabled: caliber.state === "ready" && caliber.members.includes(run.runId),
+			enabled: "members" in caliber && caliber.members.includes(run.runId),
 		})),
 	});
 
@@ -54,7 +54,7 @@ export function BacktestInlineCompare({
 		pair.data.analysis.comparison_status !== "incomparable_no_overlap";
 	const aligned = useMemo(() => {
 		const members = runs.flatMap((run, idx) => {
-			if (caliber.state !== "ready" || !caliber.members.includes(run.runId)) return [];
+			if (!("members" in caliber) || !caliber.members.includes(run.runId)) return [];
 			const query = navQueries[idx];
 			const pts = query?.isSuccess && !query.isFetching ? query.data : [];
 			const baseNav = pts[0]?.nav;
@@ -193,13 +193,20 @@ export function BacktestInlineCompare({
 							) : query.isError || (query.data.length > 0 && map.size === 0) ? (
 								<>
 									<span role="status" className="text-(--status-warn-fg)">
-										{query.error instanceof ApiError && query.error.status === 404
+										{isMissingReport(query.error)
 											? "报告缺失，无法核对净值"
 											: query.isError
 												? "净值读取失败"
 												: "净值序列无效"}
 									</span>{" "}
-									<Button type="button" size="xs" variant="outline" onClick={() => void query.refetch()}>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() =>
+											void (isMissingReport(query.error) ? retryRequiredReport(run.runId) : query.refetch())
+										}
+									>
 										重试读取{label}净值
 									</Button>
 								</>

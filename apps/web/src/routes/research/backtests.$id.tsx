@@ -10,6 +10,7 @@ export const Route = createFileRoute("/research/backtests/$id")({
 
 function BacktestDetailRouteComponent() {
 	const routeSearch = Route.useSearch();
+	const navigate = Route.useNavigate();
 	const quickChart = useLinkedQuickChartState();
 	return (
 		<LinkedQuickChartWorkflow
@@ -20,6 +21,9 @@ function BacktestDetailRouteComponent() {
 		>
 			<BacktestPage
 				routeSearch={routeSearch}
+				onTabChange={(tab) => {
+					void navigate({ replace: true, resetScroll: false, search: { ...routeSearch, tab } });
+				}}
 				onOpenTradeQuickChart={(trade) => quickChart.openTarget(buildBacktestTradeQuickChartTarget(trade))}
 			/>
 		</LinkedQuickChartWorkflow>

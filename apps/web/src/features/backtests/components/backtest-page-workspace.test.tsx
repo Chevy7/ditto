@@ -195,6 +195,13 @@ describe("BacktestPage governed workspace", () => {
 		useBacktestComparison.setState({ runIds: [], pair: null, error: null });
 	});
 
+	it("does not substitute the current selection for an invalid snapshot", async () => {
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		render(<BacktestPage routeSearch={{ tab: "compare", invalidRuns: true }} />, { wrapper });
+		expect(await screen.findByText(/报告标识无效/)).toBeVisible();
+		expect(screen.queryByTestId("full-period-decision")).toBeNull();
+		expect(screen.queryByRole("button", { name: "移出对比" })).toBeNull();
+	});
 	it("blocks export and judgment after removing the catalog baseline even when reopening its stale URL", async () => {
 		const user = userEvent.setup();
 		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
@@ -248,6 +255,11 @@ describe("BacktestPage governed workspace", () => {
 
 		render(<BacktestPage routeSearch={{ tab: "compare" }} />, { wrapper });
 		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-live-001 − bt-a");
+		const href = screen.getByRole("link", { name: "bt-live-001" }).getAttribute("href") ?? "";
+		const target = new URL(href, "http://localhost");
+		expect(target.searchParams.get("comparison")).not.toBe("session");
+		expect(target.searchParams.has("runs")).toBe(false);
+		expect(target.searchParams.get("tab")).toBe("overview");
 	});
 
 	it.each([
