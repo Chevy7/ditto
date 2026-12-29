@@ -98,11 +98,19 @@ function baseReport(runId: string) {
 }
 
 describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
-	it("reconciles equal daily fees across securities with different individual fees", () => {
+	it.each([
+		[
+			Array<number>(20).fill(5.35),
+			[...Array<number>(10).fill(5.34), ...Array<number>(10).fill(5.36)],
+			/基线 107.00 元.*变体 107.00 元.*费用差 0.00 元/,
+		],
+		[[5.04, 8.04], [5.03, 8.05], /费用差 0.00 元/],
+		[[5.02, 32.02], [5.01, 32.04], /费用差 \+0.01 元/],
+		[[5.01, 32.04], [5.02, 32.02], /费用差 −0.01 元/],
+	] as const)("reconciles daily fees across securities %j → %j", (baseline, variant, expected) => {
 		const pinnedDate = "2024-11-09";
-		const trades = (variant: boolean) =>
-			Array.from({ length: 20 }, (_, index) => {
-				const amount = variant ? (index < 10 ? 5.34 : 5.36) : 5.35;
+		const trades = (amounts: readonly number[]) =>
+			amounts.map((amount, index) => {
 				return {
 					tradeDate: pinnedDate,
 					instrumentId: 100 + index,
@@ -121,8 +129,8 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 			});
 		const rows = buildPinnedDaySecurityComparison({
 			pinnedDate,
-			baselineTrades: trades(false),
-			variantTrades: trades(true),
+			baselineTrades: trades(baseline),
+			variantTrades: trades(variant),
 		});
 		render(
 			<BacktestComparePinnedTrades
@@ -139,9 +147,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 				onClose={vi.fn()}
 			/>,
 		);
-		expect(screen.getByTestId("pinned-day-fee-summary")).toHaveTextContent(
-			/基线 107.00 元.*变体 107.00 元.*费用差 0.00 元/,
-		);
+		expect(screen.getByTestId("pinned-day-fee-summary")).toHaveTextContent(expected);
 	});
 
 	it("runs 5x5 parameter sweep, renders isolated statistics heatmap, and updates cell preview on click", async () => {

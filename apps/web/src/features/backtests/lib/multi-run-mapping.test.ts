@@ -249,6 +249,26 @@ describe("multi-run-mapping", () => {
 		});
 
 		it.each([
+			[[5.02, 32.02], [5.01, 32.04], 0.01],
+			[[5.01, 32.04], [5.02, 32.02], -0.01],
+			[[5.04, 8.04], [5.03, 8.05], 0],
+			[[5.03, 8.05], [5.04, 8.04], 0],
+		] as const)("keeps cent boundaries for multiple fills %j → %j", (baseline, variant, expected) => {
+			const fills = (amounts: readonly number[]) =>
+				amounts.map((amount) => ({
+					...freeFill,
+					commission: amount,
+					totalFee: amount,
+				}));
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: fills(baseline),
+				variantTrades: fills(variant),
+			});
+			expect(row?.feeDiff).toBe(expected);
+		});
+
+		it.each([
 			[32, 32.01, "费用 +0.01 元"],
 			[32.01, 32, "费用 −0.01 元"],
 			[24.32, 24.33, "费用 +0.01 元"],

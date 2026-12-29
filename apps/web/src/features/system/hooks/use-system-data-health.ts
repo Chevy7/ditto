@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useQueryClockStore } from "@/features/shell";
 import {
@@ -219,13 +219,20 @@ export function useSendTestAlertMutation() {
 	});
 }
 
+const bootstrapStart = { mutationKey: systemDataHealthKeys.bootstrapStatus };
+
 export function useSystemBootstrapStatus() {
-	return useQuery(systemQueries.bootstrapStatus());
+	const queryClient = useQueryClient();
+	// Pending starts reconcile their own receipts.
+	return useQuery(systemQueries.bootstrapStatus(() => (queryClient.isMutating(bootstrapStart) ? false : "always")));
 }
 
 export function useSystemBootstrapMutation() {
 	const queryClient = useQueryClient();
-	return useMutation({
+	// A start can outlive its page. Keep the lock until the client finishes checking a lost receipt.
+	const isPending = useIsMutating(bootstrapStart) > 0;
+	const { mutate } = useMutation({
+		...bootstrapStart,
 		mutationFn: (request: BootstrapActionRequest) => startSystemBootstrap(request),
 		// The action may have started even when the POST receipt was lost.
 		onError: () => queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.bootstrapStatus }),
@@ -234,4 +241,5 @@ export function useSystemBootstrapMutation() {
 			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
 		},
 	});
+	return { mutate, isPending };
 }

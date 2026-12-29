@@ -39,6 +39,7 @@ from ditto_data.ingestion.fetchers.indices_futures import (
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
     enrich_event_lifecycle_columns,
@@ -2277,3 +2278,34 @@ def test_split_unlock_known_excess_survives_missing_ratio(
     assert fetched.select(fields).rows() == stored
     calendar = aggregate_share_float_by_unlock_date(fetched)
     assert calendar.select(fields).rows() == [daily]
+
+
+@pytest.mark.unit
+def test_missing_ratio_cannot_clear_known_excess_from_an_earlier_split() -> None:
+    # The first key merges 60% and a missing ratio. The later 41% belongs
+    # to another holder with a different quantity.
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "unlock_date": [date(2026, 6, 1)] * 2,
+            "ann_date": [date(2026, 5, 6), date(2026, 5, 7)],
+            "holder_name": ["甲", "乙"],
+            "share_type": ["首发"] * 2,
+            "unlock_shares": [50.0, 51.0],
+            "unlock_share_ratio": [None, 0.41],
+        }
+    )
+    first = aggregate_share_float_by_unlock_date(rows.head(1))
+    assert first.select("unlock_shares", "unlock_share_ratio").rows() == [(50.0, None)]
+    for visible in (rows, rows.reverse()):
+        daily = aggregate_share_float_by_unlock_date(visible)
+        assert daily.select("unlock_shares", "unlock_share_ratio").rows() == [
+            (None, None)
+        ]
+    complete = rows.with_columns(pl.col("unlock_share_ratio").fill_null(0.59))
+    assert aggregate_share_float_by_unlock_date(complete)[
+        "unlock_shares"
+    ].to_list() == [101.0]
+    cancelled = rows.with_columns(pl.Series("is_cancelled", [False, True]))
+    remaining = active_unlock_versions(cancelled, as_of=date(2026, 5, 8))
+    assert aggregate_share_float_by_unlock_date(remaining).equals(first)

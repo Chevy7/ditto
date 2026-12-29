@@ -26,6 +26,14 @@ export const signalPlanQueries = {
 			queryFn: () => listOrderDraftBatches(params),
 			enabled: options?.enabled ?? true,
 		}),
+	// Receipt lookup must not reuse the five-row display cache.
+	batchReceipts: (params: ListOrderDraftBatchesParams) =>
+		queryOptions({
+			queryKey: signalPlanKeys.batches(params),
+			queryFn: () => listOrderDraftBatches(params),
+			staleTime: 0,
+			retry: false,
+		}),
 	sizingCapitalBasis: (
 		params: {
 			readonly preferredAccountId?: string | undefined;

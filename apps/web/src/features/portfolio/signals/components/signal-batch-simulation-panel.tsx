@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef } from "react";
+import { isRejectedWrite } from "@/api/errors";
 import { SharedZeroCashAxis, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type BatchSignalItemRequest,
 	type BatchSimulateResponse,
+	type OrderDraftBatchResponse,
 	saveOrderDraftBatch,
 	signalPlanKeys,
 	signalPlanQueries,
@@ -44,6 +46,14 @@ function draftIssue(items: readonly BatchSignalItemRequest[]) {
 	)
 		return "草稿仅存原股数和止损，请恢复原计划试算";
 	return null;
+}
+
+function pendingDraft(slot: string) {
+	try {
+		return sessionStorage.getItem(slot);
+	} catch {
+		return undefined;
+	}
 }
 
 function fmtCny(val: number): string {
@@ -134,48 +144,89 @@ export function SignalBatchSimulationPanel({
 
 	const reasonId = useId();
 	const saveIssue = reviewError ? "请清除旧试算并重选后再保存" : draftIssue(batchItems);
+	const slot = `ditto.pending-batch:${JSON.stringify([accountId, signalDate])}`;
+	const pendingId = pendingDraft(slot);
 	const saveBatchMutation = useMutation({
-		mutationFn: async () => {
-			if (saveIssue) throw new Error(saveIssue);
-			if (!batchItems.length || isSimulating) throw new Error("请勾选信号并等待试算完成");
-			if (!accountId) throw new Error("请先选择手工账户");
-			if (awaitingReceipt) throw new Error("原回执尚未核实，暂停保存批量草稿");
-			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可保存批量草稿");
-			return saveOrderDraftBatch({
-				account_id: accountId,
-				signal_date: signalDate,
-				items: batchItems.map(
-					({
-						expected_plan_version: _version,
-						expected_stopped_shares: _stopped,
-						exclude_unconfirmed_remaining: _excluded,
-						proposed_shares: _shares,
-						proposed_stop: _stop,
-						...snapshot
-					}) => snapshot,
-				),
-				cash_summary: simulation
-					? {
-							starting_cash: simulation.starting_cash,
-							baseline_confirmed_cash: simulation.baseline_confirmed_cash,
-							full_batch_cash: simulation.full_batch_cash,
-							...(simulation.is_valuation_complete ? { conflict_count: simulation.conflict_count } : {}),
-						}
-					: {},
-			});
+		retry: false,
+		mutationFn: async (source: string) => {
+			// POST upserts by ID. Once dispatched, only GET can settle an unknown outcome.
+			const id = pendingDraft(source);
+			if (id === undefined) throw new Error("浏览器存储不可用，暂不能保护草稿回执");
+			const batchId = id ?? `draft-batch-${crypto.randomUUID()}`;
+			const matches = (draft: OrderDraftBatchResponse) =>
+				draft.batch_id === batchId && draft.account_id === accountId && draft.signal_date === signalDate;
+			let saved: OrderDraftBatchResponse | undefined;
+			if (id === null) {
+				if (pendingId) throw new Error("原回执状态已变化，请重读草稿");
+				if (saveIssue) throw new Error(saveIssue);
+				if (!batchItems.length || isSimulating) throw new Error("请勾选信号并等待试算完成");
+				if (!accountId) throw new Error("请先选择手工账户");
+				if (awaitingReceipt) throw new Error("原回执尚未核实，暂停保存批量草稿");
+				if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可保存批量草稿");
+				sessionStorage.setItem(source, batchId);
+				try {
+					saved = await saveOrderDraftBatch({
+						batch_id: batchId,
+						account_id: accountId,
+						signal_date: signalDate,
+						items: batchItems.map(
+							({
+								expected_plan_version: _version,
+								expected_stopped_shares: _stopped,
+								exclude_unconfirmed_remaining: _excluded,
+								proposed_shares: _shares,
+								proposed_stop: _stop,
+								...snapshot
+							}) => snapshot,
+						),
+						cash_summary: simulation
+							? {
+									starting_cash: simulation.starting_cash,
+									baseline_confirmed_cash: simulation.baseline_confirmed_cash,
+									full_batch_cash: simulation.full_batch_cash,
+									...(simulation.is_valuation_complete ? { conflict_count: simulation.conflict_count } : {}),
+								}
+							: {},
+					});
+				} catch (err) {
+					if (isRejectedWrite(err)) {
+						sessionStorage.removeItem(source);
+						throw err;
+					}
+				}
+			}
+			const recovered = !saved || !matches(saved);
+			if (!saved || recovered) {
+				const query = signalPlanQueries.batchReceipts({ accountId, signalDate, limit: 200 });
+				await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
+				const receipts = await queryClient.fetchQuery(query);
+				saved = receipts.find(matches);
+				if (!saved) throw new Error("最近 200 份中未核到原草稿");
+			}
+			if (pendingDraft(source) === batchId) sessionStorage.removeItem(source);
+			return { saved, recovered };
 		},
-		onSuccess: (saved) => {
-			onFeedback({
-				kind: "ok",
-				text: `已保存非账本批量待核对草稿回执 ${saved.batch_id}（${saved.items.length} 条标的）。仅存当下快照，不随计划更新，使用前请重核。`,
-			});
+		onSuccess: ({ saved }, source) => {
+			if (source === slot)
+				onFeedback({
+					kind: "ok",
+					text: `已保存非账本批量待核对草稿回执 ${saved.batch_id}（${saved.items.length} 条标的）。仅存当下快照，不随计划更新，使用前请重核。`,
+				});
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
-		onError: (err) => {
-			onFeedback({ kind: "error", text: `保存批量草稿未确认，请先核实回执。${apiErrorDetail(err)}` });
+		onError: (err, source) => {
+			if (source !== slot) return;
+			const id = pendingDraft(source);
+			onFeedback({
+				kind: "error",
+				text: id
+					? `非账本草稿 ${id} 未确认，请核对草稿回执，未重发。${apiErrorDetail(err)}`
+					: `草稿未保存。${apiErrorDetail(err)}`,
+			});
 		},
 	});
 
+	const verified = saveBatchMutation.variables === slot && saveBatchMutation.data?.recovered;
 	return (
 		<section
 			aria-label="批量现金试算与逐笔留一比较"
@@ -209,20 +260,26 @@ export function SignalBatchSimulationPanel({
 						size="sm"
 						variant="outline"
 						data-testid="signals-save-batch-draft-btn"
-						aria-describedby={saveIssue ? reasonId : undefined}
-						title={saveIssue ?? "保存当下草稿快照，不随计划更新，使用前请重核"}
+						aria-describedby={!pendingId && saveIssue ? reasonId : undefined}
+						title={
+							pendingId
+								? `只核对非账本草稿 ${pendingId}，不会重新提交`
+								: (saveIssue ?? "保存当下草稿快照，不随计划更新，使用前请重核")
+						}
 						disabled={
-							!!saveIssue ||
-							!accountId ||
-							selectedCount === 0 ||
+							(!pendingId && (!!saveIssue || !accountId || selectedCount === 0 || awaitingReceipt || isSimulating)) ||
 							isHistoricalReadOnly ||
-							awaitingReceipt ||
-							isSimulating ||
 							saveBatchMutation.isPending
 						}
-						onClick={() => saveBatchMutation.mutate()}
+						onClick={() => saveBatchMutation.mutate(slot)}
 					>
-						{saveBatchMutation.isPending ? "保存中…" : "保存批量草稿"}
+						{saveBatchMutation.isPending
+							? "处理中…"
+							: pendingId
+								? "核对草稿回执"
+								: verified
+									? "另存新草稿"
+									: "保存批量草稿"}
 					</Button>
 				</div>
 			</div>
@@ -369,7 +426,11 @@ export function SignalBatchSimulationPanel({
 			{(savedBatchesQuery.data?.length ?? 0) > 0 && (
 				<div className="border-t border-(--border-subtle) pt-2 text-sm text-(--text-tertiary)">
 					最近已存批量草稿回执：
-					{(savedBatchesQuery.data ?? []).map((b) => `${b.batch_id} (${b.items.length}项)`).join(" · ")}
+					{(savedBatchesQuery.data ?? [])
+						.filter((b) => b.account_id === accountId && b.signal_date === signalDate)
+						.slice(0, 5)
+						.map((b) => `${b.batch_id} (${b.items.length}项)`)
+						.join(" · ")}
 				</div>
 			)}
 		</section>

@@ -127,12 +127,19 @@ def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
         return pl.lit(False)
     day = ["instrument_id", "unlock_date"]
     lot = [*day, "unlock_shares"]
+    incomplete = pl.lit(False)
     repeated = pl.lit(False)
     if "ann_date" in columns:
         repeated = pl.col("ann_date").n_unique().over(lot) > 1
+        if "unlock_share_ratio" in columns:
+            # A merged key can hide a known partial contribution. Other
+            # announcements must not inherit clearance from that missing value.
+            incomplete = pl.col("unlock_share_ratio").is_null() & (
+                pl.col("ann_date").n_unique().over(day) > 1
+            )
     if {"holder_name", "share_type"} <= columns:
         repeated |= pl.col("share_type").n_unique().over(*lot, "holder_name") > 1
-    return (pl.col("unlock_shares") > 0) & repeated
+    return incomplete | ((pl.col("unlock_shares") > 0) & repeated)
 
 
 def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:

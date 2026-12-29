@@ -25,10 +25,7 @@ function captureDrafts(requests: unknown[]) {
 		if (!input || typeof input !== "object") throw new Error("invalid order draft");
 		requests.push(input);
 		const time = "2026-12-15T01:00:00Z";
-		return HttpResponse.json(
-			{ data: { ...input, batch_id: "draft", created_at: time, updated_at: time } },
-			{ status: 201 },
-		);
+		return HttpResponse.json({ data: { ...input, created_at: time, updated_at: time } }, { status: 201 });
 	});
 }
 
@@ -309,14 +306,7 @@ describe("Reopening a dated signal", () => {
 		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
 	});
 
-	it.each([
-		[{ exclude_unconfirmed_remaining: true }, "排除余量"],
-		[{ expected_stopped_shares: 400 }, "已停止"],
-		[{ proposed_shares: 200, booked_shares: 300, confirmed_pending_shares: 0 }, "原股数"],
-		[{ proposed_stop: "54.90", booked_shares: 300, confirmed_pending_shares: 0 }, "止损"],
-	] as const)("rejects a lossy batch %o and saves only the restored snapshot", async (change, reason) => {
-		const requests: unknown[] = [];
-		server.use(captureDrafts(requests));
+	function draftSnapshot() {
 		const item = {
 			instrument_id: 600519,
 			plan_price: 60,
@@ -344,6 +334,67 @@ describe("Reopening a dated signal", () => {
 			onFeedback: vi.fn(),
 			onRunCompare: vi.fn(),
 		};
+		return { item, props };
+	}
+
+	it.each(["immediate", "delayed"] as const)(
+		"checks a lost draft response with GET only (%s receipt)",
+		async (mode) => {
+			const { item, props } = draftSnapshot();
+			const endpoint = "/api/v1/portfolio/order-draft-batches";
+			const requests: unknown[] = [];
+			let saved: object | null = null;
+			let visible = mode === "immediate";
+			const reads: string[] = [];
+			server.use(
+				http.post(endpoint, async ({ request }) => {
+					const input = await request.json();
+					if (!input || typeof input !== "object") throw new Error("invalid draft");
+					requests.push(input);
+					saved = { ...input, created_at: "2026-10-15T10:00:00Z", updated_at: "2026-10-15T10:00:00Z" };
+					return HttpResponse.error();
+				}),
+				http.get(endpoint, ({ request }) => {
+					if (saved) reads.push(request.url);
+					return HttpResponse.json({
+						data: { batches: saved ? [visible ? saved : { ...saved, account_id: "other" }] : [] },
+					});
+				}),
+			);
+			const page = <SignalBatchSimulationPanel {...props} batchItems={[item]} />;
+			const view = render(page, { wrapper: createWrapper() });
+			await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+			await waitFor(() => expect(requests[0]).toHaveProperty("batch_id", expect.any(String)));
+			await waitFor(() => expect(reads[0]).toContain("account_id=manual-a"));
+			expect(reads[0]).toContain(`signal_date=${origin.signalDate}`);
+			if (mode === "delayed") {
+				await waitFor(() =>
+					expect(props.onFeedback).toHaveBeenCalledWith({ kind: "error", text: expect.stringContaining("未确认") }),
+				);
+				view.rerender(<SignalBatchSimulationPanel {...props} accountId="other" batchItems={[item]} />);
+				expect(screen.getByTestId("signals-save-batch-draft-btn")).toHaveTextContent("保存批量草稿");
+				view.unmount();
+				render(page, { wrapper: createWrapper() });
+				visible = true;
+				await userEvent.click(await screen.findByRole("button", { name: "核对草稿回执" }));
+			}
+			await waitFor(() =>
+				expect(props.onFeedback).toHaveBeenCalledWith({ kind: "ok", text: expect.stringContaining("已保存非账本") }),
+			);
+			expect(await screen.findByRole("button", { name: "另存新草稿" })).toBeVisible();
+			expect(requests).toHaveLength(1);
+		},
+	);
+
+	it.each([
+		[{ exclude_unconfirmed_remaining: true }, "排除余量"],
+		[{ expected_stopped_shares: 400 }, "已停止"],
+		[{ proposed_shares: 200, booked_shares: 300, confirmed_pending_shares: 0 }, "原股数"],
+		[{ proposed_stop: "54.90", booked_shares: 300, confirmed_pending_shares: 0 }, "止损"],
+	] as const)("rejects a lossy batch %o and saves only the restored snapshot", async (change, reason) => {
+		const requests: unknown[] = [];
+		server.use(captureDrafts(requests));
+		const { item, props } = draftSnapshot();
 		const view = render(<SignalBatchSimulationPanel {...props} batchItems={[{ ...item, ...change }]} />, {
 			wrapper: createWrapper(),
 		});

@@ -704,6 +704,68 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("TCP timeout");
 	});
 
+	it("rechecks cached idle before allowing bootstrap on remount", async () => {
+		const wrapper = createWrapper();
+		const first = render(<SystemPage />, { wrapper });
+		await screen.findByTestId("system-bootstrap-summary");
+		first.unmount();
+		server.use(
+			http.get("/api/v1/system/bootstrap-status", () =>
+				HttpResponse.json({ detail: "status unavailable" }, { status: 503 }),
+			),
+		);
+		render(<SystemPage />, { wrapper });
+		const start = await screen.findByTestId("system-bootstrap-start-btn");
+		expect(start).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "重试读取回补进度" })).toBeEnabled();
+		expect(screen.queryByTestId("system-bootstrap-summary")).not.toBeInTheDocument();
+		expect(start).toBeDisabled();
+	});
+
+	it("keeps a pending bootstrap locked across remount and checks a lost receipt", async () => {
+		const wrapper = createWrapper();
+		const pending: { resolve?: (res: Response) => void } = {};
+		let writes = 0;
+		server.use(
+			http.post("/api/v1/system/actions/bootstrap", () => {
+				writes += 1;
+				return new Promise<Response>((resolve) => {
+					pending.resolve = resolve;
+				});
+			}),
+		);
+		const first = render(<SystemPage />, { wrapper });
+		await screen.findByTestId("system-bootstrap-summary");
+		fireEvent.click(screen.getByTestId("system-bootstrap-start-btn"));
+		await waitFor(() => expect(pending.resolve).toBeDefined());
+		first.unmount();
+		render(<SystemPage />, { wrapper });
+		const start = await screen.findByTestId("system-bootstrap-start-btn");
+		expect(start).toBeDisabled();
+		expect(start).toHaveTextContent("启动中");
+		expect(screen.queryByTestId("system-bootstrap-summary")).not.toBeInTheDocument();
+		fireEvent.click(start);
+		server.use(
+			http.get("/api/v1/system/bootstrap-status", () =>
+				HttpResponse.json({
+					data: {
+						job_id: "first-job",
+						status: "running",
+						total_datasets: 34,
+						completed_datasets: 17,
+						failed_datasets: 0,
+						progress_pct: 50,
+						datasets: [],
+					},
+				}),
+			),
+		);
+		pending.resolve?.(HttpResponse.json({ detail: "lost receipt" }, { status: 503 }));
+		expect(await screen.findByTestId("system-bootstrap-summary")).toHaveTextContent("17/34 表完成");
+		expect(start).toBeDisabled();
+		expect(writes).toBe(1);
+	});
+
 	it.each([false, true])(
 		"checks a lost bootstrap receipt before restart (first read fails: %s)",
 		async (firstReadFails) => {
