@@ -61,6 +61,48 @@ describe("DomainSubNav", () => {
 		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
 	});
 
+	it("reveals a partially visible tab on keyboard focus without centering the page", () => {
+		mockUseLocation.mockReturnValue({ pathname: "/portfolio/accounts" });
+		render(<DomainSubNav activeDomain="portfolio" />);
+		const link = screen.getByRole("link", { name: "组合风险" });
+		link.scrollIntoView = vi.fn();
+		link.focus();
+		expect(link.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+	});
+
+	it("keeps focus visible when a late badge changes a sibling's width", () => {
+		let resize = () => {};
+		const observe = vi.fn();
+		const disconnect = vi.fn();
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(callback: () => void) {
+					resize = callback;
+				}
+				observe = observe;
+				disconnect = disconnect;
+			},
+		);
+		try {
+			const { unmount } = render(<DomainSubNav activeDomain="portfolio" />);
+			const review = screen.getByRole("link", { name: "深度复盘" });
+			review.scrollIntoView = vi.fn();
+			review.focus();
+			expect(observe).toHaveBeenCalledWith(screen.getByRole("link", { name: "次日信号" }));
+			expect(observe).toHaveBeenCalledWith(screen.getByRole("navigation"));
+			resize();
+			expect(review.scrollIntoView).toHaveBeenCalledTimes(2);
+			review.blur();
+			resize();
+			expect(review.scrollIntoView).toHaveBeenCalledTimes(2);
+			unmount();
+			expect(disconnect).toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("shows cross-day counts only after a successful live read, including a quick return from history", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const plans = [

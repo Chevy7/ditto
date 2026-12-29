@@ -147,7 +147,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 						veto_count: 0,
 						signals: [
 							{
-								signal_id: "sig-trail-1",
+								signal_id: 'sig-"trail"-1',
 								strategy_id: "s1",
 								strategy_name: "动量 v3",
 								signal_date: "2026-06-05",
@@ -183,7 +183,9 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 		const frames = useNavigationTrailStore.getState().frames;
 		expect(frames).toHaveLength(1);
 		expect(frames[0]?.route).toBe("/portfolio/signals");
-		expect(frames[0]?.selectionKey).toBe("sig-trail-1");
+		expect(frames[0]?.selectionKey).toBe('sig-"trail"-1');
+		expect(frames[0]?.focusSelector).toBeDefined();
+		expect(document.querySelector(frames[0]?.focusSelector ?? "body")).toBe(link);
 	});
 
 	it("pushes trail frame when drilling down from Review Cockpit to accounts ledger", async () => {

@@ -294,6 +294,7 @@ function SignalsPageSession({
 					search: from,
 					label: "次日信号",
 					selectionKey: row.signal_id,
+					focusSelector: `[data-trail-selection-key="${CSS.escape(row.signal_id)}"]`,
 					accountId: origin.accountId,
 					planId: origin.planId,
 					planVersion: origin.version,

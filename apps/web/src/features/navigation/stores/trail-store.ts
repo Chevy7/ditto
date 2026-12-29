@@ -1,3 +1,4 @@
+import type { HistoryLocation } from "@tanstack/react-router";
 import { create } from "zustand";
 
 export interface TrailClockSnapshot {
@@ -162,6 +163,7 @@ export function restoreTrailFrameDom(frame: TrailFrame, root?: ParentNode | null
 
 interface NavigationTrailState {
 	readonly frames: readonly TrailFrame[];
+	readonly forwardFrames: readonly { origin: string; destination: string; frame: TrailFrame }[];
 	readonly pendingRestore: TrailFrame | null;
 	readonly pushFrame: (input: PushTrailFrameInput) => void;
 	readonly popFrame: () => TrailFrame | null;
@@ -171,6 +173,7 @@ interface NavigationTrailState {
 
 export const useNavigationTrailStore = create<NavigationTrailState>((set, get) => ({
 	frames: loadPersistedFrames(),
+	forwardFrames: [],
 	pendingRestore: null,
 
 	pushFrame: (input) => {
@@ -192,7 +195,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 			const next = [...state.frames, frame];
 			const trimmed = next.length > MAX_TRAIL_DEPTH ? next.slice(next.length - MAX_TRAIL_DEPTH) : next;
 			savePersistedFrames(trimmed);
-			return { frames: trimmed };
+			return { frames: trimmed, forwardFrames: [] };
 		});
 	},
 
@@ -219,7 +222,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 
 	clearTrail: () => {
 		savePersistedFrames([]);
-		set({ frames: [], pendingRestore: null });
+		set({ frames: [], forwardFrames: [], pendingRestore: null });
 	},
 }));
 
@@ -243,9 +246,38 @@ export function returnThroughHistory(origin?: string) {
 	window.history.back();
 	return true;
 }
-export function consumeHistoryReturn() {
+
+type TrailLocation = Pick<HistoryLocation, "pathname" | "state">;
+
+export function consumeHistoryReturn(previous: TrailLocation, current: TrailLocation) {
 	const state = useNavigationTrailStore.getState();
 	const frame = state.frames.at(-1);
-	if (frame?.destination && frame.route === window.location.pathname && frame.historyIndex === historyIndex())
+	const { __TSR_index: index, __TSR_key: key } = current.state;
+	const previousKey = previous.state.__TSR_key;
+	if (frame?.destination && frame.route === current.pathname && frame.historyIndex === index) {
 		state.popFrame();
+		// Forward does not click the original link. Keep only this tab's exact pair of entries.
+		if (previous.pathname === frame.destination && previous.state.__TSR_index === index + 1 && previousKey && key) {
+			useNavigationTrailStore.setState({
+				forwardFrames: [...state.forwardFrames, { origin: key, destination: previousKey, frame }].slice(
+					-MAX_TRAIL_DEPTH,
+				),
+			});
+		}
+		return;
+	}
+	const next = state.forwardFrames.at(-1);
+	if (
+		next &&
+		next.origin === previousKey &&
+		next.destination === key &&
+		next.frame.route === previous.pathname &&
+		next.frame.destination === current.pathname &&
+		next.frame.historyIndex === index - 1 &&
+		previous.state.__TSR_index === index - 1
+	) {
+		const frames = [...state.frames, next.frame].slice(-MAX_TRAIL_DEPTH);
+		savePersistedFrames(frames);
+		useNavigationTrailStore.setState({ frames, forwardFrames: state.forwardFrames.slice(0, -1), pendingRestore: null });
+	}
 }

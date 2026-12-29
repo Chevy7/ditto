@@ -22,7 +22,7 @@ export function ShellHeader({ activeDomain = "home", onOpenCommand, statusSlot, 
 	return (
 		<header
 			data-slot="header"
-			className="relative col-start-2 row-start-1 z-(--z-header) flex h-(--height-topbar) min-w-0 shrink-0 items-center justify-between gap-3 border-b border-(--border-subtle) bg-(--surface-chrome) px-4"
+			className="relative col-start-2 row-start-1 z-(--z-header) flex h-(--height-topbar) min-w-0 shrink-0 items-center justify-between gap-3 border-b border-(--border-subtle) bg-(--surface-chrome) px-4 max-xl:gap-2 max-xl:px-2"
 		>
 			<div className="flex h-full min-w-0 items-center gap-2">
 				{topTrailFrame && (

@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { type RouterHistory, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
@@ -25,6 +25,7 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
 	const navigate = useNavigate();
+	const history: RouterHistory = useRouter().history;
 	const { pathname } = useLocation();
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 	const toggleTheme = useUIPreferences((state) => state.toggleTheme);
@@ -63,9 +64,14 @@ export function AppShell({ children }: AppShellProps) {
 	}, []);
 
 	useEffect(() => {
-		window.addEventListener("popstate", consumeHistoryReturn, true);
-		return () => window.removeEventListener("popstate", consumeHistoryReturn, true);
-	}, []);
+		// Both live history getters can already point to the destination during popstate.
+		let previous = history.location;
+		return history.subscribe(({ action, location }) => {
+			const from = previous;
+			previous = location;
+			if (action.type !== "PUSH" && action.type !== "REPLACE") consumeHistoryReturn(from, location);
+		});
+	}, [history]);
 
 	const popTrail = useCallback(() => {
 		const trail = useNavigationTrailStore.getState();

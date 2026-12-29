@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { useContext } from "react";
+import { type FocusEvent, useContext } from "react";
 import { useSignalPlansProgress } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
@@ -44,6 +44,22 @@ function LivePendingBadge() {
 	);
 }
 
+function revealTab(tab: HTMLAnchorElement) {
+	tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function watchTabSizes(nav: HTMLElement | null) {
+	if (!nav || typeof ResizeObserver === "undefined") return;
+	// A late count can shift the focused tab without resizing that tab.
+	const observer = new ResizeObserver(() => {
+		const tab = document.activeElement;
+		if (tab instanceof HTMLAnchorElement && nav.contains(tab)) revealTab(tab);
+	});
+	observer.observe(nav);
+	for (const tab of nav.children) observer.observe(tab);
+	return () => observer.disconnect();
+}
+
 /**
  * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
  * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
@@ -61,8 +77,11 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 
 	return (
 		<nav
+			key={activeDomain}
+			ref={watchTabSizes}
 			aria-label={`${domain.label}子导航`}
 			data-slot="domain-sub-nav"
+			aria-description="空间不足时可左右滚动，按 Tab 键逐项切换"
 			className="flex h-full min-w-0 items-center gap-1 overflow-x-auto"
 		>
 			{domain.subNav.map((item) => {
@@ -73,8 +92,9 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						to={item.path}
 						aria-current={active ? "page" : undefined}
 						onClick={clearTrail}
+						onFocus={(event: FocusEvent<HTMLAnchorElement>) => revealTab(event.currentTarget)}
 						className={[
-							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
+							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 max-xl:px-1.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							active
 								? "border-b-2 border-(--text-primary) font-semibold text-(--text-primary)"
 								: "border-b-2 border-transparent font-medium text-(--text-tertiary) hover:text-(--text-primary)",
