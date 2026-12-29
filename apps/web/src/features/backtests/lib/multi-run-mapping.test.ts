@@ -228,6 +228,22 @@ describe("multi-run-mapping", () => {
 		};
 		const freeFill = { ...closedTrade, commission: 0, stampDuty: 0, transferFee: 0, totalFee: 0 };
 
+		it.each([
+			[0.5849, 0.5851, "费用 增加不足 0.01 元"],
+			[0.5851, 0.5849, "费用 减少不足 0.01 元"],
+			[0, 0.005, "费用 增加不足 0.01 元"],
+			[0.005, 0, "费用 减少不足 0.01 元"],
+			[0, 0, "两侧一致"],
+			[0.1 + 0.2, 0.3, "两侧一致"],
+		] as const)("distinguishes sub-cent fees %s → %s from equal bills", (base, variant, expected) => {
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [{ ...freeFill, transferFee: base, totalFee: base }],
+				variantTrades: [{ ...freeFill, transferFee: variant, totalFee: variant }],
+			});
+			expect(row?.diffSummary).toBe(expected);
+		});
+
 		it("distinguishes a confirmed empty bill from an empty legacy trade log", () => {
 			expect(hasPinnedFeeEvidence([], null)).toBe(false);
 			expect(

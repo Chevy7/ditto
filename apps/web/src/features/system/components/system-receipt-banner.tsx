@@ -1,5 +1,7 @@
+import { ApiError, diagnosticRequestId, isRejectedWrite } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { apiErrorDetail } from "@/lib/api-error-text";
 import type {
 	BackupSqliteReceipt,
 	DoctorActionReceipt,
@@ -10,6 +12,13 @@ import type {
 } from "../api/system";
 import { formatDurationMs, formatMiB } from "../lib/system-format";
 
+type ActionFailure = {
+	readonly kind: "error";
+	readonly source?: "bootstrap";
+	readonly message: string;
+	readonly diagnostic: string;
+};
+
 export type ActionReceipt =
 	| { readonly kind: "wave"; readonly data: TriggerWaveActionReceipt }
 	| { readonly kind: "refetch"; readonly data: RefetchActionReceipt }
@@ -17,7 +26,26 @@ export type ActionReceipt =
 	| { readonly kind: "backup"; readonly data: BackupSqliteReceipt }
 	| { readonly kind: "fallback"; readonly data: FallbackSourceReceipt }
 	| { readonly kind: "prune"; readonly data: IntradayCachePruneReceipt }
-	| { readonly kind: "error"; readonly message: string };
+	| ActionFailure;
+
+export function actionFailure(action: string, check: string, cause: unknown): ActionFailure {
+	const denied = cause instanceof ApiError && (cause.status === 401 || cause.status === 403);
+	const outcome = denied
+		? "无权执行。请确认工作站入口与权限后再试。"
+		: isRejectedWrite(cause)
+			? "请求被拒绝。请先按诊断详情核对请求条件。"
+			: "结果待核。核实前不要重复提交。";
+	const requestId = diagnosticRequestId(cause);
+	const diagnostic = [
+		cause instanceof ApiError && `HTTP ${cause.status}`,
+		cause instanceof ApiError && cause.errorCode,
+		apiErrorDetail(cause),
+		requestId && `请求 ${requestId}`,
+	]
+		.filter(Boolean)
+		.join(" · ");
+	return { kind: "error", message: `${action}${outcome}刷新后可只读核对${check}。`, diagnostic };
+}
 
 export function SystemReceiptBanner({
 	receipt,
@@ -39,7 +67,15 @@ export function SystemReceiptBanner({
 		>
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 space-y-1">
-					{receipt.kind === "error" && <p className="font-medium">运维动作执行失败：{receipt.message}</p>}
+					{receipt.kind === "error" && (
+						<>
+							<p className="font-medium wrap-anywhere">{receipt.message}</p>
+							<details key={receipt.diagnostic} className="text-(--text-secondary)">
+								<summary className="cursor-pointer">诊断详情</summary>
+								<p className="max-h-20 overflow-y-auto wrap-anywhere">{receipt.diagnostic}</p>
+							</details>
+						</>
+					)}
 					{receipt.kind === "wave" && (
 						<>
 							<p className="font-medium">

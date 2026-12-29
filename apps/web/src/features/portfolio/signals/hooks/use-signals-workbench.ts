@@ -267,7 +267,8 @@ export function useSignalsWorkbench(
 		[effectiveManualId, signalDate],
 	);
 	const hasPendingReceipt = useCallback(
-		(id: string) => receiptStorage === "invalid" || !!pendingReceipts?.has(keyForSignal(id)),
+		(id: string) =>
+			receiptStorage === "invalid" || receiptStorage === "unread" || !!pendingReceipts?.has(keyForSignal(id)),
 		[pendingReceipts, keyForSignal, receiptStorage],
 	);
 	const rowWriteBlocked = useCallback(

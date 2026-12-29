@@ -36,6 +36,7 @@ import {
 } from "../model/generation-diff-view-model";
 import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-receipt";
 import { fmtSignalWeightPoints, type SignalsViewMode, VETO_REASONS, wholeVetoBlock } from "../model/signals-view-model";
+import { retryPlanReceipts } from "../stores/plan-receipts";
 import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalPlanExecutionPanel } from "./signal-plan-execution-panel";
 import { SignalsEmptyState } from "./signals-empty-state";
@@ -159,6 +160,7 @@ function SignalsPageSession({
 	const writesUnavailable =
 		isHistoricalReadOnly ||
 		wb.receiptStorage === "invalid" ||
+		wb.receiptStorage === "unread" ||
 		wb.hypothetical ||
 		wb.factsPending ||
 		!!wb.factsError ||
@@ -836,9 +838,18 @@ function SignalsPageSession({
 			)}
 			{wb.receiptStorage !== "ok" && (
 				<p role="alert" className="px-2 text-sm text-(--status-warn-fg)">
-					{wb.receiptStorage === "invalid"
-						? "本页待核回执损坏，暂停操作。请先在三账户账本逐笔核对已保存的计划与流水。"
-						: "浏览器无法保存待核回执。关闭或刷新前，请先核对账户流水和计划，避免重复提交。"}
+					{wb.receiptStorage === "unread" ? (
+						<>
+							待核回执暂时无法读取，暂停操作。
+							<button type="button" className="min-h-6 underline" onClick={retryPlanReceipts}>
+								重新读取待核回执
+							</button>
+						</>
+					) : wb.receiptStorage === "invalid" ? (
+						"本页待核回执损坏，暂停操作。请先在三账户账本逐笔核对已保存的计划与流水。"
+					) : (
+						"浏览器无法保存待核回执。关闭或刷新前，请先核对账户流水和计划，避免重复提交。"
+					)}
 				</p>
 			)}
 			{wb.reviewError && (

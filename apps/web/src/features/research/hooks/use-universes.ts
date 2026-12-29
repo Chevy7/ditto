@@ -16,11 +16,14 @@ export function useUniverseCommands() {
 	const queryClient = useQueryClient();
 	const invalidate = () => queryClient.invalidateQueries({ queryKey: universeKeys.list() });
 	const create = useMutation({ mutationFn: createUniverse, onSuccess: invalidate });
+	// A failed acknowledgement may follow a committed replacement or deletion.
+	const reconcile = () => queryClient.invalidateQueries({ queryKey: universeKeys.all });
 	const update = useMutation({
+		mutationKey: universeKeys.all,
 		mutationFn: ({ universeId, ...input }: Parameters<typeof updateUniverse>[1] & { readonly universeId: string }) =>
 			updateUniverse(universeId, input),
-		onSuccess: invalidate,
+		onSettled: reconcile,
 	});
-	const remove = useMutation({ mutationFn: deleteUniverse, onSuccess: invalidate });
+	const remove = useMutation({ mutationKey: universeKeys.all, mutationFn: deleteUniverse, onSettled: reconcile });
 	return { create, update, remove };
 }

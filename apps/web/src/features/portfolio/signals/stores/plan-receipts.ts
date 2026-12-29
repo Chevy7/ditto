@@ -1,11 +1,12 @@
 import { create } from "zustand";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { FillReceipt, LedgerReceipt, PendingPlanReceipt } from "../model/pending-plan-receipt";
 
 const slot = "ditto.signal-plan.receipts.v1";
 type Receipts = ReadonlyMap<string, PendingPlanReceipt>;
 interface State {
 	readonly pending: Receipts;
-	readonly storage: "ok" | "unavailable" | "invalid";
+	readonly storage: "ok" | "unread" | "unavailable" | "invalid";
 }
 
 function positiveInt(n: unknown): n is number {
@@ -66,7 +67,7 @@ function readReceipts(): State {
 	try {
 		raw = sessionStorage.getItem(slot);
 	} catch {
-		return { pending: new Map(), storage: "unavailable" };
+		return { pending: new Map(), storage: "unread" };
 	}
 	const pending = new Map<string, PendingPlanReceipt>();
 	if (raw === null) return { pending, storage: "ok" };
@@ -82,6 +83,7 @@ function readReceipts(): State {
 				!Array.isArray(parts) ||
 				parts.length !== 3 ||
 				parts.some((x) => typeof x !== "string" || !x.trim()) ||
+				!isValidIsoCalendarDate(parts[1]) ||
 				JSON.stringify(parts) !== key
 			)
 				return invalid;
@@ -97,10 +99,18 @@ function readReceipts(): State {
 // never an in-flight flag, a replay instruction or a claim that a fill was accepted.
 export const usePlanReceipts = create<State>(readReceipts);
 
+export function retryPlanReceipts() {
+	usePlanReceipts.setState((state) => (state.storage === "unread" ? readReceipts() : state));
+}
+
 export function updatePlanReceipt(key: string, value: PendingPlanReceipt | null) {
 	usePlanReceipts.setState((state) => {
-		if (state.storage === "invalid") return state;
-		const pending = new Map(state.pending);
+		// Never replace an unread slot with an empty in-memory view. A failed write,
+		// in contrast, leaves memory authoritative for this tab.
+		const source = state.storage === "unread" ? readReceipts() : state;
+		if (source.storage === "invalid" || source.storage === "unread") return source;
+		if (state.storage === "unread" && source.pending.has(key)) return source;
+		const pending = new Map(source.pending);
 		if (value) pending.set(key, value);
 		else pending.delete(key);
 		try {

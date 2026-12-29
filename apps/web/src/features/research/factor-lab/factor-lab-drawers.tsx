@@ -12,6 +12,7 @@ import { describeApiError } from "@/lib/api-error-text";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";
+import { useUniverseReadIssue } from "../hooks/use-universe-readiness";
 import { useUniverseCommands, useUniverseMembers, useUniverses } from "../hooks/use-universes";
 
 export interface FactorUniverseDrawerProps {
@@ -48,12 +49,13 @@ export function FactorUniverseDrawer({
 	);
 	const isSelectedCustom = selectedUniverse !== null && selectedUniverse.universeType === "custom";
 
-	const membersLocked =
-		!membersQuery.data ||
-		membersQuery.isFetching ||
-		membersQuery.isError ||
-		commands.update.isPending ||
-		commands.remove.isPending;
+	const readIssue = useUniverseReadIssue(selectedUniverseId, universesQuery, membersQuery);
+	const membersLocked = Boolean(readIssue) || commands.update.isPending || commands.remove.isPending;
+	const retryPool = () => {
+		setDeleteId(null);
+		void universesQuery.refetch();
+		if (selectedUniverseId) void membersQuery.refetch();
+	};
 	const handleAddMember = () => {
 		if (membersLocked || !selectedUniverse || !memberPick) return;
 		const existing = (membersQuery.data ?? []).map((m) => String(m.instrumentId));
@@ -62,6 +64,8 @@ export function FactorUniverseDrawer({
 			setMemberFeedback(`${memberPick.tsCode} 已在当前资产池中`);
 			return;
 		}
+		setDeleteId(null);
+		setMemberFeedback(null);
 		commands.update.mutate(
 			{
 				universeId: selectedUniverse.universeId,
@@ -74,7 +78,6 @@ export function FactorUniverseDrawer({
 				onSuccess: () => {
 					setMemberFeedback(`已添加 ${memberPick.tsCode} ${memberPick.name}（生效日 ${asOfDate}）`);
 					setMemberPick(null);
-					void membersQuery.refetch();
 				},
 			},
 		);
@@ -85,6 +88,9 @@ export function FactorUniverseDrawer({
 		const nextMembers = (membersQuery.data ?? [])
 			.filter((m) => m.instrumentId !== instrumentId)
 			.map((m) => String(m.instrumentId));
+		if (!nextMembers.length) return;
+		setDeleteId(null);
+		setMemberFeedback(null);
 		commands.update.mutate(
 			{
 				universeId: selectedUniverse.universeId,
@@ -96,7 +102,6 @@ export function FactorUniverseDrawer({
 			{
 				onSuccess: () => {
 					setMemberFeedback(`已从 ${selectedUniverse.name} 移除标的 #${instrumentId}`);
-					void membersQuery.refetch();
 				},
 			},
 		);
@@ -182,13 +187,11 @@ export function FactorUniverseDrawer({
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<span>
 									当前池 <strong className="font-mono">{selectedUniverseId}</strong>
-									{membersQuery.isLoading
-										? " · 正在核对截止日成员…"
-										: membersQuery.isError
-											? " · 成员读取失败"
-											: membersQuery.data
-												? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
-												: ""}
+									{readIssue
+										? ` · ${readIssue}`
+										: membersQuery.data
+											? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
+											: ""}
 								</span>
 								<div className="flex items-center gap-1.5">
 									{isSelectedCustom && (
@@ -197,16 +200,18 @@ export function FactorUniverseDrawer({
 											size="xs"
 											variant="destructive"
 											data-testid="factor-universe-delete-btn"
-											disabled={commands.remove.isPending}
+											disabled={membersLocked}
 											onClick={() => {
+												if (membersLocked) return;
 												if (deleteId !== selectedUniverseId) {
 													setDeleteId(selectedUniverseId);
 													return;
 												}
+												setDeleteId(null);
+												setMemberFeedback(null);
 												commands.remove.mutate(selectedUniverseId, {
-													onSuccess: () => {
-														setDeleteId(null);
-														onOpenChange(false);
+													onSuccess: (deleted) => {
+														if (deleted) onOpenChange(false);
 													},
 												});
 											}}
@@ -233,11 +238,20 @@ export function FactorUniverseDrawer({
 								</div>
 							</div>
 
-							{commands.remove.isError && (
-								<p role="alert">删除未确认，请先重查目录。{describeApiError(commands.remove.error)}</p>
+							{(commands.remove.isError || commands.remove.data === false) && (
+								<p role="alert">
+									删除未确认。{readIssue ? "请先重查目录。" : "已重新读取，请核对当前目录。"}
+									{commands.remove.isError && describeApiError(commands.remove.error)}
+								</p>
 							)}
-							{membersQuery.isError && (
-								<Button type="button" size="xs" variant="outline" onClick={() => void membersQuery.refetch()}>
+							{commands.update.isError && (
+								<p role="alert">
+									成员修改未确认。{readIssue ? "重查成功后再操作。" : "已重新读取，请核对当前成员。"}
+									{describeApiError(commands.update.error)}
+								</p>
+							)}
+							{(membersQuery.isError || membersQuery.isPaused) && (
+								<Button type="button" size="xs" variant="outline" onClick={retryPool}>
 									重查成员
 								</Button>
 							)}
@@ -279,7 +293,7 @@ export function FactorUniverseDrawer({
 													#{m.instrumentId}
 													<button
 														type="button"
-														disabled={membersLocked}
+														disabled={membersLocked || membersQuery.data?.length === 1}
 														aria-label={`移除成员 ${m.instrumentId}`}
 														data-testid={`factor-universe-remove-member-${m.instrumentId}`}
 														onClick={() => handleRemoveMember(m.instrumentId)}
@@ -291,7 +305,10 @@ export function FactorUniverseDrawer({
 											))}
 										</div>
 									)}
-									{memberFeedback && (
+									{!membersLocked && membersQuery.data?.length === 1 && (
+										<p>不能移除最后一名成员。请先加入替代标的，再移除原成员。</p>
+									)}
+									{!membersLocked && memberFeedback && (
 										<p role="status" className="text-(--status-ok-fg)">
 											{memberFeedback}
 										</p>
@@ -308,7 +325,7 @@ export function FactorUniverseDrawer({
 							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
 						>
 							<span>资产池目录读取失败：{describeApiError(universesQuery.error)}</span>
-							<Button type="button" size="xs" variant="outline" onClick={() => void universesQuery.refetch()}>
+							<Button type="button" size="xs" variant="outline" onClick={retryPool}>
 								重试
 							</Button>
 						</div>

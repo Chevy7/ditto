@@ -43,7 +43,24 @@ it("recovers an interrupted confirmation as a pending lookup and clears only the
 	expect(sessionStorage.getItem(slot)).toBeNull();
 });
 
+it("rereads a temporarily unreadable slot before saving a different account", async () => {
+	sessionStorage.setItem(slot, JSON.stringify([[first, confirmation]]));
+	const denied = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+		throw new DOMException("SecurityError");
+	});
+	const store = await reload();
+	expect(store.usePlanReceipts.getState().storage).toBe("unread");
+	store.updatePlanReceipt(other, confirmation);
+	denied.mockRestore();
+	expect(sessionStorage.getItem(slot)).toBe(JSON.stringify([[first, confirmation]]));
+	store.updatePlanReceipt(other, confirmation);
+	const restored = await reload();
+	expect(restored.usePlanReceipts.getState().pending.get(first)).toEqual(confirmation);
+	expect(restored.usePlanReceipts.getState().pending.get(other)).toEqual(confirmation);
+});
+
 it.each([
+	JSON.stringify([[JSON.stringify(["manual-a", "2026-02-30", "cash-sell"]), confirmation]]),
 	"broken",
 	"{}",
 	JSON.stringify([

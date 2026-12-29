@@ -94,8 +94,26 @@ export function useSignalsBatchBasket({
 	const [feePercent, setFeePercent] = useState(() => savedReview?.feePercent ?? DEFAULT_FEE_PERCENT);
 	const [basketFormat, setBasketFormat] = useState<OrderBasketFormat>("qmt");
 	const [batchSelectedIds, setBatchSelectedIds] = useState<readonly string[]>(initialSelection ?? []);
-	const [excludeRemainingSignalIds, setExcludeRemainingSignalIds] = useState<readonly string[]>(
-		() => restored?.filter((row) => row.excluded).map((row) => row.signalId) ?? [],
+	const rowsById = useMemo(() => new Map(signals.map((row) => [row.signal_id, row])), [signals]);
+	type Exclusion = Pick<ReviewLine, "signalId" | "instrumentId" | "planId" | "version">;
+	const [exclusions, setExclusions] = useState<readonly Exclusion[]>(
+		() => restored?.filter((row) => row.excluded) ?? [],
+	);
+	const matchesPlan = useCallback(
+		(saved: Exclusion) => {
+			const row = rowsById.get(saved.signalId);
+			const plan = row ? getPlanForSignal(row) : null;
+			return (
+				row?.instrument_id === saved.instrumentId &&
+				saved.planId === (plan?.plan_id ?? null) &&
+				saved.version === (plan?.plan_version ?? null)
+			);
+		},
+		[rowsById, getPlanForSignal],
+	);
+	const excludeRemainingSignalIds = useMemo(
+		() => exclusions.filter(matchesPlan).map((row) => row.signalId),
+		[exclusions, matchesPlan],
 	);
 	const [batchRevision, setBatchRevision] = useState(0);
 	const [comparing, setComparing] = useState(false);
@@ -179,7 +197,6 @@ export function useSignalsBatchBasket({
 		[effectiveCapitalNum, excludeRemainingSignalIds, getPlanForRow, getPlanForSignal, riskPctStr, proposals],
 	);
 
-	const rowsById = useMemo(() => new Map(signals.map((row) => [row.signal_id, row])), [signals]);
 	const orderSignals = useMemo(
 		() => batchSelectedIds.flatMap((id) => rowsById.get(id) ?? []),
 		[batchSelectedIds, rowsById],
@@ -210,7 +227,7 @@ export function useSignalsBatchBasket({
 		setBatchSelectedIds([]);
 		setProposals(new Map());
 		setRemoved([]);
-		setExcludeRemainingSignalIds([]);
+		setExclusions([]);
 		setComparing(false);
 	}, [selectionBasis]);
 	const toggleBatchSelection = useCallback(
@@ -239,17 +256,7 @@ export function useSignalsBatchBasket({
 	const lost = orderSignals.length !== batchSelectedIds.length;
 	const awaitingReceipt = batchSelectedIds.some(hasPendingReceipt);
 	const staleReview =
-		restored === null ||
-		restored.some((saved) => {
-			const row = rowsById.get(saved.signalId);
-			const plan = row ? getPlanForSignal(row) : null;
-			return (
-				!row ||
-				row.instrument_id !== saved.instrumentId ||
-				saved.planId !== (plan?.plan_id ?? null) ||
-				saved.version !== (plan?.plan_version ?? null)
-			);
-		});
+		restored === null || !restored.every(matchesPlan) || exclusions.length !== excludeRemainingSignalIds.length;
 	const ambiguous = orderSignals.find((row) => unresolved?.has(row.signal_id));
 	const reviewError = ambiguous
 		? `${ambiguous.ticker} 计划归属或方向不明`
@@ -299,7 +306,7 @@ export function useSignalsBatchBasket({
 		setRestored([]);
 		setBatchSelectedIds([]);
 		setProposals(new Map());
-		setExcludeRemainingSignalIds([]);
+		setExclusions([]);
 		setRemoved([]);
 		setComparing(false);
 	}, []);
@@ -475,12 +482,28 @@ export function useSignalsBatchBasket({
 		}
 	};
 
-	const toggleExcludeRemaining = useCallback((signalId: string) => {
-		setBatchRevision((rev) => rev + 1);
-		setExcludeRemainingSignalIds((prev) =>
-			prev.includes(signalId) ? prev.filter((id) => id !== signalId) : [...prev, signalId],
-		);
-	}, []);
+	const toggleExcludeRemaining = useCallback(
+		(signalId: string) => {
+			const row = rowsById.get(signalId);
+			if (!row) return;
+			const plan = getPlanForSignal(row);
+			setBatchRevision((rev) => rev + 1);
+			setExclusions((prev) =>
+				prev.some((line) => line.signalId === signalId)
+					? prev.filter((line) => line.signalId !== signalId)
+					: [
+							...prev,
+							{
+								signalId,
+								instrumentId: row.instrument_id,
+								planId: plan?.plan_id ?? null,
+								version: plan?.plan_version ?? null,
+							},
+						],
+			);
+		},
+		[rowsById, getPlanForSignal],
+	);
 
 	return {
 		awaitingReceipt,

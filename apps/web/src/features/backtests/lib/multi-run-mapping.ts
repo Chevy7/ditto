@@ -1,6 +1,7 @@
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
 import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
+import { billedFeeDifference, comparisonFeeDelta } from "./comparison-fees";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 import { validNav } from "./report-evidence";
 
@@ -389,18 +390,18 @@ export function buildPinnedDaySecurityComparison(params: {
 		const vFills = varFillsOnDay.filter((f) => f.instrumentId === instrumentId);
 		const baseline = summarizeSide(bTrades, bFills);
 		const variant = summarizeSide(vTrades, vFills);
-		const feeDiff = variant.billedFee - baseline.billedFee;
+		const feeDiff = billedFeeDifference(variant.billedFee, baseline.billedFee);
 		const countDiff = variant.count - baseline.count;
 		const qtyDiff = variant.quantity - baseline.quantity;
 		const dirDiff = variant.directions !== baseline.directions;
-		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || Math.abs(feeDiff) > 0.005;
+		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || feeDiff !== 0;
 
 		const reasons: string[] = [];
 		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
 		if (dirDiff) reasons.push(`方向 ${baseline.directions}→${variant.directions}`);
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
-		if (Math.abs(feeDiff) > 0.005) {
-			reasons.push(`费用 ${feeDiff > 0 ? "+" : "−"}${Math.abs(feeDiff).toFixed(2)} 元`);
+		if (feeDiff !== 0) {
+			reasons.push(`费用 ${comparisonFeeDelta(feeDiff, "元")}`);
 		}
 
 		return {

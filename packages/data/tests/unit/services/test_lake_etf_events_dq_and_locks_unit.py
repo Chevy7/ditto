@@ -2180,3 +2180,29 @@ def test_disputed_unlock_does_not_cancel_independent_lots_or_other_days() -> Non
             (50.0, 0.0),
             (100.0, 0.05),
         ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("ratios", "expected"),
+    [
+        ([1.01, None, 0.0], None),
+        ([0.6, None, 0.41], None),
+        ([0.6, None, 0.40], 100.0),
+        ([0.6, None, 0.0], 100.0),
+    ],
+)
+def test_missing_ratio_preserves_only_plausible_known_quantity(
+    ratios: list[float | None], expected: float | None
+) -> None:
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "unlock_date": [date(2026, 12, 18)] * 3,
+            "unlock_shares": [60.0, 30.0, 10.0],
+            "unlock_share_ratio": ratios,
+        }
+    )
+    total = aggregate_share_float_by_unlock_date(rows)
+    assert total.item(0, "unlock_share_ratio") is None
+    assert total.item(0, "unlock_shares") == expected

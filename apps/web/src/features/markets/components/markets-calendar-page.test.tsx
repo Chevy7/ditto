@@ -135,6 +135,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		await within(list).findByText("甲股业绩");
 		expect(list).toHaveTextContent("距 2026-12-30");
 		expect(list).toHaveTextContent("解禁 0 股 · 解禁占比 — · 约 ¥0");
+		expect(list).toHaveTextContent("占比待核，无法判断是否达到 5%");
 		expect(list).toHaveTextContent("2 天后");
 		expect(planRequests).toBe(0);
 		expect(within(list).getAllByText("已登记 300 / 700 股 · 余 400 股")).toHaveLength(1);
@@ -159,6 +160,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		const unlockCard = within(list).getByTestId("calendar-event-unlock-1000002-2026-10-24");
 		expect(unlockCard).toHaveTextContent("宁德时代 限售股解禁");
 		expect(unlockCard).toHaveTextContent("解禁 12,000,000 股 · 解禁占比 2.40% · 约 ¥25.80亿");
+		expect(unlockCard).not.toHaveTextContent("占比待核");
 		expect(unlockCard).toHaveTextContent("已退出 · 警示已解除");
 		expect(unlockCard).toHaveAttribute("data-holding-alert-active", "false");
 
@@ -532,6 +534,7 @@ describe("calendar source boundaries and navigation", () => {
 		fireEvent.click(within(day).getByRole("button", { name: "重试全文" }));
 		await waitFor(() => expect(day.textContent?.includes(full)).toBe(true));
 		const firstBatch = within(day).getByText("2026-11-27 · 首发");
+		expect(within(day).getByText(/不同批次可能重叠/)).toHaveTextContent("总股本");
 		const secondBatch = within(day).getByText("2026-11-27 · 激励");
 		fireEvent.click(firstBatch);
 		expect(within(day).getByText("1 条来源记录 · 占比待核")).toBeVisible();

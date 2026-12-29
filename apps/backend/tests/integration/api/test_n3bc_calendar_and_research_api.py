@@ -2266,11 +2266,12 @@ def test_unlock_same_generation_swap_cannot_change_alerts_or_detail(
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("second_type", "second_holder", "second_qty", "second_ratio"),
+    ("second_type", "second_holder", "second_qty", "first_ratio", "second_ratio"),
     [
-        ("战略配售", "甲", 4_290_000, 0.025),
-        ("首发", "更名后", 4_290_000, 0.025),
-        ("战略配售", "乙", 78_581_985, 0.99),
+        ("战略配售", "甲", 4_290_000, 0.025, 0.025),
+        ("首发", "更名后", 4_290_000, 0.025, 0.025),
+        ("战略配售", "乙", 78_581_985, 0.025, 0.99),
+        ("战略配售", "乙", 78_581_985, None, 1.01),
     ],
 )
 def test_unlock_overlap_withholds_totals_until_withdrawal(
@@ -2278,9 +2279,10 @@ def test_unlock_overlap_withholds_totals_until_withdrawal(
     second_type: str,
     second_holder: str,
     second_qty: int,
+    first_ratio: float | None,
     second_ratio: float,
 ) -> None:
-    """A second batch must not turn 2.5% into a spurious large-unlock signal."""
+    """Do not publish disputed totals, including partial ratios above 100%."""
     client, ctx = _make_client(tmp_path)
     dataset = "corp_share_unlock_events"
     rows = pl.DataFrame(
@@ -2291,7 +2293,7 @@ def test_unlock_overlap_withholds_totals_until_withdrawal(
             "holder_name": ["甲", second_holder, second_holder],
             "share_type": ["首发", second_type, second_type],
             "unlock_shares": [4_290_000, second_qty, 0],
-            "unlock_share_ratio": [0.025, second_ratio, 0.0],
+            "unlock_share_ratio": [first_ratio, second_ratio, 0.0],
             "is_cancelled": [False, False, True],
         }
     )
@@ -2339,7 +2341,7 @@ def test_unlock_overlap_withholds_totals_until_withdrawal(
             assert (
                 event["float_ratio"]
                 == mine["float_ratio"]
-                == (None if d == 15 else 0.025)
+                == (None if d == 15 else first_ratio)
             )
             if d == 15:
                 assert event["estimated_unlock_value_cny"] is None

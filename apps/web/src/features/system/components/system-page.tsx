@@ -21,7 +21,7 @@ import type { ParsedRecoveryAction } from "../lib/recovery-action";
 import { formatMiB, type SystemTab, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
 import { SystemOverviewLeft } from "./system-overview-left";
 import { SystemOverviewRight } from "./system-overview-right";
-import { type ActionReceipt, SystemReceiptBanner } from "./system-receipt-banner";
+import { type ActionReceipt, actionFailure, SystemReceiptBanner } from "./system-receipt-banner";
 import { SystemDqAnomaliesTab, SystemDriftLogTab, SystemWatermarksTab } from "./system-secondary-tabs";
 
 export interface SystemPageProps {
@@ -120,13 +120,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		if (!validWave) return;
 		setTriggeringWave(validWave);
 		triggerWaveMutation.mutate(
-			{
-				wave: validWave,
-				...(targetDate ? { target_date: targetDate } : {}),
-			},
+			{ wave: validWave },
 			{
 				onSuccess: (data) => setReceipt({ kind: "wave", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "波次触发失败") }),
+				onError: (err) => setReceipt(actionFailure(`触发波次（${validWave}）`, "表水位矩阵与波次记录", err)),
 				onSettled: () => setTriggeringWave(null),
 			},
 		);
@@ -135,14 +132,14 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const handleDoctor = () => {
 		doctorMutation.mutate(undefined, {
 			onSuccess: (data) => setReceipt({ kind: "doctor", data }),
-			onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "体检失败") }),
+			onError: (err) => setReceipt(actionFailure("系统体检", "运行总览的本地数据存储", err)),
 		});
 	};
 
 	const handleBackup = () => {
 		backupMutation.mutate(undefined, {
 			onSuccess: (data) => setReceipt({ kind: "backup", data }),
-			onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "热备失败") }),
+			onError: (err) => setReceipt(actionFailure("本地热备", "运行总览的每日分级热备回执与备份目录", err)),
 		});
 	};
 
@@ -151,7 +148,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 			{ blocking: true },
 			{
 				onSuccess: (data) => setReceipt({ kind: "prune", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "清理日内缓存失败") }),
+				onError: (err) => setReceipt(actionFailure("清理日内缓存", "运行总览的日内通道与行情缓存", err)),
 			},
 		);
 	};
@@ -164,12 +161,12 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 			{ enabled: nextEnabled, reason: nextEnabled ? "operator manual emergency failover" : "restore primary source" },
 			{
 				onSuccess: (data) => setReceipt({ kind: "fallback", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "切源失败") }),
+				onError: (err) => setReceipt(actionFailure(nextEnabled ? "应急切源" : "切回主源", "设置中的「数据连接」", err)),
 			},
 		);
 	};
 
-	const handleDatasetRefetch = (datasetKey: string, wave?: string) => {
+	const handleDatasetRefetch = (datasetKey: string, wave?: string, date?: string) => {
 		if (refetchMutation.isPending) return;
 		setRefetchingKey(datasetKey);
 		const validWave =
@@ -184,12 +181,15 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		refetchMutation.mutate(
 			{
 				dataset_key: datasetKey,
-				...(targetDate ? { target_date: targetDate } : {}),
+				...(date ? { target_date: date } : {}),
 				...(validWave ? { wave: validWave } : {}),
 			},
 			{
 				onSuccess: (data) => setReceipt({ kind: "refetch", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "重拉失败") }),
+				onError: (err) =>
+					setReceipt(
+						actionFailure(`定点重拉（${datasetKey}${date ? ` · ${date}` : ""}）`, "表水位矩阵的业务日和代次", err),
+					),
 				onSettled: () => setRefetchingKey(null),
 			},
 		);
@@ -388,8 +388,15 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 									run_async: true,
 								},
 								{
+									onSuccess: () => {
+										setReceipt((current) =>
+											current === receipt && current?.kind === "error" && current.source === "bootstrap"
+												? null
+												: current,
+										);
+									},
 									onError: (err) => {
-										setReceipt({ kind: "error", message: describeApiError(err, "启动历史回补失败") });
+										setReceipt({ ...actionFailure("历史回补", "运行总览的历史回补进度", err), source: "bootstrap" });
 									},
 								},
 							);
@@ -412,7 +419,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 						refetchPending={refetchMutation.isPending}
 						refetchingKey={refetchingKey}
 						onTargetDateChange={setTargetDate}
-						onRefetchDataset={handleDatasetRefetch}
+						onRefetchDataset={(datasetKey, wave) => handleDatasetRefetch(datasetKey, wave, targetDate)}
 					/>
 				)}
 				{activeTab === "dq" && <SystemDqAnomaliesTab anomalies={health.anomalies} />}

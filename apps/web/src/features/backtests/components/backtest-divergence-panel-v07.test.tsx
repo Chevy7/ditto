@@ -147,7 +147,11 @@ it.each([
 						post_5d_cumulative_diff_pp: post,
 						post_5d_impact_contributors: [],
 						aligned_series: [],
-						cost_breakdown: { baseline: cost, variant: cost, delta: cost },
+						cost_breakdown: {
+							baseline: { ...cost, transfer_fee: 0.5849, slippage: 0.5851, total_cost: 1.17 },
+							variant: { ...cost, transfer_fee: 0.5851, slippage: 0.5849, total_cost: 1.17 },
+							delta: { ...cost, transfer_fee: 0.0002, slippage: -0.0002 },
+						},
 					},
 				},
 			}),
@@ -174,5 +178,11 @@ it.each([
 		reading: text === "未达阈值" ? "全窗未达阈值" : expect.stringContaining(text),
 	});
 	if (status === "incomparable_no_overlap") expect(screen.queryByTestId("divergence-cost-breakdown-table")).toBeNull();
+	else {
+		const table = screen.getByTestId("divergence-cost-breakdown-table");
+		expect(table).toHaveTextContent("过户费¥0.5849¥0.5851增加不足 0.01 元");
+		expect(table).toHaveTextContent("滑点¥0.5851¥0.5849减少不足 0.01 元");
+		expect(table).toHaveTextContent("总成本合计¥1.17¥1.17¥0.00");
+	}
 	if (post == null) expect(screen.getByTestId("divergence-reading")).not.toHaveTextContent("0.00");
 });

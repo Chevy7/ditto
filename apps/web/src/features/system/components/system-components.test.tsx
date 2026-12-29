@@ -185,6 +185,84 @@ describe("SystemPage v2", () => {
 		expect(await screen.findByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
 
+	it.each([
+		[403, "无权执行", "确认工作站入口与权限后再试"],
+		[408, "结果待核", "核实前不要重复提交"],
+		[503, "结果待核", "核实前不要重复提交"],
+		[0, "结果待核", "核实前不要重复提交"],
+	] as const)("keeps the requested wave and a read-only route on status %i", async (status, outcome, next) => {
+		let writes = 0;
+		const requestId = "1776d7e6-1383-4ca7-b271-7bb1af6b638b";
+		server.use(
+			http.post("/api/v1/system/actions/trigger-wave", () => {
+				writes += 1;
+				return status === 0
+					? HttpResponse.error()
+					: HttpResponse.json(
+							{ detail: "operation diagnostic", request_id: status === 503 ? requestId : "untrusted-id" },
+							{ status },
+						);
+			}),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("system-trigger-wave-wave3"));
+		const receipt = await screen.findByTestId("system-action-receipt");
+		expect(receipt).toHaveTextContent("wave3");
+		expect(receipt).toHaveTextContent(outcome);
+		expect(receipt).toHaveTextContent(next);
+		expect(receipt).toHaveTextContent("表水位矩阵");
+		expect(receipt).not.toHaveTextContent("读取失败");
+		if (status !== 0) {
+			expect(receipt).toHaveTextContent(`HTTP ${status}`);
+			expect(receipt).toHaveTextContent("operation diagnostic");
+			if (status === 503) expect(receipt).toHaveTextContent(requestId);
+			expect(receipt).not.toHaveTextContent("untrusted-id");
+		}
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
+		expect(await screen.findByTestId("system-watermarks-table")).toHaveTextContent("eq_bar_daily");
+		expect(writes).toBe(1);
+	});
+
+	it("never sends a prior date while a refetch or bootstrap date is incomplete", async () => {
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const start = await screen.findByTestId("system-bootstrap-start-date");
+		const end = screen.getByTestId("system-bootstrap-end-date");
+		const run = screen.getByTestId("system-bootstrap-start-btn");
+		expect(run).toBeEnabled();
+		fireEvent.change(start, { target: { value: "2026-02-" } });
+		expect(run).toBeDisabled();
+		fireEvent.keyDown(start, { key: "Enter" });
+		expect(run).toBeDisabled();
+		fireEvent.change(start, { target: { value: "2026-02-13" } });
+		expect(run).toBeEnabled();
+		fireEvent.change(end, { target: { value: "2026-02-29" } });
+		fireEvent.blur(end);
+		expect(run).toBeDisabled();
+		fireEvent.change(end, { target: { value: "2026-02-12" } });
+		expect(run).toBeDisabled();
+		fireEvent.change(end, { target: { value: "2026-02-13" } });
+		expect(run).toBeEnabled();
+		fireEvent.change(end, { target: { value: "" } });
+		expect(run).toBeEnabled();
+		fireEvent.change(start, { target: { value: "" } });
+		expect(run).toBeDisabled();
+
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
+		const date = screen.getByTestId("system-refetch-date");
+		const refetch = screen.getByTestId("system-refetch-eq_bar_daily");
+		fireEvent.change(date, { target: { value: "2026-10-15" } });
+		expect(refetch).toBeEnabled();
+		fireEvent.change(date, { target: { value: "2026-10-1" } });
+		expect(refetch).toBeDisabled();
+		fireEvent.blur(date);
+		expect(refetch).toBeDisabled();
+		fireEvent.change(date, { target: { value: "2026-10-32" } });
+		fireEvent.keyDown(date, { key: "Enter" });
+		expect(refetch).toBeDisabled();
+		fireEvent.change(date, { target: { value: "2026-10-16" } });
+		expect(refetch).toBeEnabled();
+	});
+
 	it("triggers a manual wave run from the 4-wave timeline and displays its receipt", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 		await screen.findByTestId("system-waves-timeline");
@@ -277,8 +355,8 @@ describe("SystemPage v2", () => {
 	});
 
 	it("renders uninitialized lake state distinctly from service liveness with clickable recovery actions", async () => {
-		const triggeredWaves: string[] = [];
-		const refetchedDatasets: string[] = [];
+		const triggeredWaves: unknown[] = [];
+		const refetchedDatasets: unknown[] = [];
 		server.use(
 			http.get("/api/v1/system/data-health", () =>
 				HttpResponse.json({
@@ -357,12 +435,11 @@ describe("SystemPage v2", () => {
 				}),
 			),
 			http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
-				const body = (await request.json()) as { wave: string };
-				triggeredWaves.push(body.wave);
+				triggeredWaves.push(await request.json());
 				return HttpResponse.json({
 					data: {
 						ok: true,
-						wave: body.wave,
+						wave: "wave1",
 						target_date: "2026-10-16",
 						status: "success",
 						failed_datasets: [],
@@ -374,12 +451,11 @@ describe("SystemPage v2", () => {
 				});
 			}),
 			http.post("/api/v1/system/actions/refetch", async ({ request }) => {
-				const body = (await request.json()) as { dataset_key: string };
-				refetchedDatasets.push(body.dataset_key);
+				refetchedDatasets.push(await request.json());
 				return HttpResponse.json({
 					data: {
 						ok: true,
-						dataset_key: body.dataset_key,
+						dataset_key: "eq_bar_daily",
 						status: "completed",
 						rows_fetched: 100,
 						rows_written: 100,
@@ -398,14 +474,29 @@ describe("SystemPage v2", () => {
 		expect(backupOutlook).toHaveTextContent("核心热备预估 1000.0 MiB · 需空闲 2000.0 MiB · 磁盘可用 1500.0 MiB");
 		expect(backupOutlook).toHaveClass("text-(--status-danger-fg)");
 
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
+		fireEvent.change(screen.getByTestId("system-refetch-date"), { target: { value: "2026-10-15" } });
+		fireEvent.click(screen.getByTestId("system-tab-overview"));
 		fireEvent.click(screen.getByTestId("system-recommended-action-btn"));
 		await waitFor(() => {
-			expect(triggeredWaves).toEqual(["wave1"]);
+			expect(triggeredWaves).toEqual([{ wave: "wave1" }]);
 		});
 
 		fireEvent.click(screen.getByTestId("system-use-recover-selection"));
 		await waitFor(() => {
-			expect(refetchedDatasets).toEqual(["eq_bar_daily"]);
+			expect(refetchedDatasets).toEqual([{ dataset_key: "eq_bar_daily", wave: "wave1" }]);
+		});
+
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
+		expect(screen.getByTestId("system-refetch-date")).toHaveValue("2026-10-15");
+		const refetch = screen.getByTestId("system-refetch-eq_bar_daily");
+		await waitFor(() => expect(refetch).toBeEnabled());
+		fireEvent.click(refetch);
+		await waitFor(() => {
+			expect(refetchedDatasets).toEqual([
+				{ dataset_key: "eq_bar_daily", wave: "wave1" },
+				{ dataset_key: "eq_bar_daily", wave: "wave1", target_date: "2026-10-15" },
+			]);
 		});
 	});
 
@@ -615,15 +706,21 @@ describe("SystemPage v2", () => {
 
 	it("surfaces Chinese error receipt when bootstrap mutation fails", async () => {
 		server.use(
-			http.post("/api/v1/system/actions/bootstrap", () =>
-				HttpResponse.json({ detail: "bootstrap already running" }, { status: 409 }),
+			http.post(
+				"/api/v1/system/actions/bootstrap",
+				() => HttpResponse.json({ detail: "bootstrap already running" }, { status: 409 }),
+				{ once: true },
 			),
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
 		const startBtn = await screen.findByTestId("system-bootstrap-start-btn");
 		fireEvent.click(startBtn);
 		const receipt = await screen.findByTestId("system-action-receipt");
+		expect(receipt).toHaveTextContent("历史回补请求被拒绝");
 		expect(receipt).toHaveTextContent("bootstrap already running");
+		await waitFor(() => expect(startBtn).toBeEnabled());
+		fireEvent.click(startBtn);
+		await waitFor(() => expect(screen.queryByTestId("system-action-receipt")).not.toBeInTheDocument());
 	});
 });
 

@@ -35,7 +35,8 @@ function OpenSignals({ accounts, date }: { accounts: readonly SignalsAccountOpti
 		(p) =>
 			p.signal_date <= date &&
 			p.status !== "vetoed" &&
-			(p.progress.confirmed_pending_shares > 0 || p.progress.remaining_shares > 0),
+			(p.progress.confirmed_pending_shares > 0 ||
+				(p.progress.actionable_remaining_shares ?? p.progress.remaining_shares) > 0),
 	);
 	const labels = useInstrumentLabels(query.isSuccess ? prior.map((p) => p.instrument_id) : []);
 	if (query.isFetching || query.isPending) return <p role="status">正在查找跨日计划…</p>;

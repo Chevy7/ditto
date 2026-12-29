@@ -15,6 +15,8 @@ function isValidIsoDate(raw: string): boolean {
 export interface DittoDateInputProps {
 	readonly value: string;
 	readonly onChange: (value: string) => void;
+	/** Incomplete drafts do not change the committed value. Callers can suspend actions until commit. */
+	readonly onDraftReadyChange?: ((ready: boolean) => void) | undefined;
 	readonly min?: string | undefined;
 	readonly max?: string | undefined;
 	readonly id?: string | undefined;
@@ -32,6 +34,7 @@ export interface DittoDateInputProps {
 export function DittoDateInput({
 	value,
 	onChange,
+	onDraftReadyChange,
 	min,
 	max,
 	id,
@@ -54,10 +57,12 @@ export function DittoDateInput({
 		if (!trimmed) {
 			setInvalid(false);
 			onChange("");
+			onDraftReadyChange?.(true);
 			return;
 		}
 		if (!isValidIsoDate(trimmed)) {
 			setInvalid(true);
+			onDraftReadyChange?.(false);
 			return;
 		}
 		let bounded = trimmed;
@@ -66,6 +71,7 @@ export function DittoDateInput({
 		setInvalid(false);
 		setDraft(bounded);
 		onChange(bounded);
+		onDraftReadyChange?.(true);
 	};
 
 	return (
@@ -95,6 +101,8 @@ export function DittoDateInput({
 					setDraft(next);
 					if (next === "" || isValidIsoDate(next)) {
 						commit(next);
+					} else {
+						onDraftReadyChange?.(false);
 					}
 				}}
 				onBlur={() => commit(draft)}

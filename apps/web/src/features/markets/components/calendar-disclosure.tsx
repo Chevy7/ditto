@@ -39,6 +39,11 @@ export function CalendarDisclosure({
 					<p role="status">正在读取披露全文…</p>
 				) : (
 					<div className="space-y-1">
+						{query.data.batches.length > 0 && (
+							<p className="text-(--text-secondary)">
+								不同批次可能重叠。判断是否达到 5% 前，请按公告核对实际解禁股数和公司总股本。
+							</p>
+						)}
 						{query.data.batches.map((batch) => (
 							<details key={batch.id}>
 								<summary className="cursor-pointer text-(--text-link)">

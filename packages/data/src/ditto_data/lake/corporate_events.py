@@ -88,15 +88,17 @@ def unlock_event_key() -> pl.Expr:
     )
 
 
-def unlock_total(column: str) -> pl.Expr:
-    """Never publish a partial sum. Sum ratios in decimal before the 5% test."""
+def _unlock_values(column: str) -> pl.Expr:
     raw = pl.col(column).cast(pl.Float64)
     values = pl.when(raw.is_finite()).then(raw)
     # Source ratios have up to eight observed decimal places. Keep extra digits
     # through split rows, batches and days, independent of parallel sum order.
-    amounts = (
-        values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
-    )
+    return values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
+
+
+def unlock_total(column: str) -> pl.Expr:
+    """Never publish a partial sum. Sum ratios in decimal before the 5% test."""
+    amounts = _unlock_values(column)
     return (
         pl.when(amounts.is_not_null().all())
         .then(amounts.sum())
@@ -180,15 +182,21 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
             else pl.lit(None, dtype=pl.String).alias("share_type")
         ),
     ]
+    # Missing ratios preclude a total but cannot undo known excess.
+    if "unlock_share_ratio" in cols:
+        ratios = _unlock_values("unlock_share_ratio")
+        over_limit = ratios.filter(ratios > 0).sum() > 1
+    else:
+        over_limit = pl.lit(False)
     # Only inspect versions visible and active at the decision clock. Retain
     # the original batches for drill-down, but never value a disputed total.
     daily = (
         frame.with_columns(_ambiguous_unlock_lots(cols).alias("_overlap"))
         .sort(sort_cols, maintain_order=True)
         .group_by(["instrument_id", "unlock_date"], maintain_order=True)
-        .agg(*aggs, pl.col("_overlap").any())
+        .agg(*aggs, pl.col("_overlap").any(), over_limit.alias("_over_limit"))
     )
-    disputed = pl.col("_overlap") | (pl.col("unlock_share_ratio") > 1).fill_null(False)
+    disputed = pl.col("_overlap") | pl.col("_over_limit")
     return daily.with_columns(
         pl.when(~disputed).then(pl.col(field)).alias(field)
         for field in ("unlock_shares", "unlock_share_ratio")

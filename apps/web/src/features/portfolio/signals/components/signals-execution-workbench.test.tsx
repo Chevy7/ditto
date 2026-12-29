@@ -140,7 +140,30 @@ describe("Reopening a dated signal", () => {
 			http.get("/api/v1/portfolio/signal-plans", ({ request }) =>
 				HttpResponse.json({
 					data: {
-						plans: new URL(request.url).searchParams.has("account_id") ? [] : [booked.plan],
+						plans: new URL(request.url).searchParams.has("account_id")
+							? []
+							: [
+									booked.plan,
+									{
+										...booked.plan,
+										plan_id: "stopped",
+										progress: {
+											...booked.plan.progress,
+											actionable_remaining_shares: 0,
+											stopped_remaining_shares: 400,
+										},
+									},
+									{
+										...booked.plan,
+										plan_id: "pending",
+										progress: {
+											...booked.plan.progress,
+											remaining_shares: 0,
+											actionable_remaining_shares: 0,
+											confirmed_pending_shares: 400,
+										},
+									},
+								],
 						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
 					},
 				}),
@@ -148,6 +171,11 @@ describe("Reopening a dated signal", () => {
 		);
 		render(<SignalsPage />, { wrapper: createWrapper() });
 		const link = await screen.findByRole("link", { name: /乙账户.*2026-10-15.*卖出.*已登记 300.*余 400 股/ });
+		expect(screen.getByRole("region", { name: "跨日计划" })).toHaveTextContent("2 笔");
+		expect(screen.getByRole("link", { name: /待登记 400 股/ })).toHaveAttribute(
+			"href",
+			expect.stringContaining("plan_id=pending"),
+		);
 		expect(link).toHaveAttribute("href", expect.stringContaining("account_id=manual-b"));
 		expect(link).toHaveAttribute("href", expect.stringContaining("plan_id=prior-sell"));
 		expect(link).toHaveAttribute("href", expect.stringContaining(`plan_version=${booked.plan.plan_version}`));
@@ -975,7 +1003,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 			created_at: "2026-10-15T01:00:00Z",
 			updated_at: "2026-10-15T02:00:00Z",
 		};
-		const { result } = renderHook(
+		let currentPlan = stoppedPlan;
+		const { result, rerender } = renderHook(
 			() =>
 				useSignalsBatchBasket({
 					hasPendingReceipt: () => false,
@@ -991,8 +1020,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					riskPctStr: "1",
 					signals: [EXIT_SIGNAL as never, { ...EXIT_SIGNAL, strategy_id: "peer", signal_id: "peer-row" } as never],
 					selectedSignal: EXIT_SIGNAL as never,
-					selectedPlan: stoppedPlan,
-					getPlanForSignal: () => stoppedPlan,
+					selectedPlan: currentPlan,
+					getPlanForSignal: () => currentPlan,
 					getPlanForRow: () => ({ entry: "60", stop: "55", target: "70" }),
 					onFeedback: () => undefined,
 				}),
@@ -1015,6 +1044,43 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
 		expect(result.current.excludeRemainingSignalIds).toEqual([]);
 		expect(result.current.selectedBatchItems.map((row) => row.exclude_unconfirmed_remaining)).toEqual([false, false]);
+		currentPlan = {
+			...stoppedPlan,
+			plan_id: "p1",
+			plan_version: 1,
+			stopped_remaining_shares: 0,
+			progress: {
+				...stoppedPlan.progress,
+				booked_shares: 0,
+				remaining_shares: 700,
+				stopped_remaining_shares: 0,
+				actionable_remaining_shares: 700,
+			},
+		};
+		rerender();
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
+		expect(result.current.batchLines[1]).toMatchObject({ excluded: true, availableShares: 700 });
+		currentPlan = { ...currentPlan, plan_id: "p2" };
+		rerender();
+		expect(result.current.batchLines[1]).toMatchObject({ excluded: false, availableShares: 700 });
+		expect(result.current.reviewError).toContain("重新核对");
+		act(() => result.current.resetReview());
+		act(() => result.current.toggleBatchSelection(EXIT_SIGNAL.signal_id));
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
+		currentPlan = {
+			...currentPlan,
+			plan_version: 2,
+			progress: {
+				...currentPlan.progress,
+				confirmed_pending_shares: 300,
+				remaining_shares: 400,
+				actionable_remaining_shares: 400,
+			},
+		};
+		rerender();
+		expect(result.current.batchLines[0]).toMatchObject({ excluded: false, availableShares: 400 });
+		expect(result.current.selectedBatchItems[0]).toMatchObject({ confirmed_pending_shares: 300 });
+		expect(result.current.reviewError).toContain("重新核对");
 	});
 
 	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {

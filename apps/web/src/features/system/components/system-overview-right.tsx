@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
@@ -57,6 +58,13 @@ export function SystemOverviewRight({
 	onStartBootstrap,
 	onPruneIntradayCache,
 }: SystemOverviewRightProps) {
+	const [startReady, setStartReady] = useState(true);
+	const [endReady, setEndReady] = useState(true);
+	const invalidRange =
+		!startReady ||
+		!endReady ||
+		!bootstrapStartDate ||
+		(bootstrapEndDate !== "" && bootstrapEndDate < bootstrapStartDate);
 	const backupOutlook =
 		health.core_backup_estimated_bytes != null &&
 		health.core_backup_required_free_bytes != null &&
@@ -394,7 +402,7 @@ export function SystemOverviewRight({
 						size="xs"
 						variant="outline"
 						data-testid="system-bootstrap-start-btn"
-						disabled={bootstrapPending || bootstrapStatus?.status === "running" || !bootstrapStartDate}
+						disabled={bootstrapPending || bootstrapStatus?.status === "running" || invalidRange}
 						onClick={onStartBootstrap}
 					>
 						{bootstrapStatus?.status === "running" ? "回补中…" : bootstrapPending ? "启动中…" : "启动历史回补"}
@@ -408,6 +416,7 @@ export function SystemOverviewRight({
 							testId="system-bootstrap-start-date"
 							value={bootstrapStartDate}
 							onChange={onBootstrapStartDateChange}
+							onDraftReadyChange={setStartReady}
 						/>
 					</div>
 					<div className="space-y-1">
@@ -417,9 +426,11 @@ export function SystemOverviewRight({
 							testId="system-bootstrap-end-date"
 							value={bootstrapEndDate}
 							onChange={onBootstrapEndDateChange}
+							onDraftReadyChange={setEndReady}
 						/>
 					</div>
 				</div>
+				{invalidRange && <p className="mt-1 text-(--status-warn-fg)">请补全有效日期，起始日不能晚于截至日。</p>}
 				{bootstrapStatus && (
 					<div className="mt-2 space-y-1">
 						<p data-testid="system-bootstrap-summary" className="font-data tabular-nums text-(--text-secondary)">

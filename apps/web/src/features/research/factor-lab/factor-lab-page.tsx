@@ -41,6 +41,7 @@ import {
 	useFactorPresets,
 	useFactorSchemaDictionary,
 } from "../hooks/use-factor-lab";
+import { useUniverseReadIssue } from "../hooks/use-universe-readiness";
 import { useUniverseMembers, useUniverses } from "../hooks/use-universes";
 import { factorLabQueries } from "../queries/factor-lab-queries";
 import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
@@ -284,18 +285,11 @@ export function FactorLabPage({
 	const originalCutoff = study?.end_date ?? initialResume?.endDate;
 	const samePool = originalPoolId && requestedUniverseId === originalPoolId;
 	const scope = JSON.stringify([requestedUniverseId, effectiveWindow.end, memberDigest]);
-	function poolReadFailure() {
-		if (!requestedUniverseId) return null;
-		if (universesQuery.isFetching) return "正在重查资产池目录";
-		if (universesQuery.isError || universesQuery.isPaused) return "资产池目录读取失败";
-		if (pendingUniverse) return `原资产池 ${pendingUniverse} 尚未匹配`;
-		if (universeMembersQuery.isFetching || universeMembersQuery.isLoading) return "正在核对截止日成员";
-		if (universeMembersQuery.isError || universeMembersQuery.isPaused || !universeMembersQuery.data)
-			return "截止日成员读取失败";
-		if (!members) return `资产池「${selectedUniverse?.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只）`;
-		return null;
-	}
-	const poolReadIssue = poolReadFailure();
+	const poolReadIssue =
+		useUniverseReadIssue(requestedUniverseId, universesQuery, universeMembersQuery) ??
+		(selectedUniverse && !members
+			? `资产池「${selectedUniverse.name}」在截止日 ${effectiveWindow.end} 无有效成员（0 只）`
+			: null);
 	function originalMembersIssue() {
 		if (!samePool || poolReadIssue) return null;
 		if (originalCutoff !== effectiveWindow.end) return "截止日已变化";
@@ -1179,6 +1173,7 @@ export function FactorLabPage({
 			/>
 
 			<FactorUniverseDrawer
+				key={JSON.stringify([requestedUniverseId, effectiveWindow.end])}
 				open={universeDrawerOpen}
 				originalPool={originalPool}
 				onOpenChange={setUniverseDrawerOpen}

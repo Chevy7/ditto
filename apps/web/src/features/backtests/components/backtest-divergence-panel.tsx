@@ -9,6 +9,7 @@ import {
 	type SavedComparisonEvidenceResponse,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import { comparisonFee, comparisonFeeDelta } from "../lib/comparison-fees";
 import { divergenceLabel } from "../lib/divergence-readings";
 import { backtestCompareDivergenceQueryOptions } from "../queries/backtest-queries";
 
@@ -89,15 +90,6 @@ function fmtSignedPp(val: number | null | undefined): string {
 	if (val === null || val === undefined || !Number.isFinite(val)) return "—";
 	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
 	return `${sign}${Math.abs(val).toFixed(2)} pp`;
-}
-
-function fmtCny(val: number): string {
-	return `¥${val.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function fmtSignedCny(val: number): string {
-	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
-	return `${sign}¥${Math.abs(val).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 interface DualCalendarSeriesChartProps {
@@ -638,13 +630,13 @@ export function BacktestDivergencePanel({
 									<tr key={item.key} className={item.key === "total_cost" ? "bg-(--surface-canvas) font-semibold" : ""}>
 										<td className="px-2.5 py-1.5 font-sans text-(--text-primary)">{item.label}</td>
 										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-											{fmtCny(costs.baseline[item.key])}
+											¥{comparisonFee(costs.baseline[item.key])}
 										</td>
 										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-											{fmtCny(costs.variant[item.key])}
+											¥{comparisonFee(costs.variant[item.key])}
 										</td>
 										<td className="px-2.5 py-1.5 text-right text-(--text-primary)">
-											{fmtSignedCny(costs.delta[item.key])}
+											{comparisonFeeDelta(costs.delta[item.key], "¥")}
 										</td>
 									</tr>
 								))}
