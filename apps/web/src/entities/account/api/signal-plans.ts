@@ -37,7 +37,7 @@ export interface ListSignalPlansParams {
 		| {
 				readonly asOfDate: string;
 				readonly phase: "PRE_OPEN" | "POST_CLOSE";
-				readonly historical?: boolean;
+				readonly historical: boolean;
 				/** Undefined requests verification from the journal. Null means the supplied snapshot was unverifiable. */
 				readonly ledgerHash?: string | null | undefined;
 		  }
@@ -332,9 +332,12 @@ export async function stopSignalPlanRemaining(
 	});
 }
 
-export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
+export async function deleteSignalPlan(
+	planId: string,
+	guard: { readonly account_id: string; readonly expected_plan_version: number },
+): Promise<DeleteReceipt> {
 	return apiClient.delete("/api/v1/portfolio/signal-plans/{plan_id}", {
-		params: { path: { plan_id: planId } },
+		params: { path: { plan_id: planId }, query: guard },
 	});
 }
 
@@ -485,7 +488,7 @@ export interface SizingCapitalBasisResult {
 	readonly paperOptions: readonly SizingPaperOption[];
 }
 
-function ledgerDay(day: string, preOpen: boolean) {
+export function ledgerDay(day: string, preOpen: boolean) {
 	const bound = new Date(`${day}T00:00:00Z`);
 	if (preOpen) bound.setUTCDate(bound.getUTCDate() - 1);
 	return bound.toISOString().slice(0, 10);

@@ -534,17 +534,17 @@ describe("signal-plans API adapter", () => {
 		await unvetoSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 3 });
 		expect(unvetoBody).toEqual({ account_id: "manual-live", expected_plan_version: 3 });
 
-		let deleteSeen = false;
+		let deleteQuery: Record<string, string> = {};
 		server.use(
-			http.delete("/api/v1/portfolio/signal-plans/plan-1", () => {
-				deleteSeen = true;
+			http.delete("/api/v1/portfolio/signal-plans/plan-1", ({ request }) => {
+				deleteQuery = Object.fromEntries(new URL(request.url).searchParams);
 				return HttpResponse.json({
-					data: { deleted: true, id: "plan-1" },
+					data: { deleted: true, deleted_id: "plan-1" },
 				});
 			}),
 		);
-		const del = await deleteSignalPlan("plan-1");
-		expect(deleteSeen).toBe(true);
+		const del = await deleteSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 4 });
+		expect(deleteQuery).toEqual({ account_id: "manual-live", expected_plan_version: "4" });
 		expect(del.deleted).toBe(true);
 
 		// Empty manual accounts falls through to paper options -> hypothetical (also tests omitted asOfDate)

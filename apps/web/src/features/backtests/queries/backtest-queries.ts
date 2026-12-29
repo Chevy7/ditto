@@ -107,11 +107,12 @@ export function backtestRunDetailQueryOptions(
 		refetchInterval: pollInProgress
 			? (query) => {
 					if (!isBacktestInProgress(query.state.data?.status)) return false;
-					// Only the first three successful reads of a studio run can trigger a short wait.
-					// The shared query keeps this bound across focus changes and reopens.
-					return pollInProgress === "studio" && query.state.status === "success" && query.state.dataUpdateCount <= 3
-						? 500
-						: 2000;
+					// Split the first two-second interval only. Keep the normal cadence for long runs.
+					if (pollInProgress === "studio" && query.state.status === "success") {
+						if (query.state.dataUpdateCount === 1) return 500;
+						if (query.state.dataUpdateCount === 2) return 1500;
+					}
+					return 2000;
 				}
 			: false,
 		...(retry === "inherit" ? {} : { retry: retry ?? false }),

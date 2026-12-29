@@ -34,6 +34,21 @@ const chart: InstrumentChart = {
 };
 
 describe("同一标签页的看图记录", () => {
+	it("同一计划重开时忽略临时勾选凭证，仍区分原始信号和代际", () => {
+		const href = `${signal.returnTo}&signal_id=s1`;
+		const first = { ...signal, returnTo: `${href}&review_key=one` };
+		const later = { ...signal, returnTo: `${href}&review_key=two` };
+		const key = chartVisitKey(first, clock);
+		if (!key) throw Error("需要计划身份");
+		chartVisit(key, "weekly", "snapshot").onViewClose(windowState);
+		expect(previousChartVisit(chartVisitKey(later, clock))?.view).toEqual(windowState);
+		expect(chartVisitKey({ ...later, returnTo: href }, clock)).toEqual(key);
+		for (const url of [href.replace("s1", "s2"), href.replace("18", "19")]) {
+			expect(chartVisitKey({ ...later, returnTo: url }, clock)).not.toEqual(key);
+		}
+		expect(later.returnTo).toBe(`${href}&review_key=two`);
+	});
+
 	it("只恢复同一证券、来源、计划版本、账户、观察日、业务钟与代际", () => {
 		const key = chartVisitKey(signal, clock);
 		if (!key) throw Error("需要完整信号来源");

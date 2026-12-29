@@ -123,6 +123,48 @@ describe("Today v2 (HomePage)", () => {
 		expect(screen.queryByRole("link", { name: /激活策略/ })).toBeNull();
 		expect(screen.getByTestId("today-hero-band")).toHaveTextContent("原因待核");
 	});
+	it("次日才否决的未建计划信号仍在历史待办，返回实时再按当前否决移除", async () => {
+		const date = "2026-10-15";
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:id/ledger", ({ params }) =>
+				HttpResponse.json({
+					data: { snapshot: { account_id: params["id"], account_kind: "manual", as_of: date, ledger_hash: "d" } },
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [], ledger_hash: "d" } })),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: date,
+						has_package: true,
+						active_strategy_count: 1,
+						veto_count: 1,
+						signals: [
+							{
+								signal_date: date,
+								signal_id: "unplanned",
+								instrument_id: 1000001,
+								direction: "buy",
+								name: "贵州茅台",
+								is_vetoed: true,
+								veto_reason_code: "Minefield_Event",
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<HomePage />, { wrapper: createWrapper() });
+		const badge = await screen.findByTestId("today-signal-badge");
+		expect(badge).toHaveTextContent("1 笔待核对");
+		expect(badge).toHaveTextContent("历史独立否决未核");
+		expect(badge).toHaveAttribute("href", expect.stringContaining("signal_id=unplanned"));
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(await screen.findByText(/1 笔已处理/)).toBeVisible();
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
+	});
 	it("不把补录后的计划进度带入同一时相的历史待办", async () => {
 		const date = "2026-10-15";
 		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");

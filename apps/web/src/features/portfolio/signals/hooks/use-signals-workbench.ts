@@ -5,6 +5,7 @@ import {
 	indexSignalPlans,
 	needsSignalReview,
 	type SignalPlanDetailResponse,
+	type SignalQueueRow,
 	signalPackageQuery,
 	useSignalPlansProgress,
 } from "@/entities/account";
@@ -17,12 +18,8 @@ import {
 import { useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import {
-	type PreOpenCheckItemResponse,
-	type PreOpenCheckResponse,
-	runSignalsPreOpenCheck,
-	type TodaySignalRowResponse,
-} from "../../api/signals";
+import { type PreOpenCheckItemResponse, type PreOpenCheckResponse, runSignalsPreOpenCheck } from "../../api/signals";
+import type { PendingPlanReceipt } from "../model/pending-plan-receipt";
 import { receiptConflict, type SignalReceipt } from "../model/signal-receipt";
 import {
 	DEFAULT_1R_RISK_PCT,
@@ -171,14 +168,6 @@ export function useSignalsWorkbench(
 		}),
 	);
 
-	const vetoesQuery = useQuery(
-		signalsQueries.vetoes({
-			signalDate,
-			clockMode,
-			clockAsOfDate,
-		}),
-	);
-
 	const strategyFilterOptions = useMemo(() => {
 		const raw = signalsQuery.data?.signals ?? [];
 		const map = new Map<string, { readonly id: string; readonly name: string; readonly isPortfolio: boolean }>();
@@ -212,7 +201,7 @@ export function useSignalsWorkbench(
 		[signalsQuery.data?.signals, plansProgress.plans],
 	);
 	const getPlanForSignal = useCallback(
-		(row: TodaySignalRowResponse): SignalPlanDetailResponse | null => planIndex.bySignal.get(row.signal_id) ?? null,
+		(row: SignalQueueRow): SignalPlanDetailResponse | null => planIndex.bySignal.get(row.signal_id) ?? null,
 		[planIndex],
 	);
 	const [showAll, setShowAll] = useState(false);
@@ -268,6 +257,34 @@ export function useSignalsWorkbench(
 		plansProgress.query.isSuccess &&
 		!plansProgress.query.isFetching;
 	const focusedId = selectedSignalId ?? signals[0]?.signal_id;
+	// A final fill drops out of Today's queue. Keep verification with the original account
+	// and signal even if a failed refresh or a change of selection unmounts its panel.
+	const [pendingReceipts, setPendingReceipts] = useState(() => new Map<string, PendingPlanReceipt>());
+	const keyForSignal = useCallback(
+		(id: string | undefined) => JSON.stringify([effectiveManualId, signalDate, id]),
+		[effectiveManualId, signalDate],
+	);
+	const rowWriteBlocked = useCallback(
+		(id: string) => planIndex.unresolved.has(id) || pendingReceipts.has(keyForSignal(id)),
+		[planIndex.unresolved, pendingReceipts, keyForSignal],
+	);
+	const receiptKey = keyForSignal(focusedId);
+	const pendingReceipt = pendingReceipts.get(receiptKey) ?? null;
+	const updateReceipt = useCallback(
+		(value: PendingPlanReceipt | null) => {
+			setPendingReceipts((prev) => {
+				const next = new Map(prev);
+				if (value) next.set(receiptKey, value);
+				else next.delete(receiptKey);
+				return next;
+			});
+		},
+		[receiptKey],
+	);
+	const verifyingRow =
+		pendingOnly && pendingReceipt
+			? signalsQuery.data?.signals.find((row) => row.signal_id === focusedId && row.signal_date === signalDate)
+			: undefined;
 	const conflict =
 		focusedId && planIndex.unresolved.has(focusedId)
 			? "计划归属或方向不明"
@@ -284,9 +301,9 @@ export function useSignalsWorkbench(
 			conflict
 				? null
 				: selectedSignalId
-					? (signals.find((s) => s.signal_id === selectedSignalId) ?? null)
+					? (signals.find((s) => s.signal_id === selectedSignalId) ?? verifyingRow ?? null)
 					: (signals[0] ?? null),
-		[selectedSignalId, signals, conflict],
+		[selectedSignalId, signals, conflict, verifyingRow],
 	);
 	const selectedPlan = selectedSignal ? getPlanForSignal(selectedSignal) : null;
 	const selectedHasConfirmedPending = Boolean(selectedPlan?.confirmed_pending);
@@ -502,6 +519,8 @@ export function useSignalsWorkbench(
 
 	return {
 		clockAsOfDate,
+		planReceipt: { pending: pendingReceipt, update: updateReceipt },
+		rowWriteBlocked,
 		factsPending,
 		factsError,
 		retryFacts,
@@ -522,6 +541,7 @@ export function useSignalsWorkbench(
 		setSignalDate: (rawDate: string) => {
 			const clamped = isHistoricalReadOnly && clockAsOfDate && rawDate > clockAsOfDate ? clockAsOfDate : rawDate;
 			setSignalDateState(clamped);
+			setFeedback(null);
 			setSelectedSignalId(null);
 			preOpenSeqRef.current += 1;
 			setPreOpenResult(null);
@@ -533,6 +553,7 @@ export function useSignalsWorkbench(
 		effectiveManualId,
 		setManualAccountId: (id: string) => {
 			setManualAccountIdState(id);
+			setFeedback(null);
 			preOpenSeqRef.current += 1;
 			setPreOpenResult(null);
 			setCheckedMicrostructure(null);
@@ -555,7 +576,6 @@ export function useSignalsWorkbench(
 		showMorningAuctionPill,
 		anomalyCount,
 		signalsQuery,
-		vetoesQuery,
 		signals,
 		baseSignals,
 		selectedSignal,

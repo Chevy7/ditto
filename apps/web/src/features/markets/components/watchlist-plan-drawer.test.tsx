@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -163,6 +163,67 @@ describe("WatchlistPage — SQLite Persistence, PriceRuler, Thesis Editing & QDI
 		await waitFor(() => expect(saved).toHaveTextContent("已在自选"));
 		expect(added).toBe(true);
 		expect(await screen.findByTestId("watchlist-plan-progress-1000001")).toBeInTheDocument();
+	});
+
+	it("withholds late edits and both sources of cross-account progress until returning to live", async () => {
+		const user = userEvent.setup();
+		const input = {
+			plan_id: "late-watchlist",
+			account_id: "manual-a",
+			signal_date: "2026-12-14",
+			basis_close_date: "2026-12-11",
+			earliest_executable_date: "2026-12-14",
+			instrument_id: 1000001,
+			side: "sell" as const,
+			planned_shares: 700,
+			plan_price: 60,
+		};
+		await upsertSignalPlan(input);
+		const plan = await confirmSignalPlanLeg(input.plan_id, { shares: 300, price: 60, executed_at: "10:15:00" });
+		const items = await batchUpsertWatchlistItems([{ instrument_id: 1000001, sort_order: 0 }]);
+		expect(items[0]?.today_plan_progress?.confirmed_pending_shares).toBe(300);
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({
+					data: {
+						plans: [{ ...plan, created_at: "2026-12-14T08:45:00+08:00", updated_at: "2026-12-15T09:00:00+08:00" }],
+						ledger_hash: null,
+					},
+				}),
+			),
+		);
+		render(
+			<WatchlistPage
+				resolveEntry={async (id) => MOCK_ENTRIES[id]!}
+				searchCatalog={async () => ({ items: Object.values(MOCK_ENTRIES), total: 2 })}
+				observationQuery={{
+					data: { stock: "2026-12-15", etf: "2026-12-15", commonDate: "2026-12-15" },
+					isLoading: false,
+					isError: false,
+					refetch: vi.fn(),
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByTestId("watchlist-plan-progress-1000001")).toHaveTextContent("待登记 300 股");
+		expect(await screen.findByText("今日关联计划进度")).toBeVisible();
+		act(() => useQueryClockStore.getState().enterHistorical("2026-12-14", "POST_CLOSE"));
+		await screen.findByRole("button", { name: "重试读取计划" });
+		expect(screen.queryByTestId("watchlist-plan-progress-1000001")).toBeNull();
+		expect(screen.queryByText("今日关联计划进度")).toBeNull();
+		expect(screen.queryByRole("button", { name: /快看已有计划/ })).toBeNull();
+		act(() => useQueryClockStore.getState().enterHistorical("2026-12-15", "PRE_OPEN"));
+		await user.click(await screen.findByRole("button", { name: /快看已有计划.*1/ }));
+		const saved = await screen.findByTestId("watchlist-saved-late-watchlist");
+		expect(saved).toHaveTextContent("卖出 700 股");
+		expect(saved).toHaveTextContent("账户 manual-a");
+		expect(saved).not.toHaveTextContent("待登记 300 股");
+		expect(screen.queryByTestId("watchlist-plan-progress-1000001")).toBeNull();
+		expect(screen.queryByText("今日关联计划进度")).toBeNull();
+		await user.keyboard("{Escape}");
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(await screen.findByTestId("watchlist-plan-progress-1000001")).toHaveTextContent("待登记 300 股");
+		expect(await screen.findByText("今日关联计划进度")).toBeVisible();
 	});
 
 	it("loads SQLite watchlist items, renders PriceRuler + thesis editing, preserves QDII T+1 lag label, and syncs linked today plan progress", async () => {

@@ -7,7 +7,6 @@ import { tradingKeys } from "../../api/query-keys";
 import {
 	adaptLotDiagnosticsToViewModel,
 	diagnoseSignalBasketLots,
-	fetchSignalVetoes,
 	fetchStrategyGenerationDiff,
 } from "../../api/signals";
 import { mapStrategyGenerationDiffDtoToViewModel } from "../model/generation-diff-view-model";
@@ -46,20 +45,6 @@ export const signalsQueries = {
 			retry: false,
 		});
 	},
-	vetoes: (params: {
-		readonly signalDate: string;
-		readonly clockMode: string;
-		readonly clockAsOfDate?: string | null | undefined;
-	}) =>
-		queryOptions({
-			queryKey: [
-				...signalsKeys.vetoes({ startDate: params.signalDate, endDate: params.signalDate }),
-				params.clockMode,
-				params.clockAsOfDate ?? "",
-			] as const,
-			queryFn: () => fetchSignalVetoes({ startDate: params.signalDate, endDate: params.signalDate }),
-			enabled: Boolean(params.signalDate),
-		}),
 	generationDiff: (params: {
 		readonly strategyId: string;
 		readonly signalDate?: string | undefined;

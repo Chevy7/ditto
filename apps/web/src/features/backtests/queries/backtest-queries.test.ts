@@ -51,7 +51,7 @@ const BASE_RUN: BacktestRun = {
 };
 
 describe("backtestQueries & run-display helpers", () => {
-	it("bounds the shorter studio status checks to three reads, shares the cache, and stops on completion", () => {
+	it("adds one early studio check without missing the two-second check, shares the cache, and stops on completion", () => {
 		const client = new QueryClient();
 		const studio = observedBacktestRunQueryOptions("bt-1", "studio");
 		const original = observedBacktestRunQueryOptions("bt-1", "follow");
@@ -59,7 +59,7 @@ describe("backtestQueries & run-display helpers", () => {
 		const interval = () => typeof studio.refetchInterval === "function" && studio.refetchInterval(status);
 		expect(studio.queryKey).toEqual(original.queryKey);
 		expect(interval()).toBe(false);
-		for (const ms of [500, 500, 500, 2000, 2000]) {
+		for (const ms of [500, 1500, 2000, 2000]) {
 			client.setQueryData(studio.queryKey, { ...BASE_RUN, status: "running" });
 			expect(interval()).toBe(ms);
 			expect(typeof original.refetchInterval === "function" && original.refetchInterval(status)).toBe(2000);

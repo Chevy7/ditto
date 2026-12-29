@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { computeLocalPreTrade1R } from "@/components/data";
-import type { BatchSignalItemRequest, SignalPlanDetailResponse } from "@/entities/account";
+import type { BatchSignalItemRequest, SignalPlanDetailResponse, SignalQueueRow } from "@/entities/account";
 import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { QuantDecimal } from "@/lib/quant-decimal";
 import { downloadTextBlob } from "../../accounts/lib/download";
-import type { TodaySignalRowResponse } from "../../api/signals";
 import {
 	formatOrderBasketCsv,
 	ORDER_BASKET_FORMAT_OPTIONS,
@@ -48,11 +47,11 @@ export interface UseSignalsBatchBasketOptions {
 	readonly effectiveStartingCash: number;
 	readonly effectiveCapitalNum: number;
 	readonly riskPctStr: string;
-	readonly signals: readonly TodaySignalRowResponse[];
-	readonly selectedSignal: TodaySignalRowResponse | null;
+	readonly signals: readonly SignalQueueRow[];
+	readonly selectedSignal: SignalQueueRow | null;
 	readonly selectedPlan: SignalPlanDetailResponse | null;
-	readonly getPlanForSignal: (row: TodaySignalRowResponse) => SignalPlanDetailResponse | null;
-	readonly getPlanForRow: (row: TodaySignalRowResponse) => SignalPlanParams;
+	readonly getPlanForSignal: (row: SignalQueueRow) => SignalPlanDetailResponse | null;
+	readonly getPlanForRow: (row: SignalQueueRow) => SignalPlanParams;
 	readonly onFeedback: (feedback: SignalFeedback) => void;
 }
 
@@ -119,7 +118,7 @@ export function useSignalsBatchBasket({
 		});
 	};
 	const buildBatchItemForRow = useCallback(
-		(row: TodaySignalRowResponse): BatchSignalItemRequest => {
+		(row: SignalQueueRow): BatchSignalItemRequest => {
 			const plan = getPlanForSignal(row);
 			const localParams = getPlanForRow(row);
 			const entryNum = Number(localParams.entry);

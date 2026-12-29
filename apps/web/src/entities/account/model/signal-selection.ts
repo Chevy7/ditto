@@ -1,5 +1,13 @@
-import type { TodaySignalRowResponse as QueueRow } from "../api/signal-packages";
+import type { TodaySignalRowResponse } from "../api/signal-packages";
 import type { SignalPlanDetailResponse } from "../api/signal-plans";
+
+/** Null means the standalone veto cannot be verified for this account and clock. */
+export type QueueRow =
+	| TodaySignalRowResponse
+	| (Omit<TodaySignalRowResponse, "is_vetoed" | "veto_reason_code"> & {
+			readonly is_vetoed: null;
+			readonly veto_reason_code: null;
+	  });
 
 export function encodeSignalIds(ids: readonly string[]) {
 	return ids.map((id) => encodeURIComponent(id)).join(",");

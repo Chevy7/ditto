@@ -130,20 +130,32 @@ export function WatchlistPage({
 	const listReady = sqliteItemsQuery.isSuccess;
 	const [clearSelection, setClearSelection] = useState<readonly number[]>([]);
 	const listUpdated = sqliteItemsQuery.dataUpdatedAt;
+	const isHistoricalClock = clockMode === "historical";
+	const planDate = isHistoricalClock ? clockAsOfDate : clockLiveDate;
 	const signalPlansProgress = useSignalPlansProgress({
-		enabled: !!clockKey.asOfDate,
-		valuation: clockKey.asOfDate ? { asOfDate: clockKey.asOfDate, phase: clockKey.phase } : undefined,
+		enabled: !!planDate,
+		isReopening: true,
+		valuation: planDate ? { asOfDate: planDate, phase: clockKey.phase, historical: isHistoricalClock } : undefined,
 	});
 	const [showPlans, setShowPlans] = useState(false);
 	const planTrigger = useRef<HTMLButtonElement>(null);
-	const { plans, query: planQuery } = signalPlansProgress;
+	const { query: planQuery } = signalPlansProgress;
+	const plansReady = !!planDate && planQuery.isSuccess && planQuery.fetchStatus === "idle";
+	const plans = plansReady ? signalPlansProgress.plans : [];
+	// This cross-account read verifies versions only. The local item also embeds live progress.
+	const liveProgress = plansReady && !isHistoricalClock ? signalPlansProgress.byInstrumentId : undefined;
 	const planNames = useInstrumentLabels(showPlans ? plans.map((p) => p.instrument_id) : []);
 
 	const sqliteItemById = useMemo(() => {
 		const map = new Map<number, WatchlistItemResponse>();
-		for (const item of sqliteItemsQuery.data ?? []) map.set(item.instrument_id, item);
+		for (const item of sqliteItemsQuery.data ?? []) {
+			map.set(
+				item.instrument_id,
+				!liveProgress && item.today_plan_progress ? { ...item, today_plan_progress: null } : item,
+			);
+		}
 		return map;
-	}, [sqliteItemsQuery.data]);
+	}, [sqliteItemsQuery.data, liveProgress]);
 
 	const ids = useMemo<number[]>(() => {
 		const seen = new Set<number>();
@@ -232,7 +244,6 @@ export function WatchlistPage({
 		return map;
 	}, [quotesQuery.data]);
 
-	const isHistoricalClock = clockKey.mode === "historical";
 	const stockLatestDate = isHistoricalClock
 		? (quotesQuery.data?.asset_class_latest_dates?.["stock"] ?? null)
 		: (quotesQuery.data?.asset_class_latest_dates?.["stock"] ?? observationQuery.data?.stock ?? null);
@@ -387,6 +398,15 @@ export function WatchlistPage({
 		</div>
 	);
 
+	const planNotice = planQuery.isError ? (
+		<Button size="xs" variant="outline" onClick={() => void planQuery.refetch()}>
+			重试读取计划
+		</Button>
+	) : !plansReady ? (
+		<span>计划结果未到</span>
+	) : plans.length === 0 ? (
+		<span>暂无执行计划</span>
+	) : null;
 	const leftPane = (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div data-info-level="l1" data-info-unit="watchlist-summary">
@@ -414,15 +434,7 @@ export function WatchlistPage({
 						<span className="font-data text-xs text-(--text-secondary)">J/K 聚焦 · Space 联动 K 线 · P 切对齐</span>
 					</HairlineBandCell>
 					<HairlineBandCell label="执行计划">
-						{planQuery.isError ? (
-							<Button size="xs" variant="outline" onClick={() => void planQuery.refetch()}>
-								重试读取计划
-							</Button>
-						) : planQuery.isPending ? (
-							<span>计划结果未到</span>
-						) : plans.length === 0 ? (
-							<span>暂无执行计划</span>
-						) : (
+						{planNotice ?? (
 							<Button
 								ref={planTrigger}
 								type="button"
@@ -497,7 +509,7 @@ export function WatchlistPage({
 								key={id}
 								instrumentId={id}
 								sqliteItem={sqliteItemById.get(id)}
-								syncedPlan={signalPlansProgress.byInstrumentId.get(id)}
+								syncedPlan={liveProgress?.get(id)}
 								mode={mode}
 								commonTradeDate={commonTradeDate}
 								marketLatestDate={marketLatestDate}
@@ -539,7 +551,7 @@ export function WatchlistPage({
 			instrumentId={selectedId}
 			instrument={selectedId !== null ? resolvedMeta[selectedId] : undefined}
 			sqliteItem={selectedId !== null ? sqliteItemById.get(selectedId) : undefined}
-			syncedPlan={selectedId !== null ? signalPlansProgress.byInstrumentId.get(selectedId) : undefined}
+			syncedPlan={selectedId !== null ? liveProgress?.get(selectedId) : undefined}
 			quoteItem={selectedQuote}
 			liveQuote={
 				selectedId !== null && liveQuotes.isActive ? liveQuotes.quoteByInstrumentId.get(selectedId) : undefined
@@ -586,9 +598,11 @@ export function WatchlistPage({
 					<SheetHeader>
 						<SheetTitle>已有执行计划</SheetTitle>
 						<SheetDescription>
-							各账户已保存的计划 · {isHistoricalClock ? "独立于历史行情，按计划原日期显示" : "计划价与行情分列"}
+							各账户已保存的计划 ·{" "}
+							{isHistoricalClock ? "仅列该时点可见的版本，登记进度请按账户核对" : "计划价与行情分列"}
 						</SheetDescription>
 					</SheetHeader>
+					{planNotice}
 					<ul className="divide-y divide-(--border-subtle) px-4 text-sm">
 						{plans.map((plan) => {
 							const id = plan.instrument_id;
@@ -616,8 +630,9 @@ export function WatchlistPage({
 										)}
 									</div>
 									<p className="font-tabular">
-										{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股 · 计划价 ¥{plan.plan_price} ·{" "}
-										{plan.status === "blocked" ? "已拦截" : formatPlanProgressShort(plan.progress)}
+										{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股 · 计划价 ¥{plan.plan_price}
+										{!isHistoricalClock &&
+											` · ${plan.status === "blocked" ? "已拦截" : formatPlanProgressShort(plan.progress)}`}
 									</p>
 									<p className="text-(--text-secondary)">
 										信号 {plan.signal_date} · 最早 {plan.earliest_executable_date}

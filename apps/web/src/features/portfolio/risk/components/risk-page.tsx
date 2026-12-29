@@ -38,7 +38,7 @@ import {
 	riskEvidence,
 	riskPlanTrade,
 } from "../model/risk-view-model";
-import { riskQueries } from "../queries/risk-queries";
+import { HistoricalRiskMismatch, riskQueries } from "../queries/risk-queries";
 import { RiskExposureRuler } from "./risk-exposure-ruler";
 import { RiskTailSection } from "./risk-tail-section";
 
@@ -235,6 +235,7 @@ export function RiskPage({
 		comparison: BatchSimulateResponse;
 	} | null>(null);
 	const restored =
+		!isHistoricalReadOnly &&
 		!isRevaluedLatest &&
 		!beyondSnapshot &&
 		original &&
@@ -257,7 +258,7 @@ export function RiskPage({
 		}),
 	);
 
-	const rawOverview = restored?.overview ?? riskQuery.data;
+	const rawOverview = restored?.overview ?? (riskQuery.isSuccess ? riskQuery.data : undefined);
 	const overview =
 		rawOverview && isHistoricalReadOnly && clockAsOfDate && rawOverview.as_of_date > clockAsOfDate
 			? undefined
@@ -265,12 +266,20 @@ export function RiskPage({
 
 	const { plans, query: plansQuery } = useSignalPlansProgress({
 		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
-		enabled: Boolean(!restored && overview && effectiveAccountId && !isConsolidatedManual && !beyondSnapshot),
-		valuation: { asOfDate, phase, ledgerHash: overview?.ledger_hash },
+		enabled: Boolean(
+			!restored &&
+				overview &&
+				overview.account_state !== "missing_account" &&
+				effectiveAccountId &&
+				!isConsolidatedManual &&
+				!beyondSnapshot,
+		),
+		isReopening: isHistoricalReadOnly,
+		valuation: { asOfDate, phase, historical: isHistoricalReadOnly, ledgerHash: overview?.ledger_hash },
 	});
 	const plansReady = Boolean(
 		restored ||
-			(overview && !plansQuery.isPending && !plansQuery.isFetching && !plansQuery.isError && !riskQuery.isFetching),
+			(overview && plansQuery.isSuccess && plansQuery.fetchStatus === "idle" && riskQuery.fetchStatus === "idle"),
 	);
 	const selectPlan = (plan: SignalPlanDetailResponse) => {
 		if (onSelectPlan) onSelectPlan(plan, { asOf: asOfDate, phase, generation: overview?.lake_generation_id });
@@ -371,7 +380,7 @@ export function RiskPage({
 				}
 			: null;
 
-	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}|${scenarioMode}|${trade?.shares}|${trade?.price}`;
+	const scenarioContextKey = `${clockMode}|${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}|${scenarioMode}|${trade?.shares}|${trade?.price}`;
 
 	const startingCashForCompare = useMemo(() => {
 		if (!overview || overview.account_state === "missing_account") return 0;
@@ -386,6 +395,7 @@ export function RiskPage({
 
 	const sameOriginQuery = useQuery(
 		riskQueries.sameOriginComparison({
+			clockMode,
 			effectiveAccountId,
 			asOfDate,
 			phase,
@@ -419,7 +429,9 @@ export function RiskPage({
 		!beyondSnapshot;
 	const sameOrigin = showPlan
 		? (restored?.comparison ??
-			(plansReady && !sameOriginQuery.isFetching && sameOriginQuery.isSuccess ? sameOriginQuery.data : undefined))
+			(plansReady && sameOriginQuery.fetchStatus === "idle" && sameOriginQuery.isSuccess
+				? sameOriginQuery.data
+				: undefined))
 		: undefined;
 	const selectedRisk = sameOrigin?.single_position_risks?.find((r) => r.instrument_id === focusedPlan?.instrument_id);
 	const selectedSector = selectedRisk?.industry;
@@ -678,7 +690,8 @@ export function RiskPage({
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : (!restored && riskQuery.isError) || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
-					风险总览{readFailure(riskQuery.error)}{" "}
+					风险总览
+					{riskQuery.error instanceof HistoricalRiskMismatch ? riskQuery.error.message : readFailure(riskQuery.error)}{" "}
 					<button
 						type="button"
 						className="underline underline-offset-2 mr-2"
@@ -693,6 +706,7 @@ export function RiskPage({
 				<>
 					{!isConsolidatedManual &&
 						effectiveAccountId &&
+						overview.account_state !== "missing_account" &&
 						!plansReady &&
 						(plansQuery.isError ? (
 							<p role="alert" className="p-3">

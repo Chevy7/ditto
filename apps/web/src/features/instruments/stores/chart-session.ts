@@ -13,6 +13,15 @@ interface Visit {
 // A bounded history for this running tab. No bars, prices or account data go to disk.
 const visits = createStore(() => new Map<string, Visit>());
 
+// The basket handoff key changes on every mount. Navigation still needs the original URL.
+function signalOrigin(returnTo: string | undefined) {
+	const prefix = "/portfolio/signals?";
+	if (!returnTo?.startsWith(prefix)) return returnTo;
+	const query = new URLSearchParams(returnTo.slice(prefix.length));
+	query.delete("review_key");
+	return prefix + query.toString();
+}
+
 export function chartVisitKey(
 	source: InstrumentPlanSource & { readonly id: string; readonly returnTo?: string | undefined },
 	clock: QueryClockKey,
@@ -27,7 +36,7 @@ export function chartVisitKey(
 		source.accountId,
 		source.planId,
 		source.planVersion,
-		source.returnTo,
+		source.source === "signals" ? signalOrigin(source.returnTo) : source.returnTo,
 		clock.mode,
 		clock.asOfDate,
 		clock.phase,

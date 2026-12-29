@@ -46,6 +46,122 @@ afterEach(() => {
 });
 
 describe("SignalsPage historical live microstructure guard (#18)", () => {
+	it("未选择手工账户时不把跨账户列表中的否决套给独立试算", async () => {
+		useQueryClockStore.getState().setLiveBoundary(LIVE_SIGNAL.signal_date, "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: LIVE_SIGNAL.signal_date,
+						active_strategy_count: 1,
+						veto_count: 1,
+						signals: [{ ...LIVE_SIGNAL, is_vetoed: true, veto_reason_code: "Minefield_Event" }],
+					},
+				}),
+			),
+		);
+		render(<SignalsPage initialViewMode="browse" />, { wrapper: createWrapper() });
+		const check = await screen.findByTestId("signal-batch-check-sig-live-1");
+		expect(screen.getByTestId("signals-kpi-veto")).toHaveTextContent("—");
+		expect(check).not.toHaveAttribute("aria-disabled", "true");
+		expect(screen.queryByText(/已否决.*排雷规避/)).toBeNull();
+	});
+
+	it("回看独立否决未核，不能借用次日的否决理由、计数或禁用勾选", async () => {
+		const date = LIVE_SIGNAL.signal_date;
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		let unscopedReads = 0;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: date,
+						active_strategy_count: 1,
+						veto_count: 1,
+						signals: [{ ...LIVE_SIGNAL, is_vetoed: true, veto_reason_code: "Minefield_Event" }],
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/vetoes", () => {
+				unscopedReads++;
+				return HttpResponse.json({ data: { vetoes: [] } });
+			}),
+		);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		await screen.findByText("展开 1R 头寸试算器");
+		const check = screen.getByTestId("signal-batch-check-sig-live-1");
+		fireEvent.click(check);
+		expect(check).toBeChecked();
+		expect(screen.getByTestId("signals-kpi-veto")).toHaveTextContent("—");
+		expect(screen.getByText(/历史独立否决未核/)).toBeVisible();
+		expect(screen.queryByText(/排雷规避/)).toBeNull();
+		expect(screen.queryByTestId("signal-unveto-btn-sig-live-1")).toBeNull();
+		expect(unscopedReads).toBe(0);
+		act(() => useQueryClockStore.getState().returnToLive());
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: date } });
+		expect(await screen.findByText(/已否决.*排雷规避/)).toBeVisible();
+		expect(screen.getByTestId("signal-batch-check-sig-live-1")).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByTestId("signals-kpi-veto")).toHaveTextContent("1");
+	});
+
+	it("同日历史只用可核对的本地 1R 权益，浏览和批量均停用按当日账本重算的诊断", async () => {
+		const date = LIVE_SIGNAL.signal_date;
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
+		const diagnostics: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: date, active_strategy_count: 1, veto_count: 0, signals: [LIVE_SIGNAL] },
+				}),
+			),
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ request, params }) => {
+				const historical = new URL(request.url).searchParams.get("ledger_view") === "historical";
+				return HttpResponse.json({
+					data: {
+						events: [],
+						snapshot: {
+							account_id: params["accountId"],
+							account_kind: "manual",
+							as_of: date,
+							ledger_hash: historical ? "before" : "after",
+							total_value: historical ? "210000" : "290000",
+							cash: { available: "9000" },
+							valuation_complete: true,
+							positions: [],
+						},
+					},
+				});
+			}),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [], ledger_hash: "before" } }),
+			),
+			http.post("/api/v1/portfolio/signals/lot-diagnostics", async ({ request }) => {
+				diagnostics.push(await request.text());
+				return HttpResponse.json({ detail: "账户只支持当前版本" }, { status: 409 });
+			}),
+		);
+		useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		render(<SignalsPage initialViewMode="batch" />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByText("展开 1R 头寸试算器"));
+		expect(screen.getByLabelText("总资金")).toHaveValue(210000);
+		expect(screen.queryByText("核算行业集中度")).toBeNull();
+		expect(screen.getByText(/整手与行业诊断暂停/)).toBeVisible();
+		fireEvent.click(screen.getByTestId("signals-mode-browse"));
+		expect(screen.queryByTestId("signals-lot-diagnostics-strip")).toBeNull();
+		expect(diagnostics).toEqual([]);
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [], ledger_hash: "after" } }),
+			),
+		);
+		act(() => useQueryClockStore.getState().returnToLive());
+		await waitFor(() => expect(diagnostics.length).toBeGreaterThan(0));
+		fireEvent.click(await screen.findByText("展开 1R 头寸试算器"));
+		expect(screen.getByText("核算行业集中度")).toBeVisible();
+	});
+
 	it("不以补录后的权重推断历史持有信号的交易方向，返回实时后恢复", async () => {
 		const date = "2026-10-15";
 		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");

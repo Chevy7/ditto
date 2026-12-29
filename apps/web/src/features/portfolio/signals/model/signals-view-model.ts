@@ -1,6 +1,6 @@
-import type { SignalPlanDetailResponse } from "@/entities/account";
+import type { SignalPlanDetailResponse, SignalQueueRow } from "@/entities/account";
 import { QuantDecimal, simulatePreTrade1R } from "@/lib/quant-decimal";
-import type { PreOpenCheckItemResponse, TodaySignalRowResponse } from "../../api/signals";
+import type { PreOpenCheckItemResponse } from "../../api/signals";
 
 export type SignalsViewMode = "browse" | "verify" | "batch";
 
@@ -57,7 +57,7 @@ export interface ManualFillDraft {
 	readonly accountId: string;
 	readonly accountName: string;
 	readonly signalDate: string;
-	readonly row: TodaySignalRowResponse;
+	readonly row: SignalQueueRow;
 	readonly side: "buy" | "sell";
 	readonly idempotencyKey: string;
 	readonly plannedQuantity: number;
@@ -79,7 +79,7 @@ export interface ManualFillDraft {
 export interface VetoDraft {
 	readonly accountId: string;
 	readonly signalDate: string;
-	readonly row: TodaySignalRowResponse;
+	readonly row: SignalQueueRow;
 	readonly reasonCode: string;
 	readonly tags: readonly string[];
 	readonly note: string;
@@ -108,7 +108,7 @@ export function fmtSignalWeightPoints(fraction: number): string {
 	return `${val > 0 ? "+" : val < 0 ? "−" : ""}${Math.abs(val).toFixed(1)}`;
 }
 
-export function defaultPlanForSignal(row: TodaySignalRowResponse): SignalPlanParams {
+export function defaultPlanForSignal(row: SignalQueueRow): SignalPlanParams {
 	const refPrice = row.reference_price > 0 ? row.reference_price : 10;
 	return {
 		entry: String(refPrice),
@@ -140,7 +140,7 @@ export function isMorningAuctionWindow(now = new Date()): boolean {
 	return mins >= 9 * 60 + 15 && mins <= 9 * 60 + 29;
 }
 
-export function isAuctionAnomaly(row: TodaySignalRowResponse, precheck?: PreOpenCheckItemResponse): boolean {
+export function isAuctionAnomaly(row: SignalQueueRow, precheck?: PreOpenCheckItemResponse): boolean {
 	if (row.is_one_word_limit || row.is_suspended || row.has_recent_unlock_30d) return true;
 	if (!precheck) return false;
 	return (

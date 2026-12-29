@@ -1142,31 +1142,24 @@ class SignalExecutionPlanService:
         account_id: str | None = None,
         expected_plan_version: int | None = None,
     ) -> bool:
-        """Delete an unbooked signal execution plan; refuse plans with booked legs."""
-        plan = self._load_plan(plan_id)
-        _reject_consolidated_account(plan.account_id)
-        self._verify_plan_guard(
-            plan,
-            account_id=account_id,
-            expected_plan_version=expected_plan_version,
-        )
-        if plan.legs:
-            raise AppConflictError(
-                f"cannot delete signal plan {plan_id} with booked fill legs",
-                code="PLAN_HAS_BOOKED_LEGS",
+        """Keep ownership, version and pending-fill checks in the delete transaction."""
+        with self._store.atomic():
+            plan = self._load_plan(plan_id)
+            _reject_consolidated_account(plan.account_id)
+            self._verify_plan_guard(
+                plan,
+                account_id=account_id,
+                expected_plan_version=expected_plan_version,
             )
-        deleter = getattr(self._store, "delete_plan", None)
-        if not callable(deleter):
-            raise AppCommandError(
-                "configured signal plan store does not support plan deletion"
-            )
-        try:
-            deleted = bool(deleter(plan_id))
-        except SignalPlanConflictError as exc:
-            raise AppConflictError(str(exc), code="PLAN_HAS_BOOKED_LEGS") from exc
-        if not deleted:
-            raise AppNotFoundError(f"signal execution plan not found: {plan_id}")
-        return True
+            if plan.confirmed_pending is not None:
+                raise AppConflictError(
+                    "请先核对待登记的成交。确认有误时可撤回",
+                    code="CONFIRMED_PENDING_ALREADY_EXISTS",
+                )
+            try:
+                return self._store.delete_plan(plan_id)
+            except SignalPlanConflictError as exc:
+                raise AppConflictError(str(exc), code="PLAN_HAS_BOOKED_LEGS") from exc
 
     def list_draft_batches(
         self,

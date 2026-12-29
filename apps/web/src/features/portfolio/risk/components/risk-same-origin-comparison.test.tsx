@@ -5,13 +5,19 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import {
+	bookSignalPlanLeg,
+	confirmSignalPlanLeg,
+	type SignalPlanDetailResponse,
+	upsertSignalPlan,
+} from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { server } from "@/test/setup-msw";
+import type { ManualAccountLedger } from "../../api/manual-accounts";
 import { RiskPage } from "./risk-page";
 
-function createWrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function createWrapper(staleTime = 0) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -93,7 +99,7 @@ it("restores the original three dates, plan and comparison after a new publicati
 		planned_shares: 200,
 		plan_price: 95.64,
 	});
-	render(
+	const view = render(
 		<RiskPage
 			initialPlanId={id}
 			initialAccountId="manual-a"
@@ -122,6 +128,16 @@ it("restores the original three dates, plan and comparison after a new publicati
 	expect(screen.getByTestId("risk-basis-revaluation-banner")).toHaveTextContent("行情代际 9");
 	expect(screen.getByTestId("risk-scenario-this-leg").textContent).toBe(initial);
 	expect(reads).toBe(0);
+	try {
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "PRE_OPEN"));
+		expect(await screen.findByRole("button", { name: "重试风险总览" })).toBeEnabled();
+		expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+		expect(screen.getByTestId("risk-basis-revaluation-banner")).not.toHaveTextContent("原回执");
+		expect(reads).toBe(1);
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
 });
 
 const receipt = {
@@ -133,9 +149,126 @@ const receipt = {
 	planned_shares: 700,
 	plan_price: 60,
 };
+const journalHash = "account-ledger:sha256:189c7d3e5f284f55";
+
+function historicalLedger(overrides: Partial<ManualAccountLedger["snapshot"]> = {}) {
+	return http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+		const query = new URL(request.url).searchParams;
+		if (query.get("ledger_view") !== "historical") return HttpResponse.error();
+		const date = query.get("as_of_date");
+		const as_of = query.get("phase") === "PRE_OPEN" ? (date === "2026-06-08" ? "2026-06-07" : "2026-06-04") : date;
+		return HttpResponse.json({
+			data: {
+				snapshot: { account_id: "manual-a", account_kind: "manual", as_of, ledger_hash: journalHash, ...overrides },
+			},
+		});
+	});
+}
+
+function planAt(plan: SignalPlanDetailResponse, updated_at = "2026-06-05T09:00:00+08:00") {
+	return http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+		if (new URL(request.url).searchParams.get("account_id") !== plan.account_id) return HttpResponse.error();
+		return HttpResponse.json({
+			data: {
+				plans: [{ ...plan, created_at: "2026-06-05T08:45:00+08:00", updated_at }],
+				ledger_hash: journalHash,
+			},
+		});
+	});
+}
+
+it("withholds a next-day quantity edit and its simulation until the historical cutoff allows it", async () => {
+	const plan = await upsertSignalPlan({ ...receipt, plan_id: "late-edit", instrument_id: 610002, planned_shares: 900 });
+	const simulations: unknown[] = [];
+	server.use(
+		historicalLedger(),
+		planAt(plan, "2026-06-08T09:00:00.000001+08:00"),
+		http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
+			simulations.push(await request.clone().json());
+		}),
+	);
+	useQueryClockStore.getState().setLiveBoundary("2026-06-08", "POST_CLOSE");
+	useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE");
+	const view = render(<RiskPage initialPlanId={plan.plan_id} initialAccountId="manual-a" />, {
+		wrapper: createWrapper(),
+	});
+	try {
+		await screen.findByText(/无法核对该时点的历史计划版本/);
+		expect(screen.queryByTestId("risk-same-origin-section")).toBeNull();
+		fireEvent.click(screen.getByTestId("risk-scenario-all-pending"));
+		expect(screen.getByTestId("risk-pending-scope")).toHaveTextContent("待办清单尚未核实");
+		expect(screen.getByTestId("risk-pending-scope")).not.toHaveTextContent("900 股");
+		fireEvent.click(screen.getByTestId("risk-scenario-single"));
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-08", "PRE_OPEN"));
+		await screen.findByText(/无法核对该时点的历史计划版本/);
+		expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+		expect(simulations).toHaveLength(0);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-08", "POST_CLOSE"));
+		await screen.findByTestId("risk-scenario-this-leg");
+		expect(screen.getByTestId("risk-same-origin-section")).toHaveTextContent("买入 900 股");
+		expect(simulations).toMatchObject([
+			{ account_id: "manual-a", as_of_date: "2026-06-08", phase: "POST_CLOSE", items: [{ planned_shares: 900 }] },
+		]);
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it.each([
+	["late booking", { ledger_hash: "before-backfill" }],
+	["wrong account", { account_id: "manual-b" }],
+	["wrong ledger day", { as_of: "2026-06-05" }],
+	["missing hash", { ledger_hash: "" }],
+] as const)("requires the historical journal to agree with the risk and plan receipts (%s)", async (_, mismatch) => {
+	const plan = await upsertSignalPlan({ ...receipt, plan_id: "late-ledger", instrument_id: 610003 });
+	server.use(historicalLedger(mismatch), planAt(plan));
+	useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+	useQueryClockStore.getState().enterHistorical("2026-06-05", "PRE_OPEN");
+	const view = render(<RiskPage initialPlanId={plan.plan_id} initialAccountId="manual-a" />, {
+		wrapper: createWrapper(),
+	});
+	try {
+		const retry = await screen.findByRole("button", { name: "重试风险总览" });
+		expect(screen.getByText(/与该时点的历史账本不符/)).toBeVisible();
+		expect(screen.queryByText(/¥248,000/)).toBeNull();
+		expect(screen.queryByTestId("risk-same-origin-section")).toBeNull();
+		server.use(historicalLedger());
+		fireEvent.click(retry);
+		expect(await screen.findByTestId("risk-scenario-this-leg")).toBeVisible();
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it("does not reuse a fresh live simulation when entering history at the same date, phase and version", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+	const plan = await upsertSignalPlan({ ...receipt, plan_id: "same-clock", instrument_id: 610004 });
+	server.use(historicalLedger(), planAt(plan));
+	const view = render(<RiskPage initialPlanId={plan.plan_id} initialAccountId="manual-a" />, {
+		wrapper: createWrapper(60_000),
+	});
+	try {
+		await screen.findByTestId("risk-scenario-this-leg");
+		server.use(
+			http.post("/api/v1/portfolio/signals/batch-simulate", () =>
+				HttpResponse.json({ detail: "ledger changed" }, { status: 409 }),
+			),
+		);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-05", "POST_CLOSE"));
+		await screen.findByRole("button", { name: "重新核对" });
+		expect(screen.queryByTestId("risk-scenario-this-leg")).toBeNull();
+	} finally {
+		view.unmount();
+		useQueryClockStore.getState().reset();
+	}
+});
+
 it("suspends the original comparison before its date, then reopens the same day at the snapshot phase", async () => {
 	useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 	const plan = await upsertSignalPlan({ ...receipt, plan_id: "time-travel", instrument_id: 610001 });
+	server.use(historicalLedger(), planAt(plan));
 	const view = render(
 		<RiskPage
 			initialPlanId={plan.plan_id}

@@ -61,7 +61,7 @@ export function buildSignalQueue(input: QueueInput) {
 	const first = preview[0];
 	if (!first) return unavailable(total ? `${when} · ${total} 笔已处理` : `${when} · 0 笔信号`);
 	return {
-		label: `${when} · ${pending.length} 笔待核对`,
+		label: `${when} · ${pending.length} 笔待核对${input.historical ? " · 历史独立否决未核" : ""}`,
 		retryable: false,
 		strategyAction: null,
 		description:
