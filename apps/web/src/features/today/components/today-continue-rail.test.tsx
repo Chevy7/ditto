@@ -113,6 +113,14 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 		expect(wrote).toBe(false);
 	});
 
+	it.each(["33333333", "1234e567", "99999999999999999999"])("reads a v1 saved comparison without coercing %s", (id) => {
+		const legacy = `/research/backtests/${id}?tab=compare&runs=11111111%2C22222222%2C${id}&baseline=${id}&variant=22222222`;
+		expect(resolveSafeContinueRoute(legacy)).toMatchObject({
+			params: { id },
+			search: { runs: `11111111,22222222,${id}`, baseline: id, variant: "22222222" },
+		});
+		expect(resolveSafeContinueRoute(`${legacy}&baseline=11111111`)).toMatchObject({ search: { invalidRuns: true } });
+	});
 	it("continues a manual pair of numeric reports with the same direction as the router", () => {
 		const href = buildBacktestCompareHref({
 			primaryRunId: "11111111",

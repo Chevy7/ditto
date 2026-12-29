@@ -239,6 +239,8 @@ describe("BacktestMultiRunCompare", () => {
 		await screen.findByTestId("full-period-decision");
 		releaseNav();
 		await screen.findByRole("button", { name: "重试核对报告与净值" });
+		client.getQueryCache().onOnline();
+		expect(client.getQueryState(backtestKeys.nav("run-b"))?.status).toBe("error");
 		view.unmount();
 		reads.length = 0;
 		missing = false;
@@ -257,10 +259,14 @@ describe("BacktestMultiRunCompare", () => {
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			const reads: string[] = [];
 			let missing = false;
+			let failed = false;
+			const requestId = "eee073b1-b96c-4ef1-9b92-714abe5668dd";
 			server.use(
 				http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
 					const id = String(params["id"]);
 					reads.push(`${id}/report`);
+					if (failed && id === "run-b")
+						return HttpResponse.json({}, { status: 503, headers: { "X-Request-ID": requestId } });
 					return HttpResponse.json({ data: reportDto(id) });
 				}),
 				http.get("/api/v1/backtests/runs/:id/nav", ({ request, params }) => {
@@ -297,10 +303,22 @@ describe("BacktestMultiRunCompare", () => {
 			expect(table.querySelector("[data-run-id='run-a']")).toHaveTextContent("18.20%");
 			for (const name of ["导出对比 CSV", "导出 Markdown"]) expect(screen.getByRole("button", { name })).toBeDisabled();
 			missing = false;
+			failed = true;
+			reads.length = 0;
+			fireEvent.click(screen.getByRole("button", { name: "重试核对报告与净值" }));
+			await waitFor(() => expect(table.querySelector("[data-run-id='run-b']")).toHaveTextContent("读取失败"));
+			const reason = screen.getByRole("button", { name: "重试核对报告与净值" }).parentElement;
+			expect(reason).not.toHaveTextContent("报告缺失");
+			expect(reason).toHaveTextContent("报告读取失败");
+			expect(reason).toHaveTextContent(requestId);
+			expect(screen.queryByTestId("full-period-decision")).toBeNull();
+			expect(reads).toEqual(["run-b/report"]);
+			failed = false;
 			reads.length = 0;
 			fireEvent.click(screen.getByRole("button", { name: "重试核对报告与净值" }));
 			await waitFor(() => expect(variant).toHaveValue("run-b"));
 			expect(reads.sort()).toEqual(["run-b/nav", "run-b/report"]);
+			expect(document.body).not.toHaveTextContent(requestId);
 			expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("run-b − run-a");
 		},
 	);

@@ -1,9 +1,9 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useStore } from "zustand";
-import { ApiError } from "@/api/errors";
 import { useQueryClockStore } from "@/features/shell";
 import { CALIBER_AXIS_LABELS, partitionByComparability, type ReportReadOutcome } from "../lib/comparability";
+import { isMissingReport, requiredReportReason } from "../lib/report-evidence";
 import { backtestKeys, backtestNavQueryOptions, backtestReportQueryOptions } from "../queries/backtest-queries";
 import { comparisonStoreFor } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
@@ -22,14 +22,9 @@ export type InlineComparison =
 	| {
 			readonly state: "missing";
 			readonly members: readonly string[];
-			readonly failedReportIds: readonly string[];
+			readonly reasons: ReadonlyMap<string, string>;
 			readonly notice: string;
 	  };
-
-// The comparison NAV endpoint requires a published report. An empty series is a successful [].
-export function isMissingReport(error: unknown) {
-	return error instanceof ApiError && error.status === 404;
-}
 
 export function useRetryRequiredReport() {
 	const client = useQueryClient();
@@ -37,7 +32,7 @@ export function useRetryRequiredReport() {
 		// Keep the missing-report gate closed until the same report has been rechecked.
 		await client.refetchQueries({ queryKey: backtestKeys.report(runId), exact: true, type: "active" });
 		if (client.getQueryState(backtestKeys.report(runId))?.status === "success") {
-			await client.refetchQueries({ queryKey: backtestKeys.nav(runId), exact: true, type: "active" });
+			await client.prefetchQuery(backtestNavQueryOptions(runId, { staleTime: 0 }));
 		}
 	};
 }
@@ -52,10 +47,7 @@ export function useInlineComparison(runs: readonly BacktestRun[]): InlineCompari
 		queries:
 			runs.length < 2
 				? []
-				: runs.slice(0, 2).map((run) => ({
-						...backtestNavQueryOptions(run.runId, { throwOnError: false }),
-						enabled: false,
-					})),
+				: runs.slice(0, 2).map((run) => backtestNavQueryOptions(run.runId, { throwOnError: false, enabled: false })),
 	});
 	if (runs.length < 2 || reports.some((q) => q.isPending)) return { state: "pending", notice: "正在核对报告口径…" };
 	const entries = runs.map((run, index) => {
@@ -69,16 +61,17 @@ export function useInlineComparison(runs: readonly BacktestRun[]): InlineCompari
 		return { run, reportOutcome };
 	});
 	const partition = partitionByComparability(entries);
-	const missing = entries.filter((_, index) => isMissingReport(pairNav[index]?.error));
-	if (missing.length) {
-		const failedReportIds = missing
-			.filter(({ reportOutcome }) => reportOutcome.state === "failed")
-			.map(({ run }) => run.runId);
-		const reason = failedReportIds.length ? "报告读取失败" : "报告缺失";
+	const reasons = new Map<string, string>();
+	pairNav.forEach((nav, index) => {
+		const run = runs[index];
+		if (run && isMissingReport(nav.error)) reasons.set(run.runId, requiredReportReason(reports[index]?.error));
+	});
+	if (reasons.size) {
+		const reason = [...reasons].map(([id, message]) => `${id} ${message}`).join("、");
 		return {
 			state: "missing",
-			members: [...new Set([...partition.members, ...missing.map(({ run }) => run.runId)])],
-			failedReportIds,
+			members: [...new Set([...partition.members, ...reasons.keys()])],
+			reasons,
 			notice: `${reason}，暂不显示首分歧。请在净值对比中重试。`,
 		};
 	}

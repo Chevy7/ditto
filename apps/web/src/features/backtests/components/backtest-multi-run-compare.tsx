@@ -9,7 +9,7 @@ import type { SavedComparisonEvidenceResponse } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, MAX_COMPARE_RUNS, saveRecentResearchSnapshot } from "@/lib/recent-research";
-import { isMissingReport, useReportClock, useRetryRequiredReport } from "../hooks/use-report-comparison";
+import { useReportClock, useRetryRequiredReport } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXIS_LABELS,
 	commonWindowReturns,
@@ -33,7 +33,7 @@ import {
 	variantMinusBaselinePointSeries,
 } from "../lib/multi-run-mapping";
 import { alignedBenchmarkPoints, drawdownPoints, formatSignedPercent } from "../lib/nav-chart-mapping";
-import { benchmarkPath, validNav } from "../lib/report-evidence";
+import { benchmarkPath, isMissingReport, requiredReportReason, validNav } from "../lib/report-evidence";
 import {
 	backtestBenchmarkQueryOptions,
 	backtestCompareDivergenceQueryOptions,
@@ -632,13 +632,13 @@ export function BacktestMultiRunCompare({
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
 			{resources
 				.filter((item) => item.requiredReportMissing)
-				.map(({ run, reportPending, navLoading }) => (
+				.map(({ run, reportPending, navLoading, fetchError }) => (
 					<div
 						key={run.runId}
 						role="status"
 						className="flex flex-wrap items-center gap-2 text-sm text-(--status-warn-fg)"
 					>
-						<IdentityText value={run.runId} /> 报告缺失，无法核对净值。
+						<IdentityText value={run.runId} /> {requiredReportReason(fetchError?.cause)}，无法核对净值。
 						<Button
 							type="button"
 							size="sm"

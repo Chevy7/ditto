@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { BacktestRouteSearch } from "@/lib/recent-research";
-import { type InlineComparison, isMissingReport, useRetryRequiredReport } from "../hooks/use-report-comparison";
+import { type InlineComparison, useRetryRequiredReport } from "../hooks/use-report-comparison";
 import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { formatNav } from "../lib/nav-chart-mapping";
-import { validNav } from "../lib/report-evidence";
+import { isMissingReport, validNav } from "../lib/report-evidence";
 import { backtestDisplayTitle } from "../lib/run-display";
 import { backtestCompareDivergenceQueryOptions, backtestNavQueryOptions } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
@@ -35,10 +35,13 @@ export function BacktestInlineCompare({
 	const retryRequiredReport = useRetryRequiredReport();
 	const dateAxis = useRef<SVGLineElement>(null);
 	const navQueries = useQueries({
-		queries: runs.map((run) => ({
-			...backtestNavQueryOptions(run.runId, { staleTime: 60_000, throwOnError: false }),
-			enabled: "members" in caliber && caliber.members.includes(run.runId),
-		})),
+		queries: runs.map((run) =>
+			backtestNavQueryOptions(run.runId, {
+				staleTime: 60_000,
+				throwOnError: false,
+				enabled: "members" in caliber && caliber.members.includes(run.runId),
+			}),
+		),
 	});
 
 	const pair = useQuery(
@@ -194,9 +197,7 @@ export function BacktestInlineCompare({
 								<>
 									<span role="status" className="text-(--status-warn-fg)">
 										{isMissingReport(query.error)
-											? caliber.state === "missing" && caliber.failedReportIds.includes(run.runId)
-												? "报告读取失败，无法核对净值"
-												: "报告缺失，无法核对净值"
+											? `${(caliber.state === "missing" && caliber.reasons.get(run.runId)) || "报告缺失"}，无法核对净值`
 											: query.isError
 												? "净值读取失败"
 												: "净值序列无效"}

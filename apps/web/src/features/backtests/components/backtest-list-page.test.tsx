@@ -246,6 +246,7 @@ describe("BacktestListPage", () => {
 		const reads: string[] = [];
 		let unavailable = false;
 		let reportFailed = false;
+		const requestId = "11b97416-9638-4565-b1b7-3fd5289a395a";
 		useBacktestComparison.setState({ runIds: ids });
 		server.use(
 			http.get("/api/v1/backtests/runs", () =>
@@ -254,7 +255,7 @@ describe("BacktestListPage", () => {
 			http.get("/api/v1/backtests/runs/:id/report", ({ params }) => {
 				reads.push(`${params["id"]}/report`);
 				if (reportFailed && params["id"] === "pair-var")
-					return HttpResponse.json({ detail: "unavailable" }, { status: 503 });
+					return HttpResponse.json({ detail: "unavailable" }, { status: 503, headers: { "X-Request-ID": requestId } });
 				return HttpResponse.json({ data: { ...mockBacktestReport, run_id: params["id"] } });
 			}),
 			http.get("/api/v1/backtests/runs/:id/nav", ({ params }) => {
@@ -294,6 +295,8 @@ describe("BacktestListPage", () => {
 			await waitFor(() => expect(summary).toHaveTextContent("报告读取失败"));
 			const chart = screen.getByTestId("backtest-inline-compare");
 			expect(chart).toHaveTextContent("报告读取失败");
+			expect(chart).toHaveTextContent(requestId);
+			expect(summary).toHaveTextContent(requestId);
 			for (const panel of [summary, chart]) expect(panel).not.toHaveTextContent("报告缺失");
 			expect(summary).not.toHaveTextContent("分歧当日差");
 			expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
@@ -304,6 +307,7 @@ describe("BacktestListPage", () => {
 		await userEvent.click(screen.getByRole("button", { name: "重试读取变体净值" }));
 		await screen.findByTestId("backtest-inline-anchor-delta");
 		expect(summary).toHaveTextContent("分歧当日差");
+		expect(document.body).not.toHaveTextContent(requestId);
 		expect(reads.sort()).toEqual(status === 404 ? ["pair-var/nav", "pair-var/report"] : ["pair-var/nav"]);
 	});
 	it("restores the original pair before showing a later page with a third version", async () => {
