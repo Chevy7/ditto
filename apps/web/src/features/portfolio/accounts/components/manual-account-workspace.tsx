@@ -175,10 +175,18 @@ function AccountSession({
 		asOfDate: clockAsOfDate,
 		enabled: Boolean(accountId),
 	});
-	const { byInstrumentId: planByInstrumentId } = useSignalPlansProgress({
+	const historical = clockMode === "historical";
+	const ledgerHash =
+		historical && ledgerQuery.data?.snapshot.account_id === accountId
+			? ledgerQuery.data?.snapshot.ledger_hash
+			: undefined;
+	const { byInstrumentId: planByInstrumentId, query: planQuery } = useSignalPlansProgress({
 		accountId: isConsolidated ? undefined : accountId,
-		enabled: Boolean(accountId) && !isConsolidated,
-		valuation: { asOfDate: effectiveAsOf, phase: clockPhase },
+		enabled:
+			Boolean(accountId) &&
+			!isConsolidated &&
+			(!historical || (!!ledgerHash && ledgerQuery.isSuccess && !ledgerQuery.isFetching)),
+		valuation: { asOfDate: effectiveAsOf, phase: clockPhase, historical, ledgerHash },
 	});
 	const reversalPreviewQuery = useQuery(
 		manualReversalPreviewQueryOptions({
@@ -600,6 +608,11 @@ function AccountSession({
 			{feedback}
 			{!isConsolidated && activeExplanation && <LedgerChangeExplanationStrip explanation={activeExplanation} />}
 
+			{historical && !isConsolidated && (!ledgerHash || planQuery.isError) && (
+				<p role="status" className="text-sm text-(--text-secondary)">
+					无法核对历史计划与账本，已隐藏持仓旁的计划进度。
+				</p>
+			)}
 			<PositionsTable
 				labels={labels}
 				snapshot={snapshot}

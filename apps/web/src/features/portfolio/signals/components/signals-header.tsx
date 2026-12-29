@@ -51,7 +51,7 @@ export interface SignalsHeaderProps {
 	readonly pendingReviewCount: number | null;
 	readonly bookedCount: number | null;
 	readonly minefieldCount: number;
-	readonly vetoCount: number;
+	readonly vetoCount: number | null;
 	readonly preOpenPending: boolean;
 	readonly onRunPreOpenCheck: () => void;
 	readonly dataLineageSummary?: DataLineageSummaryViewModel | null | undefined;
@@ -151,7 +151,7 @@ export function SignalsHeader({
 						<span>
 							否决{" "}
 							<strong data-testid="signals-kpi-veto" className="text-(--text-primary)">
-								{countsUnknown ? "—" : vetoCount}
+								{countsUnknown ? "—" : (vetoCount ?? "—")}
 							</strong>
 						</span>
 						<span aria-hidden="true" className="text-(--border-default)">

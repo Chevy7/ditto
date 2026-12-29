@@ -16,8 +16,9 @@ export const systemDataHealthKeys = {
 };
 
 export const systemQueries = {
-	dataHealth: () =>
+	dataHealth: (options?: { readonly refetchOnMount: "always" }) =>
 		queryOptions({
+			...options,
 			queryKey: systemDataHealthKeys.all,
 			queryFn: fetchSystemDataHealth,
 			staleTime: 30_000,

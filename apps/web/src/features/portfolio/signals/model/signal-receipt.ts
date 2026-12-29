@@ -193,16 +193,22 @@ export function receiptConflict(r: SignalReceipt, plan: PlanKey | null, generati
 	if (r.generation !== undefined && generation !== r.generation) return "行情代际已变化";
 	return null;
 }
+/** Undefined for ordinary navigation, null for a malformed signal return link. */
+export function signalReceiptFromHref(returnTo: string | undefined): SignalReceipt | null | undefined {
+	if (!returnTo?.startsWith("/portfolio/signals?")) return undefined;
+	const params = new URLSearchParams(returnTo.slice(returnTo.indexOf("?") + 1));
+	if (new Set(params.keys()).size !== params.size) return null;
+	const search = parseSignalSearch(Object.fromEntries(params));
+	return search.invalid ? null : signalReceipt(search);
+}
+
 export function signalComparison(
 	returnTo: string | undefined,
 	plan: PlanKey | null,
 	clock: Pick<PortfolioRiskOverviewResponse, "as_of_date" | "phase" | "lake_generation_id"> | undefined,
 ) {
-	if (!plan || !returnTo?.startsWith("/portfolio/signals?")) return null;
-	const params = new URLSearchParams(returnTo.slice(returnTo.indexOf("?") + 1));
-	if (new Set(params.keys()).size !== params.size) return null;
-	const search = parseSignalSearch(Object.fromEntries(params));
-	const receipt = signalReceipt(search);
+	if (!plan) return null;
+	const receipt = signalReceiptFromHref(returnTo);
 	if (
 		!receipt?.planId ||
 		!plan.signal_id ||

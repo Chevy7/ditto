@@ -18,11 +18,19 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 
 function PortfolioSignalsPendingBadge() {
 	const live = useQueryClockStore((state) => state.mode === "live");
-	const signalPlansProgress = useSignalPlansProgress({ enabled: live });
+	return live ? <LivePendingBadge /> : null;
+}
+
+function LivePendingBadge() {
+	const signalPlansProgress = useSignalPlansProgress({ isReopening: true });
 	const pendingSignalCount = signalPlansProgress.plans.filter(
 		(plan) => plan.status !== "vetoed" && plan.progress.remaining_shares > 0,
 	).length;
-	if (signalPlansProgress.query.isError || pendingSignalCount <= 0) {
+	if (
+		!signalPlansProgress.query.isSuccess ||
+		signalPlansProgress.query.fetchStatus !== "idle" ||
+		pendingSignalCount <= 0
+	) {
 		return null;
 	}
 	return (

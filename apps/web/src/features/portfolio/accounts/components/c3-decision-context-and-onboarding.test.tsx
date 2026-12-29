@@ -800,7 +800,7 @@ describe("C3.1 & C3.2 RiskPage basis lock, manual drafts store, and trail store"
 				defaultPlannedShares={500}
 				defaultStopPrice={9}
 				defaultTargetPrice={12}
-				isHistoricalReadOnly={false}
+				writesUnavailable={false}
 				onOpenVeto={vi.fn()}
 				onOpen1RResize={vi.fn()}
 				onFeedback={vi.fn()}

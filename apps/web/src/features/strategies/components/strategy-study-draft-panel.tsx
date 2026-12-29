@@ -15,11 +15,12 @@ import {
 	updateStudyDraft,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import type { StrategySpecResponse } from "../api/strategy";
 import { studyDraftsQueryOptions } from "../queries/strategy-queries";
 
 export interface StrategyStudyDraftPanelProps {
-	readonly strategyName: string;
-	readonly formula: string;
+	readonly strategy: StrategySpecResponse;
+	readonly edited: boolean;
 	readonly startDate: string;
 	readonly endDate: string;
 	readonly initialStudyId?: string | undefined;
@@ -38,8 +39,8 @@ function formatSignedIc(value: number): string {
  * - Allows persisting distinct study draft identities in SQLite
  */
 export function StrategyStudyDraftPanel({
-	strategyName,
-	formula,
+	strategy,
+	edited,
 	startDate,
 	endDate,
 	initialStudyId,
@@ -78,12 +79,16 @@ export function StrategyStudyDraftPanel({
 		},
 	});
 
+	const { universe, alpha } = strategy;
+	const strategyPool = universe.instrument_ids?.length
+		? "策略指定标的"
+		: (universe.universe_id ?? (universe.asset_class === "etf" ? "all_etf" : "all_stock"));
 	const saveAsDistinctDraftMutation = useMutation({
 		mutationFn: (scope: StudyValidationScopeLiteral) =>
 			createStudyDraft({
-				preset_key: activeDraft?.preset_key ?? (strategyName.slice(0, 48) || "strategy-study"),
-				formula: activeDraft?.formula ?? formula,
-				universe_scope: activeDraft?.universe_scope ?? "csi800",
+				preset_key: activeDraft?.preset_key ?? (strategy.name.slice(0, 48) || "strategy-study"),
+				formula: activeDraft?.formula ?? alpha.composite_expression ?? alpha.factors[0]?.expression ?? "",
+				universe_scope: activeDraft?.universe_scope ?? strategyPool,
 				start_date: activeDraft?.start_date ?? startDate,
 				end_date: activeDraft?.end_date ?? endDate,
 				cost_bps: activeDraft?.cost_bps ?? 0,
@@ -94,7 +99,14 @@ export function StrategyStudyDraftPanel({
 				observation_months:
 					activeDraft && activeDraft.observation_months.length <= 60 ? [...activeDraft.observation_months] : [],
 				active_month: activeMonth ?? activeDraft?.active_month ?? null,
-				...(activeDraft?.origin_snapshot ? { origin_snapshot: activeDraft.origin_snapshot } : {}),
+				origin_snapshot: activeDraft?.origin_snapshot ?? {
+					strategy_id: strategy.strategy_id,
+					strategy_version: strategy.version,
+					strategy_spec_hash: strategy.spec_hash,
+					strategy_unsaved: edited,
+					holding_period: alpha.holding_period,
+					asset_class: universe.asset_class,
+				},
 			}),
 		onSuccess: (created) => {
 			setSelectedStudyId(created.study_id);
@@ -115,6 +127,15 @@ export function StrategyStudyDraftPanel({
 	const pairedRow = useRef<HTMLTableRowElement>(null);
 	const onlyPair = soleStudyPair(scopeEval);
 	const savedMonth = activeDraft?.active_month;
+	const source = activeDraft?.origin_snapshot;
+	const originalPin = source?.["pinned_month"];
+	const differentStrategy =
+		source?.["strategy_id"] != null &&
+		(source["strategy_id"] !== strategy.strategy_id ||
+			source["strategy_version"] !== strategy.version ||
+			(source["strategy_spec_hash"] != null && source["strategy_spec_hash"] !== strategy.spec_hash) ||
+			source["strategy_unsaved"] === true ||
+			edited);
 	const targeted = target ? months.filter((row) => toDisplayRegime(row.regime) === target) : [];
 	const byTarget = targeted.length > 0 && targeted.length < months.length;
 	const monthRows = byTarget
@@ -181,12 +202,18 @@ export function StrategyStudyDraftPanel({
 							</span>
 						)}
 					</div>
+					{differentStrategy && (
+						<p role="status" className="text-(--text-warning)">
+							工作室版本与保存时不同，原研究未应用到当前策略。
+						</p>
+					)}
 					{scopeEval && (
 						<p className="text-(--text-secondary)">
+							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · 原固定{" "}
+							{typeof originalPin === "string" ? originalPin : "未固定"} ·{" "}
 							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
 								<>
-									仅一个月，无法判断整体改善 · 保存时 {typeof savedMonth === "string" ? savedMonth : "未固定"} ·
-									当前观察 {selectedMonth ?? "—"} ·{" "}
+									仅一个月，无法判断整体改善 ·{" "}
 									<button
 										className="text-(--text-link) underline"
 										type="button"
@@ -216,7 +243,7 @@ export function StrategyStudyDraftPanel({
 								setActiveMonth(null);
 							}}
 							disabled={updateScopeMutation.isPending || saveAsDistinctDraftMutation.isPending}
-							className="h-7 max-w-full min-w-0 rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2 font-data text-xs text-(--text-primary)"
+							className="h-7 max-w-full min-w-0 truncate rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2 font-data text-xs text-(--text-primary)"
 						>
 							{!activeDraft && (
 								<option value="" disabled>

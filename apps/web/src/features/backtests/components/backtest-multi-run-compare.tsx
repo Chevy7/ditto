@@ -12,6 +12,7 @@ import { buildBacktestCompareHref, MAX_COMPARE_RUNS, saveRecentResearchSnapshot 
 import { useReportClock, useRetryRequiredReport } from "../hooks/use-report-comparison";
 import {
 	CALIBER_AXIS_LABELS,
+	commonWindowBasis,
 	commonWindowReturns,
 	partitionByComparability,
 	type ReportReadOutcome,
@@ -589,6 +590,16 @@ export function BacktestMultiRunCompare({
 			`- 变体：${effectiveVariantId ?? "—"}`,
 			`- 对比区间：${effectiveFromDate || "—"} → ${effectiveToDate || "—"}`,
 			`- 区间差值（变体 − 基线）：${intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : (intervalComparison.missingReason ?? "—")}`,
+			...(commonWindow
+				? [
+						`- 共同区间 ${commonWindow.start} 至 ${commonWindow.end} · ${commonWindow.sessions} 个交易日 · ${commonWindowBasis}`,
+						...commonWindow.rows.map(
+							(row) => `  - ${row.runId} · 期初净值 ${row.openingNav} · 绝对收益 ${row.returnLabel}`,
+						),
+					]
+				: commonWindowUnavailable
+					? [`- 共同区间未核实 · ${commonWindowUnavailable}`]
+					: []),
 			`- 固定日：${pinnedDate ?? "未固定"}`,
 			"",
 			"| 槽位 | 运行 | 区间 | 年化收益 | 最大回撤 | 夏普 |",
@@ -602,6 +613,8 @@ export function BacktestMultiRunCompare({
 		];
 		downloadTextBlob(lines.join("\n"), "backtest-compare.md", "text/markdown;charset=utf-8;");
 	}, [
+		commonWindow,
+		commonWindowUnavailable,
 		comparison,
 		effectiveBaselineId,
 		effectiveFromDate,
@@ -669,7 +682,19 @@ export function BacktestMultiRunCompare({
 									: `全期单日差绝对值 · ${comparison.analysis.first_divergence_date} 首次达到 0.15 个百分点`}
 							{comparison.analysis.comparison_status === "incomparable_no_overlap"
 								? comparison.analysis.summary_sentence && ` · ${comparison.analysis.summary_sentence}`
-								: comparison.analysis.first_divergence_date && ` · ${divergenceLabel(comparison.analysis)}`}
+								: comparison.analysis.first_divergence_date && (
+										<>
+											{" · 当日 "}
+											{comparison.analysis.same_day_return_diff_pp === null
+												? "待核"
+												: formatSignedPp(comparison.analysis.same_day_return_diff_pp)}
+											{" · "}
+											{comparison.analysis.comparison_status === "divergent" &&
+											comparison.analysis.post_5d_cumulative_diff_pp !== null
+												? `后续 5 日复合收益差 ${formatSignedPp(comparison.analysis.post_5d_cumulative_diff_pp)}（次日起算）`
+												: divergenceLabel(comparison.analysis)}
+										</>
+									)}
 						</strong>
 					)}
 				</p>
@@ -944,8 +969,8 @@ export function BacktestMultiRunCompare({
 							baselineError={baselineDayTradesQuery.isError}
 							variantError={variantDayTradesQuery.isError}
 							onRetry={() => {
-								void baselineDayTradesQuery.refetch();
-								void variantDayTradesQuery.refetch();
+								if (baselineDayTradesQuery.isError) void baselineDayTradesQuery.refetch();
+								if (variantDayTradesQuery.isError) void variantDayTradesQuery.refetch();
 							}}
 							onClose={closeTradesDrawer}
 						/>

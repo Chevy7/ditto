@@ -26,7 +26,7 @@ import type {
 	PortfolioRiskOverviewResponse,
 	ScenarioTradeDraftRequest,
 } from "../../api/risk";
-import { signalComparison } from "../../signals/model/signal-receipt";
+import { signalComparison, signalReceiptFromHref } from "../../signals/model/signal-receipt";
 import {
 	buildRiskConstraintRows,
 	EVALUATION_BADGE,
@@ -38,7 +38,7 @@ import {
 	riskEvidence,
 	riskPlanTrade,
 } from "../model/risk-view-model";
-import { riskQueries } from "../queries/risk-queries";
+import { HistoricalRiskMismatch, riskQueries } from "../queries/risk-queries";
 import { RiskExposureRuler } from "./risk-exposure-ruler";
 import { RiskTailSection } from "./risk-tail-section";
 
@@ -123,7 +123,7 @@ export interface RiskPageProps {
 	readonly onSelectPlan?:
 		| ((
 				plan: SignalPlanDetailResponse,
-				clock: { asOf: string; phase: "PRE_OPEN" | "POST_CLOSE"; generation: number | undefined },
+				clock: { asOf: string; phase: QueryClockPhase; generation: number | undefined; returnTo: string | undefined },
 		  ) => void)
 		| undefined;
 	readonly onScenarioModeChange?: ((mode: RiskScenarioMode) => void) | undefined;
@@ -138,7 +138,29 @@ export interface RiskPageProps {
  * - Right 38%: Top-3 correlated pairs, 120d pairwise correlation matrix, 10% ADV DTL,
  *   and active factor health lights with honest sample denominators.
  */
-export function RiskPage({
+export function RiskPage(props: RiskPageProps = {}) {
+	const source = useMemo(() => signalReceiptFromHref(props.returnTo), [props.returnTo]);
+	if (
+		source === null ||
+		(source?.historical &&
+			(source.date !== props.initialAsOfDate ||
+				source.phase !== props.initialPhase ||
+				source.generation !== props.initialGeneration))
+	) {
+		return (
+			<div role="alert" className="p-4 text-sm">
+				来源信号回执无效或与风险估值时点、行情代际不符，已暂停试算。
+				<a className="underline" href="/portfolio/signals">
+					返回信号页重新选择
+				</a>
+			</div>
+		);
+	}
+	return <RiskWorkspace {...props} historicalSource={source?.historical === true} />;
+}
+
+function RiskWorkspace({
+	historicalSource,
 	initialPlanId,
 	initialAccountId,
 	initialSignalDate,
@@ -155,11 +177,10 @@ export function RiskPage({
 	returnTo,
 	onScenarioModeChange,
 	onSelectPlan,
-}: RiskPageProps = {}) {
-	const clockMode = useQueryClockStore((s) => s.mode);
+}: RiskPageProps & { readonly historicalSource: boolean }) {
+	const shellMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
-	const isHistoricalReadOnly = clockMode === "historical";
 
 	const clockPhase = useQueryClockStore((s) => s.phase);
 	const livePhase = useQueryClockStore((s) => s.livePhase);
@@ -167,6 +188,10 @@ export function RiskPage({
 	const lockedBasisDate = initialBasisCloseDate;
 	const latestLiveDate = clockLiveDate ?? shanghaiTodayIso();
 	const [isRevaluedLatest, setIsRevaluedLatest] = useState(false);
+	const pinnedReceipt = historicalSource && !isRevaluedLatest;
+	const clockMode = pinnedReceipt ? "historical" : shellMode;
+	const isHistoricalReadOnly = clockMode === "historical";
+	const snapshotDate = pinnedReceipt && shellMode === "live" ? (valuationDate ?? null) : clockAsOfDate;
 
 	const [asOfDate, setAsOfDate] = useState(
 		() => valuationDate ?? (clockMode === "historical" && clockAsOfDate ? clockAsOfDate : latestLiveDate),
@@ -176,12 +201,17 @@ export function RiskPage({
 	const generation = isRevaluedLatest ? undefined : initialGeneration;
 	const isBasisOlderThanLive = Boolean(
 		valuationDate &&
-			clockMode === "live" &&
+			shellMode === "live" &&
 			(valuationDate < latestLiveDate ||
 				(valuationDate === latestLiveDate && initialPhase === "PRE_OPEN" && livePhase === "POST_CLOSE")),
 	);
+	const canRevalueLatest = historicalSource
+		? !!clockLiveDate &&
+			shellMode === "live" &&
+			(isBasisOlderThanLive || (valuationDate === clockLiveDate && initialPhase === livePhase))
+		: isBasisOlderThanLive;
 	const beyondSnapshot =
-		isHistoricalReadOnly &&
+		shellMode === "historical" &&
 		clockAsOfDate != null &&
 		(asOfDate > clockAsOfDate || (asOfDate === clockAsOfDate && phase === "POST_CLOSE" && clockPhase === "PRE_OPEN"));
 	const isRiskContextReadOnly = isHistoricalReadOnly || isBasisOlderThanLive || isRevaluedLatest;
@@ -200,18 +230,18 @@ export function RiskPage({
 		onScenarioModeChange?.(next);
 	};
 
-	const effectiveClockDate = clockMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
-	const prevClockSigRef = useRef(`${clockMode}|${effectiveClockDate}|${clockPhase}`);
+	const effectiveClockDate = shellMode === "historical" ? (clockAsOfDate ?? "") : (clockLiveDate ?? "");
+	const prevClockSigRef = useRef(`${shellMode}|${effectiveClockDate}|${clockPhase}`);
 	useEffect(() => {
 		const prevSig = prevClockSigRef.current;
-		const nextSig = `${clockMode}|${effectiveClockDate}|${clockPhase}`;
+		const nextSig = `${shellMode}|${effectiveClockDate}|${clockPhase}`;
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
 		// Initial liveDate hydration (live| -> live|D) or locked historical basis date must not clobber explicit URL dates.
-		if (prevSig.startsWith("live||") && clockMode === "live") return;
+		if (prevSig.startsWith("live||") && shellMode === "live") return;
 		if (valuationDate) {
-			setFollowSnapshot(isHistoricalReadOnly && clockAsOfDate === valuationDate);
-			if (isHistoricalReadOnly) {
+			setFollowSnapshot(!historicalSource && shellMode === "historical" && clockAsOfDate === valuationDate);
+			if (shellMode === "historical") {
 				setIsRevaluedLatest(false);
 				setAsOfDate(valuationDate);
 			}
@@ -221,7 +251,7 @@ export function RiskPage({
 			setIsRevaluedLatest(false);
 			setAsOfDate(effectiveClockDate);
 		}
-	}, [clockMode, effectiveClockDate, valuationDate, clockPhase, isHistoricalReadOnly, clockAsOfDate]);
+	}, [shellMode, effectiveClockDate, valuationDate, clockPhase, historicalSource, clockAsOfDate]);
 
 	const accountsQuery = useQuery(riskQueries.manualAccounts());
 	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
@@ -235,6 +265,7 @@ export function RiskPage({
 		comparison: BatchSimulateResponse;
 	} | null>(null);
 	const restored =
+		!isHistoricalReadOnly &&
 		!isRevaluedLatest &&
 		!beyondSnapshot &&
 		original &&
@@ -253,27 +284,40 @@ export function RiskPage({
 			accountId: effectiveAccountId,
 			consolidatedManual: isConsolidatedManual,
 			clockMode,
-			clockAsOfDate,
+			clockAsOfDate: snapshotDate,
 		}),
 	);
 
-	const rawOverview = restored?.overview ?? riskQuery.data;
-	const overview =
-		rawOverview && isHistoricalReadOnly && clockAsOfDate && rawOverview.as_of_date > clockAsOfDate
-			? undefined
-			: rawOverview;
+	// A disabled query may still hold a cached post-close response for this date.
+	const overview = !beyondSnapshot
+		? (restored?.overview ?? (riskQuery.isSuccess ? riskQuery.data : undefined))
+		: undefined;
 
 	const { plans, query: plansQuery } = useSignalPlansProgress({
 		accountId: isConsolidatedManual ? undefined : effectiveAccountId,
-		enabled: Boolean(!restored && overview && effectiveAccountId && !isConsolidatedManual && !beyondSnapshot),
-		valuation: { asOfDate, phase, ledgerHash: overview?.ledger_hash },
+		enabled: Boolean(
+			!restored &&
+				overview &&
+				overview.account_state !== "missing_account" &&
+				effectiveAccountId &&
+				!isConsolidatedManual &&
+				!beyondSnapshot,
+		),
+		isReopening: isHistoricalReadOnly,
+		valuation: { asOfDate, phase, historical: isHistoricalReadOnly, ledgerHash: overview?.ledger_hash },
 	});
 	const plansReady = Boolean(
 		restored ||
-			(overview && !plansQuery.isPending && !plansQuery.isFetching && !plansQuery.isError && !riskQuery.isFetching),
+			(overview && plansQuery.isSuccess && plansQuery.fetchStatus === "idle" && riskQuery.fetchStatus === "idle"),
 	);
 	const selectPlan = (plan: SignalPlanDetailResponse) => {
-		if (onSelectPlan) onSelectPlan(plan, { asOf: asOfDate, phase, generation: overview?.lake_generation_id });
+		if (onSelectPlan)
+			onSelectPlan(plan, {
+				asOf: asOfDate,
+				phase,
+				generation: overview?.lake_generation_id,
+				returnTo: historicalSource && isRevaluedLatest ? undefined : returnTo,
+			});
 		else setSelectedPlanId(plan.plan_id);
 	};
 	const activePlans = useMemo(
@@ -371,7 +415,7 @@ export function RiskPage({
 				}
 			: null;
 
-	const scenarioContextKey = `${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}|${scenarioMode}|${trade?.shares}|${trade?.price}`;
+	const scenarioContextKey = `${clockMode}|${effectiveAccountId ?? ""}|${asOfDate}|${phase}|${overview?.lake_generation_id}|${focusedPlan?.plan_id ?? ""}|${focusedPlan?.plan_version}|${overview?.ledger_hash}|${scenarioMode}|${trade?.shares}|${trade?.price}`;
 
 	const startingCashForCompare = useMemo(() => {
 		if (!overview || overview.account_state === "missing_account") return 0;
@@ -386,6 +430,7 @@ export function RiskPage({
 
 	const sameOriginQuery = useQuery(
 		riskQueries.sameOriginComparison({
+			clockMode,
 			effectiveAccountId,
 			asOfDate,
 			phase,
@@ -419,7 +464,9 @@ export function RiskPage({
 		!beyondSnapshot;
 	const sameOrigin = showPlan
 		? (restored?.comparison ??
-			(plansReady && !sameOriginQuery.isFetching && sameOriginQuery.isSuccess ? sameOriginQuery.data : undefined))
+			(plansReady && sameOriginQuery.fetchStatus === "idle" && sameOriginQuery.isSuccess
+				? sameOriginQuery.data
+				: undefined))
 		: undefined;
 	const selectedRisk = sameOrigin?.single_position_risks?.find((r) => r.instrument_id === focusedPlan?.instrument_id);
 	const selectedSector = selectedRisk?.industry;
@@ -556,7 +603,7 @@ export function RiskPage({
 	) : null;
 	const leftPane = (
 		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
-			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
+			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={snapshotDate} />
 			{contextAnomalies.length > 0 && (
 				<div
 					role="alert"
@@ -657,7 +704,7 @@ export function RiskPage({
 						<button
 							type="button"
 							data-testid="risk-revalue-latest-btn"
-							hidden={!isBasisOlderThanLive}
+							hidden={!canRevalueLatest}
 							onClick={() => {
 								if (overview && focusedPlan && sameOrigin?.same_origin_comparison)
 									setOriginal({ overview, plan: focusedPlan, comparison: sameOrigin });
@@ -678,7 +725,8 @@ export function RiskPage({
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : (!restored && riskQuery.isError) || !overview ? (
 				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
-					风险总览{readFailure(riskQuery.error)}{" "}
+					风险总览
+					{riskQuery.error instanceof HistoricalRiskMismatch ? riskQuery.error.message : readFailure(riskQuery.error)}{" "}
 					<button
 						type="button"
 						className="underline underline-offset-2 mr-2"
@@ -693,6 +741,7 @@ export function RiskPage({
 				<>
 					{!isConsolidatedManual &&
 						effectiveAccountId &&
+						overview.account_state !== "missing_account" &&
 						!plansReady &&
 						(plansQuery.isError ? (
 							<p role="alert" className="p-3">
@@ -1063,7 +1112,7 @@ export function RiskPage({
 							className="rounded-(--radius-2) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
 						>
 							{isHistoricalReadOnly
-								? `历史快照只读（≤ ${clockAsOfDate}）`
+								? `历史快照只读（≤ ${snapshotDate}）`
 								: isRevaluedLatest
 									? `重估只读（依据 ${lockedBasisDate}）`
 									: `计划依据只读（${lockedBasisDate}）`}

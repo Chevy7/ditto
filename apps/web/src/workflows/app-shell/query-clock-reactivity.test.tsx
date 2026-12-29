@@ -272,6 +272,25 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		const reviewEndDates: string[] = [];
 
 		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				if (
+					query.get("ledger_view") !== "historical" ||
+					query.get("as_of_date") !== "2026-05-20" ||
+					query.get("phase") !== "POST_CLOSE"
+				)
+					return HttpResponse.error();
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-a",
+							account_kind: "manual",
+							as_of: "2026-05-20",
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						},
+					},
+				});
+			}),
 			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
 				const d = new URL(request.url).searchParams.get("as_of_date") ?? "";
 				riskDates.push(d);

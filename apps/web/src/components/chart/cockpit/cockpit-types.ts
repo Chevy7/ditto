@@ -112,7 +112,16 @@ export type ChartCockpitIdentity = {
 	readonly publicationCutoff?: string | null;
 };
 
+export type CockpitView = {
+	readonly seriesDatasetKey: string;
+	readonly range: { readonly from: number; readonly to: number };
+	readonly pinnedTime: number | null;
+};
+
 export type ChartCockpitProps = {
+	/** 同一来源与快照下的主图。图层切换不触发逐帧保存。 */
+	readonly initialView?: CockpitView | undefined;
+	readonly onViewClose?: ((view: CockpitView) => void) | undefined;
 	readonly chartId: string;
 	readonly rangeId: string;
 	readonly ariaLabel: string;
@@ -134,6 +143,7 @@ export type ChartCockpitProps = {
 	/** 图上可直接拖拽的 ◇ 试算入场/止损线（吸附 0.01/0.001 价位）。 */
 	readonly trialLevels?: {
 		readonly entry?: number | null;
+		readonly entryLabel?: string;
 		readonly stop?: number | null;
 		readonly tickSize?: number;
 		readonly onTrialLevelChange?: (kind: "entry" | "stop", price: number) => void;

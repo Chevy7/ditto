@@ -69,6 +69,25 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		});
 		const reads: URLSearchParams[] = [];
 		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", ({ request }) => {
+				const q = new URL(request.url).searchParams;
+				if (
+					q.get("ledger_view") !== "historical" ||
+					q.get("as_of_date") !== "2026-12-15" ||
+					q.get("phase") !== "POST_CLOSE"
+				)
+					return HttpResponse.error();
+				return HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-a",
+							account_kind: "manual",
+							as_of: "2026-12-15",
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						},
+					},
+				});
+			}),
 			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
 				reads.push(new URL(request.url).searchParams);
 			}),

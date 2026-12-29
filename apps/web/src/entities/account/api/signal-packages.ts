@@ -1,6 +1,10 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
+export type SignalQueueHealth = Pick<
+	components["schemas"]["SystemDataHealthResponse"],
+	"current_clock" | "scheduler" | "strategy_gate_decisions"
+>;
 export type TodaySignalRowResponse = components["schemas"]["TodaySignalRowResponse"];
 
 export const signalsKeys = {
@@ -17,16 +21,20 @@ export const signalsKeys = {
 		[...signalsKeys.all, "generation-diff", params] as const,
 };
 
-export async function fetchTodaySignals(params: {
-	readonly isLatestVisible?: boolean;
-	readonly asOfDate?: string | undefined;
-	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
-	readonly signalDate: string;
-	readonly manualAccountId?: string | undefined;
-	readonly paperAccountId?: string | undefined;
-	readonly strategyId?: string | undefined;
-}): Promise<components["schemas"]["TodaySignalsResponse"]> {
+export async function fetchTodaySignals(
+	params: {
+		readonly isLatestVisible?: boolean;
+		readonly asOfDate?: string | undefined;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
+		readonly signalDate: string;
+		readonly manualAccountId?: string | undefined;
+		readonly paperAccountId?: string | undefined;
+		readonly strategyId?: string | undefined;
+	},
+	signal?: AbortSignal,
+): Promise<components["schemas"]["TodaySignalsResponse"]> {
 	return apiClient.get("/api/v1/portfolio/signals/today", {
+		...(signal ? { signal } : {}),
 		params: {
 			query: {
 				signal_date: params.signalDate,

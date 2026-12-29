@@ -100,7 +100,7 @@ export function mapStrategyGenerationDiffDtoToViewModel(
 }
 
 export function mapTodaySignalsLineageDtoToViewModel(
-	raw: TodaySignalsResponse | undefined,
+	raw: Pick<TodaySignalsResponse, "data_lineage_summary" | "strategy_lineage_summaries"> | undefined,
 ): TodaySignalsLineageViewModel {
 	if (!raw) {
 		return { aggregateSummary: null, strategies: [] };

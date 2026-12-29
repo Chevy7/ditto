@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { parseSignalSearch, SignalsPage, type SignalsRouteSearch, signalReceipt } from "@/features/portfolio";
-import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
+import { parseSignalSearch, type SignalsRouteSearch, signalReceipt } from "@/features/portfolio";
+import { PortfolioSignalsWorkflow } from "@/workflows/portfolio-signals";
 
 export const Route = createFileRoute("/portfolio/signals")({
 	validateSearch: parseSignalSearch,
@@ -24,7 +24,7 @@ function SignalsRouteComponent() {
 			</div>
 		);
 	return (
-		<SignalsPage
+		<PortfolioSignalsWorkflow
 			key={JSON.stringify([
 				search.signal_date,
 				search.signal_id,
@@ -53,11 +53,6 @@ function SignalsRouteComponent() {
 					replace: true,
 				});
 			}}
-			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (
-				<LinkedQuickChartWorkflow open={open} target={target} onClose={onClose} returnFocusEl={returnFocusEl}>
-					{children}
-				</LinkedQuickChartWorkflow>
-			)}
 		/>
 	);
 }

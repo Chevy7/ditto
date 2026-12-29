@@ -47,7 +47,7 @@ export function AccountPerformanceStrip({
 			className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-sm"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-				<div className="flex flex-wrap items-center gap-4 whitespace-nowrap font-tabular">
+				<div className="flex flex-wrap items-center gap-4 font-tabular">
 					<span className="inline-flex items-baseline gap-1.5">
 						<span className="text-(--text-tertiary)">TWR 时间加权</span>
 						<strong data-testid="account-perf-twr" className={`font-semibold ${rateToneClass(summary.twrRate)}`}>
@@ -61,11 +61,11 @@ export function AccountPerformanceStrip({
 						</strong>
 					</span>
 					<span className="text-(--text-tertiary)">
-						{summary.startDate} ~ {summary.endDate}
+						账本 {summary.startDate} ~ {summary.endDate}
 						{summary.valuationEndDate && (
 							<>
 								{" "}
-								· 行情截至 {summary.valuationEndDate} · 代际 {summary.dataGeneration}
+								· 行情查询上界 {summary.valuationEndDate} · 代际 {summary.dataGeneration}
 							</>
 						)}
 					</span>

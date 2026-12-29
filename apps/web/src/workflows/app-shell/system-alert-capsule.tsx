@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { readDataHealthOutlook, useSystemDataHealth } from "@/features/system";
 
 function formatLastChecked(tsMs: number): string | null {
@@ -25,14 +26,20 @@ function formatLastChecked(tsMs: number): string | null {
  * while the system is healthy and exposes `dataUpdatedAt` ("上次核对时间", `local-206` B11).
  */
 export function SystemAlertCapsule() {
-	const health = useSystemDataHealth();
+	const live = useQueryClockStore((state) => state.mode === "live");
+	return live ? <LiveSystemAlert /> : null;
+}
+
+function LiveSystemAlert() {
+	const health = useSystemDataHealth({ refetchOnMount: "always" });
+	if (!health.isFetchedAfterMount) return null;
 	const outlook = health.data ? readDataHealthOutlook(health.data) : undefined;
 	if (health.isPending || (health.isSuccess && outlook?.tone === "healthy")) return null;
 	const critical = health.isError || outlook?.tone === "critical";
 	const label = health.isError
 		? "系统状态读取失败"
 		: outlook && outlook.issueCount > 0
-			? `系统 ${outlook.issueCount} 条警示`
+			? `系统 ${outlook.issueCount} 条警示 · 数据用途未就绪`
 			: outlook?.intradaySourceOpen
 				? "盘中主源熔断"
 				: "系统状态异常";

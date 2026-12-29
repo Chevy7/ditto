@@ -140,7 +140,7 @@ export function TodayHeroBand({
 			</HairlineBandCell>
 
 			{/* Cell 2: Account Total Equity */}
-			<HairlineBandCell label="账户总权益">
+			<HairlineBandCell label={`账户总权益 · 估值日 ${vm.asOf}`}>
 				<div className="space-y-1">
 					<FormattedFigure
 						value={vm.currEquity}
@@ -178,7 +178,7 @@ export function TodayHeroBand({
 			</HairlineBandCell>
 
 			{/* Cell 4: Direct Navigation Links */}
-			<HairlineBandCell label="组合待办" className="justify-center gap-1 text-right">
+			<HairlineBandCell label="本账户组合待办" className="justify-center gap-1 text-right">
 				{queue.search ? (
 					<Link
 						to="/portfolio/signals"
@@ -191,7 +191,7 @@ export function TodayHeroBand({
 						<DittoIcon name="arrow-right" size={12} />
 					</Link>
 				) : (
-					<span className="text-sm text-(--text-secondary)">
+					<span className="break-words text-sm text-(--text-secondary)">
 						{queue.label}{" "}
 						{queue.retryable && (
 							<button type="button" onClick={onRetry}>
@@ -199,6 +199,12 @@ export function TodayHeroBand({
 							</button>
 						)}
 					</span>
+				)}
+				{queue.strategyAction && (
+					<div className="flex flex-wrap justify-end gap-2 text-xs text-(--text-link) underline">
+						<Link to="/research/strategies">{queue.strategyAction}</Link>
+						<Link to="/system">查看用途截止</Link>
+					</div>
 				)}
 				<Link
 					to="/portfolio/accounts"

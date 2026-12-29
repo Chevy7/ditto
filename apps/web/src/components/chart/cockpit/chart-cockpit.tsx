@@ -136,6 +136,11 @@ export function ChartCockpit(props: ChartCockpitProps) {
 
 	return (
 		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-0.5">
+			{interaction.pinExpired && (
+				<p role="status" className="text-sm text-(--status-warn-fg)">
+					原钉住的 K 线已缺失，锚点失效。请重新选择。
+				</p>
+			)}
 			<CockpitReadoutToolbar
 				wrapReadouts={showRightEndLabels && !showCandleDataWindow}
 				chartId={chartId}
@@ -252,7 +257,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						const tick = trialLevels.tickSize ?? 0.01;
 						const value = formatLevelPrice(price, trialDigits(pricePrecision?.precision, tick));
 						const isEntry = kind === "entry";
-						const label = isEntry ? "试算入场" : "试算止损";
+						const label = isEntry ? (trialLevels.entryLabel ?? "试算入场") : "试算止损";
 						return (
 							<button
 								key={kind}

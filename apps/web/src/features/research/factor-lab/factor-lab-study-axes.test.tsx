@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "@/components/shell";
 import * as researchWorkspaceApi from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
-import { parseFactorLabRouteSearch } from "@/lib/recent-research";
+import { parseFactorLabRouteSearch, saveRecentResearchSnapshot } from "@/lib/recent-research";
 import { server } from "@/test/setup-msw";
 import * as factorLabApi from "../api/factor-lab";
 import { FactorLabPage } from "./factor-lab-page";
@@ -266,6 +266,59 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		},
 	);
 
+	it("explains the negative concentration using unrounded Q5 returns and labels both NAV endpoints", async () => {
+		const rates = [0.02, 0.012020198, -0.0162962075, 0, -0.0323, 0, 0];
+		const monthlyIc = N3C_EVAL_RESULT.monthlyIc.map((point, i) => ({
+			...point,
+			month: i + 1,
+			meanIc: i === 4 ? -0.117 : point.meanIc,
+			q4Return: i === 4 ? -0.0181 : null,
+			q5Return: rates[i] ?? null,
+		}));
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			monthlyIc,
+			dates: ["2026-01-30", "2026-02-27", "2026-03-31", "2026-04-30", "2026-05-29", "2026-06-30", "2026-07-31"],
+			quantileNav: { Q5: [1.02, 1.0322606, 1.01544, 1.01544, 0.98264, 0.98264, 0.98264] },
+		});
+		renderWithQuery(<FactorLabPage initialMonth="2026-05" />);
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		fireEvent.click(await screen.findByTestId("factor-top2-ablation-toggle"));
+		const summary = await screen.findByTestId("factor-ablation-summary");
+		expect(summary).toHaveTextContent("收益置零 · 2026-01、2026-02");
+		expect(summary).toHaveTextContent("全样本 -1.74% → 压力 -4.81%");
+		expect(summary).toHaveTextContent("压力变化 −3.07 pp");
+		expect(summary).toHaveTextContent("原收益 − 压力收益 = +3.07 pp");
+		expect(summary).toHaveTextContent("集中度 −176.9%");
+		expect(summary).toHaveTextContent("原收益为负");
+		expect(summary).toHaveTextContent("未舍入");
+		expect(summary).toHaveTextContent("Q5 期末净值 0.983 → 压力 0.952");
+		expect(screen.getByTestId("factor-monthly-ic-readout")).toHaveTextContent("IC −0.117");
+		expect(screen.getByTestId("holding-decay-bracket")).toHaveTextContent("+1.42 pp");
+	});
+
+	it.each([
+		[null, "集中度不可计算，原收益为零或接近零"],
+		[0, "集中度 0.0%"],
+		[1, "集中度 +100.0%"],
+	] as const)("keeps the analysis-layer ratio %s when the displayed return rounds to zero", async (ratio, label) => {
+		const rates = ratio === null ? [0, 0] : ratio === 0 ? [0, 0, -2e-11] : [2e-11, 0];
+		const monthlyIc = N3C_EVAL_RESULT.monthlyIc
+			.slice(0, rates.length)
+			.map((point, index) => ({ ...point, q5Return: rates[index] ?? null }));
+		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
+			...N3C_EVAL_RESULT,
+			monthlyIc,
+			dates: N3C_EVAL_RESULT.dates.slice(0, rates.length),
+		});
+		renderWithQuery(<FactorLabPage />);
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		fireEvent.click(await screen.findByTestId("factor-top2-ablation-toggle"));
+		const summary = await screen.findByTestId("factor-ablation-summary");
+		expect(summary).toHaveTextContent("全样本 0.00%");
+		expect(summary).toHaveTextContent(label);
+	});
+
 	it("keeps failed-only at zero of two through color and pin changes, with a missing benchmark separate", async () => {
 		const user = userEvent.setup();
 		const monthlyIc = N3C_EVAL_RESULT.monthlyIc.map((row, index) => ({
@@ -331,6 +384,41 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(spy).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps a removed recent pool blocked even after closing the resume banner", async () => {
+		saveRecentResearchSnapshot(
+			{
+				title: "旧池研究",
+				kind: "factor",
+				href: "/research/factors?resume=1",
+				dateRange: "2026-01-01 → 2026-10-15",
+				baselineLabel: "原收益",
+				variantLabel: "压力收益",
+				dates: ["2026-10-15"],
+				baselineValues: [1],
+				variantValues: [1],
+				factorResumeContext: {
+					expression: "eq.close",
+					assetClass: "stock",
+					holdingPeriod: 20,
+					universeId: "deleted_pool",
+					universeName: "旧池",
+					startDate: "2026-01-01",
+					endDate: "2026-10-15",
+					bottomTab: "cross-section",
+					summary: null,
+				},
+			},
+			{ force: true },
+		);
+		renderWithQuery(<FactorLabPage resumeFromRecent />);
+		fireEvent.click(screen.getByTestId("factor-lab-resumed-rerun-btn"));
+		expect(screen.getByTestId("factor-pool-issue")).toHaveTextContent("原资产池 deleted_pool 尚未匹配");
+		fireEvent.click(screen.getByRole("button", { name: "收起" }));
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+		expect(mockNavigate).not.toHaveBeenCalled();
+	});
+
 	it("blocks a successful response for a different saved study", async () => {
 		server.use(
 			http.get("/api/v1/research/study-drafts/second", () =>
@@ -356,6 +444,47 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await userEvent.click(screen.getByTestId("factor-eval-run"));
 		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
 	});
+	it("retains an old judgment without a horizon and requires a separate trial before using current parameters", async () => {
+		server.use(
+			http.get("/api/v1/research/study-drafts/unknown-period", () =>
+				HttpResponse.json({
+					data: {
+						study_id: "unknown-period",
+						preset_key: "custom-factor",
+						universe_scope: "all_stock",
+						formula: "eq.close",
+						start_date: "2025-10-01",
+						end_date: "2026-10-15",
+						validation_scope: "full",
+						active_month: "2026-03",
+						observation_months: ["2026-03"],
+						ablated_months: ["2026-01", "2026-02"],
+						origin_snapshot: { asset_class: "stock", pinned_month: "2026-05" },
+						scope_evaluation: {
+							validation_scope: "full",
+							rows: [{ month: "2026-03", raw_ic: 0, post_filter_ic: null, included: true }],
+							mean_ic_delta: null,
+						},
+					},
+				}),
+			),
+		);
+		renderWithQuery(<FactorLabPage initialStudyId="unknown-period" />);
+		await screen.findByText(/缺少有效的原持有期/);
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(factorLabApi.evaluateFactorExpression).not.toHaveBeenCalled();
+		expect(screen.getByTestId("saved-observation-2026-03")).toHaveTextContent("0.000");
+		fireEvent.click(screen.getByRole("button", { name: "改用当前参数独立试算" }));
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-collapsed-summary-bar");
+		const source = screen.getByText(/独立试算，未应用到原策略/);
+		expect(source).toHaveTextContent("持有期待核");
+		expect(source).toHaveTextContent("原固定 2026-05");
+		expect(source).toHaveTextContent("原压力置零 2026-01、2026-02");
+		expect(screen.getByTestId("factor-top2-ablation-toggle")).toHaveTextContent("剔除表现最好的两个月");
+		expect(mockNavigate).not.toHaveBeenCalled();
+	});
+
 	it("reopens the exact stored month without broadening a missing custom universe", async () => {
 		const user = userEvent.setup();
 		server.use(
@@ -411,6 +540,11 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(screen.queryByTestId("factor-lab-empty-state")).toBeNull();
 		expect(await screen.findByText("1.07625000 / 1.02500000")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "2026-05" })).toHaveFocus();
+		await user.click(screen.getByText(/查看保存时的压力试算/));
+		expect(screen.getByTestId("factor-ablation-summary")).toBeVisible();
+		expect(screen.getByTestId("factor-ablation-summary")).toHaveTextContent("收益置零 · 2026-05");
+		expect(screen.getByRole("region", { name: "保存的研究月表" })).toHaveTextContent("配对变化未知");
+		await user.click(screen.getByRole("button", { name: "2026-05" }));
 		await user.keyboard("{Home}");
 		await waitFor(() => expect(screen.getByRole("button", { name: "2026-03" })).toHaveFocus());
 		await user.keyboard("{End}");
@@ -488,6 +622,31 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(screen.getByTestId("factor-save-study-draft")).toBeDisabled();
 		expect(screen.queryByTestId("factor-monthly-ic-slider")).toBeNull();
 	});
+	it("keeps pinned IC and Q4/Q5 readings separate from the last preview and hover", async () => {
+		const user = userEvent.setup();
+		renderWithQuery(<FactorLabPage initialMonth="2026-03" />);
+		await user.click(screen.getByTestId("factor-eval-run"));
+		await user.click(await screen.findByRole("button", { name: "固定 2026-03" }));
+		const slider = screen.getByTestId("factor-monthly-ic-slider");
+		fireEvent.keyDown(slider, { key: "End" });
+		const readout = screen.getByTestId("factor-monthly-ic-readout");
+		expect(readout).toHaveTextContent("观察月 2026-10 IC +0.034");
+		expect(readout).toHaveTextContent("已固定 2026-03 IC −0.062");
+		const september = slider.querySelector('[data-month-ym="2026-09"]');
+		if (!september) throw new Error("Missing September observation");
+		fireEvent.pointerMove(september);
+		expect(readout).toHaveTextContent("悬停 2026-09 IC +0.100");
+		const panel = screen.getByTestId("factor-research-questions");
+		expect(panel).toHaveTextContent("已固定 2026-03 · IC −0.062");
+		const inset = screen.getByTestId("factor-q4q5-inversion-inset");
+		expect(inset).toHaveTextContent("固定月 2026-03");
+		expect(inset).toHaveTextContent("Q4 − Q5 = +3.00 pp");
+		fireEvent.pointerLeave(slider);
+		expect(inset).toHaveTextContent("固定月 2026-03");
+		await user.click(screen.getByRole("button", { name: "取消固定 2026-03" }));
+		expect(inset).toHaveTextContent("当前月缺少");
+	});
+
 	it("keeps an observation pinned while browsing, and refuses incomplete Q5 series", async () => {
 		const user = userEvent.setup();
 		vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue({
@@ -697,7 +856,9 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await user.click(screen.getByTestId("factor-top2-ablation-toggle"));
 		expect(screen.getByTestId("factor-top2-ablation-toggle")).toHaveTextContent("剔除表现最好的两个月");
 
-		// Save study draft from Question 1
+		// A pinned comparison does not change which month is saved as the observation.
+		await user.click(screen.getByRole("button", { name: "固定 2026-09" }));
+		fireEvent.keyDown(screen.getByTestId("factor-monthly-ic-slider"), { key: "Home" });
 		await user.click(screen.getByTestId("factor-save-study-draft"));
 		await waitFor(() => {
 			expect(savedStudyPayload).not.toBeNull();
@@ -707,6 +868,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		const monthlyObs = originSnapshot?.["monthly_observations"];
 		expect(Array.isArray(monthlyObs) && monthlyObs.length > 0).toBe(true);
 		expect(originSnapshot?.["target_regime"]).toBe("急跌");
+		expect(savedStudyPayload).toMatchObject({ active_month: "2026-01", origin_snapshot: { pinned_month: "2026-09" } });
 		expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("study-saved-1");
 		server.use(
 			http.post("/api/v1/research/study-drafts", () => HttpResponse.json({ detail: "test failure" }, { status: 409 })),

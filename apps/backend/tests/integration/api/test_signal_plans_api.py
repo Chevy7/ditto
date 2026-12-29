@@ -484,6 +484,52 @@ def test_plan_pre_open_retains_its_cash_clock(
 
 
 @pytest.mark.integration
+def test_no_delete_while_confirmation_is_pending(tmp_path: Path) -> None:
+    client, pool, journal = _make_client(tmp_path)
+    path = "/api/v1/portfolio/signal-plans/plan-will-700"
+    try:
+        old = _upsert_will_plan(client)
+        events = journal.list_events("manual-1")
+        confirmed = client.post(
+            path + "/confirm",
+            json={"shares": 300, "price": "60.00", "executed_at": "10:10:00"},
+        ).json()["data"]
+        current = {
+            "account_id": "manual-1",
+            "expected_plan_version": confirmed["plan_version"],
+        }
+        stale = client.delete(
+            path, params={**current, "expected_plan_version": str(old["plan_version"])}
+        )
+        assert stale.status_code == 409
+        assert stale.json()["error_code"] == "SIGNAL_PLAN_VERSION_CONFLICT"
+        wrong = client.delete(path, params={**current, "account_id": "manual-2"})
+        assert wrong.status_code == 409
+        assert wrong.json()["error_code"] == "SIGNAL_PLAN_ACCOUNT_MISMATCH"
+        for params in (current, {}):
+            blocked = client.delete(path, params=params)
+            assert blocked.status_code == 409
+            assert blocked.json()["error_code"] == "CONFIRMED_PENDING_ALREADY_EXISTS"
+        reopened = client.get(
+            "/api/v1/portfolio/signal-plans", params={"account_id": "manual-1"}
+        ).json()["data"]["plans"][0]
+        assert reopened["confirmed_pending"]["shares"] == 300
+        assert reopened["plan_version"] == confirmed["plan_version"]
+        cleared = client.post(path + "/withdraw-confirm", json=current).json()["data"][
+            "plan"
+        ]
+        assert client.delete(path, params=current).status_code == 409
+        delete = client.delete(
+            path, params={**current, "expected_plan_version": cleared["plan_version"]}
+        )
+        assert delete.status_code == 200
+        assert delete.json()["data"]["deleted_id"] == old["plan_id"]
+        assert journal.list_events("manual-1") == events
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
 def test_old_tab_cannot_withdraw_replacement_confirmation(tmp_path: Path) -> None:
     client, pool, journal = _make_client(tmp_path)
     path = "/api/v1/portfolio/signal-plans/plan-will-700"
@@ -496,6 +542,9 @@ def test_old_tab_cannot_withdraw_replacement_confirmation(tmp_path: Path) -> Non
             == 200
         )
         events = journal.list_events("manual-1")
+        booked = client.delete(path)
+        assert booked.status_code == 409
+        assert booked.json()["error_code"] == "PLAN_HAS_BOOKED_LEGS"
         old = client.post(path + "/confirm", json=first).json()["data"]
         guard = {"account_id": "manual-1", "expected_plan_version": old["plan_version"]}
         assert client.post(path + "/withdraw-confirm", json=guard).status_code == 200

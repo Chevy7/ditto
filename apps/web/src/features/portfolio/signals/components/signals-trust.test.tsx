@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as instruments from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
@@ -42,8 +42,99 @@ const SAMPLE_SIGNAL = {
 
 afterEach(() => {
 	server.resetHandlers();
-	useQueryClockStore.getState().returnToLive();
+	useQueryClockStore.getState().reset();
 	vi.restoreAllMocks();
+});
+
+describe("同一信号的否决归属", () => {
+	let reads: number;
+	const openVeto = async () => {
+		await waitFor(() => expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeEnabled());
+		fireEvent.click(screen.getByTestId("signal-batch-check-sig-12"));
+		fireEvent.click(screen.getByTestId("signal-veto-btn-sig-12"));
+		await screen.findByTestId("signal-veto-preview-box");
+	};
+	beforeEach(() => {
+		useQueryClockStore.getState().setLiveBoundary(SAMPLE_SIGNAL.signal_date, "POST_CLOSE");
+		reads = 0;
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: ["manual-a", "manual-b"].map((id) => ({ account_id: id, account_name: id, kind: "manual" })),
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				const signal_date = new URL(request.url).searchParams.get("signal_date");
+				reads++;
+				return HttpResponse.json({
+					data: { signal_date, active_strategy_count: 1, veto_count: 0, signals: [{ ...SAMPLE_SIGNAL, signal_date }] },
+				});
+			}),
+		);
+	});
+
+	it.each(["账户", "日期"] as const)("切换%s后，旧否决回执不清新草稿、不移除同股勾选", async (axis) => {
+		let release: (() => void) | null = null;
+		server.use(
+			http.post("/api/v1/portfolio/signals/veto", async () => {
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return HttpResponse.json(
+					{ data: { ...SAMPLE_SIGNAL, account_id: "manual-a", veto_reason_code: "ICT_LiquiditySweep" } },
+					{ status: 201 },
+				);
+			}),
+		);
+		render(<SignalsPage initialViewMode="browse" />, { wrapper: createWrapper() });
+		await openVeto();
+		fireEvent.click(screen.getByTestId("signal-veto-submit"));
+		await waitFor(() => expect(release).not.toBeNull());
+		if (axis === "账户") fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+		else fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
+		await openVeto();
+		fireEvent.change(screen.getByLabelText("否决备注"), { target: { value: "保留这份新草稿" } });
+		expect(screen.getByTestId("signal-veto-submit")).toBeEnabled();
+		const before = reads;
+		act(() => release?.());
+		await waitFor(() => expect(reads).toBeGreaterThan(before));
+		expect(screen.getByLabelText("否决备注")).toHaveValue("保留这份新草稿");
+		expect(screen.getByTestId("signal-batch-check-sig-12")).toBeChecked();
+		expect(screen.queryByTestId("signal-unveto-btn-sig-12")).toBeNull();
+		expect(screen.queryByText(/已记录信号否决/)).toBeNull();
+		await waitFor(() => expect(screen.getByTestId("signal-veto-submit")).toBeEnabled());
+	});
+
+	it("甲户否决后切乙户，甲户的撤销回执不在乙户恢复勾选", async () => {
+		let release: (() => void) | null = null;
+		let target = "";
+		server.use(
+			http.delete("/api/v1/portfolio/signals/veto", async ({ request }) => {
+				target = new URL(request.url).searchParams.get("account_id") ?? "";
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return HttpResponse.json({ data: { deleted: true, deleted_id: "veto-20261015-1" } });
+			}),
+		);
+		render(<SignalsPage initialViewMode="browse" />, { wrapper: createWrapper() });
+		await openVeto();
+		fireEvent.click(screen.getByTestId("signal-veto-submit"));
+		await waitFor(() => expect(screen.getByTestId("signal-unveto-btn-sig-12")).toBeEnabled());
+		expect(screen.getByTestId("signal-batch-check-sig-12")).not.toBeChecked();
+		fireEvent.click(screen.getByTestId("signal-unveto-btn-sig-12"));
+		await waitFor(() => expect(target).toBe("manual-a"));
+		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+		await waitFor(() => expect(screen.getByTestId("signal-veto-btn-sig-12")).toBeEnabled());
+		expect(screen.queryByTestId("signals-feedback")).toBeNull();
+		const before = reads;
+		act(() => release?.());
+		await waitFor(() => expect(reads).toBeGreaterThan(before));
+		expect(screen.getByTestId("signal-batch-check-sig-12")).not.toBeChecked();
+		expect(screen.queryByTestId("signals-feedback")).toBeNull();
+	});
 });
 
 describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, Empty Queue, Outage)", () => {
@@ -322,6 +413,67 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		expect(await screen.findByTestId("signal-manual-fill-panel")).toBeInTheDocument();
 		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
 		await waitFor(() => expect(screen.queryByTestId("signal-manual-fill-panel")).not.toBeInTheDocument());
+	});
+
+	it("uses dated dispatch evidence to explain a missing package without suggesting activation or running jobs", async () => {
+		const date = "2026-10-15";
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
+		let writes = 0;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) =>
+				HttpResponse.json({
+					data: {
+						signal_date: new URL(request.url).searchParams.get("signal_date"),
+						has_package: false,
+						active_strategy_count: 1,
+						signals: [],
+						veto_count: 0,
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/*", () => {
+				writes++;
+				return HttpResponse.error();
+			}),
+		);
+		render(
+			<SignalsPage
+				signalHealth={{
+					current_clock: { as_of_date: date, phase: "POST_CLOSE" },
+					strategy_gate_decisions: [
+						{
+							strategy_id: "strat",
+							strategy_name: "动量",
+							asset_class: "stock",
+							status: "emitted",
+							dispatch: { state: "pending", scheduled_at: "2026-10-15T12:15:00Z" },
+						},
+					],
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await screen.findByTestId("signals-empty-1r-collapsed");
+		expect(screen.queryByRole("link", { name: /激活策略/ })).toBeNull();
+		expect(screen.getByText(/尚未到.*2026-10-15 20:15/)).toBeVisible();
+		expect(screen.getByRole("link", { name: "核对策略" })).toHaveAttribute("href", "/research/strategies");
+		expect(screen.getByRole("link", { name: /查看用途截止/ })).toHaveAttribute("href", "/system");
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-14" } });
+		expect(await screen.findByText(/2026-10-14.*原因待核/)).toBeVisible();
+		expect(screen.queryByText(/尚未到/)).toBeNull();
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: "2026-10-16", has_package: false, active_strategy_count: 0, signals: [], veto_count: 0 },
+				}),
+			),
+		);
+		fireEvent.change(screen.getByLabelText("信号日期"), { target: { value: "2026-10-16" } });
+		expect(await screen.findByText(/2026-10-16.*原因待核/)).toBeVisible();
+		expect(screen.getByTestId("signals-kpi-active-strategies")).toHaveTextContent("—");
+		expect(screen.getByTestId("signals-kpi-total")).toHaveTextContent("—");
+		expect(screen.queryByRole("link", { name: /激活策略/ })).toBeNull();
+		expect(writes).toBe(0);
 	});
 
 	it("collapses signal sizing when signal queue is empty and labels manual expansion as standalone calculator", async () => {

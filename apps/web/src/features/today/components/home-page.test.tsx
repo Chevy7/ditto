@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { upsertSignalPlan } from "@/entities/account";
+import { signalPlanKeys, signalsKeys, upsertSignalPlan } from "@/entities/account";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { saveRecentResearchSnapshot } from "@/lib/recent-research";
@@ -65,6 +65,7 @@ describe("Today v2 (HomePage)", () => {
 	});
 
 	it("摘要刷新失败保留同一时点读数，恢复只读摘要", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "PRE_OPEN");
 		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
 			<QueryClientProvider client={qc}>
@@ -73,6 +74,7 @@ describe("Today v2 (HomePage)", () => {
 		);
 		const band = await screen.findByTestId("today-hero-band");
 		const today = screen.getByTestId("today-dateline").textContent;
+		expect(await screen.findByTestId("today-signal-badge")).toBeVisible();
 		let writes = 0;
 		server.use(
 			http.get("*/api/v1/today/summary", () => HttpResponse.json({ detail: "secret-phrase" }, { status: 503 })),
@@ -85,13 +87,149 @@ describe("Today v2 (HomePage)", () => {
 		expect(await screen.findByText(/摘要刷新失败/)).toBeInTheDocument();
 		expect(band).toBeInTheDocument();
 		expect(screen.getByTestId("today-dateline").textContent).toEqual(today);
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
+		expect(screen.queryByTestId("today-primary-signals")).toBeNull();
+		expect(band).toHaveTextContent("账户估值待核");
 		expect(screen.getByTestId("today-alerts-count")).toHaveTextContent("—");
 		expect(screen.queryByText(/数据湖就绪|无越线或排雷告警|secret-phrase/)).toBeNull();
 		server.use(todaySummaryHandler);
 		fireEvent.click(screen.getByRole("button", { name: "重试今日摘要" }));
 		await waitFor(() => expect(screen.queryByText(/摘要刷新失败/)).toBeNull());
 		expect(band).toBeInTheDocument();
+		expect(await screen.findByTestId("today-signal-badge")).toBeVisible();
 		expect(writes).toBe(0);
+	});
+	it("无包时区分未启用与状态未知，分列业务钟、摘要日和账户估值日", async () => {
+		const date = "2026-12-26";
+		useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: date, active_strategy_count: 0, signals: [], has_package: false, veto_count: 0 },
+				}),
+			),
+		);
+		const view = render(<HomePage signalHealth={{ current_clock: { as_of_date: date, phase: "PRE_OPEN" } }} />, {
+			wrapper: createWrapper(),
+		});
+		expect(await screen.findByRole("link", { name: "前往策略库激活策略" })).toHaveAttribute(
+			"href",
+			"/research/strategies",
+		);
+		expect(screen.getByRole("link", { name: "查看用途截止" })).toHaveAttribute("href", "/system");
+		expect(screen.getByTestId("today-hero-band")).toHaveTextContent("估值日 2026-12-11");
+		expect(screen.getByText(/业务钟 2026-12-26 盘前/)).toHaveTextContent(/摘要 2026-12-11 盘后/);
+		view.rerender(<HomePage />);
+		expect(screen.queryByRole("link", { name: /激活策略/ })).toBeNull();
+		expect(screen.getByTestId("today-hero-band")).toHaveTextContent("原因待核");
+	});
+	it("次日才否决的未建计划信号仍在历史待办，返回实时再按当前否决移除", async () => {
+		const date = "2026-10-15";
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:id/ledger", ({ params }) =>
+				HttpResponse.json({
+					data: { snapshot: { account_id: params["id"], account_kind: "manual", as_of: date, ledger_hash: "d" } },
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [], ledger_hash: "d" } })),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: date,
+						has_package: true,
+						active_strategy_count: 1,
+						veto_count: 1,
+						signals: [
+							{
+								signal_date: date,
+								signal_id: "unplanned",
+								instrument_id: 1000001,
+								direction: "buy",
+								name: "贵州茅台",
+								is_vetoed: true,
+								veto_reason_code: "Minefield_Event",
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<HomePage />, { wrapper: createWrapper() });
+		const badge = await screen.findByTestId("today-signal-badge");
+		expect(badge).toHaveTextContent("1 笔待核对");
+		expect(badge).toHaveTextContent("历史独立否决未核");
+		expect(badge).toHaveAttribute("href", expect.stringContaining("signal_id=unplanned"));
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(await screen.findByText(/1 笔已处理/)).toBeVisible();
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
+	});
+	it("不把补录后的计划进度带入同一时相的历史待办", async () => {
+		const date = "2026-10-15";
+		useQueryClockStore.getState().setLiveBoundary(date, "POST_CLOSE");
+		const checks: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/accounts/:id/ledger", ({ request, params }) => {
+				const q = new URL(request.url).searchParams;
+				checks.push([params["id"], q.get("as_of_date"), q.get("phase"), q.get("ledger_view")].join("/"));
+				return HttpResponse.json({
+					data: { snapshot: { account_id: params["id"], account_kind: "manual", as_of: date, ledger_hash: "before" } },
+				});
+			}),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [], ledger_hash: "after" } }),
+			),
+		);
+		render(<HomePage />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("today-signal-badge")).toBeVisible();
+		expect(checks).toEqual([]);
+		act(() => useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE"));
+		await waitFor(() => expect(checks).toEqual(["manual-main/2026-10-15/POST_CLOSE/historical"]));
+		expect(await screen.findByText(/历史计划与账本未核对/)).toBeVisible();
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
+		act(() => useQueryClockStore.getState().returnToLive());
+		expect(await screen.findByTestId("today-signal-badge")).toBeVisible();
+	});
+	it("rereads the live day package after returning through a warm history cache", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-main/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-main",
+							account_kind: "manual",
+							as_of: "2026-10-15",
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						},
+					},
+				}),
+			),
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: false } } });
+		const date = "2026-12-26";
+		useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
+		render(
+			<QueryClientProvider client={client}>
+				<HomePage />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("today-signal-badge");
+		act(() => useQueryClockStore.getState().enterHistorical("2026-10-15", "POST_CLOSE"));
+		await waitFor(() =>
+			expect(screen.getByTestId("today-signal-badge").getAttribute("href")).toContain("historical=1"),
+		);
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: date, has_package: true, active_strategy_count: 1, signals: [], veto_count: 0 },
+				}),
+			),
+		);
+		act(() => useQueryClockStore.getState().returnToLive());
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		await waitFor(() => expect(screen.getByTestId("today-hero-band")).toHaveTextContent("0 笔信号"));
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
 	});
 	it("自选失败不影响账户独立读数，也不报零提醒", async () => {
 		server.use(http.get("*/api/v1/markets/watchlist/items", () => HttpResponse.json({}, { status: 503 })));
@@ -170,6 +308,49 @@ describe("Today v2 (HomePage)", () => {
 		expect(detail).toHaveTextContent("+1,000.00");
 		expect(detail).toHaveTextContent("+1,390.00");
 		expect(detail).toHaveTextContent("恒等式核对一致");
+	});
+
+	it.each([
+		["signal-plans", signalPlanKeys.all],
+		["signals/today", signalsKeys.all],
+	] as const)("withdraws the cached day queue while %s is unavailable and recovers with a read", async (path, key) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "PRE_OPEN");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({
+					data: {
+						plans: [
+							{
+								plan_id: "test",
+								plan_version: 1,
+								account_id: "manual-main",
+								instrument_id: 1000001,
+								signal_id: "sig-20261015-600519",
+								signal_date: "2026-10-15",
+								side: "buy",
+								status: "pending",
+								progress: { remaining_shares: 100, confirmed_pending_shares: 0, planned_shares: 100, booked_shares: 0 },
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(
+			<QueryClientProvider client={client}>
+				<HomePage />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("today-signal-badge");
+		expect(screen.getByTestId("today-execution-plans-strip")).toBeInTheDocument();
+		server.use(http.get(`/api/v1/portfolio/${path}`, () => new HttpResponse(null, { status: 503 }), { once: true }));
+		await act(() => client.invalidateQueries({ queryKey: key }));
+		const retry = await screen.findByRole("button", { name: "重读" });
+		expect(screen.queryByTestId("today-signal-badge")).toBeNull();
+		expect(screen.queryByTestId("today-execution-plans-strip")).toBeNull();
+		fireEvent.click(retry);
+		expect(await screen.findByTestId("today-signal-badge")).toBeVisible();
 	});
 
 	it.each(["unique", "unrelated", "ambiguous"] as const)(
@@ -282,6 +463,7 @@ describe("Today v2 (HomePage)", () => {
 			fireEvent.click(link);
 			expect(useNavigationTrailStore.getState().frames.at(-1)).toMatchObject({
 				route: "/",
+				destination: "/portfolio/signals",
 				selectionKey: entry,
 				focusSelector: `[data-testid="${entry}"]`,
 			});

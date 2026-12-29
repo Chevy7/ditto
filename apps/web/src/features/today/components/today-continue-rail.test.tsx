@@ -152,40 +152,44 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 		});
 	});
 
-	it("renders a direct counterexample-month research jump card linking to /research/factors?month=...&studyId=... (Spec A8)", () => {
-		render(
-			<TodayContinueRail
-				studyDrafts={[
-					{
-						study_id: "study-small-cap-3of3",
-						preset_key: "small-cap-quality-rev",
-						formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
-						universe_scope: "csi800",
-						start_date: "2024-01-01",
-						end_date: "2026-09-30",
-						cost_bps: 15,
-						question_type: "crash_breadth",
-						regime_highlight: "急跌",
-						validation_scope: "all_target_regime",
-						ablated_months: [],
-						observation_months: ["2026-03", "2026-06", "2026-09"],
-						active_month: "2026-09",
-						trial_max_weight: 0.08,
-						checked_at: "2026-09-30",
-						origin_snapshot: {},
-						updated_at: "2026-09-30T15:30:00Z",
-						requires_reevaluation: false,
-						scope_evaluation: null,
-					},
-				]}
-			/>,
-		);
+	it.each(["crash_breadth", "concentration"] as const)(
+		"renders a direct %s counterexample-month research jump card (Spec A8)",
+		(question) => {
+			render(
+				<TodayContinueRail
+					studyDrafts={[
+						{
+							study_id: "study-small-cap-3of3",
+							preset_key: "small-cap-quality-rev",
+							formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+							universe_scope: "csi800",
+							start_date: "2024-01-01",
+							end_date: "2026-09-30",
+							cost_bps: 15,
+							question_type: question,
+							regime_highlight: "急跌",
+							validation_scope: "all_target_regime",
+							ablated_months: [],
+							observation_months: ["2026-03", "2026-06", "2026-09"],
+							active_month: "2026-09",
+							trial_max_weight: 0.08,
+							checked_at: "2026-09-30",
+							origin_snapshot: {},
+							updated_at: "2026-09-30T15:30:00Z",
+							requires_reevaluation: false,
+							scope_evaluation: null,
+						},
+					]}
+				/>,
+			);
 
-		const card = screen.getByTestId("today-counterexample-research-card");
-		expect(card).toHaveTextContent("2026-09");
-		const jumpLink = screen.getByTestId("today-counterexample-jump-link");
-		expect(jumpLink.getAttribute("href")).toContain("/research/factors");
-		expect(jumpLink.getAttribute("href")).toContain("month=2026-09");
-		expect(jumpLink.getAttribute("href")).toContain("studyId=study-small-cap-3of3");
-	});
+			const card = screen.getByTestId("today-counterexample-research-card");
+			expect(card).toHaveTextContent("2026-09");
+			expect(card).toHaveTextContent(question === "concentration" ? "收益是否依赖少数月份" : "IC 是否改善");
+			const jumpLink = screen.getByTestId("today-counterexample-jump-link");
+			expect(jumpLink.getAttribute("href")).toContain("/research/factors");
+			expect(jumpLink.getAttribute("href")).toContain("month=2026-09");
+			expect(jumpLink.getAttribute("href")).toContain("studyId=study-small-cap-3of3");
+		},
+	);
 });

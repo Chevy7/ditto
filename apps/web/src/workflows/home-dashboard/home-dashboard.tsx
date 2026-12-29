@@ -32,6 +32,7 @@ export function HomePage({
 
 	return (
 		<HomeView
+			signalHealth={health.isSuccess ? health.data : undefined}
 			availableAccounts={availableAccounts}
 			readiness={
 				live && health.isSuccess && health.data.use_readiness?.length ? (

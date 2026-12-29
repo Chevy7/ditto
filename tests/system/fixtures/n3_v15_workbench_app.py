@@ -1506,6 +1506,9 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                     updated_at=now,
                 )
             )
+        # The PRE_OPEN comparison requires these two plans to exist by 09:00 Shanghai.
+        # The browser test separately replays the late 17:00 revision.
+        pre_open = now.replace(hour=0, minute=45)  # 08:45 Asia/Shanghai
         plan_store.save_plan(
             SignalExecutionPlanRecord(
                 plan_id="plan-n3-exit-700",
@@ -1524,8 +1527,8 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 status="pending",
                 confirmed_pending=None,
                 legs=(),
-                created_at=now,
-                updated_at=now,
+                created_at=pre_open,
+                updated_at=pre_open,
             )
         )
         plan_store.save_plan(
@@ -1546,8 +1549,8 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
                 status="pending",
                 confirmed_pending=None,
                 legs=(),
-                created_at=now,
-                updated_at=now,
+                created_at=pre_open,
+                updated_at=pre_open,
             )
         )
 

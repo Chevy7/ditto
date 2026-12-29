@@ -10,7 +10,7 @@
 
 ## 一、当前活跃主线
 
-**Frontier**　[local-240 执行顺序与分工](tickets/local-240.md#执行顺序与分工) Codex 已认领。R10 已复原，[原题索引](../runbooks/local-240/inheritance.md)分开登记沿用与补测项。未授权更正、改旧报告、切版或开始跟跑。
+**Frontier**　[local-240 执行顺序与分工](tickets/local-240.md#执行顺序与分工) Codex 已认领。R10 与解禁拒错已分别经 [#189](https://github.com/Chevy7/ditto/pull/189)、[#188](https://github.com/Chevy7/ditto/pull/188) 合入，见[查源与恢复回执](../runbooks/local-240/receipts.md)。[原题索引](../runbooks/local-240/inheritance.md)分开登记沿用与补测项。未授权更正、改旧报告、切版或开始跟跑。
 
 **已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
 

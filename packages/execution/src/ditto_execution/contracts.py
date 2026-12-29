@@ -183,6 +183,10 @@ class SignalExecutionPlanStorePort(Protocol):
         """Atomically persist plan header & fill legs with optional version CAS."""
         ...
 
+    def delete_plan(self, plan_id: str) -> bool:
+        """Delete an unbooked plan or raise SignalPlanConflictError for booked legs."""
+        ...
+
     def get_draft_batch(self, batch_id: str) -> OrderDraftBatchRecord | None:
         """Return one saved order draft batch by ``batch_id``."""
         ...

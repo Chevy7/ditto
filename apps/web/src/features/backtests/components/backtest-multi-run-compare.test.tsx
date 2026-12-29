@@ -839,6 +839,10 @@ describe("BacktestMultiRunCompare", () => {
 			expect(csv).toContain(`# shared_window_unavailable=${windowStatus}`);
 			const anchor = anchorClick.mock.instances.at(-1) as HTMLAnchorElement | undefined;
 			expect(anchor?.download).toBe("backtest-compare.csv");
+			fireEvent.click(screen.getByRole("button", { name: "导出 Markdown" }));
+			const note = createObjectURL.mock.calls[1]?.[0];
+			if (!note) throw new Error("comparison export did not produce Markdown");
+			expect(await note.text()).toContain(`共同区间未核实 · ${windowStatus}`);
 		} finally {
 			releaseReport();
 			anchorClick.mockRestore();

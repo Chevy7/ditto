@@ -1056,8 +1056,8 @@ export function StrategyStudioPage({
 
 				<fieldset disabled={specQuery.isError} className="contents">
 					<StrategyStudyDraftPanel
-						strategyName={draft.name}
-						formula={draft.alpha.composite_expression ?? draft.alpha.factors[0]?.expression ?? ""}
+						strategy={draft}
+						edited={dirty}
 						startDate={startDate}
 						endDate={endDate}
 						initialStudyId={initialStudyId}

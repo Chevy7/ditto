@@ -185,6 +185,49 @@ describe("ChartCockpit DOM 合同", () => {
 		expect(host).toHaveAttribute("tabindex", "0");
 	});
 
+	it("restores the actual logical window and non-final candle only when the visit closes", () => {
+		const onViewClose = vi.fn();
+		const first = renderCockpit({ onViewClose });
+		const range = { from: -12.52 as Logical, to: 2.31 as Logical };
+		act(() => {
+			for (const listener of logicalRangeHandlers) listener(range);
+			for (const listener of clickHandlers)
+				listener({ time: 100 as Time, point: { x: 20, y: 10 } } as MouseEventParams<Time>);
+		});
+		expect(onViewClose).not.toHaveBeenCalled();
+		first.unmount();
+		expect(onViewClose).toHaveBeenCalledWith(expect.objectContaining({ range, pinnedTime: 100 }));
+		const initialView = onViewClose.mock.calls[0]?.[0];
+		const restored = renderCockpit({ initialView });
+		expect(setVisibleLogicalRange).toHaveBeenLastCalledWith(range);
+		expect(screen.getByRole("img")).toHaveAttribute("data-chart-pinned-time", "100");
+		restored.unmount();
+		setVisibleLogicalRange.mockClear();
+		renderCockpit({ initialView, series: [{ ...SERIES[0], bars: BARS.slice(1) }] });
+		expect(screen.getByRole("img")).not.toHaveAttribute("data-chart-pinned-time");
+		expect(screen.getByRole("status")).toHaveTextContent(/原.*钉.*失效/);
+		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
+	});
+
+	it("does not pin a live or missing primary candle even when the comparison has a close", () => {
+		renderCockpit({
+			onViewClose: vi.fn(),
+			series: [
+				{ ...SERIES[0], kind: "candle", bars: [...BARS, { time: 400, close: 14, volume: 0, isComplete: false }] },
+			],
+			comparisonSeries: [{ ...SERIES[0], id: "other", bars: [{ time: 200, close: 11, volume: 0 }] }],
+			comparisonActive: true,
+		});
+		const host = screen.getByRole("img");
+		fireEvent.keyDown(host, { key: "Enter" });
+		expect(host).not.toHaveAttribute("data-chart-pinned-time");
+		act(() => {
+			for (const listener of clickHandlers)
+				listener({ time: 200 as Time, point: { x: 20, y: 10 } } as MouseEventParams<Time>);
+		});
+		expect(host).not.toHaveAttribute("data-chart-pinned-time");
+	});
+
 	it("maps an intraday cutoff to the nearest plotted coordinate", () => {
 		const timeToIndex = vi.fn(() => 1);
 		const logicalToCoordinate = vi.fn(() => 42);

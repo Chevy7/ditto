@@ -390,19 +390,6 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 					</Button>
 				</div>
 			</header>
-			{gaps.length > 0 && (
-				<CalendarCoverage
-					key={JSON.stringify([calendarParams, liveBoundaryKey])}
-					gaps={gaps}
-					params={calendarParams}
-					boundary={liveBoundaryKey}
-				/>
-			)}
-			{calendarQuery.isFetching && snapshot && (
-				<p role="status" className="px-4 text-sm text-(--text-secondary)">
-					正在刷新，暂示上次读取的日历。
-				</p>
-			)}
 			{isHistorical && (
 				<div className="border-t border-(--border-subtle) px-4 py-1.5">
 					<HistoricalIndependentBanner isHistorical={isHistorical} asOfDate={clockAsOfDate} />
@@ -436,10 +423,10 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 					<div key={wd}>周{wd}</div>
 				))}
 			</div>
-			<div className="mt-1.5 grid flex-1 grid-cols-7 gap-1">
+			<div className="mt-1.5 grid flex-1 auto-rows-[minmax(min-content,1fr)] grid-cols-7 gap-1">
 				{gridCells.map((cell) => {
 					if (!cell.iso || cell.dayNum === null) {
-						return <div key={cell.key} className="min-h-20 bg-(--surface-canvas)/40" />;
+						return <div key={cell.key} className="min-h-24 bg-(--surface-canvas)/40" />;
 					}
 					const dayEvents = eventsByDate.get(cell.iso) ?? [];
 					const hasAlert = dayEvents.some((ev) => ev.holding_alert_active);
@@ -453,7 +440,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 							aria-pressed={selected}
 							aria-current={isToday ? "date" : undefined}
 							onClick={() => setSelectedDate(cell.iso)}
-							className={`flex min-h-20 flex-col items-start justify-between border p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+							className={`flex min-h-24 flex-col items-start justify-between border p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 								selected
 									? "border-(--brand-accent) bg-(--interaction-selected-bg)"
 									: hasAlert
@@ -506,13 +493,32 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		</section>
 	);
 
+	const calendarStatus = (
+		<>
+			{gaps.length > 0 && (
+				<CalendarCoverage
+					key={JSON.stringify([calendarParams, liveBoundaryKey])}
+					gaps={gaps}
+					params={calendarParams}
+					boundary={liveBoundaryKey}
+				/>
+			)}
+			{calendarQuery.isFetching && snapshot && (
+				<p role="status" className="px-4 text-sm text-(--text-secondary)">
+					正在刷新，暂示上次读取的日历。
+				</p>
+			)}
+		</>
+	);
+
 	const rightPane = (
-		<div className="flex min-h-0 flex-1 flex-col divide-y divide-(--border-subtle) text-sm">
+		<div className="grid min-h-0 flex-1 grid-rows-2 divide-y divide-(--border-subtle) wrap-anywhere text-sm">
 			{/* Selected Day Detail */}
 			<section
 				aria-label="选中日期持仓与退出进度详情"
 				data-testid="calendar-selected-day-detail"
-				className="p-(--density-panel-padding) space-y-2.5"
+				data-scroll-pane="calendar-day"
+				className="space-y-2.5 overflow-y-auto p-(--density-panel-padding)"
 			>
 				<div className="flex items-center justify-between">
 					<h2 className="text-sm font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
@@ -619,7 +625,8 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				aria-label="即将到来事件倒计时清单"
 				data-info-level="l1"
 				data-info-unit="calendar-countdown-list"
-				className="flex min-h-0 flex-1 flex-col"
+				data-scroll-pane="calendar-month"
+				className="overflow-y-auto"
 			>
 				<header className="flex items-center justify-between border-b border-(--border-subtle) px-3 py-2">
 					<h2 className="text-sm font-semibold text-(--text-primary)">本月事件倒计时</h2>
@@ -784,7 +791,12 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			<WorkspaceSplitLayout
 				header={headerNode}
 				left={leftPane}
-				right={rightPane}
+				right={
+					<>
+						{calendarStatus}
+						{rightPane}
+					</>
+				}
 				splitColumns="minmax(0, 62fr) minmax(0, 38fr)"
 				leftHint="点击月历日期查看联动明细"
 				rightHint="选中事件可跳转标的 K 线或编辑个人备忘"

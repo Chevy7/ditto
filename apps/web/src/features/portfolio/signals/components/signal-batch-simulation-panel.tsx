@@ -17,6 +17,7 @@ export interface SignalBatchSimulationPanelProps {
 	readonly selectedCount: number;
 	readonly simulation: BatchSimulateResponse | null;
 	readonly isSimulating: boolean;
+	readonly awaitingReceipt: boolean;
 	readonly isHistoricalReadOnly: boolean;
 	readonly batchItems: readonly BatchSignalItemRequest[];
 	readonly batchLines: readonly {
@@ -46,6 +47,7 @@ export function SignalBatchSimulationPanel({
 	selectedCount,
 	simulation,
 	isSimulating,
+	awaitingReceipt,
 	isHistoricalReadOnly,
 	batchItems,
 	batchLines,
@@ -117,6 +119,7 @@ export function SignalBatchSimulationPanel({
 	const saveBatchMutation = useMutation({
 		mutationFn: async () => {
 			if (!accountId) throw new Error("请先选择手工账户");
+			if (awaitingReceipt) throw new Error("原回执尚未核实，暂停保存批量草稿");
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可保存批量草稿");
 			return saveOrderDraftBatch({
 				account_id: accountId,
@@ -167,7 +170,7 @@ export function SignalBatchSimulationPanel({
 						size="sm"
 						variant="default"
 						data-testid="signals-batch-compare-btn"
-						disabled={selectedCount === 0 || isSimulating}
+						disabled={selectedCount === 0 || isSimulating || awaitingReceipt}
 						onClick={() => {
 							setCompareExpanded(true);
 							onRunCompare();
@@ -181,7 +184,12 @@ export function SignalBatchSimulationPanel({
 						variant="outline"
 						data-testid="signals-save-batch-draft-btn"
 						disabled={
-							!accountId || selectedCount === 0 || isHistoricalReadOnly || isSimulating || saveBatchMutation.isPending
+							!accountId ||
+							selectedCount === 0 ||
+							isHistoricalReadOnly ||
+							awaitingReceipt ||
+							isSimulating ||
+							saveBatchMutation.isPending
 						}
 						onClick={() => saveBatchMutation.mutate()}
 					>

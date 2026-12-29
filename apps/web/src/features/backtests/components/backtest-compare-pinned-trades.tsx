@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import type { PinnedDaySecurityDiffRow } from "../lib/multi-run-mapping";
@@ -28,6 +28,10 @@ export function BacktestComparePinnedTrades({
 	onRetry,
 	onClose,
 }: BacktestComparePinnedTradesProps) {
+	const result = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		result.current?.focus();
+	}, []);
 	const rows = verifiedRows ?? [];
 	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
 	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);
@@ -101,6 +105,14 @@ export function BacktestComparePinnedTrades({
 
 	return (
 		<section
+			ref={result}
+			tabIndex={-1}
+			onKeyDown={(event) => {
+				if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+				event.preventDefault();
+				event.stopPropagation();
+				onClose();
+			}}
 			aria-label="固定日逐笔成交与费用对比"
 			data-testid="pinned-day-trades-panel"
 			className="space-y-2 border-t-2 border-(--brand-accent) bg-(--surface-canvas) p-3 text-xs"

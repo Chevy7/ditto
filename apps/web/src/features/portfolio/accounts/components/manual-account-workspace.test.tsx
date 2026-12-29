@@ -540,6 +540,48 @@ describe("ManualAccountWorkspace", () => {
 		);
 	});
 
+	it("历史持仓不叠加次日补录的计划，改回同一账本时恢复", async () => {
+		const date = "2026-08-31";
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		try {
+			useQueryClockStore.getState().enterHistorical(date, "PRE_OPEN");
+			server.use(
+				http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+				http.get("/api/v1/portfolio/signal-plans", ({ request }) =>
+					HttpResponse.json({
+						data: {
+							ledger_hash:
+								new URL(request.url).searchParams.get("phase") === "POST_CLOSE" ? ledger.snapshot.ledger_hash : "late",
+							plans: [
+								{
+									account_id: "manual-a",
+									plan_id: "sell",
+									instrument_id: 42,
+									created_at: "2026-08-28T09:00:00Z",
+									updated_at: "2026-08-31T02:00:00Z",
+									progress: {
+										planned_shares: 700,
+										booked_shares: 300,
+										confirmed_pending_shares: 0,
+										remaining_shares: 400,
+									},
+								},
+							],
+						},
+					}),
+				),
+			);
+			render(<ManualAccountWorkspace accountId="manual-a" asOf={date} />, { wrapper: createWrapper() });
+			expect(await screen.findByText(/无法核对历史计划与账本/)).toBeVisible();
+			expect(screen.queryByTestId("manual-position-plan-progress-42")).toBeNull();
+			act(() => useQueryClockStore.getState().enterHistorical(date, "POST_CLOSE"));
+			expect(await screen.findByTestId("manual-position-plan-progress-42")).toHaveTextContent("300");
+			expect(screen.queryByText(/无法核对历史计划与账本/)).toBeNull();
+		} finally {
+			useQueryClockStore.getState().reset();
+		}
+	});
+
 	it("changes both ledger and plan phase when inspecting the same historical day", async () => {
 		const phases: string[] = [];
 		const planPhases: string[] = [];

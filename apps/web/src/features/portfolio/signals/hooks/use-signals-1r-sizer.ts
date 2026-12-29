@@ -6,12 +6,12 @@ import {
 	type PreTrade1RCalcInput,
 	type PreTrade1RServerResult,
 } from "@/components/data";
-import { refreshManualAccount, signalsKeys } from "@/entities/account";
+import { refreshManualAccount, type SignalQueueRow, signalsKeys } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { recordManualAccountEvent } from "../../api/manual-accounts";
 
-import { sizePreTrade1R, type TodaySignalRowResponse } from "../../api/signals";
+import { sizePreTrade1R } from "../../api/signals";
 import {
 	DEFAULT_1R_CAPITAL,
 	DEFAULT_1R_RISK_PCT,
@@ -37,8 +37,8 @@ export interface UseSignals1RSizerOptions {
 	readonly manualLedgerTotalValue: number;
 	readonly manualLedgerAvailableCash: number;
 	readonly hasManualLedger?: boolean | undefined;
-	readonly baseSignals: readonly TodaySignalRowResponse[];
-	readonly selectedSignal: TodaySignalRowResponse | null;
+	readonly baseSignals: readonly SignalQueueRow[];
+	readonly selectedSignal: SignalQueueRow | null;
 	readonly onSelectSignalId: (signalId: string) => void;
 	readonly onBeforeOpenFillDraft: () => void;
 	readonly onFeedback: (feedback: SignalFeedback) => void;
@@ -108,7 +108,7 @@ export function useSignals1RSizer({
 	}, [effectiveManualId, fillDraft, onFeedback, signalDate]);
 
 	const getPlanForRow = useCallback(
-		(row: TodaySignalRowResponse): SignalPlanParams => {
+		(row: SignalQueueRow): SignalPlanParams => {
 			const planKey = `${signalDate}|${row.signal_id}`;
 			return signalPlanEdits[planKey] ?? defaultPlanForSignal(row);
 		},
@@ -342,7 +342,7 @@ export function useSignals1RSizer({
 	});
 
 	const openFillDraftFromRow = useCallback(
-		(row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
+		(row: SignalQueueRow, prefill?: PreTrade1RApplyPayload) => {
 			if (isHistoricalReadOnly || hypothetical) return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
@@ -455,13 +455,15 @@ export function useSignals1RSizer({
 		[baseSignals],
 	);
 
+	// Both server diagnostics replay the current journal by date. Only the local calculator
+	// can use historical equity without bringing a later posting into the result.
 	const lotDiagnosticsQuery = useQuery(
 		signalsQueries.lotDiagnostics({
 			signalDate: valuationDate,
 			clockPhase,
 			effectiveManualId: hypothetical ? "" : effectiveManualId,
 			effectiveCapitalNum,
-			lotBasketItems: effectiveCapitalNum > 0 ? lotBasketItems : [],
+			lotBasketItems: !isHistoricalReadOnly && effectiveCapitalNum > 0 ? lotBasketItems : [],
 		}),
 	);
 
@@ -495,8 +497,8 @@ export function useSignals1RSizer({
 		serverSizeResult,
 		setServerSizeResult,
 		clearServerSizeResult,
-		sizeMutation,
-		lotDiagnostics: lotDiagnosticsQuery.data ?? null,
+		sizeMutation: isHistoricalReadOnly ? null : sizeMutation,
+		lotDiagnostics: isHistoricalReadOnly ? null : (lotDiagnosticsQuery.data ?? null),
 		fillDraft,
 		setFillDraft,
 		updateFillDraft,

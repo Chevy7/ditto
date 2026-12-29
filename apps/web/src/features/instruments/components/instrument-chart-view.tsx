@@ -41,6 +41,7 @@ import {
 	buildManualDraftHref,
 	type ChartObjectMode,
 	computeChartLimitBand,
+	tradeLevelAction,
 } from "../lib/chart-dual-object-overlays";
 import { primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
 import {
@@ -57,6 +58,7 @@ import {
 import { chartObservation, chartObservationTarget, transferCalendarIssue } from "../model/chart-observation";
 import { chartQuoteComparison } from "../model/chart-quote";
 import { instrumentQueries } from "../queries/instrument-queries";
+import { chartSnapshot, chartVisit, chartVisitKey, previousChartVisit } from "../stores/chart-session";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentChartCanvas } from "./instrument-chart-canvas";
 import { InstrumentChartDecisionRail } from "./instrument-chart-decision-rail";
@@ -109,7 +111,22 @@ function dateDaysAgo(days: number): string {
 	return date.toISOString().slice(0, 10);
 }
 
-export function InstrumentChartView({
+export function InstrumentChartView(props: InstrumentChartViewProps) {
+	// The router can reuse this component for a different chart on the same route.
+	const entry = JSON.stringify([
+		props.id,
+		props.source,
+		props.observeDate,
+		props.planId,
+		props.planVersion,
+		props.accountId,
+		props.returnTo,
+		props.drill,
+	]);
+	return <InstrumentChartWorkspace key={entry} {...props} />;
+}
+
+function InstrumentChartWorkspace({
 	id,
 	drill,
 	observeDate,
@@ -127,7 +144,45 @@ export function InstrumentChartView({
 	const router = useRouter({ warn: false });
 	const anchoredEndDate = observeDate !== undefined && isValidIsoCalendarDate(observeDate) ? observeDate : null;
 
-	const [period, setPeriod] = useState<BarPeriod>(initialPeriod ?? "daily");
+	const clock = useActiveQueryClockKey();
+	const { mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase } = clock;
+	const numericInstrumentId = Number(id);
+	const {
+		syncedPlan,
+		dualContext,
+		fetching,
+		clockDate,
+		failed: sourceFailed,
+		retry: retrySource,
+	} = useInstrumentPlan(numericInstrumentId, {
+		source,
+		accountId,
+		planId,
+		planVersion,
+		observeDate,
+	});
+	// The screener starts without a plan in the URL. Its review link adds the same
+	// verified plan to history; both directions must resolve to the same visit.
+	const linked = source === "screener" && !planId ? syncedPlan : undefined;
+	const visitKey =
+		drill || contextAnomalies.length || sourceFailed || (planId && !syncedPlan)
+			? null
+			: chartVisitKey(
+					{
+						id,
+						source,
+						observeDate: anchoredEndDate ?? undefined,
+						accountId: accountId ?? linked?.account_id,
+						planId: planId ?? linked?.plan_id,
+						planVersion: planVersion ?? linked?.plan_version,
+						returnTo,
+					},
+					clock,
+				);
+	const [selectedPeriod, setPeriod] = useState<BarPeriod>();
+	const [expiredVisit, setExpiredVisit] = useState<string | null>(null);
+	const restored = visitKey !== expiredVisit ? previousChartVisit(visitKey) : undefined;
+	const period = selectedPeriod ?? initialPeriod ?? restored?.period ?? "daily";
 	const [benchmark, setBenchmark] = useState<ChartBenchmarkKey>(initialBenchmark ?? "none");
 	const [layoutMode, setLayoutMode] = useState<ChartLayoutMode>(initialLayout ?? "single");
 	const [multiSync, setMultiSync] = useState({ syncTime: true, syncSymbol: false, syncRange: false });
@@ -168,6 +223,7 @@ export function InstrumentChartView({
 	};
 
 	const handlePeriodChange = (next: BarPeriod) => {
+		setExpiredVisit(null);
 		setPeriod(next);
 		syncSearchParam({ period: next });
 	};
@@ -202,15 +258,6 @@ export function InstrumentChartView({
 	const [objectModeOverride, setObjectModeOverride] = useState<ChartObjectMode | null>(null);
 	const [observationNote, setObservationNote] = useState("");
 	const [observationFeedback, setObservationFeedback] = useState<string | null>(null);
-
-	useEffect(() => {
-		void id;
-		void source;
-		setObjectModeOverride(null);
-		setTrialOverride(null);
-		setObservationNote("");
-		setObservationFeedback(null);
-	}, [id, source]);
 
 	// Focus Mode F shortcut + layered Esc (priority: "default" runs BEFORE AppShell's "fallback" trail.pop)
 	useEffect(() => {
@@ -256,9 +303,7 @@ export function InstrumentChartView({
 	};
 
 	const detail = useInstrumentDetail(id);
-	const { mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase } = useActiveQueryClockKey();
 	const intradaySelected = isIntradayBarPeriod(period);
-	const numericInstrumentId = Number(id);
 	const validInstrumentId = Number.isInteger(numericInstrumentId) && numericInstrumentId > 0;
 	const isEtf = detail.data?.asset_class === "etf";
 	const effectiveAdjustment: BarAdjustment = adjustment;
@@ -403,20 +448,6 @@ export function InstrumentChartView({
 	});
 	const activeMicroItem = liveMicrostructure.query.data?.items?.[0] ?? null;
 
-	const {
-		syncedPlan,
-		dualContext,
-		fetching,
-		clockDate,
-		failed: sourceFailed,
-		retry: retrySource,
-	} = useInstrumentPlan(numericInstrumentId, {
-		source,
-		accountId,
-		planId,
-		planVersion,
-		observeDate,
-	});
 	const observationsQuery = useQuery(
 		instrumentQueries.observations(validInstrumentId ? numericInstrumentId : 0, numericInstrumentId, validInstrumentId),
 	);
@@ -722,6 +753,36 @@ export function InstrumentChartView({
 	useEffect(() => {
 		if (period || id) stopReplay();
 	}, [period, id, stopReplay]);
+	useEffect(() => {
+		if (!replayActive) return;
+		return attachGlobalShortcuts({
+			onEscape: () => {
+				stopReplay();
+				return true;
+			},
+		});
+	}, [replayActive, stopReplay]);
+
+	const snapshot =
+		visitKey &&
+		layoutMode === "single" &&
+		!replayActive &&
+		dailyState === "settled" &&
+		query.data &&
+		query.data.instrument_id === numericInstrumentId &&
+		query.data.period === dailyQueryPeriod &&
+		(!intradaySelected || usingIntraday)
+			? chartSnapshot(query.data, usingIntraday ? intradayQuery.data : undefined)
+			: null;
+	const visit = useMemo(
+		() => (visitKey && snapshot ? chartVisit(visitKey, period, snapshot) : null),
+		[visitKey, period, snapshot],
+	);
+
+	// The last period is a request hint. Only the response can confirm the data identity.
+	useEffect(() => {
+		if (visit?.changed && !selectedPeriod && !initialPeriod) setExpiredVisit(visitKey);
+	}, [initialPeriod, selectedPeriod, visit?.changed, visitKey]);
 
 	const effectiveAnswerBars = useMemo(
 		() => (barReplay.replayActive ? barReplay.visibleBars : primaryMinutes ? primaryMinutes.bars : bars),
@@ -923,6 +984,11 @@ export function InstrumentChartView({
 			<section aria-label="行情图表" className="min-w-0">
 				<h2 className="sr-only">行情图表</h2>
 
+				{(visit?.changed || (expiredVisit && expiredVisit === visitKey)) && (
+					<p role="status" className="px-2 text-sm text-(--status-warn-fg)">
+						数据快照已变化，原视窗和钉住的锚点失效。
+					</p>
+				)}
 				{sourceFailed && (
 					<div role="alert" className="px-2 text-sm">
 						计划或候选读取失败，操作已暂停。{" "}
@@ -1001,6 +1067,7 @@ export function InstrumentChartView({
 					replaySupported={replaySupported && activeDisplayBars.length > 0}
 					replayActive={barReplay.replayActive}
 					replayCutoffIndex={barReplay.cutoffIndex}
+					replayCutoffTime={barReplay.cutoffTime}
 					replayTotalBars={barReplay.totalBars}
 					replayCanStepBack={barReplay.canStepBack}
 					replayCanStepForward={barReplay.canStepForward}
@@ -1067,6 +1134,7 @@ export function InstrumentChartView({
 						{(usingIntraday || query.data) && (
 							<InstrumentChartCanvas
 								id={id}
+								visit={visit}
 								displayName={detail.data?.name ?? id}
 								isEtf={isEtf}
 								pricePrecision={pricePrecision}
@@ -1093,6 +1161,7 @@ export function InstrumentChartView({
 								multiPinnedTime={multiPinnedTime}
 								onPinTimeChange={setMultiPinnedTime}
 								limitBand={replayActive ? null : limitBand}
+								trialEntryLabel={`试算${tradeLevelAction(activeTodayPlanMeta?.side)}`}
 								activeTrialEntry={replayActive ? null : activeTrialEntry}
 								activeTrialStop={replayActive ? null : activeTrialStop}
 								onTrialLevelChange={(kind, price) => setTrialOverride((prev) => ({ ...prev, [kind]: price }))}

@@ -126,6 +126,7 @@ function PortfolioRiskRoute() {
 				search.signal_date,
 				search.plan_version,
 				search.lake_generation_id,
+				search.returnTo,
 			])}
 			initialPlanId={search.plan_id}
 			initialAccountId={search.account_id}
@@ -153,6 +154,7 @@ function PortfolioRiskRoute() {
 						as_of_date: clock.asOf,
 						phase: clock.phase,
 						lake_generation_id: clock.generation,
+						returnTo: clock.returnTo,
 						plan_version: plan.plan_version,
 						shares: undefined,
 						price: undefined,

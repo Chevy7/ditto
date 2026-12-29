@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	type BatchSignalItemRequest,
 	previewSignalVeto,
 	type SignalPlanDetailResponse,
+	type SignalQueueRow,
 	signalPlanKeys,
 	signalsKeys,
 	unvetoSignalPlan,
@@ -13,7 +14,7 @@ import {
 } from "@/entities/account";
 import type { QueryClockPhase } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
-import { deleteSignalVeto, recordSignalVeto, type TodaySignalRowResponse } from "../../api/signals";
+import { deleteSignalVeto, recordSignalVeto } from "../../api/signals";
 import { type SignalFeedback, VETO_REASONS, type VetoDraft, wholeVetoBlock } from "../model/signals-view-model";
 
 export interface UseSignalsVetoControllerOptions {
@@ -27,8 +28,8 @@ export interface UseSignalsVetoControllerOptions {
 	readonly batchSelectedIds: readonly string[];
 	readonly batchRevision: number;
 	readonly selectedBatchItems: readonly BatchSignalItemRequest[];
-	readonly getPlanForSignal: (row: TodaySignalRowResponse) => SignalPlanDetailResponse | null;
-	readonly buildBatchItemForRow: (row: TodaySignalRowResponse) => BatchSignalItemRequest;
+	readonly getPlanForSignal: (row: SignalQueueRow) => SignalPlanDetailResponse | null;
+	readonly buildBatchItemForRow: (row: SignalQueueRow) => BatchSignalItemRequest;
 	readonly onBeforeOpenVeto: () => void;
 	readonly onRemoveFromBatch: (signalId: string) => void;
 	readonly onRestoreToBatch: (signalId: string) => void;
@@ -68,14 +69,16 @@ export function useSignalsVetoController({
 	>({});
 	const [locallyVetoedSignalIds, setLocallyVetoedSignalIds] = useState<readonly string[]>([]);
 
-	// Fail-closed isolation when account or signal date changes inside the same QueryClock session
-	useEffect(() => {
-		if (vetoDraft && (vetoDraft.accountId !== effectiveManualId || vetoDraft.signalDate !== signalDate)) {
-			vetoPreviewSeqRef.current += 1;
-			setVetoDraft(null);
-			setVetoPreviewResult(null);
-		}
-	}, [effectiveManualId, signalDate, vetoDraft]);
+	const scope = useRef({ effectiveManualId, signalDate });
+	const clearVetoDraft = useCallback(() => {
+		vetoPreviewSeqRef.current += 1;
+		setVetoDraft(null);
+		setVetoPreviewResult(null);
+	}, []);
+	const refreshDecisions = () => {
+		void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
+		void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
+	};
 
 	useEffect(() => {
 		void simAsOfDate;
@@ -86,13 +89,7 @@ export function useSignalsVetoController({
 
 	const vetoPreviewMutation = useMutation({
 		onMutate: () => ({ reqSeq: ++vetoPreviewSeqRef.current }),
-		mutationFn: async ({
-			row,
-			mode,
-		}: {
-			readonly row: TodaySignalRowResponse;
-			readonly mode: VetoPreviewModeLiteral;
-		}) =>
+		mutationFn: async ({ row, mode }: { readonly row: SignalQueueRow; readonly mode: VetoPreviewModeLiteral }) =>
 			previewSignalVeto({
 				mode,
 				account_id: effectiveManualId || null,
@@ -113,9 +110,10 @@ export function useSignalsVetoController({
 	});
 
 	const openVetoForRow = useCallback(
-		(row: TodaySignalRowResponse) => {
+		(row: SignalQueueRow) => {
 			if (isHistoricalReadOnly || wholeVetoBlock(getPlanForSignal(row))) return;
 			onBeforeOpenVeto();
+			vetoPreviewSeqRef.current += 1;
 			setVetoPreviewResult(null);
 			const mode: VetoPreviewModeLiteral =
 				batchSelectedIds.length === 0
@@ -149,8 +147,11 @@ export function useSignalsVetoController({
 	);
 
 	const vetoMutation = useMutation({
+		onMutate: () => ({ scope: scope.current, preview: vetoPreviewSeqRef.current }),
 		mutationFn: async (draft: VetoDraft) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可记录信号否决");
+			if (draft.accountId !== effectiveManualId || draft.signalDate !== signalDate)
+				throw new Error("账户或信号日已切换，请重新核对否决对象");
 			if (draft.row.direction === "hold") {
 				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
 			}
@@ -194,28 +195,28 @@ export function useSignalsVetoController({
 			});
 			return { saved, signalId: draft.row.signal_id };
 		},
-		onSuccess: ({ saved, signalId }) => {
+		onSuccess: ({ saved, signalId }, _draft, submitted) => {
+			refreshDecisions();
+			if (submitted?.scope !== scope.current) return;
 			const wasInBatch = batchSelectedIds.includes(signalId);
 			setVetoRestoreMap((prev) => ({ ...prev, [signalId]: { wasInBatch, revision: batchRevision } }));
 			if (wasInBatch) onRemoveFromBatch(signalId);
 			setLocallyVetoedSignalIds((prev) => (prev.includes(signalId) ? prev : [...prev, signalId]));
-			vetoPreviewSeqRef.current += 1;
-			setVetoDraft(null);
-			setVetoPreviewResult(null);
+			if (submitted.preview === vetoPreviewSeqRef.current) clearVetoDraft();
 			onFeedback({
 				kind: "ok",
 				text: `已记录信号否决 ${saved.ticker || saved.instrument_id}（${VETO_REASONS.find((item) => item.code === saved.veto_reason_code)?.label ?? "已记录"}），将自动计入复盘否决归因。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
-			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
-		onError: (err) => {
+		onError: (err, _draft, submitted) => {
+			if (submitted?.scope !== scope.current) return;
 			onFeedback({ kind: "error", text: `记录否决失败：${describeApiError(err)}` });
 		},
 	});
 
 	const unvetoMutation = useMutation({
-		mutationFn: async (row: TodaySignalRowResponse) => {
+		onMutate: () => scope.current,
+		mutationFn: async (row: SignalQueueRow) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销否决");
 			const plan = getPlanForSignal(row);
 			if (plan) {
@@ -234,7 +235,9 @@ export function useSignalsVetoController({
 			}
 			return row;
 		},
-		onSuccess: (row) => {
+		onSuccess: (row, _variables, submitted) => {
+			refreshDecisions();
+			if (submitted !== scope.current) return;
 			const restoreInfo = vetoRestoreMap[row.signal_id];
 			if (restoreInfo?.wasInBatch && restoreInfo.revision === batchRevision) {
 				onRestoreToBatch(row.signal_id);
@@ -247,19 +250,26 @@ export function useSignalsVetoController({
 						? `已撤销 ${row.ticker} 否决并自动恢复原批量勾选。`
 						: `已撤销 ${row.ticker} 否决。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
-			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
-		onError: (err) => {
+		onError: (err, _row, submitted) => {
+			if (submitted !== scope.current) return;
 			onFeedback({ kind: "error", text: `撤销否决失败：${describeApiError(err)}` });
 		},
 	});
 
-	const clearVetoDraft = useCallback(() => {
-		vetoPreviewSeqRef.current += 1;
-		setVetoDraft(null);
-		setVetoPreviewResult(null);
-	}, []);
+	// Reopening the same account after a detour starts a new batch selection. An old
+	// response still invalidates the server facts, but must not edit this session.
+	const resetVeto = vetoMutation.reset;
+	const resetUnveto = unvetoMutation.reset;
+	useLayoutEffect(() => {
+		if (scope.current.effectiveManualId === effectiveManualId && scope.current.signalDate === signalDate) return;
+		scope.current = { effectiveManualId, signalDate };
+		clearVetoDraft();
+		setVetoRestoreMap({});
+		setLocallyVetoedSignalIds([]);
+		resetVeto();
+		resetUnveto();
+	}, [effectiveManualId, signalDate, clearVetoDraft, resetVeto, resetUnveto]);
 
 	return {
 		vetoDraft,

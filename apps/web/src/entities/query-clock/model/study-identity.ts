@@ -41,9 +41,25 @@ export function studyQuestion(draft: ResearchStudyDraftResponse) {
 
 export function studyContext(draft: ResearchStudyDraftResponse, month = draft.active_month) {
 	const pool = universes.get(draft.universe_scope) ?? `范围待解析 · ${draft.universe_scope}`;
-	return [pool, month ? `观察 ${month}` : "观察月未选", `保存 ${sessionDateTime(draft.updated_at) ?? "时间待核"}`].join(
-		" · ",
-	);
+	const origin = draft.origin_snapshot;
+	const period = origin?.["holding_period"];
+	const strategy = origin?.["strategy_id"];
+	const version = origin?.["strategy_version"];
+	return [
+		pool,
+		month ? `观察 ${month}` : "观察月未选",
+		typeof period === "number" && Number.isSafeInteger(period) && period > 0 && period <= 244
+			? `持有 ${period} 日`
+			: "持有期待核",
+		typeof strategy === "string" &&
+		strategy.trim() &&
+		typeof version === "number" &&
+		Number.isSafeInteger(version) &&
+		version > 0
+			? `原策略 ${strategy} v${version}${origin?.["strategy_unsaved"] === true ? "（含未保存编辑）" : ""}`
+			: "未绑定策略版本",
+		`保存 ${sessionDateTime(draft.updated_at) ?? "时间待核"}`,
+	].join(" · ");
 }
 
 /** Never infer a single-month effect from an unpaired or excluded observation. */

@@ -13,6 +13,7 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 
 		const { rerender } = render(
 			<SignalsEmptyState
+				reason={{ label: "原因待核", strategyAction: "核对策略" }}
 				standaloneCalcOpen={false}
 				onToggleStandaloneCalc={onToggle}
 				capital="100000"
@@ -30,6 +31,7 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 
 		rerender(
 			<SignalsEmptyState
+				reason={{ label: "原因待核", strategyAction: "核对策略" }}
 				standaloneCalcOpen={true}
 				onToggleStandaloneCalc={onToggle}
 				capital="100000"

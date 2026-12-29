@@ -29,7 +29,8 @@ export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = 
 	};
 
 	const query = useQuery(signalPlanQueries.list(params, { enabled, isReopening: options.isReopening }));
-	const plans = enabled ? (query.data ?? []) : [];
+	const plans =
+		enabled && (!valuation?.historical || (query.isSuccess && query.fetchStatus === "idle")) ? (query.data ?? []) : [];
 
 	const byInstrumentId = useMemo(() => {
 		const map = new Map<number, SignalPlanDetailResponse>();

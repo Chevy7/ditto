@@ -1,9 +1,10 @@
-import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/test/setup-msw";
 import * as factorLabApi from "../api/factor-lab";
 import { parseDslErrorLocation, tokenizeDslExpression } from "./dsl-syntax";
 import { FactorLabPage } from "./factor-lab-page";
@@ -380,6 +381,59 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-send-block2"));
 		expect(readStrategyBlock2Draft()?.combineMethod).toBe("sequential_orthogonalize");
 		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/strategies" });
+	});
+
+	it("saves a custom pool and restores the same members and processing, refusing changed members with the same ID", async () => {
+		const evaluate = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		let saved: Record<string, unknown> | null = null;
+		server.use(
+			http.post("/api/v1/research/study-drafts", async ({ request }) => {
+				const body = await request.json();
+				if (!body || typeof body !== "object") return HttpResponse.error();
+				saved = { ...body, study_id: "saved-pool", updated_at: "2026-12-01T13:00:00Z" };
+				return HttpResponse.json({ data: saved }, { status: 201 });
+			}),
+			http.get("/api/v1/research/study-drafts/saved-pool", () => HttpResponse.json({ data: saved })),
+		);
+		const editor = renderWithQuery(<FactorLabPage />);
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		const custom = (await screen.findAllByRole("button", { name: "选用" })).at(1);
+		if (!custom) throw new Error("missing custom pool");
+		fireEvent.click(custom);
+		fireEvent.click(screen.getByTestId("factor-mask-preprocess-trigger"));
+		fireEvent.click(screen.getByTestId("factor-mask-excludeSt"));
+		fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		fireEvent.click(await screen.findByTestId("factor-save-study-draft"));
+		await screen.findByTestId("factor-study-draft-receipt");
+		expect(saved).toMatchObject({
+			universe_scope: "custom_core",
+			origin_snapshot: {
+				member_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+				mask: { excludeSt: false },
+				preprocess: { winsorizeMad: false },
+			},
+		});
+		editor.unmount();
+		mockUniverseMembersData = [{ instrumentId: 2 }, { instrumentId: 1 }];
+		const reopened = renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
+		await screen.findByText(/原池成员已核对/);
+		fireEvent.click(screen.getByTestId("factor-horizon-btn-20"));
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-collapsed-summary-bar");
+		expect(evaluate.mock.calls.at(-1)?.[0]).toMatchObject({
+			holdingPeriod: 20,
+			mask: { excludeSt: false },
+			preprocess: { winsorizeMad: false },
+		});
+		expect(screen.getByText(/独立试算，未应用到原策略/)).toHaveTextContent("持有 5 日");
+		reopened.unmount();
+		mockUniverseMembersData = [{ instrumentId: 1 }, { instrumentId: 3 }];
+		renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
+		await screen.findByText(/原池成员已变化/);
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(evaluate).toHaveBeenCalledTimes(2);
+		expect(mockNavigate).not.toHaveBeenCalled();
 	});
 
 	it("opens Catalog and Universe drawers, switches mask & preprocessing controls, and restores scratchpad entries", async () => {

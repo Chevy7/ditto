@@ -87,10 +87,17 @@ export function AppShell({ children }: AppShellProps) {
 		// Data-driven panes mount after their account and plan requests resolve.
 		let observer: MutationObserver | undefined;
 		let raf = 0;
-		function finish(restore: boolean) {
+		function cancelRestore() {
+			finish(false);
+		}
+		function cleanup() {
 			observer?.disconnect();
 			cancelAnimationFrame(raf);
 			window.clearTimeout(timeout);
+			document.removeEventListener("focusin", cancelRestore, true);
+		}
+		function finish(restore: boolean) {
+			cleanup();
 			if (useNavigationTrailStore.getState().pendingRestore !== frame) return;
 			if (restore) restoreTrailFrameDom(frame);
 			useNavigationTrailStore.getState().consumePendingRestore();
@@ -107,8 +114,10 @@ export function AppShell({ children }: AppShellProps) {
 			}
 			finish(true);
 		}
-		const timeout = window.setTimeout(() => finish(false), 6000);
+		const timeout = window.setTimeout(cancelRestore, 6000);
 		if (frame.destination) {
+			// A new focus choice takes precedence over a late return link.
+			if (frame.focusSelector) document.addEventListener("focusin", cancelRestore, true);
 			observer = new MutationObserver(() => {
 				if (!raf)
 					raf = window.requestAnimationFrame(() => {
@@ -127,11 +136,7 @@ export function AppShell({ children }: AppShellProps) {
 			raf = 0;
 			check();
 		});
-		return () => {
-			observer?.disconnect();
-			cancelAnimationFrame(raf);
-			window.clearTimeout(timeout);
-		};
+		return cleanup;
 	}, [pathname, pendingRestore]);
 
 	useEffect(() => {
@@ -140,7 +145,18 @@ export function AppShell({ children }: AppShellProps) {
 		return () => window.clearTimeout(timer);
 	}, [actionFeedback]);
 
-	// Tier 1 & Tier 2 (modal priority): CommandPalette -> Topbar popovers/dialogs, plus global T / G+X / [ / ].
+	// The shared dispatcher uses the most recently registered clock handler.
+	// Opening or closing a dialog must not reclaim brackets from an active replay.
+	useEffect(() => {
+		return attachGlobalShortcuts({
+			onStepClock: (delta) => {
+				if (useBlindReplayCanvasStore.getState().active) return;
+				stepTradingDay(delta);
+			},
+		});
+	}, [stepTradingDay]);
+
+	// Tier 1 & Tier 2 (modal priority): CommandPalette -> Topbar popovers/dialogs, plus global T / G+X.
 	useEffect(() => {
 		return attachGlobalShortcuts({
 			priority: "modal",
@@ -169,22 +185,9 @@ export function AppShell({ children }: AppShellProps) {
 				useNavigationTrailStore.getState().clearTrail();
 				void navigate({ to: path });
 			},
-			onStepClock: (delta) => {
-				if (useBlindReplayCanvasStore.getState().active) return;
-				stepTradingDay(delta);
-			},
 			onChordChange: setPendingChord,
 		});
-	}, [
-		isCheatsheetOpen,
-		isClockPopoverOpen,
-		isCommandOpen,
-		navigate,
-		stepTradingDay,
-		toggleCheatsheet,
-		toggleCommand,
-		toggleTheme,
-	]);
+	}, [isCheatsheetOpen, isClockPopoverOpen, isCommandOpen, navigate, toggleCheatsheet, toggleCommand, toggleTheme]);
 
 	// ⇧⌘0 / Ctrl+Shift+0: instantly return QueryClock to latest live boundary (V15 Temporal Framing).
 	useEffect(() => {

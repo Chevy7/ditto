@@ -1,17 +1,31 @@
-import "@/test/setup-msw";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/test/setup-msw";
 import * as screenerApi from "../api/screener";
 import { ScreenerPage } from "./screener-page";
 
 function renderWithQuery(ui: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+function mockDailyChanges() {
+	vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
+	vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
+		observation_date: "2026-10-15",
+		status: "changes_found",
+		comparable_screener_count: 1,
+		watched_screener_count: 1,
+		items: [
+			{ instrument_id: 1000001, ticker: "600519.SH", name: "贵州茅台", close: 60, sparkline_10d: [], sources: [] },
+		],
+	});
 }
 
 describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot PF-4 & 7-View Plan Sync", () => {
@@ -21,6 +35,102 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 	afterEach(() => {
 		useQueryClockStore.getState().reset();
 		vi.restoreAllMocks();
+	});
+
+	it.each(["manual-a", "manual-b"])("同股两笔逐笔核对账户、计划版本与时点，第二笔归属 %s", async (accountId) => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		for (const [id, account, shares] of [
+			["first", "manual-a", 600],
+			["first", "manual-a", 700],
+			["second", accountId, 200],
+			["other", "manual-c", 100],
+		] as const) {
+			await upsertSignalPlan({
+				plan_id: id,
+				account_id: account,
+				signal_date: "2026-10-15",
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: "2026-10-15",
+				instrument_id: id === "other" ? 1000002 : 1000001,
+				side: "buy",
+				planned_shares: shares,
+				plan_price: 60,
+			});
+		}
+		await confirmSignalPlanLeg("first", { shares: 400, price: 60, executed_at: "10:15:00" });
+		mockDailyChanges();
+		renderWithQuery(<ScreenerPage />);
+
+		const row = await screen.findByTestId("ditto-table-row");
+		await waitFor(() => expect(screen.getByTestId("screener-dual-temporal-banner")).toHaveTextContent("活跃 3 笔"));
+		expect(row).toHaveTextContent("2 笔计划");
+		expect(row).not.toHaveTextContent(/待登记|700 股|200 股/);
+		const inspector = within(screen.getByTestId("screener-inspector-pane"));
+		await user.click(inspector.getByRole("button", { name: "核对 2 笔计划" }));
+		const list = inspector.getByRole("list", { name: "已有计划" });
+		const items = within(list).getAllByRole("listitem");
+		expect(items).toHaveLength(2);
+		expect(items[0]).toHaveTextContent("manual-a");
+		expect(items[0]).toHaveTextContent("first · v2");
+		expect(items[0]).toHaveTextContent("待登记 400 股");
+		expect(items[1]).toHaveTextContent(accountId);
+		expect(items[1]).toHaveTextContent("second · v1");
+		expect(items[1]).toHaveTextContent("买入 200 股");
+		expect(items[1]).toHaveTextContent("依据 2026-10-14 收盘");
+		expect(items[1]).toHaveTextContent("最早执行 2026-10-15");
+	});
+
+	it("历史切到盘前撤下收盘后才可见的计划，读取失败不能当作零笔", async () => {
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-16", "POST_CLOSE");
+		clock.enterHistorical("2026-10-15", "POST_CLOSE");
+		const saved = await upsertSignalPlan({
+			plan_id: "before-open",
+			account_id: "manual-a",
+			instrument_id: 1000001,
+			signal_date: "2026-10-15",
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: "2026-10-15",
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+		});
+		const plan = { ...saved, created_at: "2026-10-15T00:00:00Z", updated_at: "2026-10-15T00:00:00Z" };
+		const afterClose = {
+			...plan,
+			updated_at: "2026-10-15T08:00:00Z",
+			plan_id: "after-close",
+			basis_close_date: "2026-10-15",
+			earliest_executable_date: "2026-10-16",
+		};
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+				const q = new URL(request.url).searchParams;
+				if (q.get("as_of_date") === "2026-10-14") return HttpResponse.json({ data: { plans: [afterClose] } });
+				if (q.get("as_of_date") !== "2026-10-15") return HttpResponse.error();
+				const plans = q.get("phase") === "POST_CLOSE" ? [plan, afterClose] : [plan];
+				return HttpResponse.json({ data: { plans } });
+			}),
+		);
+		mockDailyChanges();
+		renderWithQuery(<ScreenerPage />);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "核对 2 笔计划" }));
+		expect(screen.getByTestId("screener-inspector-pane")).toHaveTextContent("after-close");
+		act(() => clock.setPhase("PRE_OPEN"));
+		expect(await screen.findByTestId("screener-today-plan-progress-1000001")).toHaveTextContent("700 股");
+		expect(screen.getByTestId("screener-inspector-pane")).not.toHaveTextContent(/after-close|2026-10-16/);
+		const banner = screen.getByTestId("screener-dual-temporal-banner");
+		expect(banner).toHaveTextContent("登记进度请按账户核对");
+		expect(screen.getByTestId("screener-inspector-pane")).not.toHaveTextContent("未登记");
+		act(() => clock.enterHistorical("2026-10-14", "POST_CLOSE"));
+		await waitFor(() => expect(banner).toHaveTextContent("计划读取失败"));
+		expect(screen.getByTestId("screener-inspector-pane")).not.toHaveTextContent("after-close");
+		act(() => clock.returnToLive());
+		await waitFor(() => expect(banner).toHaveTextContent("计划读取失败"));
+		expect(banner).not.toHaveTextContent("活跃 0 笔");
+		expect(screen.queryByTestId("screener-today-plan-progress-1000001")).toBeNull();
 	});
 
 	it("renders dual-temporal separation, RankCrossingPlot with fixed K1/K2 across filters + PF-4 legend/arrows, and synced today plan progress", async () => {

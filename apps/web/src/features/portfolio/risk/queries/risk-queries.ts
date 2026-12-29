@@ -1,8 +1,11 @@
 import { queryOptions } from "@tanstack/react-query";
-import { batchSimulateSignals, type SignalPlanDetailResponse, signalPlanKeys } from "@/entities/account";
-import type { QueryClockPhase } from "@/entities/query-clock";
+import { batchSimulateSignals, ledgerDay, type SignalPlanDetailResponse, signalPlanKeys } from "@/entities/account";
+import type { QueryClockMode, QueryClockPhase } from "@/entities/query-clock";
 import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
+import { fetchManualAccountLedger } from "../../api/manual-accounts";
 import { fetchPortfolioRiskOverview, riskKeys } from "../../api/risk";
+
+export class HistoricalRiskMismatch extends Error {}
 
 export const riskQueries = {
 	manualAccounts: () => manualAccountsQueryOptions(),
@@ -13,7 +16,7 @@ export const riskQueries = {
 		readonly accountId?: string | undefined;
 		readonly consolidatedManual?: boolean | undefined;
 		readonly enabled: boolean;
-		readonly clockMode: string;
+		readonly clockMode: QueryClockMode;
 		readonly clockAsOfDate?: string | null | undefined;
 	}) =>
 		queryOptions({
@@ -24,17 +27,39 @@ export const riskQueries = {
 				params.clockMode,
 				params.clockAsOfDate ?? "",
 			] as const,
-			queryFn: () =>
-				fetchPortfolioRiskOverview({
-					asOfDate: params.asOfDate,
-					phase: params.phase,
-					generation: params.generation,
-					accountId: params.accountId,
-					consolidatedManual: params.consolidatedManual,
-				}),
+			queryFn: async () => {
+				// Both the overview and plan projection can include the same late booking.
+				// Verify the journal visible at the requested cutoff before using either.
+				const { accountId, asOfDate, phase, clockMode, consolidatedManual } = params;
+				const [overview, ledger] = await Promise.all([
+					fetchPortfolioRiskOverview(params),
+					clockMode === "historical" && accountId
+						? fetchManualAccountLedger(accountId, asOfDate, undefined, {
+								consolidatedManual,
+								phase,
+								ledgerView: "historical",
+							})
+						: undefined,
+				]);
+				if (clockMode === "historical" && overview.account_state !== "missing_account") {
+					const snapshot = ledger?.snapshot;
+					if (
+						!snapshot ||
+						snapshot.account_id !== overview.account_id ||
+						snapshot.account_kind !== "manual" ||
+						snapshot.as_of !== ledgerDay(asOfDate, phase === "PRE_OPEN") ||
+						!snapshot.ledger_hash?.trim() ||
+						snapshot.ledger_hash !== overview.ledger_hash
+					)
+						throw new HistoricalRiskMismatch("与该时点的历史账本不符，已暂停试算。请切换时点或返回实时核对。");
+				}
+				return overview;
+			},
+			...(params.clockMode === "historical" ? { staleTime: 0 } : {}),
 			enabled: Boolean(params.asOfDate) && params.enabled,
 		}),
 	sameOriginComparison: (params: {
+		readonly clockMode: QueryClockMode;
 		readonly effectiveAccountId: string | undefined;
 		readonly asOfDate: string;
 		readonly phase: QueryClockPhase;
@@ -51,6 +76,7 @@ export const riskQueries = {
 			queryKey: [
 				...signalPlanKeys.all,
 				"risk-same-origin",
+				params.clockMode,
 				params.effectiveAccountId ?? "",
 				params.asOfDate,
 				params.phase,
@@ -110,6 +136,7 @@ export const riskQueries = {
 				});
 			},
 			enabled: params.enabled,
+			...(params.clockMode === "historical" ? { staleTime: 0 } : {}),
 			retry: false,
 		}),
 };

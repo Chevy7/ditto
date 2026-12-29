@@ -49,6 +49,7 @@ export type CockpitInteractionState = {
 		) => void
 	>;
 	readonly pinnedTime: number | null;
+	readonly pinExpired: boolean;
 	readonly pinnedTimeRef: MutableRefObject<number | null>;
 	readonly updatePinnedTime: (next: number | null) => void;
 	readonly updatePinnedTimeRef: MutableRefObject<(next: number | null) => void>;
@@ -201,14 +202,35 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 
 	const isControlledPinned = controlledPinnedTime !== undefined;
 	const [hoverTime, setHoverTime] = useState<number | null>(null);
-	const [uncontrolledPinnedTime, setUncontrolledPinnedTime] = useState<number | null>(null);
-	const pinnedTime = isControlledPinned ? (controlledPinnedTime ?? null) : uncontrolledPinnedTime;
+	const [uncontrolledPinnedTime, setUncontrolledPinnedTime] = useState<number | null>(
+		() => props.initialView?.pinnedTime ?? null,
+	);
+	const [pinExpired, setPinExpired] = useState(false);
+	const needsPrimary = props.initialView !== undefined || props.onViewClose !== undefined;
+	const canPin = useCallback(
+		(time: number) =>
+			!needsPrimary ||
+			series[0]?.bars.some((bar) => bar.time === time && bar.isComplete !== false && Number.isFinite(bar.close)),
+		[needsPrimary, series],
+	);
+	// Validate only on a new primary series or pin, never on crosshair movement.
+	const missingPrimary = useMemo(
+		() => uncontrolledPinnedTime !== null && !canPin(uncontrolledPinnedTime),
+		[canPin, uncontrolledPinnedTime],
+	);
+	const pinnedTime = isControlledPinned
+		? (controlledPinnedTime ?? null)
+		: missingPrimary
+			? null
+			: uncontrolledPinnedTime;
 	const updatePinnedTime = useCallback(
 		(next: number | null) => {
+			if (next !== null && !canPin(next)) return;
+			setPinExpired(false);
 			if (!isControlledPinned) setUncontrolledPinnedTime(next);
 			propsRef.current.onPinTimeChange?.(next);
 		},
-		[isControlledPinned],
+		[isControlledPinned, canPin],
 	);
 	const updatePinnedTimeRef = useRef(updatePinnedTime);
 	updatePinnedTimeRef.current = updatePinnedTime;
@@ -216,12 +238,18 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 	pinnedTimeRef.current = pinnedTime;
 
 	useEffect(() => {
-		if (isControlledPinned || pinnedTime === null) return;
+		if (isControlledPinned) return;
+		if (missingPrimary) {
+			setUncontrolledPinnedTime(null);
+			setPinExpired(true);
+			return;
+		}
+		if (needsPrimary || pinnedTime === null) return;
 		const hasAnyBars = series.some((spec) => spec.bars.length > 0);
 		if (!hasAnyBars) return;
 		const existsInSeries = series.some((spec) => spec.bars.some((bar) => bar.time === pinnedTime));
 		if (!existsInSeries) updatePinnedTime(null);
-	}, [isControlledPinned, pinnedTime, series, updatePinnedTime]);
+	}, [isControlledPinned, missingPrimary, needsPrimary, pinnedTime, series, updatePinnedTime]);
 
 	const prevChartIdRef = useRef(chartId);
 	useEffect(() => {
@@ -453,6 +481,7 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		updateDrawings,
 		updateDrawingsRef,
 		pinnedTime,
+		pinExpired,
 		pinnedTimeRef,
 		updatePinnedTime,
 		updatePinnedTimeRef,

@@ -17,13 +17,18 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { formatPlanProgressShort, needsSignalReview } from "@/entities/account";
+import {
+	formatPlanProgressShort,
+	missingSignalPackage,
+	needsSignalReview,
+	type SignalQueueHealth,
+	type SignalQueueRow,
+} from "@/entities/account";
 import { formatTickPrice, resolvePricePrecision } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { returnThroughHistory, useNavigationTrailStore } from "@/features/navigation";
 import { ActionDiagnostic } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import type { TodaySignalRowResponse } from "../../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
 import {
 	mapTodaySignalsLineageDtoToViewModel,
@@ -55,6 +60,7 @@ export interface SignalsQuickChartSlotProps {
 }
 
 export interface SignalsPageProps {
+	readonly signalHealth?: SignalQueueHealth | undefined;
 	readonly receipt?: SignalReceipt | undefined;
 	readonly initialViewMode?: SignalsViewMode;
 	readonly onViewModeChange?: (mode: SignalsViewMode) => void;
@@ -109,6 +115,7 @@ export function SignalsPage(props: SignalsPageProps = {}) {
 }
 
 function SignalsPageSession({
+	signalHealth,
 	receipt,
 	initialViewMode = "verify",
 	onViewModeChange,
@@ -122,7 +129,6 @@ function SignalsPageSession({
 		signals,
 		baseSignals,
 		signalsQuery,
-		vetoesQuery,
 		selectedSignal,
 		selectedSignalId,
 		selectedPlan,
@@ -152,12 +158,13 @@ function SignalsPageSession({
 	const writesUnavailable =
 		isHistoricalReadOnly || wb.hypothetical || wb.factsPending || !!wb.factsError || !!wb.conflict;
 	const isSignalsError = signalsQuery.isError;
-	const planCountsReady = signalsQuery.isSuccess && !wb.factsPending && !wb.factsError && !wb.conflict;
+	// The API short-circuits future requests with zero placeholders, not a verified empty package.
+	const countsUnknown = !signalsQuery.isSuccess || signalDate > wb.effectiveSimAsOfDate;
+	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
 	).length;
-	const vetoCount = signalsQuery.data?.veto_count ?? vetoesQuery.data?.length ?? 0;
 	const bookedCount = baseSignals.filter((s) => (getPlanForSignal(s)?.progress.booked_shares ?? 0) > 0).length;
 	const pendingReviewCount = baseSignals.filter((row) => needsSignalReview(row, getPlanForSignal(row))).length;
 
@@ -221,7 +228,7 @@ function SignalsPageSession({
 	);
 
 	const originFor = useCallback(
-		(row: TodaySignalRowResponse): SignalReceipt => {
+		(row: SignalQueueRow): SignalReceipt => {
 			const plan = getPlanForSignal(row);
 			return {
 				signalId: row.signal_id,
@@ -263,7 +270,7 @@ function SignalsPageSession({
 		],
 	);
 	const chartFor = useCallback(
-		(row: TodaySignalRowResponse) => {
+		(row: SignalQueueRow) => {
 			const origin = originFor(row);
 			const from = signalSearch(origin);
 			const search = {
@@ -299,7 +306,7 @@ function SignalsPageSession({
 		},
 		[originFor, router, wb.saveReview],
 	);
-	const columns = useMemo<readonly DittoTableColumn<TodaySignalRowResponse>[]>(
+	const columns = useMemo<readonly DittoTableColumn<SignalQueueRow>[]>(
 		() => [
 			{
 				id: "instrument",
@@ -313,6 +320,8 @@ function SignalsPageSession({
 					const isRowVetoed =
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
+					const checked = batchSelectedIds.includes(row.signal_id);
+					const pending = wb.hasPendingReceipt(row.signal_id);
 					const glyphState =
 						plan?.progress.booked_shares && plan.progress.booked_shares > 0
 							? "booked"
@@ -332,8 +341,11 @@ function SignalsPageSession({
 								<DittoCheckbox
 									ariaLabel={`加入批量试算 ${row.ticker}`}
 									testId={`signal-batch-check-${row.signal_id}`}
-									checked={batchSelectedIds.includes(row.signal_id)}
-									disabled={isRowVetoed}
+									checked={checked}
+									disabled={
+										pending ? !checked : isRowVetoed || (isHistoricalReadOnly && row.direction === "hold" && !plan)
+									}
+									title={pending ? "原回执尚未核实，请切换到核对模式重读回执" : undefined}
 									onClick={(e) => e.stopPropagation()}
 									onCheckedChange={() => toggleBatchSelection(row.signal_id)}
 								/>
@@ -383,19 +395,25 @@ function SignalsPageSession({
 								</span>
 								{row.strategy_name} · #{row.rank} · {row.industry || "未分类"}
 							</span>
-							<details
-								className="hidden max-w-48 font-tabular whitespace-normal text-(--text-secondary) @max-[1050px]/queue:block"
-								onClick={(e) => e.stopPropagation()}
-								onKeyDown={(e) => {
-									if (e.key === " " || e.key === "Enter") e.stopPropagation();
-								}}
-							>
-								<summary className="cursor-pointer">
-									较实盘 {fmtSignalWeightPoints(row.weight_delta_vs_manual)} 个百分点
-								</summary>
-								模型 {(row.target_weight * 100).toFixed(1)}% · 模拟 {(row.paper_current_weight * 100).toFixed(1)}% ·
-								实盘 {(row.manual_current_weight * 100).toFixed(1)}%
-							</details>
+							{isHistoricalReadOnly ? (
+								<span className="hidden font-tabular @max-[1050px]/queue:block">
+									模型 {(row.target_weight * 100).toFixed(1)}%
+								</span>
+							) : (
+								<details
+									className="hidden max-w-48 font-tabular whitespace-normal text-(--text-secondary) @max-[1050px]/queue:block"
+									onClick={(e) => e.stopPropagation()}
+									onKeyDown={(e) => {
+										if (e.key === " " || e.key === "Enter") e.stopPropagation();
+									}}
+								>
+									<summary className="cursor-pointer">
+										较实盘 {fmtSignalWeightPoints(row.weight_delta_vs_manual)} 个百分点
+									</summary>
+									模型 {(row.target_weight * 100).toFixed(1)}% · 模拟 {(row.paper_current_weight * 100).toFixed(1)}% ·
+									实盘 {(row.manual_current_weight * 100).toFixed(1)}%
+								</details>
+							)}
 							{plan && progressLabel && (
 								<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-44">
 									<ShareConservationBar
@@ -417,16 +435,20 @@ function SignalsPageSession({
 			},
 			{
 				id: "weights",
-				header: "模型 / 模拟 / 实盘权重",
+				header: isHistoricalReadOnly ? "模型权重" : "模型 / 模拟 / 实盘权重",
 				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
 				render: (row) => (
 					<div className="flex items-center justify-end gap-1 font-tabular text-sm">
 						<span className="text-(--chart-combo-model)">{(row.target_weight * 100).toFixed(1)}%</span>
-						<span className="text-(--text-tertiary)">/</span>
-						<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
-						<span className="text-(--text-tertiary)">/</span>
-						<span className="text-(--chart-combo-manual)">{(row.manual_current_weight * 100).toFixed(1)}%</span>
+						{!isHistoricalReadOnly && (
+							<>
+								<span className="text-(--text-tertiary)">/</span>
+								<span className="text-(--chart-combo-paper)">{(row.paper_current_weight * 100).toFixed(1)}%</span>
+								<span className="text-(--text-tertiary)">/</span>
+								<span className="text-(--chart-combo-manual)">{(row.manual_current_weight * 100).toFixed(1)}%</span>
+							</>
+						)}
 					</div>
 				),
 			},
@@ -435,9 +457,14 @@ function SignalsPageSession({
 				header: "较实盘（百分点）",
 				widthClass: "@max-[1050px]/queue:hidden",
 				numeric: true,
-				sortable: true,
-				accessor: (row) => row.weight_delta_vs_manual,
-				render: (row) => <span className="font-tabular">{fmtSignalWeightPoints(row.weight_delta_vs_manual)}</span>,
+				sortable: !isHistoricalReadOnly,
+				accessor: (row) => (isHistoricalReadOnly ? null : row.weight_delta_vs_manual),
+				render: (row) =>
+					isHistoricalReadOnly ? (
+						"—"
+					) : (
+						<span className="font-tabular">{fmtSignalWeightPoints(row.weight_delta_vs_manual)}</span>
+					),
 			},
 			{
 				id: "price",
@@ -582,7 +609,7 @@ function SignalsPageSession({
 							<Button
 								size="xs"
 								variant="default"
-								disabled={writesUnavailable || wb.unresolved.has(row.signal_id)}
+								disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id)}
 								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 								data-testid={`signal-fill-btn-${row.signal_id}`}
 								onClick={() => openFillDraftFromRow(row)}
@@ -593,7 +620,7 @@ function SignalsPageSession({
 								<Button
 									size="xs"
 									variant="outline"
-									disabled={writesUnavailable || wb.unresolved.has(row.signal_id) || unvetoMutation.isPending}
+									disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id) || unvetoMutation.isPending}
 									data-testid={`signal-unveto-btn-${row.signal_id}`}
 									onClick={() => unvetoMutation.mutate(row)}
 								>
@@ -603,7 +630,7 @@ function SignalsPageSession({
 								<Button
 									size="xs"
 									variant="secondary"
-									disabled={writesUnavailable || wb.unresolved.has(row.signal_id) || row.direction === "hold"}
+									disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id) || row.direction === "hold"}
 									title={isHistoricalReadOnly ? "历史快照只读模式下不可否决" : undefined}
 									data-testid={`signal-veto-btn-${row.signal_id}`}
 									onClick={() => openVetoForRow(row)}
@@ -621,7 +648,8 @@ function SignalsPageSession({
 			getPlanForSignal,
 			isHistoricalReadOnly,
 			writesUnavailable,
-			wb.unresolved,
+			wb.hasPendingReceipt,
+			wb.rowWriteBlocked,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
 			locallyVetoedSignalIds,
@@ -654,7 +682,7 @@ function SignalsPageSession({
 		: null;
 
 	const showBatchBar = hasSignals && wb.viewMode === "batch";
-	const showRightPane = hasSignals && wb.viewMode !== "browse";
+	const showRightPane = (hasSignals || !!wb.planReceipt.pending) && wb.viewMode !== "browse";
 	const splitColumns = wb.viewMode === "batch" ? "minmax(0, 56fr) minmax(0, 44fr)" : "minmax(0, 48fr) minmax(0, 52fr)";
 
 	const leftPane = (
@@ -745,7 +773,6 @@ function SignalsPageSession({
 						disabled={signalsQuery.isFetching}
 						onClick={() => {
 							void signalsQuery.refetch();
-							if (vetoesQuery.isError) void vetoesQuery.refetch();
 						}}
 					>
 						重试读取信号
@@ -825,6 +852,12 @@ function SignalsPageSession({
 				</div>
 			)}
 
+			{hasSignals && isHistoricalReadOnly && (
+				<p className="px-2 text-sm text-(--text-secondary)">
+					历史独立否决未核，待办仅按已核计划判断。无法核对历史账户权重，持有信号无计划时不推断买卖方向。整手与行业诊断暂停，仅支持本地
+					1R 试算。
+				</p>
+			)}
 			{hasSignals && wb.viewMode !== "verify" && (
 				<LotDiscretizationStrip
 					diagnostics={wb.lotDiagnostics}
@@ -841,6 +874,7 @@ function SignalsPageSession({
 						</div>
 					)}
 					<SignalBatchSimulationPanel
+						awaitingReceipt={wb.batchAwaitingReceipt}
 						accountId={effectiveManualId}
 						signalDate={signalDate}
 						selectedCount={wb.selectedBatchItems.length}
@@ -878,6 +912,16 @@ function SignalsPageSession({
 					</p>
 				) : !hasSignals ? (
 					<SignalsEmptyState
+						reason={missingSignalPackage({
+							date: signalDate,
+							historical: isHistoricalReadOnly,
+							filtered: !!wb.strategyFilter || wb.nettedPortfolioOnly || wb.auctionAnomalyOnly,
+							active:
+								!countsUnknown && !signalsQuery.isFetching && signalsQuery.data?.signal_date === signalDate
+									? signalsQuery.data.active_strategy_count
+									: undefined,
+							health: signalHealth,
+						})}
 						standaloneCalcOpen={wb.standaloneCalcOpen}
 						onToggleStandaloneCalc={wb.setStandaloneCalcOpen}
 						capital={effectiveCapitalStr}
@@ -922,12 +966,12 @@ function SignalsPageSession({
 				<SignalsManualFillPanel
 					fillDraft={wb.fillDraft}
 					fillDeviation={wb.fillDeviation}
-					isHistoricalReadOnly={writesUnavailable}
+					isHistoricalReadOnly={writesUnavailable || wb.rowWriteBlocked(wb.fillDraft.row.signal_id)}
 					isSubmitting={wb.recordFillMutation.isPending}
 					onUpdateDraft={wb.updateFillDraft}
 					onClose={() => wb.setFillDraft(null)}
 					onSubmit={(draft) => {
-						if (!writesUnavailable) wb.recordFillMutation.mutate(draft);
+						if (!writesUnavailable && !wb.rowWriteBlocked(draft.row.signal_id)) wb.recordFillMutation.mutate(draft);
 					}}
 				/>
 			)}
@@ -935,12 +979,12 @@ function SignalsPageSession({
 				<SignalsVetoPanel
 					vetoDraft={wb.vetoDraft}
 					vetoPreviewResult={wb.vetoPreviewResult}
-					isHistoricalReadOnly={writesUnavailable}
+					isHistoricalReadOnly={writesUnavailable || wb.rowWriteBlocked(wb.vetoDraft.row.signal_id)}
 					isSubmitting={wb.vetoMutation.isPending}
 					onUpdateDraft={wb.setVetoDraft}
 					onClose={wb.clearVetoDraft}
 					onSubmit={(draft) => {
-						if (!writesUnavailable) wb.vetoMutation.mutate(draft);
+						if (!writesUnavailable && !wb.rowWriteBlocked(draft.row.signal_id)) wb.vetoMutation.mutate(draft);
 					}}
 				/>
 			)}
@@ -952,8 +996,14 @@ function SignalsPageSession({
 			<>
 				{!wb.hypothetical && (
 					<p className="text-sm text-(--text-secondary)">
-						{wb.valuationComplete ? "实盘账户权益" : "账户估值不全 · 1R 待核"} · {wb.activeManualAccountName} ·
-						编辑后转为独立假设
+						{!wb.valuationComplete
+							? "账户估值不全 · 1R 待核"
+							: isHistoricalReadOnly
+								? "历史账户权益"
+								: wb.effectiveSimPhase === "PRE_OPEN"
+									? "盘前账户权益 · 未含当日流水"
+									: "实盘账户权益"}{" "}
+						· {wb.activeManualAccountName} · 编辑后转为独立假设
 					</p>
 				)}
 				<PreTrade1RCalculator
@@ -974,8 +1024,8 @@ function SignalsPageSession({
 					maxPositionWeight={0.25}
 					writeDisabledReason={wb.hypothetical ? "独立假设 · 仅试算" : undefined}
 					serverResult={wb.serverSizeResult}
-					isCalculatingServer={wb.sizeMutation.isPending}
-					onCalculateServer={(input) => wb.sizeMutation.mutate(input)}
+					isCalculatingServer={wb.sizeMutation?.isPending ?? false}
+					onCalculateServer={wb.sizeMutation?.mutate}
 					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
 				/>
 			</>
@@ -997,44 +1047,50 @@ function SignalsPageSession({
 					</p>
 				) : null}
 				<div hidden={wb.factsPending || Boolean(wb.factsError)} inert={wb.factsPending || Boolean(wb.factsError)}>
-					<SignalPlanExecutionPanel
-						origin={originFor(selectedSignal)}
-						onSaveReview={wb.saveReview}
-						key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
-						awaitingFacts={wb.factsPending || !!wb.factsError}
-						valuationDate={wb.effectiveSimAsOfDate}
-						valuationPhase={wb.effectiveSimPhase}
-						generation={signalsQuery.data?.lake_generation_id}
-						signal={selectedSignal}
-						plan={selectedPlan}
-						accountId={effectiveManualId}
-						totalEquity={effectiveCapitalNum}
-						proposal={wb.activeProposal}
-						staleProposal={wb.staleProposal}
-						onProposalChange={wb.changeProposal}
-						defaultPlannedShares={
-							selectedSignal.direction === "buy"
-								? wb.activeSuggestedShares
-								: (wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0)
-						}
-						defaultStopPrice={Number(activePlan.stop) || null}
-						defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
-						existingIndustryWeightPct={
-							!wb.hypothetical && selectedSignal.manual_industry_weight != null
-								? selectedSignal.manual_industry_weight * 100
-								: undefined
-						}
-						isHistoricalReadOnly={writesUnavailable}
-						onOpenVeto={() => openVetoForRow(selectedSignal)}
-						onOpen1RResize={() => {
-							const calculator = calcSectionRef.current;
-							if (!calculator) return;
-							calculator.open = true;
-							calculator.querySelector("summary")?.focus();
-							calculator.scrollIntoView?.({ block: "nearest" });
-						}}
-						onFeedback={wb.setFeedback}
-					/>
+					{isHistoricalReadOnly && !selectedPlan && selectedSignal.direction === "hold" ? (
+						<p className="p-3 text-sm">{selectedSignal.name} · 持有，暂无可核对的交易计划</p>
+					) : (
+						<SignalPlanExecutionPanel
+							verification={wb.planReceipt}
+							origin={originFor(selectedSignal)}
+							onSaveReview={wb.saveReview}
+							key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
+							manualLedgerEvents={wb.manualLedgerEvents}
+							awaitingFacts={wb.factsPending || !!wb.factsError}
+							valuationDate={wb.effectiveSimAsOfDate}
+							valuationPhase={wb.effectiveSimPhase}
+							generation={signalsQuery.data?.lake_generation_id}
+							signal={selectedSignal}
+							plan={selectedPlan}
+							accountId={effectiveManualId}
+							totalEquity={effectiveCapitalNum}
+							proposal={wb.activeProposal}
+							staleProposal={wb.staleProposal}
+							onProposalChange={wb.changeProposal}
+							defaultPlannedShares={
+								selectedSignal.direction === "buy"
+									? wb.activeSuggestedShares
+									: (wb.buildBatchItemForRow(selectedSignal).planned_shares ?? 0)
+							}
+							defaultStopPrice={Number(activePlan.stop) || null}
+							defaultTargetPrice={activePlan.target.trim() ? Number(activePlan.target) : null}
+							existingIndustryWeightPct={
+								!isHistoricalReadOnly && !wb.hypothetical && selectedSignal.manual_industry_weight != null
+									? selectedSignal.manual_industry_weight * 100
+									: undefined
+							}
+							writesUnavailable={writesUnavailable}
+							onOpenVeto={() => openVetoForRow(selectedSignal)}
+							onOpen1RResize={() => {
+								const calculator = calcSectionRef.current;
+								if (!calculator) return;
+								calculator.open = true;
+								calculator.querySelector("summary")?.focus();
+								calculator.scrollIntoView?.({ block: "nearest" });
+							}}
+							onFeedback={wb.setFeedback}
+						/>
+					)}
 				</div>
 
 				{!wb.factsPending && !wb.factsError && preTradeCalculatorNode && (
@@ -1088,12 +1144,12 @@ function SignalsPageSession({
 					<SignalsManualFillPanel
 						fillDraft={wb.fillDraft}
 						fillDeviation={wb.fillDeviation}
-						isHistoricalReadOnly={writesUnavailable}
+						isHistoricalReadOnly={writesUnavailable || wb.rowWriteBlocked(wb.fillDraft.row.signal_id)}
 						isSubmitting={wb.recordFillMutation.isPending}
 						onUpdateDraft={wb.updateFillDraft}
 						onClose={() => wb.setFillDraft(null)}
 						onSubmit={(draft) => {
-							if (!writesUnavailable) wb.recordFillMutation.mutate(draft);
+							if (!writesUnavailable && !wb.rowWriteBlocked(draft.row.signal_id)) wb.recordFillMutation.mutate(draft);
 						}}
 					/>
 				)}
@@ -1102,12 +1158,12 @@ function SignalsPageSession({
 					<SignalsVetoPanel
 						vetoDraft={wb.vetoDraft}
 						vetoPreviewResult={wb.vetoPreviewResult}
-						isHistoricalReadOnly={writesUnavailable}
+						isHistoricalReadOnly={writesUnavailable || wb.rowWriteBlocked(wb.vetoDraft.row.signal_id)}
 						isSubmitting={wb.vetoMutation.isPending}
 						onUpdateDraft={wb.setVetoDraft}
 						onClose={wb.clearVetoDraft}
 						onSubmit={(draft) => {
-							if (!writesUnavailable) wb.vetoMutation.mutate(draft);
+							if (!writesUnavailable && !wb.rowWriteBlocked(draft.row.signal_id)) wb.vetoMutation.mutate(draft);
 						}}
 					/>
 				)}
@@ -1145,14 +1201,14 @@ function SignalsPageSession({
 				clockAsOfDate={wb.clockAsOfDate}
 				liveQuotesActive={liveQuotes.isActive}
 				liveQuotesFetching={liveQuotes.isLiveFetching}
-				countsUnknown={!signalsQuery.isSuccess}
+				countsUnknown={countsUnknown}
 				hasSignals={hasSignals}
 				activeStrategyCount={signalsQuery.data?.active_strategy_count ?? 0}
 				totalSignalsCount={baseSignals.length}
 				pendingReviewCount={planCountsReady ? pendingReviewCount : null}
 				bookedCount={planCountsReady ? bookedCount : null}
 				minefieldCount={minefieldCount}
-				vetoCount={vetoCount}
+				vetoCount={signalsQuery.data?.veto_count ?? null}
 				preOpenPending={wb.preOpenMutation.isPending}
 				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
 				dataLineageSummary={activeLineageEntry.summary}

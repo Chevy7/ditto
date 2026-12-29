@@ -21,6 +21,7 @@ import {
 	backtestReportQueryOptions,
 	backtestRunDetailQueryOptions,
 	backtestRunsQueryOptions,
+	observedBacktestRunQueryOptions,
 } from "./backtest-queries";
 
 const BASE_RUN: BacktestRun = {
@@ -50,6 +51,26 @@ const BASE_RUN: BacktestRun = {
 };
 
 describe("backtestQueries & run-display helpers", () => {
+	it("adds one early studio check without missing the two-second check, shares the cache, and stops on completion", () => {
+		const client = new QueryClient();
+		const studio = observedBacktestRunQueryOptions("bt-1", "studio");
+		const original = observedBacktestRunQueryOptions("bt-1", "follow");
+		const status = new QueryObserver(client, studio).getCurrentQuery();
+		const interval = () => typeof studio.refetchInterval === "function" && studio.refetchInterval(status);
+		expect(studio.queryKey).toEqual(original.queryKey);
+		expect(interval()).toBe(false);
+		for (const ms of [500, 1500, 2000, 2000]) {
+			client.setQueryData(studio.queryKey, { ...BASE_RUN, status: "running" });
+			expect(interval()).toBe(ms);
+			expect(typeof original.refetchInterval === "function" && original.refetchInterval(status)).toBe(2000);
+		}
+		for (const terminal of ["failed", "cancelled", "completed"] as const) {
+			client.setQueryData(studio.queryKey, { ...BASE_RUN, status: terminal });
+			expect(interval()).toBe(false);
+		}
+		client.clear();
+	});
+
 	it("constructs queryOptions factories with deterministic keys and enabled guards", () => {
 		expect(backtestRunsQueryOptions().queryKey).toEqual(["backtests", "runs"]);
 		expect(backtestClassicRecipesQueryOptions().queryKey).toEqual(["backtest", "classic-recipes"]);

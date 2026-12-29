@@ -23,6 +23,72 @@ import {
 } from "./signal-plans";
 
 describe("signal-plans API adapter", () => {
+	it("账本未变时也拒绝盘前截止后一微秒的确认，盘后与实时工作台仍可读取", async () => {
+		const valuation = { asOfDate: "2026-12-15", phase: "PRE_OPEN", historical: true, ledgerHash: "same" } as const;
+		const plan = {
+			account_id: "manual-1",
+			plan_id: "will",
+			created_at: "2026-12-14T09:00:00Z",
+			updated_at: "2026-12-15T01:00:00.000001Z",
+			progress: { confirmed_pending_shares: 300 },
+		};
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [plan], ledger_hash: "same" } }),
+			),
+		);
+		const params = { accountId: plan.account_id, valuation };
+		await expect(listSignalPlans(params)).rejects.toThrow(/历史计划/);
+		await expect(listSignalPlans({ ...params, valuation: { ...valuation, phase: "POST_CLOSE" } })).resolves.toEqual([
+			plan,
+		]);
+		await expect(listSignalPlans({ ...params, valuation: { ...valuation, historical: false } })).resolves.toEqual([
+			plan,
+		]);
+	});
+
+	it.each([
+		["PRE_OPEN", "2026-12-15T09:00:00+08:00", "2026-12-15T01:00:00Z"],
+		["POST_CLOSE", "2026-12-15T12:30:00.000000Z", "2026-12-15T20:30:00+08:00"],
+	] as const)("%s 允许截止瞬间新建的计划，跨时区比较同一时点", async (phase, created_at, updated_at) => {
+		const plan = { account_id: "manual-1", created_at, updated_at };
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [plan], ledger_hash: "same" } }),
+			),
+		);
+		const valuation = { asOfDate: "2026-12-15", phase, historical: true, ledgerHash: "same" };
+		await expect(listSignalPlans({ accountId: plan.account_id, valuation })).resolves.toEqual([plan]);
+	});
+
+	it.each([
+		["盘后迟建", "2026-12-15T12:30:00.000001Z", "2026-12-15T12:30:00.000001Z"],
+		["缺失", undefined, "2026-12-15T12:00:00Z"],
+		["无时区", "2026-12-14T12:00:00Z", "2026-12-15T10:00:00"],
+		["无效日期", "2026-02-30T12:00:00Z", "2026-12-15T12:00:00Z"],
+		["时序倒置", "2026-12-15T12:00:00.000002Z", "2026-12-15T12:00:00.000001Z"],
+	])("拒绝把时间戳%s的历史计划当作空列表或部分可信结果", async (_, created_at, updated_at) => {
+		const plan = { account_id: "manual-1", created_at: "2026-12-14T09:00:00Z", updated_at: "2026-12-15T01:00:00Z" };
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [plan, { ...plan, created_at, updated_at }], ledger_hash: "same" } }),
+			),
+		);
+		const valuation = { asOfDate: "2026-12-15", phase: "POST_CLOSE", historical: true, ledgerHash: "same" } as const;
+		await expect(listSignalPlans({ accountId: plan.account_id, valuation })).rejects.toThrow(/历史计划/);
+	});
+
+	it("缺少有效时点时不能把空响应解释为无历史计划", async () => {
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.json({ data: { plans: [], ledger_hash: "same" } })),
+		);
+		const valuation = { asOfDate: "2026-02-30", phase: "PRE_OPEN", historical: true, ledgerHash: "same" } as const;
+		await expect(listSignalPlans({ accountId: "manual-1", valuation })).rejects.toThrow(/历史计划/);
+		await expect(
+			listSignalPlans({ accountId: "manual-1", valuation: { ...valuation, asOfDate: "2026-02-28" } }),
+		).resolves.toEqual([]);
+	});
+
 	it("builds stable query keys", () => {
 		expect(signalPlanKeys.list()).toEqual(["signal-plans", "list", {}]);
 		expect(signalPlanKeys.list({ accountId: "manual-a", signalDate: "2026-10-15" })).toEqual([
@@ -468,17 +534,17 @@ describe("signal-plans API adapter", () => {
 		await unvetoSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 3 });
 		expect(unvetoBody).toEqual({ account_id: "manual-live", expected_plan_version: 3 });
 
-		let deleteSeen = false;
+		let deleteQuery: Record<string, string> = {};
 		server.use(
-			http.delete("/api/v1/portfolio/signal-plans/plan-1", () => {
-				deleteSeen = true;
+			http.delete("/api/v1/portfolio/signal-plans/plan-1", ({ request }) => {
+				deleteQuery = Object.fromEntries(new URL(request.url).searchParams);
 				return HttpResponse.json({
-					data: { deleted: true, id: "plan-1" },
+					data: { deleted: true, deleted_id: "plan-1" },
 				});
 			}),
 		);
-		const del = await deleteSignalPlan("plan-1");
-		expect(deleteSeen).toBe(true);
+		const del = await deleteSignalPlan("plan-1", { account_id: "manual-live", expected_plan_version: 4 });
+		expect(deleteQuery).toEqual({ account_id: "manual-live", expected_plan_version: "4" });
 		expect(del.deleted).toBe(true);
 
 		// Empty manual accounts falls through to paper options -> hypothetical (also tests omitted asOfDate)

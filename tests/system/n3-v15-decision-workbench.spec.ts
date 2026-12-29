@@ -551,6 +551,14 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 	test("signal receipt retains PRE_OPEN across risk requests and reload", async ({ page }, testInfo) => {
  await page.setViewportSize({width:1366,height:768});
 		await page.goto(`${webOrigin}/portfolio/signals`, { waitUntil: "networkidle" });
+		const planEndpoint = "**/api/v1/portfolio/signal-plans?**";
+		await page.route(planEndpoint, async (route) => {
+			const response = await route.fetch();
+			const json = await response.json();
+			const late = json.data.plans.find((plan: { plan_id: string }) => plan.plan_id === "plan-n3-buy-smic");
+			if (late) late.updated_at = "2026-06-05T09:00:00Z";
+			await route.fulfill({ response, json });
+		});
 		await page.getByTestId("query-clock-pill").click();
 		await page.getByTestId("query-clock-date-input").fill("2026-06-05");
 		await page.getByTestId("query-clock-phase-PRE_OPEN").click();
@@ -560,6 +568,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.locator("tr", { hasText: "688981.SH" }).first().click();
 		const panel = page.getByTestId("signal-plan-execution-panel");
 		const link = panel.getByRole("link", { name: /同一起点对比/ });
+		await expect(page.getByText(/无法核对该时点的历史计划版本/)).toBeVisible();
+		await expect(link).toHaveCount(0);
+		await page.unroute(planEndpoint);
+		await page.getByRole("button", { name: "重新读取账户与计划" }).click();
 		await expect(link).toHaveAttribute("href", /plan_id=plan-n3-buy-smic/);
 		const receipt = new URL(await link.evaluate((a: HTMLAnchorElement) => a.href));
 		expect(receipt.searchParams.get("basis_close_date")).toBe("2026-06-04");
@@ -700,13 +712,20 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await panel.getByRole("button",{name:"按替代止损复算"}).click();
         await expect(panel).toContainText("替代止损 ¥83.14");
         for(const [id,code,quantity,method] of [
-            ["sig-n3-buy-smic","688981","201","esc"],
+            ["sig-n3-buy-smic","688981","200","esc"],
             ["sig-n3-exit-700","600519","300","button"],
             ["sig-n3-buy-smic","688981","200","browser"]
         ] as const) {
             const row=page.locator(`[data-row-key="${id}"]`);
             await row.click();
             await expect(panel).toContainText(code);
+            if (method === "esc") {
+                const shares = panel.getByLabel("本笔成交股数");
+                await shares.fill("201");
+                await expect(shares).toHaveAttribute("aria-invalid", "true");
+                await expect(link).toHaveCount(0);
+                await expect(panel.getByTestId("plan-confirm-checkbox")).toBeDisabled();
+            }
             await panel.getByLabel("本笔成交股数").fill(quantity);
             await link.focus();
             const pane=page.locator('[data-slot="split-pane-right"]');
@@ -1840,7 +1859,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByRole("button", { name: "回测对比" }).click();
 		const cmpDialog = page.getByRole("dialog", { name: "回测对比" });
 		await expect(cmpDialog.getByTestId("backtest-divergence-panel")).toBeVisible();
-		await expect(cmpDialog.getByTestId("full-period-decision")).toContainText("05-11 首次达到");
+		const decision = cmpDialog.getByTestId("full-period-decision");
+		await expect(decision).toContainText("05-11 首次达到");
+		await expect(decision).toContainText("当日 +0.6500 pp");
+		await expect(decision).toContainText("后续 5 日复合收益差 +1.2583 pp");
+		await expect(decision).toBeInViewport();
 		await expect(cmpDialog.getByTestId("divergence-same-day-diff")).toContainText("分歧当日收益差");
 		await expect(cmpDialog.getByTestId("divergence-post-5d-impact")).toContainText("分歧后 5 日复合收益差");
 		const costTable = cmpDialog.getByTestId("divergence-cost-breakdown-table");
@@ -1870,10 +1893,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await cmpDialog.getByRole("button", { name: "定位首分歧日 2026-05-11" }).click();
 		await cmpDialog.getByRole("button", { name: "看 2026-05-11 逐笔成交" }).click();
 		const fills = cmpDialog.getByTestId("pinned-day-trades-panel");
+		await expect(fills).toBeFocused();
+		await expect(fills).toBeInViewport();
 		await expect(fills.getByTestId("pinned-day-fee-summary")).toContainText("基线 7.80 元（1 笔） vs 变体 7.72 元（1 笔）");
 		await expect(fills.getByTestId("pinned-day-security-diff-table")).toContainText("600519.SH");
 		await expect(fills).toContainText("费用差 −0.08 元");
 		await fills.getByTestId("collapse-pinned-day-trades").click();
+		await expect(cmpDialog.getByTestId("toggle-pinned-day-trades")).toBeFocused();
 		await cmpDialog.getByTestId("evidence-judgment-input").fill("首个分歧日 05-11，两份账单滑点均为零");
 		await cmpDialog.getByTestId("evidence-save-btn").click();
 		const receipt = cmpDialog.getByTestId("saved-evidence-receipt");
