@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { describeApiError } from "@/lib/api-error-text";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { TagExpectancyRowResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { type ReviewInstrumentLabel, type ReviewStrategyOption, useReviewCockpit } from "../hooks/use-review-cockpit";
 import { fmtReviewSignedMoney, fmtReviewSignedPct, type ReviewTabId } from "../model/review-view-model";
@@ -51,13 +52,36 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
 	const [sample, setSample] = useState<Omit<BlindReplayWorkspaceProps, "onExit"> | null>(null);
-	const seed = rc.allTrades[0];
+	const eligibleTrades = useMemo(
+		() =>
+			rc.tradeRecord?.trades.filter((trade) => {
+				const date = trade.exit_date ?? trade.entry_date;
+				return (
+					trade.trade_id.trim() &&
+					trade.instrument_id > 0 &&
+					isValidIsoCalendarDate(trade.entry_date) &&
+					isValidIsoCalendarDate(date) &&
+					trade.entry_date <= date &&
+					date >= rc.startDate &&
+					date <= rc.replayCutoff
+				);
+			}),
+		[rc.tradeRecord, rc.startDate, rc.replayCutoff],
+	);
+	const seed = eligibleTrades?.[0];
+	const activeSample =
+		sample && sample.accountId === rc.effectiveAccountId && sample.cutoff === rc.replayCutoff ? sample : null;
+	useEffect(() => {
+		if (sample && !activeSample) setSample(null);
+	}, [sample, activeSample]);
 	const openBlindReplay =
-		cockpit && rc.effectiveAccountId && seed?.trade_id && seed.instrument_id > 0
+		cockpit && rc.effectiveAccountId && seed
 			? () =>
 					setSample({
 						accountId: rc.effectiveAccountId,
 						tradeRef: seed.trade_id,
+						entryDate: seed.entry_date,
+						cutoff: rc.replayCutoff,
 						instrumentId: seed.instrument_id,
 						instrumentLabel: `${seed.ticker} ${seed.name}`,
 					})
@@ -264,7 +288,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	);
 
 	// Full-Canvas Anti-Peeking Blind Replay Studio
-	if (sample) {
+	if (activeSample) {
 		return (
 			<Suspense
 				fallback={
@@ -273,7 +297,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					</div>
 				}
 			>
-				<LazyBlindReplayWorkspace {...sample} onExit={() => setSample(null)} />
+				<LazyBlindReplayWorkspace {...activeSample} onExit={() => setSample(null)} />
 			</Suspense>
 		);
 	}
@@ -313,7 +337,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				selectedLegId={rc.selectedLegId}
 				expandedPlanId={rc.expandedPlanId}
 				allTrades={rc.tradeRecord?.trades}
-				tagRows={rc.tagStatsQuery.data?.rows ?? []}
+				tagRows={rc.tagRows}
 				onOpenMarkdownModal={() => rc.setMarkdownModalOpen(true)}
 				onOpenBlindReplay={openBlindReplay}
 			/>
@@ -328,6 +352,19 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						onClick={() => void rc.tradesQuery.refetch()}
 					>
 						重试成交明细
+					</Button>
+				</div>
+			)}
+			{rc.effectiveAccountId && !rc.tagRows && !rc.tagStatsQuery.isPending && (
+				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--risk-critical-fg)">
+					{rc.tagStatsQuery.isError ? "标签统计读取失败" : "标签统计与复盘账户或区间不符"}，本地 Markdown 导出暂停。
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={rc.tagStatsQuery.isFetching}
+						onClick={() => void rc.tagStatsQuery.refetch()}
+					>
+						重试标签统计
 					</Button>
 				</div>
 			)}
@@ -404,10 +441,15 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						driftStrategyId={rc.driftStrategyId}
 						driftBoundStrategyId={rc.driftBoundStrategyId}
 						driftBoundStrategyName={rc.driftAccount?.bound_strategy_name ?? undefined}
-						liveBacktestDrift={rc.liveBacktestDriftQuery.data}
+						liveBacktestDrift={rc.liveBacktestDrift}
+						onRetryDrift={
+							rc.liveBacktestDriftQuery.isPending ? undefined : () => void rc.liveBacktestDriftQuery.refetch()
+						}
 						calendarYm={rc.calendarYm}
 						onChangeCalendarYm={rc.setCalendarYm}
-						calendarDays={rc.calendarQuery.data?.days ?? []}
+						calendarDays={rc.calendarDays}
+						calendarThrough={rc.isHistoricalReadOnly ? rc.clockAsOfDate : null}
+						onRetryCalendar={rc.calendarQuery.isPending ? undefined : () => void rc.calendarQuery.refetch()}
 						selectedCalendarDate={rc.selectedCalendarDate}
 						onSelectCalendarDate={rc.setSelectedCalendarDate}
 						selectedDayCell={rc.selectedDayCell}
@@ -422,14 +464,14 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					/>
 				) : rc.activeTab === "tca" ? (
 					<ReviewTcaTab
-						tca={rc.intradayTcaQuery.data}
+						tca={rc.intradayTca}
 						status={rc.intradayTcaQuery.status}
 						onRetry={() => {
 							void rc.intradayTcaQuery.refetch();
 						}}
 						activeDisciplineTag={rc.activeDisciplineTag}
 						lastReadTcaTradeId={linkedTradeId}
-						tradeTagsById={rc.tradeTagsById}
+						tradeTagsById={rc.tradeRecord ? rc.tradeTagsById : undefined}
 						onClearTagFilter={() => rc.setActiveDisciplineTag(null)}
 						onReturnToTag={(tag, tradeId) => {
 							pendingTagFocus.current = tag;
@@ -447,14 +489,14 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					/>
 				) : rc.activeTab === "tags" ? (
 					<ReviewTagsTab
-						tagRows={rc.tagStatsQuery.data?.rows ?? []}
+						tagRows={rc.tagRows}
 						tagColumns={tagColumns}
 						tradeCount={cockpit.trade_count}
 						rSampleCount={cockpit.r_sample_count}
 						lastReadTag={rc.lastReadTag}
 						lastReadTcaTradeId={linkedTradeId}
 						activeDisciplineTag={rc.activeDisciplineTag}
-						allTrades={rc.allTrades}
+						allTrades={rc.tradeRecord?.trades}
 						onOpenTradeReplay={(tradeId, el) => {
 							rc.tradeReplayReturnFocusRef.current = el;
 							rc.setSelectedTradeInitialPeriod("daily");
@@ -462,7 +504,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						}}
 					/>
 				) : (
-					<ReviewBlindTab tradeCount={rc.tradeRecord?.trades.length} onOpenBlindReplay={openBlindReplay} />
+					<ReviewBlindTab tradeCount={eligibleTrades?.length} onOpenBlindReplay={openBlindReplay} />
 				)}
 			</div>
 
@@ -493,7 +535,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				</Suspense>
 			)}
 
-			{rc.markdownModalOpen && (
+			{cockpit && rc.markdownModalOpen && (
 				<Suspense
 					fallback={
 						<div className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-canvas)/80 text-sm text-(--text-secondary)">

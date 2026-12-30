@@ -10,6 +10,15 @@ import type {
 } from "../../api/review-cockpit";
 import { reviewBenchmark } from "./review-benchmark";
 
+export function matchesReview(
+	record: Pick<ReviewCockpitResponse, "account_id" | "start_date" | "end_date">,
+	scope: { readonly accountId: string; readonly startDate: string; readonly endDate: string },
+) {
+	return (
+		record.account_id === scope.accountId && record.start_date === scope.startDate && record.end_date === scope.endDate
+	);
+}
+
 /** A closed round's id names its exit. It cannot anchor an entry minute. */
 export function selectReplayTrade({
 	id,

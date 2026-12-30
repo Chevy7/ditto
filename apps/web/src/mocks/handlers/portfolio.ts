@@ -1044,12 +1044,10 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/reviews/tag-stats", () => {
+	http.get("/api/v1/portfolio/reviews/tag-stats", ({ request }) => {
 		return HttpResponse.json({
 			data: {
-				account_id: "manual-a",
-				start_date: "2026-10-01",
-				end_date: "2026-10-15",
+				...reviewScope(request),
 				rows: [
 					{
 						tag: "PA_BOS_Retest",
@@ -1073,25 +1071,31 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/reviews/calendar", () => {
+	http.get("/api/v1/portfolio/reviews/calendar", ({ request }) => {
+		const params = new URL(request.url).searchParams;
+		const year = Number(params.get("year"));
+		const month = Number(params.get("month"));
 		return HttpResponse.json({
 			data: {
-				account_id: "manual-a",
-				year: 2026,
-				month: 10,
-				days: [
-					{
-						trade_date: "2026-10-14",
-						total_pnl: 3200,
-						realized_pnl: 3200,
-						fill_count: 1,
-						plan_count: 1,
-						has_review_note: true,
-						structure_tag_count: 1,
-						discipline_violation_count: 0,
-						tags: ["PA_BOS_Retest"],
-					},
-				],
+				account_id: params.get("account_id") ?? "",
+				year,
+				month,
+				days:
+					year === 2026 && month === 10
+						? [
+								{
+									trade_date: "2026-10-14",
+									total_pnl: 3200,
+									realized_pnl: 3200,
+									fill_count: 1,
+									plan_count: 1,
+									has_review_note: true,
+									structure_tag_count: 1,
+									discipline_violation_count: 0,
+									tags: ["PA_BOS_Retest"],
+								},
+							]
+						: [],
 			} satisfies ReviewCalendarResponse,
 		});
 	}),
@@ -1596,15 +1600,16 @@ export const portfolioHandlers: RequestHandler[] = [
 
 	http.get("/api/v1/portfolio/reviews/intraday-tca", ({ request }) => {
 		const url = new URL(request.url);
-		const accountId = url.searchParams.get("account_id") ?? "manual-a";
-		const startDate = url.searchParams.get("start_date") ?? "2026-10-01";
-		const endDate = url.searchParams.get("end_date") ?? "2026-10-16";
-		const asOfDate = url.searchParams.get("as_of_date");
+		const scope = reviewScope(request);
+		const day = url.searchParams.get("as_of_date");
+		const asOfDate =
+			day && url.searchParams.get("phase") === "PRE_OPEN"
+				? new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10)
+				: day;
+		const through = asOfDate && asOfDate < scope.end_date ? asOfDate : scope.end_date;
 		return HttpResponse.json({
 			data: {
-				account_id: accountId,
-				start_date: startDate,
-				end_date: endDate,
+				...scope,
 				as_of_date: asOfDate,
 				freshness_semantics: "intraday_cached_non_pit",
 				generated_at: "2026-10-16T15:10:00+08:00",
@@ -1732,7 +1737,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						ticker: "600519.SH",
 						name: "贵州茅台",
 						side: "buy",
-						trade_date: "2026-10-14",
+						trade_date: scope.start_date <= "2026-10-14" && "2026-10-14" <= through ? "2026-10-14" : through,
 						executed_at: "10:15:20",
 						has_exact_timestamp: true,
 						session_bucket: "morning_mid",
@@ -1941,12 +1946,12 @@ export const portfolioHandlers: RequestHandler[] = [
 		};
 
 		const defaultBars: Bar[] = [
-			{ bar_index: 0, timestamp: "2026-09-18 09:35", open: 95.0, high: 95.6, low: 94.8, close: 95.4, volume: 1200 },
-			{ bar_index: 1, timestamp: "2026-09-18 09:40", open: 95.4, high: 95.9, low: 95.1, close: 95.7, volume: 1450 },
-			{ bar_index: 2, timestamp: "2026-09-18 09:45", open: 95.7, high: 96.2, low: 95.5, close: 96.0, volume: 1600 },
-			{ bar_index: 3, timestamp: "2026-09-18 09:50", open: 96.0, high: 96.1, low: 95.2, close: 95.3, volume: 2100 },
-			{ bar_index: 4, timestamp: "2026-09-18 09:55", open: 95.3, high: 95.5, low: 94.6, close: 94.8, volume: 1950 },
-			{ bar_index: 5, timestamp: "2026-09-18 10:00", open: 94.8, high: 95.0, low: 94.2, close: 94.4, volume: 2300 },
+			{ bar_index: 0, timestamp: "2026-10-07 14:55", open: 95.0, high: 95.6, low: 94.8, close: 95.4, volume: 1200 },
+			{ bar_index: 1, timestamp: "2026-10-07 15:00", open: 95.4, high: 95.9, low: 95.1, close: 95.7, volume: 1450 },
+			{ bar_index: 2, timestamp: "2026-10-08 09:35", open: 95.7, high: 96.2, low: 95.5, close: 96.0, volume: 1600 },
+			{ bar_index: 3, timestamp: "2026-10-08 09:40", open: 96.0, high: 96.1, low: 95.2, close: 95.3, volume: 2100 },
+			{ bar_index: 4, timestamp: "2026-10-08 09:45", open: 95.3, high: 95.5, low: 94.6, close: 94.8, volume: 1950 },
+			{ bar_index: 5, timestamp: "2026-10-08 09:50", open: 94.8, high: 95.0, low: 94.2, close: 94.4, volume: 2300 },
 		];
 
 		const sessions = new Map<string, SessionState>();
@@ -2027,7 +2032,12 @@ export const portfolioHandlers: RequestHandler[] = [
 				const body = (await request.json()) as components["schemas"]["CreateBlindReplaySessionRequest"];
 				const now = new Date().toISOString();
 				const bars: Bar[] = body.bars?.length ? body.bars.map((b) => ({ ...b, volume: b.volume ?? 0 })) : defaultBars;
-				const entryIdx = Math.min(body.entry_bar_index ?? 2, bars.length - 1);
+				const start = body.start_date;
+				const entryIdx =
+					!body.bars && start
+						? bars.findIndex((bar) => bar.timestamp.startsWith(start))
+						: Math.min(body.entry_bar_index ?? 0, bars.length - 1);
+				if (entryIdx < 0) return HttpResponse.json({ detail: "entry day missing" }, { status: 422 });
 				const session: SessionState = {
 					session_id: body.session_id ?? `br-${Date.now().toString(36)}`,
 					account_id: body.account_id,

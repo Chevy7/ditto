@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-
+import { IdentityText } from "@/components/ui/identity-text";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
 const fieldLabels = new Map([
@@ -25,7 +25,7 @@ function literal(value: unknown, field?: string) {
 		return value.join(" 至 ");
 	}
 	if (value == null) return "—";
-	if (typeof value === "string" && value.trim()) return value;
+	if (typeof value === "string" && value.trim()) return <IdentityText value={value} />;
 	return JSON.stringify(value);
 }
 

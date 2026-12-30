@@ -63,7 +63,7 @@ export interface ReviewHeaderProps {
 	readonly selectedLegId: string | null;
 	readonly expandedPlanId: string | null;
 	readonly allTrades: readonly TradeReplayMetricsResponse[] | undefined;
-	readonly tagRows: readonly TagExpectancyRowResponse[];
+	readonly tagRows: readonly TagExpectancyRowResponse[] | undefined;
 	readonly onOpenMarkdownModal: () => void;
 	readonly onOpenBlindReplay: (() => void) | undefined;
 }
@@ -187,20 +187,30 @@ export function ReviewHeader({
 								<MenuItem data-testid="review-export-report-markdown" onClick={onOpenMarkdownModal}>
 									周期复盘报告预览 (MD)
 								</MenuItem>
-								<MenuItem
-									data-testid="review-export-md"
-									onClick={() =>
-										triggerBlobDownload(
-											`ditto-review-${effectiveAccountId}-${startDate}-${endDate}.md`,
-											new Blob(
-												[buildReviewMarkdown({ accountId: effectiveAccountId, startDate, endDate, cockpit, tagRows })],
-												{ type: "text/markdown;charset=utf-8" },
-											),
-										)
-									}
-								>
-									导出 Markdown (.md)
-								</MenuItem>
+								{tagRows && (
+									<MenuItem
+										data-testid="review-export-md"
+										onClick={() =>
+											triggerBlobDownload(
+												`ditto-review-${effectiveAccountId}-${startDate}-${endDate}.md`,
+												new Blob(
+													[
+														buildReviewMarkdown({
+															accountId: effectiveAccountId,
+															startDate,
+															endDate,
+															cockpit,
+															tagRows,
+														}),
+													],
+													{ type: "text/markdown;charset=utf-8" },
+												),
+											)
+										}
+									>
+										导出 Markdown (.md)
+									</MenuItem>
+								)}
 								{allTrades && (
 									<MenuItem
 										data-testid="review-export-csv"
@@ -248,6 +258,11 @@ export function ReviewHeader({
 						className={SELECT_CLASS}
 					>
 						<option value="">选择账户</option>
+						{activeAccountKind === "paper" &&
+							effectiveAccountId &&
+							!allAccountOptions.some((item) => item.accountId === effectiveAccountId) && (
+								<option value={effectiveAccountId}>Paper · {effectiveAccountId}</option>
+							)}
 						{allAccountOptions.map((acc) => (
 							<option key={`${acc.kind}:${acc.accountId}`} value={acc.accountId}>
 								{acc.kind === "paper" ? "Paper" : "Manual"} · {acc.accountName}

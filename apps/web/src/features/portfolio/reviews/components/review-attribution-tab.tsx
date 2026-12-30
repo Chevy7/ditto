@@ -68,9 +68,12 @@ export interface ReviewAttributionTabProps {
 	readonly driftBoundStrategyId: string | undefined;
 	readonly driftBoundStrategyName: string | undefined;
 	readonly liveBacktestDrift: LiveBacktestDriftResponse | undefined;
+	readonly onRetryDrift: (() => void) | undefined;
 	readonly calendarYm: { readonly year: number; readonly month: number };
 	readonly onChangeCalendarYm: (ym: { readonly year: number; readonly month: number }) => void;
-	readonly calendarDays: readonly CalendarDayCellResponse[];
+	readonly calendarDays: readonly CalendarDayCellResponse[] | undefined;
+	readonly calendarThrough: string | null;
+	readonly onRetryCalendar: (() => void) | undefined;
 	readonly selectedCalendarDate: string | null;
 	readonly onSelectCalendarDate: (d: string | null) => void;
 	readonly selectedDayCell: CalendarDayCellResponse | null;
@@ -110,9 +113,12 @@ export function ReviewAttributionTab({
 	driftBoundStrategyId,
 	driftBoundStrategyName,
 	liveBacktestDrift,
+	onRetryDrift,
 	calendarYm,
 	onChangeCalendarYm,
 	calendarDays,
+	calendarThrough,
+	onRetryCalendar,
 	selectedCalendarDate,
 	onSelectCalendarDate,
 	selectedDayCell,
@@ -272,6 +278,14 @@ export function ReviewAttributionTab({
 									在「三轨对照」中选择对照策略后，才会对账 Paper 与同窗回测的逐日漂移。
 								</p>
 							)}
+							{driftStrategyId && !liveBacktestDrift && onRetryDrift && (
+								<div role="alert" className="flex items-center gap-2 text-xs">
+									未能核实当前 Paper 账户、策略与区间的逐日漂移。
+									<Button size="xs" variant="outline" onClick={onRetryDrift}>
+										重试漂移对账
+									</Button>
+								</div>
+							)}
 							{liveBacktestDrift && (
 								<Suspense
 									fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载实盘与回测逐日漂移对账…</div>}
@@ -284,25 +298,37 @@ export function ReviewAttributionTab({
 
 					{/* Monthly PnL Calendar Heatmap */}
 					<div className="space-y-2 p-4">
-						<MonthlyPnlCalendarHeatmap
-							year={calendarYm.year}
-							month={calendarYm.month}
-							days={calendarDays.map((d) => ({
-								tradeDate: d.trade_date,
-								realizedPnl: d.realized_pnl,
-								totalPnl: d.total_pnl,
-								fillCount: d.fill_count,
-								structureTagCount: d.structure_tag_count,
-								disciplineViolationCount: d.discipline_violation_count,
-								planCount: d.plan_count,
-								hasReviewNote: d.has_review_note,
-								tags: d.tags,
-							}))}
-							selectedDate={selectedCalendarDate}
-							onSelectDate={onSelectCalendarDate}
-							onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
-						/>
-						{selectedCalendarDate && (
+						{calendarDays ? (
+							<MonthlyPnlCalendarHeatmap
+								through={calendarThrough}
+								year={calendarYm.year}
+								month={calendarYm.month}
+								days={calendarDays.map((d) => ({
+									tradeDate: d.trade_date,
+									realizedPnl: d.realized_pnl,
+									totalPnl: d.total_pnl,
+									fillCount: d.fill_count,
+									structureTagCount: d.structure_tag_count,
+									disciplineViolationCount: d.discipline_violation_count,
+									planCount: d.plan_count,
+									hasReviewNote: d.has_review_note,
+									tags: d.tags,
+								}))}
+								selectedDate={selectedCalendarDate}
+								onSelectDate={onSelectCalendarDate}
+								onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
+							/>
+						) : onRetryCalendar ? (
+							<div role="alert" className="flex items-center gap-2 text-xs">
+								未能核实当前账户的月度盈亏日历。
+								<Button size="xs" variant="outline" onClick={onRetryCalendar}>
+									重试盈亏日历
+								</Button>
+							</div>
+						) : (
+							<p role="status">正在读取月度盈亏日历…</p>
+						)}
+						{calendarDays && selectedCalendarDate && (
 							<div
 								data-testid="review-calendar-day-detail"
 								className="space-y-1 border-t border-(--border-subtle) pt-2 text-sm"

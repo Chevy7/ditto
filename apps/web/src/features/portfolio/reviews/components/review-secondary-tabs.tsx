@@ -20,7 +20,7 @@ export interface ReviewTcaTabProps {
 	readonly onRetry: () => void;
 	readonly activeDisciplineTag: string | null;
 	readonly lastReadTcaTradeId: string | null;
-	readonly tradeTagsById: Readonly<Record<string, readonly string[]>>;
+	readonly tradeTagsById: Readonly<Record<string, readonly string[]>> | undefined;
 	readonly onClearTagFilter: () => void;
 	readonly onReturnToTag: (tag: string, tradeId?: string | null) => void;
 	readonly onSelectTrade5m: (tradeId: string, trigger: HTMLButtonElement | SVGCircleElement) => void;
@@ -45,7 +45,7 @@ export function ReviewTcaTab({
 	const matchedRows = useMemo(
 		() =>
 			activeDisciplineTag
-				? tca?.trades?.filter((tr) => tradeTagsById[tr.trade_id]?.includes(activeDisciplineTag))
+				? tca?.trades?.filter((tr) => tradeTagsById?.[tr.trade_id]?.includes(activeDisciplineTag))
 				: tca?.trades,
 		[activeDisciplineTag, tca?.trades, tradeTagsById],
 	);
@@ -78,9 +78,18 @@ export function ReviewTcaTab({
 	if (status === "error" || !tca)
 		return (
 			<div role="alert" className="flex items-center gap-2 p-4 text-xs">
-				日内成交分析读取失败。
+				{status === "error" ? "日内成交分析读取失败。" : "日内成交分析与复盘账户、区间或截止日不符。"}
 				<Button size="sm" variant="outline" onClick={onRetry}>
 					重试日内成交分析
+				</Button>
+			</div>
+		);
+	if (activeDisciplineTag && !tradeTagsById)
+		return (
+			<div role="status" className="flex items-center gap-2 p-4 text-xs">
+				成交明细尚未核实，无法按「{activeDisciplineTag}」进行标签筛选。
+				<Button size="sm" variant="outline" onClick={onClearTagFilter}>
+					清除标签筛选
 				</Button>
 			</div>
 		);
@@ -161,14 +170,14 @@ export function ReviewTcaTab({
 }
 
 export interface ReviewTagsTabProps {
-	readonly tagRows: readonly TagExpectancyRowResponse[];
+	readonly tagRows: readonly TagExpectancyRowResponse[] | undefined;
 	readonly tagColumns: readonly DittoTableColumn<TagExpectancyRowResponse>[];
 	readonly tradeCount: number;
 	readonly rSampleCount: number;
 	readonly lastReadTag: string | null;
 	readonly lastReadTcaTradeId: string | null;
 	readonly activeDisciplineTag: string | null;
-	readonly allTrades: readonly TradeReplayMetricsResponse[];
+	readonly allTrades: readonly TradeReplayMetricsResponse[] | undefined;
 	readonly onOpenTradeReplay: (tradeId: string, triggerEl: HTMLElement | null) => void;
 }
 
@@ -190,7 +199,7 @@ export function ReviewTagsTab({
 }: ReviewTagsTabProps) {
 	const focusTag = activeDisciplineTag ?? lastReadTag;
 	const matchedTrades = useMemo(
-		() => (focusTag ? allTrades.filter((t) => t.tags.includes(focusTag)) : allTrades),
+		() => (focusTag ? allTrades?.filter((t) => t.tags.includes(focusTag)) : allTrades),
 		[allTrades, focusTag],
 	);
 
@@ -216,20 +225,28 @@ export function ReviewTagsTab({
 					总成交 {tradeCount} 笔 · 有效 1R 样本 {rSampleCount} 笔
 				</span>
 			</div>
-			<DittoTable
-				tableId="review-tag-expectancy"
-				caption="标签胜率与 1R 期望矩阵"
-				tableAriaLabel="标签胜率与 1R 期望矩阵"
-				rows={tagRows}
-				columns={tagColumns}
-				getRowKey={(r) => r.tag}
-				showPresetBar={false}
-				emptyMessage="当前周期尚无已打标签成交；可在 Manual 录单或次日信号中勾选 PA/ICT/威科夫标签。"
-			/>
+			{tagRows ? (
+				<DittoTable
+					tableId="review-tag-expectancy"
+					caption="标签胜率与 1R 期望矩阵"
+					tableAriaLabel="标签胜率与 1R 期望矩阵"
+					rows={tagRows}
+					columns={tagColumns}
+					getRowKey={(r) => r.tag}
+					showPresetBar={false}
+					emptyMessage="当前周期尚无已打标签成交；可在 Manual 录单或次日信号中勾选 PA/ICT/威科夫标签。"
+				/>
+			) : (
+				<p role="status">当前账户与区间的标签统计尚未核实。</p>
+			)}
 		</section>
 	);
 
-	const rightPane = (
+	const rightPane = !matchedTrades ? (
+		<p role="status" className="p-4 text-xs text-(--text-secondary)">
+			成交明细尚未核实，关联回放暂停。
+		</p>
+	) : (
 		<section aria-label="关联标签成交回放列表" className="min-h-full space-y-2 bg-(--surface-canvas) p-4 text-xs">
 			<h2 className="ditto-sec-title text-(--text-primary)">
 				{focusTag

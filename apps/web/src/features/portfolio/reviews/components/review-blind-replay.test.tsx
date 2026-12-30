@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
 import { getStatusHint } from "@/lib/status-hint-bus";
 import { server } from "@/test/setup-msw";
+import * as replayApi from "../../api/blind-replay";
 import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { selectReplayTrade } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
@@ -73,11 +74,11 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 	it("navigates 8-step waterfall via single-stop slider synced with right evidence rail and restores focus on Esc from trade replay", async () => {
 		const user = userEvent.setup();
-		useQueryClockStore.getState().setLiveBoundary("2026-09-20", "POST_CLOSE");
-		useQueryClockStore.getState().enterHistorical("2026-09-18", "POST_CLOSE");
+		useQueryClockStore.getState().setLiveBoundary("2026-10-20", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-15", "POST_CLOSE");
 
 		renderWithQuery(
-			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 		);
 
 		// Historical independent banner appears in historical mode
@@ -185,7 +186,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 					HttpResponse.json({
 						data: {
 							...range,
-							as_of_date: "2026-10-15",
+							as_of_date: historical ? "2026-10-15" : null,
 							total_trades: 1,
 							with_executed_at_count: 1,
 							missing_executed_at_count: 0,
@@ -333,7 +334,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 	it("links Discipline Tags <-> Intraday TCA bidirectionally while remembering last-read row", async () => {
 		const user = userEvent.setup();
 		renderWithQuery(
-			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 		);
 
 		// Switch to V15 纪律标签 Tab, then jump to 日内成本 TCA Tab and back
@@ -421,19 +422,67 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(started).not.toHaveBeenCalled();
 	});
 
+	it.each(["2026-10-01", "2026-10-17"])("首开及回退历史时所有复盘读取都遵守截止日，链接起日 %s", async (from) => {
+		const seen: string[] = [];
+		useQueryClockStore.getState().setLiveBoundary("2026-10-31", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-15", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				const end_date = params.get("end_date");
+				const start_date = params.get("start_date");
+				seen.push([start_date, end_date].join("/"));
+				return HttpResponse.json({
+					data: { account_id: "manual-a", start_date, end_date, trades: [], overlays_by_instrument: [] },
+				});
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate={from} initialEndDate="2026-10-30" />,
+		);
+		await screen.findByText("逐笔交易复盘（0 笔）");
+		expect(seen).toEqual([`${from === "2026-10-01" ? from : "2026-10-08"}/2026-10-15`]);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-10-06", "POST_CLOSE"));
+		await waitFor(() => expect(seen.at(-1)).toMatch(/2026-10-06$/));
+		expect(seen.slice(1).every((pair) => pair.endsWith("/2026-10-06"))).toBe(true);
+	});
+	it("不把盘前当日的成交送入盲测", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-31", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-08", "PRE_OPEN");
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-08" />,
+		);
+		await screen.findByTestId("review-replay-btn-trd-1");
+		expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
+		fireEvent.click(screen.getByTestId("review-tab-blind"));
+		expect(await screen.findByText(/当前周期可抽样成交 0 笔/)).toBeVisible();
+	});
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
 		const user = userEvent.setup();
 
 		renderWithQuery(
 			<WorkspaceShell statusSlot={<div data-testid="shell-clock-pill">CLOCK</div>}>
-				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
 			</WorkspaceShell>,
 		);
 
 		expect(screen.getByTestId("shell-clock-pill")).toBeInTheDocument();
+		const create = vi.spyOn(replayApi, "createBlindReplaySession");
 		const openBtn = await screen.findByTestId("review-open-blind-replay");
 		await waitFor(() => expect(openBtn).toBeEnabled());
 		await user.click(openBtn);
+		await waitFor(() =>
+			expect(create).toHaveBeenCalledWith({
+				account_id: "manual-a",
+				trade_ref: "trd-1",
+				instrument_id: 1000001,
+				start_date: "2026-10-08",
+				end_date: "2026-10-15",
+				as_of_date: "2026-10-15",
+				entry_bar_index: 0,
+			}),
+		);
+		create.mockRestore();
 
 		// Full-canvas mode hides global QueryClock pill, shell header, and review future calendar!
 		expect(await screen.findByTestId("blind-replay-workspace")).toBeInTheDocument();

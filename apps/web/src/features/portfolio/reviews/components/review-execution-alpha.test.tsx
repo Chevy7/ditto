@@ -3,10 +3,16 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
 import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
-import { type ReviewCockpitResponse, reviewCockpitKeys } from "../../api/review-cockpit";
+import {
+	type IntradayTcaResponse,
+	type LiveBacktestDriftResponse,
+	type ReviewCockpitResponse,
+	reviewCockpitKeys,
+} from "../../api/review-cockpit";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@/components/chart", async () => {
@@ -39,11 +45,144 @@ function createWrapper() {
 }
 
 afterEach(() => {
+	act(() => useQueryClockStore.getState().reset());
 	server.resetHandlers();
 	vi.restoreAllMocks();
 });
 
 describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Live-vs-Backtest Drift & Markdown Report Modal", () => {
+	it("月历拒绝错月回执，历史截止后的损益不计入月合计也不能点开", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-13", "POST_CLOSE");
+		server.use(
+			http.get(
+				"/api/v1/portfolio/reviews/calendar",
+				() => HttpResponse.json({ data: { account_id: "manual-a", year: 2026, month: 9, days: [] } }),
+				{ once: true },
+			),
+		);
+		render(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-13" />,
+			{ wrapper: createWrapper() },
+		);
+		fireEvent.click(await screen.findByText(/展开基准 Brinson/));
+		const retry = await screen.findByRole("button", { name: "重试盈亏日历" });
+		expect(screen.queryByTestId("monthly-pnl-calendar")).toBeNull();
+		fireEvent.click(retry);
+		const calendar = await screen.findByTestId("monthly-pnl-calendar");
+		expect(calendar).not.toHaveTextContent("3,200");
+		expect(within(calendar).getByRole("button", { name: /2026-10-14.*超出/ })).toBeDisabled();
+		expect(within(calendar).getByRole("button", { name: "下个月" })).toBeDisabled();
+		fireEvent.click(within(calendar).getByRole("button", { name: "上个月" }));
+		await screen.findByText("2026 年 09 月");
+	});
+
+	it.each([{ account_id: "manual-b" }, { end_date: "2026-10-14" }, { as_of_date: "2026-10-15" }])(
+		"日内成交分析回执不符时撤下散点与逐笔回放并可重读 %j",
+		async (mismatch) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<ReviewCockpitPage
+						initialTab="tca"
+						initialAccountId="manual-a"
+						initialStartDate="2026-10-01"
+						initialEndDate="2026-10-15"
+					/>
+				</QueryClientProvider>,
+			);
+			const row = await screen.findByTestId("tca-trade-row-trade-600519-1");
+			fireEvent.click(within(row).getByRole("button"));
+			await screen.findByTestId("review-trade-replay-drawer");
+			act(() => {
+				client.setQueriesData<IntradayTcaResponse>(
+					{ queryKey: [...reviewCockpitKeys.all, "intraday-tca"] },
+					(old) => old && { ...old, ...mismatch },
+				);
+			});
+			const retry = await screen.findByRole("button", { name: "重试日内成交分析" });
+			expect(screen.queryByTestId("mae-mfe-scatter")).toBeNull();
+			expect(screen.queryByTestId("review-trade-replay-drawer")).toBeNull();
+			fireEvent.click(retry);
+			await screen.findByTestId("tca-trade-row-trade-600519-1");
+		},
+	);
+
+	it("成交明细待核时标签页和日内标签筛选均不报零笔，重试后才显示真实空结果", async () => {
+		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () => HttpResponse.json({}, { status: 503 }), { once: true }),
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({ data: { ...range, trades: [], overlays_by_instrument: [] } }),
+			),
+		);
+		render(
+			<ReviewCockpitPage
+				initialTab="tags"
+				initialAccountId={range.account_id}
+				initialStartDate={range.start_date}
+				initialEndDate={range.end_date}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const retry = await screen.findByRole("button", { name: "重试成交明细" });
+		const tag = await screen.findByTestId("review-tag-jump-tca-PA_BOS_Retest");
+		expect(screen.queryByText("周期全部成交（0 笔）")).toBeNull();
+		fireEvent.click(tag);
+		await screen.findByText(/成交明细尚未核实.*标签筛选/);
+		expect(screen.queryByText("暂无可排序的极端滑点记录。")).toBeNull();
+		fireEvent.click(retry);
+		await screen.findByTestId("intraday-tca-active-tag-pill");
+		expect(screen.getByText("暂无可排序的极端滑点记录。")).toBeVisible();
+		fireEvent.click(screen.getByTestId("tca-return-to-discipline-tag"));
+		await screen.findByText("标签「PA_BOS_Retest」关联成交（0 笔）");
+	});
+
+	it.each(["错户", "错期", "刷新失败"])("标签统计%s时撤下旧矩阵与本地 Markdown，重试保留真空结果", async (scenario) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+		render(
+			<QueryClientProvider client={client}>
+				<ReviewCockpitPage
+					initialTab="tags"
+					initialAccountId={range.account_id}
+					initialStartDate={range.start_date}
+					initialEndDate={range.end_date}
+				/>
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("review-tag-jump-tca-PA_BOS_Retest");
+		const empty = { ...range, rows: [] };
+		server.use(
+			http.get(
+				"/api/v1/portfolio/reviews/tag-stats",
+				() =>
+					scenario === "刷新失败"
+						? HttpResponse.json({}, { status: 503 })
+						: HttpResponse.json({
+								data: {
+									...empty,
+									...(scenario === "错户" ? { account_id: "manual-b" } : { start_date: "2026-09-30" }),
+								},
+							}),
+				{ once: true },
+			),
+			http.get("/api/v1/portfolio/reviews/tag-stats", () => HttpResponse.json({ data: empty })),
+		);
+		await act(() => client.invalidateQueries({ queryKey: [...reviewCockpitKeys.all, "tag-stats"] }));
+		const retry = await screen.findByRole("button", { name: "重试标签统计" });
+		expect(screen.queryByText("PA_BOS_Retest")).toBeNull();
+		expect(screen.queryByText(/当前周期尚无已打标签成交/)).toBeNull();
+		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+		await screen.findByTestId("review-export-csv");
+		expect(screen.queryByTestId("review-export-md")).toBeNull();
+		fireEvent.keyDown(screen.getByTestId("review-export-csv"), { key: "Escape" });
+		fireEvent.click(retry);
+		await screen.findByText(/当前周期尚无已打标签成交/);
+		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+		await screen.findByTestId("review-export-md");
+	});
+
 	it.each([{ account_id: "manual-b" }, { account_kind: "paper" }, { end_date: "2026-10-14" }])(
 		"拒绝将其他账户或区间的回执挂到当前复盘 %j",
 		async (mismatch) => {
@@ -502,6 +641,38 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		expect(screen.queryByTestId("review-cash-identity")).toBeNull();
 	});
 
+	it.each([{ paper_account_id: "paper-2" }, { strategy_id: "other" }, { start_date: "2026-10-02" }])(
+		"撤下错配漂移并重读所选账户的同窗报告 %j",
+		async (mismatch) => {
+			server.use(unboundPaperAccounts());
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<ReviewCockpitPage
+						initialAccountId="paper-1"
+						initialAccountKind="paper"
+						initialStartDate="2026-10-01"
+						initialEndDate="2026-10-15"
+						strategyOptions={[{ strategyId: "strat-v3-1", name: "动量" }]}
+					/>
+				</QueryClientProvider>,
+			);
+			await screen.findByTestId("review-drift-needs-strategy");
+			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
+			await screen.findByTestId("review-live-backtest-drift-panel");
+			act(() => {
+				client.setQueriesData<LiveBacktestDriftResponse>(
+					{ queryKey: [...reviewCockpitKeys.all, "live-backtest-drift"] },
+					(old) => old && { ...old, ...mismatch },
+				);
+			});
+			const retry = await screen.findByText("重试漂移对账");
+			expect(screen.queryByTestId("review-live-backtest-drift-panel")).toBeNull();
+			fireEvent.click(retry);
+			await screen.findByTestId("review-live-backtest-drift-panel");
+		},
+	);
+
 	it("drops a comparator that was archived while the page stayed open", async () => {
 		server.use(unboundPaperAccounts());
 		const strategyRequests: string[] = [];
@@ -565,6 +736,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		server.use(http.get("/api/v1/portfolio/paper/accounts", () => new Promise(() => {})));
 		const pending = render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
 		await pending.findByTestId("review-cash-identity");
+		expect(screen.getByLabelText("复盘账户")).toHaveDisplayValue("Paper · paper-1");
 		await expect(pending.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
 			"Unable to find",
 		);
@@ -583,11 +755,13 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Paper 账户列表读取失败");
+		expect(screen.getByLabelText("复盘账户")).toHaveDisplayValue("Paper · paper-1");
 		expect(screen.queryByTestId("review-drift-needs-strategy")).toBeNull();
 
 		failAccounts = false;
 		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
 		expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+		expect(screen.getByLabelText("复盘账户")).toHaveDisplayValue("Paper · 自动跟跑模拟盘");
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

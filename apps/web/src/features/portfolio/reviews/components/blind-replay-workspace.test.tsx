@@ -73,70 +73,108 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 		useBlindReplayCanvasStore.getState().reset();
 	});
 
-	it("clears localDrafts on retry so attempt #2 does not inherit attempt #1 decision or note", async () => {
-		const user = userEvent.setup();
-		const initial = makeDetail();
-		const locked = makeDetail({
-			judgment_caliber: "first_observation",
-			step_drafts: { "2": { action: "trim_half", note: "第一轮减仓草稿" } },
+	it.each(["2026-09-17", "2026-09-19"])("拒绝只有预热或截止日以后行情的回执 %s", async (timestamp) => {
+		const detail = makeDetail();
+		vi.spyOn(blindReplayApi, "createBlindReplaySession").mockResolvedValue({
+			...detail,
 			step_view: {
-				...initial.step_view,
-				is_locked: true,
-				locked_decision: {
-					action: "trim_half",
-					decision_step: 2,
-					locked_at: "2026-09-18T10:05:00Z",
-					rationale: "第一轮减仓草稿",
-				},
-				revealed_outcome: {
-					decision_step: 2,
-					decision_price: 10.3,
-					final_price: 10.8,
-					max_adverse_price: 10.1,
-					max_favorable_price: 10.9,
-					subsequent_return_rate: 0.0485,
-					action_return_rate: 0.0242,
-					future_bars: [],
-				},
+				...detail.step_view,
+				visible_bars: detail.step_view.visible_bars.map((bar) => ({ ...bar, timestamp })),
 			},
 		});
-		const retried = makeDetail({
-			step_drafts: {},
-			step_view: {
-				...initial.step_view,
-				attempt_number: 2,
-				preview_caliber: "retry_practice",
-				is_locked: false,
-				locked_decision: null,
-				revealed_outcome: null,
-			},
-		});
-
-		vi.spyOn(blindReplayApi, "createBlindReplaySession").mockResolvedValue(initial);
-		vi.spyOn(blindReplayApi, "lockBlindReplaySession").mockResolvedValue(locked);
-		vi.spyOn(blindReplayApi, "retryBlindReplaySession").mockResolvedValue(retried);
-
 		renderWithQuery(
-			<BlindReplayWorkspace accountId="manual-a" tradeRef="TRD-001" instrumentId={100001} onExit={() => {}} />,
+			<BlindReplayWorkspace
+				accountId="manual-a"
+				tradeRef="TRD-001"
+				instrumentId={100001}
+				entryDate="2026-09-18"
+				cutoff="2026-09-18"
+				onExit={() => {}}
+			/>,
 		);
-
-		await screen.findByTestId("blind-replay-lock-btn");
-
-		// Attempt #1: select trim_half and enter a draft note
-		await user.click(screen.getByTestId("blind-replay-action-trim_half"));
-		await user.type(screen.getByTestId("blind-replay-draft-note"), "第一轮减仓草稿");
-		expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("第一轮减仓草稿");
-
-		// Lock and then Retry
-		await user.click(screen.getByTestId("blind-replay-lock-btn"));
-		await screen.findByTestId("blind-replay-retry-btn");
-		await user.click(screen.getByTestId("blind-replay-retry-btn"));
-
-		// Attempt #2 must start clean: default action "hold" and empty draft note
-		await screen.findByTestId("blind-replay-lock-btn");
-		expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("");
-		expect(screen.getByTestId("blind-replay-lock-btn")).toHaveTextContent("锁定「继续持有」并揭晓后续");
+		expect(await screen.findByRole("alert")).toHaveTextContent(/未核实/);
+		expect(screen.queryByTestId("blind-replay-visible-bars")).toBeNull();
+		expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
 	});
+	it.each([false, true])(
+		"only reveals outcomes through the review cutoff and clears drafts on retry (late %s)",
+		async (late) => {
+			const user = userEvent.setup();
+			const initial = makeDetail();
+			const locked = makeDetail({
+				judgment_caliber: "first_observation",
+				step_drafts: { "2": { action: "trim_half", note: "第一轮减仓草稿" } },
+				step_view: {
+					...initial.step_view,
+					is_locked: true,
+					locked_decision: {
+						action: "trim_half",
+						decision_step: 2,
+						locked_at: "2026-09-18T10:05:00Z",
+						rationale: "第一轮减仓草稿",
+					},
+					revealed_outcome: {
+						decision_step: 2,
+						decision_price: 10.3,
+						final_price: 10.8,
+						max_adverse_price: 10.1,
+						max_favorable_price: 10.9,
+						subsequent_return_rate: 0.0485,
+						action_return_rate: 0.0242,
+						future_bars: late ? initial.step_view.visible_bars.map((bar) => ({ ...bar, timestamp: "2026-09-19" })) : [],
+					},
+				},
+			});
+			const retried = makeDetail({
+				step_drafts: {},
+				step_view: {
+					...initial.step_view,
+					attempt_number: 2,
+					preview_caliber: "retry_practice",
+					is_locked: false,
+					locked_decision: null,
+					revealed_outcome: null,
+				},
+			});
+
+			vi.spyOn(blindReplayApi, "createBlindReplaySession").mockResolvedValue(initial);
+			vi.spyOn(blindReplayApi, "lockBlindReplaySession").mockResolvedValue(locked);
+			vi.spyOn(blindReplayApi, "retryBlindReplaySession").mockResolvedValue(retried);
+
+			renderWithQuery(
+				<BlindReplayWorkspace
+					accountId="manual-a"
+					tradeRef="TRD-001"
+					instrumentId={100001}
+					entryDate="2026-09-18"
+					cutoff="2026-09-18"
+					onExit={() => {}}
+				/>,
+			);
+
+			await screen.findByTestId("blind-replay-lock-btn");
+
+			// Attempt #1: select trim_half and enter a draft note
+			await user.click(screen.getByTestId("blind-replay-action-trim_half"));
+			await user.type(screen.getByTestId("blind-replay-draft-note"), "第一轮减仓草稿");
+			expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("第一轮减仓草稿");
+
+			// Lock and then Retry
+			await user.click(screen.getByTestId("blind-replay-lock-btn"));
+			if (late) {
+				expect(await screen.findByRole("alert")).toHaveTextContent(/未核实/);
+				expect(screen.queryByTestId("blind-replay-outcome-panel")).toBeNull();
+				return;
+			}
+			await screen.findByTestId("blind-replay-retry-btn");
+			await user.click(screen.getByTestId("blind-replay-retry-btn"));
+
+			// Attempt #2 must start clean: default action "hold" and empty draft note
+			await screen.findByTestId("blind-replay-lock-btn");
+			expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("");
+			expect(screen.getByTestId("blind-replay-lock-btn")).toHaveTextContent("锁定「继续持有」并揭晓后续");
+		},
+	);
 
 	it("disables Lock Decision button while stepMutation is in flight", async () => {
 		const user = userEvent.setup();
@@ -150,7 +188,14 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 		const stepSpy = vi.spyOn(blindReplayApi, "stepBlindReplaySession").mockReturnValue(pendingStep);
 
 		renderWithQuery(
-			<BlindReplayWorkspace accountId="manual-a" tradeRef="TRD-001" instrumentId={100001} onExit={() => {}} />,
+			<BlindReplayWorkspace
+				accountId="manual-a"
+				tradeRef="TRD-001"
+				instrumentId={100001}
+				entryDate="2026-09-18"
+				cutoff="2026-09-18"
+				onExit={() => {}}
+			/>,
 		);
 
 		const lockBtn = await screen.findByTestId("blind-replay-lock-btn");

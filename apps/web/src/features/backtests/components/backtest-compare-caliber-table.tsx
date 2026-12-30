@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	CALIBER_AXES,
 	CALIBER_AXIS_LABELS,
@@ -37,7 +38,7 @@ export function CaliberTable({
 				alwaysVisible: true,
 				render: (fact) => (
 					<span className="block max-w-48 break-all whitespace-normal font-data text-(--text-primary)">
-						{fact.runId}
+						<IdentityText value={fact.runId} />
 					</span>
 				),
 			},
@@ -269,8 +270,8 @@ export function BacktestCompareCommonWindow({
 					</p>
 					<ul className="flex flex-wrap gap-x-4 gap-y-1 font-data">
 						{commonWindow.rows.map((row) => (
-							<li key={row.runId}>
-								{row.runId} · {row.returnLabel} · 期初净值 {row.openingNav}
+							<li key={row.runId} className="min-w-0">
+								<IdentityText value={row.runId} /> · {row.returnLabel} · 期初净值 {row.openingNav}
 							</li>
 						))}
 					</ul>

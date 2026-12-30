@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -22,6 +22,7 @@ vi.mock("@/components/chart", () => ({
 
 import { mapBacktestReport } from "../api/backtests";
 import { BacktestAuditView } from "./backtest-audit-view";
+import { BacktestCompareCommonWindow, CaliberTable } from "./backtest-compare-caliber-table";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestOverview } from "./backtest-overview";
@@ -48,6 +49,100 @@ beforeEach(() => {
 });
 
 describe("Backtest route page contract handoffs", () => {
+	it("比较口径和共同区间可按键核对同前后缀的完整运行编号", async () => {
+		const user = userEvent.setup();
+		const ids = ["a".repeat(64), `aaaaaaaaaaaa${"b".repeat(44)}aaaaaaaa`];
+		const values = {
+			assetPool: null,
+			currency: "CNY",
+			period: "2026-04-13 → 2026-06-05",
+			returnDefinition: null,
+			feePolicy: null,
+			engineVersion: null,
+		};
+		render(
+			<>
+				<CaliberTable
+					facts={ids.map((runId) => ({ runId, values }))}
+					members={ids}
+					excluded={[]}
+					unverifiedAxes={["assetPool", "returnDefinition", "feePolicy", "engineVersion"]}
+					reports={new Map()}
+				/>
+				<BacktestCompareCommonWindow
+					commonStart="2026-05-11"
+					commonEnd="2026-05-12"
+					onCommonStartChange={vi.fn()}
+					onCommonEndChange={vi.fn()}
+					commonRequested
+					exportPending={false}
+					commonWindow={{
+						start: "2026-05-11",
+						end: "2026-05-12",
+						sessions: 2,
+						rows: ids.map((runId) => ({ runId, returnLabel: "+1.00%", openingNav: 100 })),
+					}}
+					commonWindowUnavailable={null}
+				/>
+			</>,
+		);
+		const table = screen.getByTestId("multi-run-caliber");
+		for (const element of [table, screen.getByRole("region", { name: "共同区间收益" })]) {
+			const area = within(element);
+			const toggles = area.getAllByRole("button", { name: "aaaaaaaaaaaa…aaaaaaaa" });
+			expect(toggles).toHaveLength(2);
+			for (const [index, toggle] of toggles.entries()) {
+				if (element === table) expect(toggle.closest("tr")).toHaveAttribute("data-run-id", ids[index]);
+				toggle.focus();
+				await user.keyboard("{Enter}");
+				await user.tab();
+				expect(area.getByRole("button", { name: "复制完整标识" })).toHaveFocus();
+				await user.keyboard("{Enter}");
+				expect(await navigator.clipboard.readText()).toBe(ids[index]);
+				await user.click(toggle);
+			}
+			expect(element.querySelector("button button, a button")).toBeNull();
+		}
+	});
+
+	it("长来源和研究快照保留命名空间，键盘展开和复制取回各自完整原串", async () => {
+		const user = userEvent.setup();
+		const digest = "6599e3c1069fac0c1b75849dc44b3635d8867cc84e2e064b72bacbfc3b806ba0";
+		render(
+			<BacktestUsage
+				report={mapBacktestReport({
+					...mockBacktestReport,
+					strategy_promotion: {
+						data_catalog_identities: [
+							`catalog:${digest}`,
+							{ instrument_id: 100001, source_snapshot_id: `snapshot:${digest}`, data_hash: `sha256:${digest}` },
+						],
+						research_snapshot_id: `research:${digest}`,
+					},
+				})}
+			/>,
+		);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const panel = screen.getByRole("complementary", { name: "回测使用边界" });
+		expect(panel).not.toHaveTextContent(digest);
+		for (const namespace of ["catalog", "snapshot", "sha256", "research"]) {
+			const value = `${namespace}:${digest}`;
+			const toggle = screen.getByRole("button", { name: `${namespace}:6599e3c1069f…3b806ba0` });
+			await user.tab();
+			expect(toggle).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.getByText(value)).toBeVisible();
+			await user.tab();
+			expect(screen.getByRole("button", { name: "复制完整标识" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(await navigator.clipboard.readText()).toBe(value);
+			await user.tab({ shift: true });
+			await user.keyboard("{Enter}");
+			expect(panel).not.toHaveTextContent(digest);
+		}
+		expect(panel.querySelector("button button, a button")).toBeNull();
+	});
+
 	it("逐标的核对同一快照的不同数据摘要，同时读到费用、时间守卫及空值", async () => {
 		const user = userEvent.setup();
 		const source = {
