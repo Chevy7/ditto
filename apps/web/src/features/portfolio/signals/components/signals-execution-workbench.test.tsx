@@ -362,6 +362,8 @@ describe("Reopening a dated signal", () => {
 				await waitFor(() => expect(input).toHaveValue(200));
 				fireEvent.change(input, { target: { value: "113" } });
 				fireEvent.change(time, { target: { value: "14:56:30" } });
+				expect(input).toHaveValue(113);
+				expect(time).toHaveValue("14:56:30");
 				current = scenario === "remove" ? null : { ...first, plan_id: "new-plan" };
 				if (scenario === "reopen") {
 					before.unmount();
@@ -370,12 +372,16 @@ describe("Reopening a dated signal", () => {
 					await act(() => client.invalidateQueries());
 				}
 			}
-			await waitFor(() => expect(screen.getByTestId("plan-executed-at-input")).toBeVisible());
-			if (scenario !== "reopen") expect(screen.getByTestId("plan-executed-at-input")).toBe(time);
-			expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:15:00");
-			if (scenario !== "remove") expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
-			if (scenario === "reopen")
-				expect(screen.getByTestId("signal-plan-draft-warning")).toHaveTextContent(/2026-10-15.*v1.*未自动套用/);
+			// A refetch can finish before React updates the already-visible input.
+			await waitFor(() => {
+				const updatedTime = screen.getByTestId("plan-executed-at-input");
+				expect(updatedTime).toBeVisible();
+				if (scenario !== "reopen") expect(updatedTime).toBe(time);
+				expect(updatedTime).toHaveValue("10:15:00");
+				if (scenario !== "remove") expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
+				if (scenario === "reopen")
+					expect(screen.getByTestId("signal-plan-draft-warning")).toHaveTextContent(/2026-10-15.*v1.*未自动套用/);
+			});
 		},
 	);
 	it.each(["account", "day"])("isolates risk and fees on %s switch", async (axis) => {
@@ -491,13 +497,14 @@ describe("Reopening a dated signal", () => {
 				release();
 			}
 			await act(() => reading);
-			await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+			const reselect = await screen.findByRole("button", { name: "清除旧试算并重选" });
+			expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible();
 			expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
 			expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 			expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
 			expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
 			expect(checks).toBe(before);
-			fireEvent.click(screen.getByRole("button", { name: "清除旧试算并重选" }));
+			fireEvent.click(reselect);
 			expect(select).not.toBeChecked();
 			if (current) {
 				fireEvent.click(select);
