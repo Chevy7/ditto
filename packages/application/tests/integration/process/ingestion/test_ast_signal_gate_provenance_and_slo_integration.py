@@ -1175,11 +1175,11 @@ def test_partial_signal_emission_isolates_paper_autofollow_and_defers_netted_por
         return EodSignalPackage(
             package_id=f"pkg-{spec.strategy_id}",
             strategy_id=spec.strategy_id,
-            strategy_version=1,
+            strategy_version=spec.version,
             strategy_name=spec.name,
             signal_date=signal_date,
             intended_trade_date=date(2026, 6, 10),
-            spec_hash="h",
+            spec_hash=spec.spec_hash,
             created_at=now,
             items=(),
             degraded_datasets=("panel_extra",),

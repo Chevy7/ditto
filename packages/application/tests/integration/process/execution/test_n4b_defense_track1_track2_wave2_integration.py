@@ -1251,7 +1251,12 @@ def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
 
 
 @pytest.mark.integration
-def test_wave3_reopens_and_writes_only_missing_portfolio(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "change", ["none", "active_version", "spec_hash", "trade_date"]
+)
+def test_wave3_reopens_and_writes_only_missing_portfolio(
+    tmp_path: Path, change: str
+) -> None:
     fx = _seed_cross_asset_lake(tmp_path, num_days=12)
     day = fx.days[-2]
     client = SQLiteClient(fx.pools[1])
@@ -1301,9 +1306,9 @@ def test_wave3_reopens_and_writes_only_missing_portfolio(tmp_path: Path) -> None
         pool = fx.pools[0]
         portfolios = SQLiteStrategyPortfolioStore(pool)
         portfolios.init_schema()
-        for sid in ("a", "b"):
+        for sid in ("a", "b", "c"):
             fx.strategy_store.save(_make_spec(sid))
-        for offset, pid in enumerate(("first", "missing")):
+        for offset, pid in enumerate(("first", "missing", "independent")):
             portfolios.create(
                 StrategyPortfolio(
                     portfolio_id=pid,
@@ -1311,7 +1316,7 @@ def test_wave3_reopens_and_writes_only_missing_portfolio(tmp_path: Path) -> None
                     weighting_mode="fixed",
                     members=tuple(
                         StrategyPortfolioMember(sid, fixed_weight=0.5)
-                        for sid in ("a", "b")
+                        for sid in (("b", "c") if pid == "independent" else ("a", "b"))
                     ),
                     created_at=_NOW - timedelta(days=offset),
                     updated_at=_NOW - timedelta(days=offset),
@@ -1333,10 +1338,12 @@ def test_wave3_reopens_and_writes_only_missing_portfolio(tmp_path: Path) -> None
         fx.pools.append(reopened)
         signals = SQLiteEodSignalStore(reopened)
         before = {p.strategy_id: p for p in signals.list_by_date(day)}
-        assert set(before) == {"a", "b", "portfolio:first"}
+        assert set(before) == {"a", "b", "c", "portfolio:first"}
+        if change == "spec_hash":
+            before["a"] = signals.save_package(replace(before["a"], spec_hash="0" * 64))
         reopened.get_connection().execute("""
             CREATE TEMP TRIGGER forbid_reissue BEFORE INSERT ON eod_signal_package
-            WHEN NEW.strategy_id != 'portfolio:missing'
+            WHEN NEW.strategy_id NOT IN ('portfolio:missing', 'portfolio:independent')
             BEGIN SELECT RAISE(ABORT, 'already issued'); END
         """)
         fresh = scheduler(reopened)
@@ -1348,10 +1355,33 @@ def test_wave3_reopens_and_writes_only_missing_portfolio(tmp_path: Path) -> None
         assert not blocked.triggered_downstream_signal
         assert {p.strategy_id: p for p in signals.list_by_date(day)} == before
         fx.catalog_store.record_ingestion_run(replace(blocked_bar, status="success"))
+        if change == "active_version":
+            strategies = SQLiteStrategySpecStore(reopened)
+            assert strategies.clone_latest("a", now=_NOW) is not None
+            activated = strategies.activate_version("a", now=_NOW)
+            assert activated is not None
+            assert activated.version == 2
+        elif change == "trade_date":
+            next_day = fx.days[-1]
+            fx.reference_store.upsert_trading_calendar(
+                "SSE", [(next_day, False), (next_day + timedelta(days=1), True)]
+            )
+        if change != "none":
+            with pytest.raises(AppProcessError, match="成员信号"):
+                fresh.run_wave("wave3", target_date=day, only_datasets=())
+            kept = {p.strategy_id: p for p in signals.list_by_date(day)}
+            if change != "trade_date":
+                assert (
+                    kept.pop("portfolio:independent").intended_trade_date == fx.days[-1]
+                )
+            assert kept == before
+            return
+
         retry = fresh.run_wave("wave3", target_date=day, only_datasets=())
         assert retry.triggered_downstream_signal
         after = {p.strategy_id: p for p in signals.list_by_date(day)}
         assert after.pop("portfolio:missing").intended_trade_date == fx.days[-1]
+        assert after.pop("portfolio:independent").intended_trade_date == fx.days[-1]
         assert after == before
         repeat = fresh.run_wave("wave3", target_date=day, only_datasets=())
         assert not repeat.triggered_downstream_signal

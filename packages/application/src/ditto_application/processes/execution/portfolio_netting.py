@@ -468,6 +468,28 @@ class PortfolioNettingCoordinator:
             packages.setdefault(existing.strategy_id, existing)
         return packages
 
+    def _verify_recovered_members(
+        self,
+        member_ids: tuple[str, ...],
+        recovered: dict[str, EodSignalPackage],
+        intended_date: date,
+    ) -> None:
+        """A committed ID alone cannot authorize a new netting after a restart."""
+        for sid in member_ids:
+            package = recovered.get(sid)
+            if package is None:
+                continue
+            active = self._strategy_store.get_active(sid)
+            if (
+                active is None
+                or package.strategy_version != active.version
+                or package.spec_hash != active.spec_hash
+                or package.intended_trade_date != intended_date
+            ):
+                raise AppProcessError(
+                    f"成员信号 {sid} 与当前策略版本或执行日不一致。请核对原发包记录。"
+                )
+
     def generate_active_portfolio_packages(
         self,
         *,
@@ -490,6 +512,9 @@ class PortfolioNettingCoordinator:
         hydrated_pkgs = self._packages_for_netting(
             target_date, pkg_by_strategy, is_partial_emission=is_partial_emission
         )
+        recovered = {
+            sid: pkg for sid, pkg in hydrated_pkgs.items() if sid not in pkg_by_strategy
+        }
         intended_date = next_session_date(self._reference_store, target_date)
         now = self._clock_fn()
         inst_meta = {
@@ -515,36 +540,37 @@ class PortfolioNettingCoordinator:
                     target_date=target_date.isoformat(),
                 )
                 continue
-            member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
-                portfolio=portfolio,
-                enabled_sids=enabled_sids,
-                target_date=target_date,
-                intended_date=intended_date,
-                now=now,
-                pkg_by_strategy=hydrated_pkgs,
-            )
-            if not member_pkgs:
-                continue
-            fixed_map = {
-                m.strategy_id: float(m.fixed_weight)
-                for m in portfolio.enabled_members
-                if m.fixed_weight is not None
-            }
-            return_series = (
-                self.estimate_member_return_series(enabled_sids, clock=clock)
-                if portfolio.weighting_mode != "fixed"
-                else None
-            )
-            member_weights = compute_strategy_member_weights(
-                enabled_sids,
-                weighting_mode=portfolio.weighting_mode,
-                fixed_weights=fixed_map if fixed_map else None,
-                return_series=return_series,
-            )
-            total_capital_cny = self._resolve_portfolio_capital_cny(
-                enabled_sids, clock=clock
-            )
             try:
+                self._verify_recovered_members(enabled_sids, recovered, intended_date)
+                member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
+                    portfolio=portfolio,
+                    enabled_sids=enabled_sids,
+                    target_date=target_date,
+                    intended_date=intended_date,
+                    now=now,
+                    pkg_by_strategy=hydrated_pkgs,
+                )
+                if not member_pkgs:
+                    continue
+                fixed_map = {
+                    m.strategy_id: float(m.fixed_weight)
+                    for m in portfolio.enabled_members
+                    if m.fixed_weight is not None
+                }
+                return_series = (
+                    self.estimate_member_return_series(enabled_sids, clock=clock)
+                    if portfolio.weighting_mode != "fixed"
+                    else None
+                )
+                member_weights = compute_strategy_member_weights(
+                    enabled_sids,
+                    weighting_mode=portfolio.weighting_mode,
+                    fixed_weights=fixed_map if fixed_map else None,
+                    return_series=return_series,
+                )
+                total_capital_cny = self._resolve_portfolio_capital_cny(
+                    enabled_sids, clock=clock
+                )
                 netted_pkg, _ = build_netted_portfolio_package(
                     NettedPortfolioPackageRequest(
                         portfolio=portfolio,
