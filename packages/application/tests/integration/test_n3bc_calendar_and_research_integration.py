@@ -1546,6 +1546,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
     tmp_path: Path,
 ) -> None:
     """Regression (#17 & C3-backend): supports etf_daily & prefers 5m intraday bars."""
+    from ditto_application.exceptions import AppCommandError
     from ditto_data.lake.writer import LakePartitionWriter
     from ditto_kernel.reference import InstrumentMasterRow
 
@@ -1683,6 +1684,42 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         assert sess_5m.entry_bar_index == 5
         assert sess_5m.step_view.current_step == 5
         assert len(sess_5m.step_view.visible_bars) == 6
+
+        # A cache hit on later days cannot move the original entry forward.
+        daily = svc_5m.create_blind_replay_session(
+            CreateBlindReplaySessionCommand(
+                account_id="manual-1",
+                trade_ref="evt-before-minute-cache",
+                instrument_id=510300,
+                start_date=date(2026, 12, 11),
+                end_date=date(2026, 12, 15),
+                as_of_date=date(2026, 12, 15),
+            )
+        )
+        assert daily.entry_bar_index == 1
+        assert daily.step_view.total_bars == 4
+        assert [bar.timestamp for bar in daily.step_view.visible_bars] == [
+            "2026-12-10",
+            "2026-12-11",
+        ]
+
+        # Warm-up only, or a gap between two trading days, must not persist a session.
+        for day in (12, 17):
+            with pytest.raises(AppCommandError) as exc:
+                svc_5m.create_blind_replay_session(
+                    CreateBlindReplaySessionCommand(
+                        account_id="manual-1",
+                        trade_ref="evt-no-entry-day",
+                        instrument_id=510300,
+                        start_date=date(2026, 12, day),
+                        end_date=date(2026, 12, 17),
+                    )
+                )
+            assert exc.value.error_code == "BLIND_REPLAY_NO_BARS"
+        assert all(
+            session.trade_ref != "evt-no-entry-day"
+            for session in svc_5m.list_blind_replay_sessions(account_id="manual-1")
+        )
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
