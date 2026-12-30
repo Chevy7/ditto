@@ -360,6 +360,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 	it.each(["empty", "error", "other", "other-period"])("不为缺失或错户成交创建盲测会话 (%s)", async (scenario) => {
 		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
 		const started = vi.fn();
 		server.use(
 			http.get("/api/v1/portfolio/reviews/trades", () =>
@@ -457,8 +458,44 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		fireEvent.click(screen.getByTestId("review-tab-blind"));
 		expect(await screen.findByText(/当前周期可抽样成交 0 笔/)).toBeVisible();
 	});
+	it("等到业务钟确认后才发起盲测，盘前只用前一天及以前的行情", async () => {
+		const user = userEvent.setup();
+		const create = vi.spyOn(replayApi, "createBlindReplaySession");
+		try {
+			renderWithQuery(
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+			);
+			await screen.findByTestId("review-replay-btn-trd-1");
+			const open = screen.getByTestId("review-open-blind-replay");
+			expect(open).toBeDisabled();
+			expect(screen.getByText(/盲测行情截止待核/)).toBeVisible();
+			await user.click(open);
+			await user.click(screen.getByTestId("review-tab-blind"));
+			expect(screen.queryByText(/当前周期可抽样成交 0 笔/)).toBeNull();
+			expect(create).not.toHaveBeenCalled();
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-10-15", "PRE_OPEN"));
+			await user.click(open);
+			await waitFor(() =>
+				expect(create).toHaveBeenCalledWith(
+					expect.objectContaining({ end_date: "2026-10-14", as_of_date: "2026-10-14" }),
+				),
+			);
+			await screen.findByTestId("blind-replay-visible-bars");
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE"));
+			expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
+			await user.click(screen.getByTestId("review-open-blind-replay"));
+			await waitFor(() =>
+				expect(create).toHaveBeenLastCalledWith(
+					expect.objectContaining({ end_date: "2026-10-15", as_of_date: "2026-10-15" }),
+				),
+			);
+		} finally {
+			create.mockRestore();
+		}
+	});
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
 		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
 
 		renderWithQuery(
 			<WorkspaceShell statusSlot={<div data-testid="shell-clock-pill">CLOCK</div>}>

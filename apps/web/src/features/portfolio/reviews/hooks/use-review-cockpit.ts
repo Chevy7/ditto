@@ -89,8 +89,11 @@ export function useReviewCockpit({
 	const endDate = ceiling && requestedEnd > ceiling ? ceiling : requestedEnd;
 	const startDate = ceiling && requestedStart > ceiling ? isoDateOffset(endDate || ceiling, -7) : requestedStart;
 	const quotePhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
-	const lastClose = quotePhase === "PRE_OPEN" ? isoDateOffset(anchorDate, -1) : anchorDate;
-	const replayCutoff = endDate < lastClose ? endDate : lastClose;
+	// The default ledger range may use the local date. A persisted replay needs a confirmed market clock.
+	const clockReady = useQueryClockStore((s) => s.liveDate !== null && s.liveRefreshError === null);
+	const quoteDate = isHistoricalReadOnly ? clockAsOfDate : clockLiveDate;
+	const lastClose = quoteDate && quotePhase === "PRE_OPEN" ? isoDateOffset(quoteDate, -1) : quoteDate;
+	const replayCutoff = clockReady && lastClose ? (endDate < lastClose ? endDate : lastClose) : null;
 	const [selectedLegId, setSelectedLegId] = useState<ExecutionAlphaLegId | null>(null);
 	const [activeWaterfallStepId, setActiveWaterfallStepId] = useState<ExecutionAlphaStepId>("model");
 	const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
@@ -362,7 +365,7 @@ export function useReviewCockpit({
 			(row) =>
 				row.trade_date >= startDate &&
 				row.trade_date <= endDate &&
-				(!isHistoricalReadOnly || row.trade_date <= lastClose),
+				(!isHistoricalReadOnly || (lastClose !== null && row.trade_date <= lastClose)),
 		) ??
 			intradayTcaQuery.data.total_trades === 0)
 			? intradayTcaQuery.data

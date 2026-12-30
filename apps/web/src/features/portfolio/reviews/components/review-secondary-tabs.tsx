@@ -312,7 +312,9 @@ export function ReviewBlindTab({ tradeCount, onOpenBlindReplay }: ReviewBlindTab
 			<p className="text-xs leading-relaxed text-(--text-secondary)">
 				进入盲测后，界面将自动隐藏全局时钟、未来日历、资金摘要与侧边栏，严格逐根步进（`[` /
 				`]`），仅在锁定决策后揭示后续走势与 1R 盈亏结果。
-				{tradeCount === undefined ? "当前账户成交尚未核实，无法启动盲测。" : `当前周期可抽样成交 ${tradeCount} 笔。`}
+				{tradeCount === undefined
+					? "当前账户成交或行情截止尚未核实，无法启动盲测。"
+					: `当前周期可抽样成交 ${tradeCount} 笔。`}
 			</p>
 			<Button size="sm" variant="default" disabled={!onOpenBlindReplay} onClick={onOpenBlindReplay}>
 				启动全画布反偷看盲测

@@ -52,36 +52,39 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
 	const [sample, setSample] = useState<Omit<BlindReplayWorkspaceProps, "onExit"> | null>(null);
+	const { replayCutoff } = rc;
 	const eligibleTrades = useMemo(
 		() =>
-			rc.tradeRecord?.trades.filter((trade) => {
-				const date = trade.exit_date ?? trade.entry_date;
-				return (
-					trade.trade_id.trim() &&
-					trade.instrument_id > 0 &&
-					isValidIsoCalendarDate(trade.entry_date) &&
-					isValidIsoCalendarDate(date) &&
-					trade.entry_date <= date &&
-					date >= rc.startDate &&
-					date <= rc.replayCutoff
-				);
-			}),
-		[rc.tradeRecord, rc.startDate, rc.replayCutoff],
+			!replayCutoff
+				? undefined
+				: rc.tradeRecord?.trades.filter((trade) => {
+						const date = trade.exit_date ?? trade.entry_date;
+						return (
+							trade.trade_id.trim() &&
+							trade.instrument_id > 0 &&
+							isValidIsoCalendarDate(trade.entry_date) &&
+							isValidIsoCalendarDate(date) &&
+							trade.entry_date <= date &&
+							date >= rc.startDate &&
+							date <= replayCutoff
+						);
+					}),
+		[rc.tradeRecord, rc.startDate, replayCutoff],
 	);
 	const seed = eligibleTrades?.[0];
 	const activeSample =
-		sample && sample.accountId === rc.effectiveAccountId && sample.cutoff === rc.replayCutoff ? sample : null;
+		sample && sample.accountId === rc.effectiveAccountId && sample.cutoff === replayCutoff ? sample : null;
 	useEffect(() => {
 		if (sample && !activeSample) setSample(null);
 	}, [sample, activeSample]);
 	const openBlindReplay =
-		cockpit && rc.effectiveAccountId && seed
+		cockpit && rc.effectiveAccountId && replayCutoff && seed
 			? () =>
 					setSample({
 						accountId: rc.effectiveAccountId,
 						tradeRef: seed.trade_id,
 						entryDate: seed.entry_date,
-						cutoff: rc.replayCutoff,
+						cutoff: replayCutoff,
 						instrumentId: seed.instrument_id,
 						instrumentLabel: `${seed.ticker} ${seed.name}`,
 					})
@@ -342,6 +345,9 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				onOpenBlindReplay={openBlindReplay}
 			/>
 
+			{cockpit && !replayCutoff && (
+				<p className="px-4 py-1 text-xs text-(--text-secondary)">盲测行情截止待核，业务时钟确认后可启动盲测。</p>
+			)}
 			{rc.effectiveAccountId && !rc.tradeRecord && !rc.tradesQuery.isPending && (
 				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--risk-critical-fg)">
 					{rc.tradesQuery.isError ? "成交明细读取失败" : "成交明细与复盘账户或区间不符"}，明细导出和盲测暂停。
