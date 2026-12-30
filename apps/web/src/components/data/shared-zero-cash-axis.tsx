@@ -61,7 +61,7 @@ export function SharedZeroCashAxis({
 			data-slot="shared-zero-cash-axis"
 			data-testid="shared-zero-cash-axis"
 			aria-label={ariaLabel}
-			className="divide-y divide-(--border-subtle) rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base)"
+			className="@container/axis divide-y divide-(--border-subtle) rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base)"
 		>
 			{rows.map((row) => {
 				const valueX = toX(row.cashAfter);
@@ -75,13 +75,13 @@ export function SharedZeroCashAxis({
 					<div
 						key={row.id}
 						data-testid={`shared-zero-row-${row.id}`}
-						className="grid grid-cols-1 items-center gap-2 px-2.5 py-1.5 text-sm md:grid-cols-[minmax(13.5rem,1.5fr)_minmax(6rem,1fr)_9rem_6.5rem]"
+						className="grid grid-cols-1 items-center gap-2 px-2.5 py-1 text-sm @min-[39rem]/axis:grid-cols-[minmax(13.5rem,1.7fr)_minmax(6rem,1fr)_9rem_6.5rem]"
 					>
-						<div className="min-w-0">
+						<div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
 							<div className="font-medium text-(--text-primary)">{row.label}</div>
 							{(row.fixedConfirmedShares !== undefined || row.removableShares !== undefined) && (
 								<div className="font-data text-sm text-(--text-secondary)">
-									{!!row.fixedConfirmedShares && `固定 ${row.fixedConfirmedShares} 股 · `}
+									{!!row.fixedConfirmedShares && `待登记 ${row.fixedConfirmedShares} 股 · `}
 									{row.canRemove === false
 										? "无可移除余量"
 										: row.removableShares != null

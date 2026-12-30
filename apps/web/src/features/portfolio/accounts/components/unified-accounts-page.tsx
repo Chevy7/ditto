@@ -562,6 +562,7 @@ export function UnifiedAccountsPage({
 		),
 	);
 	const manualReady = manualSummaryLedger.isSuccess && !manualSummaryLedger.isFetching;
+	const manualSnapshot = currentTab === "manual" && manualReady ? manualSummaryLedger.data?.snapshot : undefined;
 	const currentRevision = manualReady ? manualSummaryLedger.data?.ledger_revision?.ledger_hash : undefined;
 	const pendingCorporateActionsQuery = useQuery(
 		pendingCorporateActionsQueryOptions(
@@ -592,7 +593,7 @@ export function UnifiedAccountsPage({
 			(currentTab === "manual" && manualReady && (!currentRevision || summary.ledgerHash !== currentRevision)));
 	const headerEquity =
 		currentTab === "manual"
-			? formatCnyFigure(!manualReady ? undefined : manualSummaryLedger.data?.snapshot.total_value)
+			? formatCnyFigure(manualSnapshot?.total_value)
 			: currentTab === "paper"
 				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
 				: manualAccountsQuery.isSuccess && paperAccountsQuery.isSuccess
@@ -658,14 +659,22 @@ export function UnifiedAccountsPage({
 					<h1 className="ditto-page-title font-medium text-(--text-secondary)">三账户账本</h1>
 					<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
 						{headerEquity}
+						{manualSnapshot && (
+							<span className="ml-2 text-sm text-(--text-secondary)">
+								账本截至 {manualSnapshot.as_of}
+								{!manualSnapshot.valuation_complete && (
+									<strong className="text-(--status-warn-fg)"> · 缺价 · 含成本占位</strong>
+								)}
+							</span>
+						)}
 					</p>
 					<span className="text-xs text-(--text-secondary)">
 						{headerSubtext}
-						{currentTab === "manual" && manualReady && (
+						{manualSnapshot && (
 							<>
 								{" "}
-								· {ledgerView === "historical" ? "历史只读" : "工作账本"} {effectiveAsOf}{" "}
-								{clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}
+								· {ledgerView === "historical" ? "历史只读" : "工作账本"}{" "}
+								{effectiveAsOf !== manualSnapshot.as_of && effectiveAsOf} {clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}
 							</>
 						)}
 					</span>

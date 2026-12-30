@@ -131,7 +131,7 @@ export interface SystemOverviewLeftProps {
 	readonly health: SystemDataHealth;
 	readonly selectedWaveKey: string | null;
 	readonly triggeringWave: string | null;
-	readonly waveMutationPending: boolean;
+	readonly waveBlocked: (wave: string) => boolean;
 	readonly onSelectWave: (waveKey: string) => void;
 	readonly onTriggerWave: (waveKey: string) => void;
 	readonly onRecoveryAction: (parsed: ParsedRecoveryAction) => void;
@@ -142,7 +142,7 @@ export function SystemOverviewLeft({
 	health,
 	selectedWaveKey,
 	triggeringWave,
-	waveMutationPending,
+	waveBlocked,
 	onSelectWave,
 	onTriggerWave,
 	onRecoveryAction,
@@ -382,7 +382,7 @@ export function SystemOverviewLeft({
 													variant="ghost"
 													aria-label={`立即执行 · ${wave.label}`}
 													data-testid={`system-trigger-wave-${wave.wave}`}
-													disabled={waveMutationPending}
+													disabled={waveBlocked(wave.wave)}
 													onClick={(event) => {
 														event.stopPropagation();
 														onTriggerWave(wave.wave);

@@ -22,6 +22,7 @@ from ditto_data.lake.price_limits import derive_stock_limit_flags
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.market_context.etf_rotation import (
     compute_etf_rotation_item_metrics,
+    etf_ranking_bars,
 )
 from ditto_features.market_context.macro_quadrants import (
     CSI300_CODE,
@@ -39,7 +40,11 @@ from ditto_kernel.etf_taxonomy import (
     ETFAssetClassGroup,
 )
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.reference import (
+    InstrumentMasterRow,
+    InstrumentSummary,
+    ReferenceReaderPort,
+)
 from ditto_kernel.scalars import finite_float as safe_float
 
 from ditto_application.contracts.lake_generation import require_lake_generation
@@ -470,11 +475,17 @@ def _leading_etf_ids(
     return {item.instrument_id for item in ordered[:6]}
 
 
-def _by_instrument(frame: pl.DataFrame) -> dict[int, pl.DataFrame]:
-    """Keep histories columnar until the single-instrument calculation."""
+def _by_instrument(
+    frame: pl.DataFrame, *, ranking_only: bool = False
+) -> dict[int, pl.DataFrame]:
+    """Keep histories columnar and sort once, including in the ranking pass."""
     if frame.is_empty():
         return {}
-    ordered = frame.sort(["instrument_id", "trade_date"], maintain_order=True)
+    ordered = (
+        etf_ranking_bars(frame)
+        if ranking_only
+        else frame.sort(["instrument_id", "trade_date"], maintain_order=True)
+    )
     return {
         int(part.item(0, "instrument_id")): part
         for part in ordered.partition_by("instrument_id")
@@ -1094,12 +1105,21 @@ class MarketsQueryFacade:
                 industries=(),
             )
 
-        day_eq = eq_df.filter(pl.col("trade_date") == trade_date)
+        day_eq = eq_df.filter(pl.col("trade_date") == trade_date).select(
+            "instrument_id",
+            "close",
+            "pre_close",
+            "amount",
+            "volume",
+            "is_suspended",
+            "adj_status",
+        )
         basic_df = self._lake.query(
             "eq_valuation_daily",
             clock=resolved_clock,
             start_date=trade_date,
             end_date=trade_date,
+            columns=("instrument_id", "float_market_cap"),
         )
         ind_df = self._lake.query("ref_industry_intervals", clock=resolved_clock)
         flow_df = self._lake.query(
@@ -1111,9 +1131,7 @@ class MarketsQueryFacade:
 
         quote_by_id = {int(r["instrument_id"]): r for r in day_eq.to_dicts()}
         circ_mv_by_id: dict[int, float] = {}
-        for iid, cmv in basic_df.select(
-            ["instrument_id", "float_market_cap"]
-        ).iter_rows():
+        for iid, cmv in basic_df.iter_rows():
             val = safe_float(cmv)
             if val is not None:
                 circ_mv_by_id[int(iid)] = val
@@ -1122,12 +1140,7 @@ class MarketsQueryFacade:
         flow_by_key = self._index_industry_flow(flow_df)
 
         all_ids = sorted(set(quote_by_id) | set(member_by_id))
-        meta_by_id: dict[int, InstrumentMasterRow] = {
-            row.instrument_id: row
-            for row in load_instrument_master(
-                self._reference_store, instrument_ids=all_ids
-            )
-        }
+        meta_by_id = self._reference_store.get_instrument_summaries(all_ids)
 
         grouped: dict[tuple[str, str], list[IndustryHeatmapConstituentView]] = (
             defaultdict(list)
@@ -1277,7 +1290,7 @@ class MarketsQueryFacade:
     def _build_heatmap_constituent(
         *,
         instrument_id: int,
-        meta: InstrumentMasterRow | None,
+        meta: InstrumentSummary | None,
         quote: dict[str, object] | None,
         membership: tuple[str, str, str] | None,
         circ_mv: float | None,
@@ -1293,11 +1306,7 @@ class MarketsQueryFacade:
         code = (
             meta.vendor_code
             if meta is not None
-            else (
-                str(quote["ticker"])
-                if quote and quote.get("ticker")
-                else (member_code or str(instrument_id))
-            )
+            else (member_code or str(instrument_id))
         )
         name = meta.name if meta is not None else code
         ind_flow = flow_by_key.get(ind_code)
@@ -1535,7 +1544,7 @@ class MarketsQueryFacade:
             ),
         )
         latest_trade_date = latest_visible_date(etf_df, "trade_date")
-        bars = _by_instrument(etf_df)
+        bars = _by_instrument(etf_df, ranking_only=overview)
         navs = {} if overview else self._etf_nav_history(resolved_clock, history_start)
         all_etf_ids = sorted(set(meta_by_id) | set(bars))
 
@@ -1611,7 +1620,14 @@ class MarketsQueryFacade:
         if overview and all_etf_ids:
             # Neither momentum nor tie-break order uses NAV or fund shares.
             leaders = _leading_etf_ids(groups, latest_trade_date)
-            navs = self._etf_nav_history(resolved_clock, history_start, sorted(leaders))
+            if leaders:
+                # Recompute every displayed field (including YTD and 60D) on
+                # the original PIT window, without a second lake scan for bars.
+                leader_ids = sorted(leaders)
+                bars = _by_instrument(
+                    etf_df.filter(pl.col("instrument_id").is_in(leader_ids))
+                )
+                navs = self._etf_nav_history(resolved_clock, history_start, leader_ids)
             groups = [
                 replace(
                     group,

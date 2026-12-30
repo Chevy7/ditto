@@ -303,6 +303,10 @@ def _load_missing_quotes(
             )
 
 
+def _portfolio_signal_id(portfolio: StrategyPortfolio) -> str:
+    return f"portfolio:{portfolio.portfolio_id}"
+
+
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
     *,
@@ -321,7 +325,7 @@ def build_netted_portfolio_package(
         total_capital_cny=req.total_capital_cny,
     )
 
-    synthetic_sid = f"portfolio:{req.portfolio.portfolio_id}"
+    synthetic_sid = _portfolio_signal_id(req.portfolio)
     ranked_iids = sorted(
         (d.instrument_id for d in netting.symbol_details if d.target_net_weight > _EPS),
         key=lambda iid: (-netting.net_target_weights.get(iid, 0.0), iid),
@@ -436,6 +440,56 @@ class PortfolioNettingCoordinator:
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._rebuilder = AccountLedgerRebuilder()
 
+    def pending_portfolio_ids(
+        self, emitted: frozenset[str], ready: frozenset[str]
+    ) -> frozenset[str]:
+        """Only schedule missing portfolios whose enabled members pass today's gate."""
+        if self._portfolio_store is None:
+            return frozenset()
+        return frozenset(
+            portfolio.portfolio_id
+            for portfolio in self._portfolio_store.list_all(status="active")
+            if _portfolio_signal_id(portfolio) not in emitted
+            and all(m.strategy_id in ready for m in portfolio.enabled_members)
+        )
+
+    def _packages_for_netting(
+        self,
+        target_date: date,
+        current: dict[str, EodSignalPackage],
+        *,
+        is_partial_emission: bool,
+    ) -> dict[str, EodSignalPackage]:
+        if not is_partial_emission:
+            return current
+        # Earlier batches may already have published some members for this day.
+        packages = dict(current)
+        for existing in self._signal_store.list_by_date(target_date):
+            packages.setdefault(existing.strategy_id, existing)
+        return packages
+
+    def _verify_recovered_members(
+        self,
+        member_ids: tuple[str, ...],
+        recovered: dict[str, EodSignalPackage],
+        intended_date: date,
+    ) -> None:
+        """A committed ID alone cannot authorize a new netting after a restart."""
+        for sid in member_ids:
+            package = recovered.get(sid)
+            if package is None:
+                continue
+            active = self._strategy_store.get_active(sid)
+            if (
+                active is None
+                or package.strategy_version != active.version
+                or package.spec_hash != active.spec_hash
+                or package.intended_trade_date != intended_date
+            ):
+                raise AppProcessError(
+                    f"成员信号 {sid} 与当前策略版本或执行日不一致。请核对原发包记录。"
+                )
+
     def generate_active_portfolio_packages(
         self,
         *,
@@ -444,17 +498,23 @@ class PortfolioNettingCoordinator:
         degraded_datasets: tuple[str, ...] = (),
         data_provenance: tuple[tuple[str, str], ...] = (),
         is_partial_emission: bool = False,
+        only_portfolio_ids: frozenset[str] | None = None,
     ) -> tuple[EodSignalPackage, ...]:
         """Generate & persist netted packages for all Active strategy portfolios."""
-        if self._portfolio_store is None:
+        if self._portfolio_store is None or only_portfolio_ids == frozenset():
             return ()
         target_date = clock.as_of_date
         if clock != QueryClock.post_close(target_date):
             raise AppProcessError("组合收盘信号只能使用盘后业务时钟。")
-        hydrated_pkgs = dict(pkg_by_strategy)
-        if is_partial_emission:
-            for existing_pkg in self._signal_store.list_by_date(target_date):
-                hydrated_pkgs.setdefault(existing_pkg.strategy_id, existing_pkg)
+        portfolios = self._portfolio_store.list_all(status="active")
+        if not portfolios:
+            return ()
+        hydrated_pkgs = self._packages_for_netting(
+            target_date, pkg_by_strategy, is_partial_emission=is_partial_emission
+        )
+        recovered = {
+            sid: pkg for sid, pkg in hydrated_pkgs.items() if sid not in pkg_by_strategy
+        }
         intended_date = next_session_date(self._reference_store, target_date)
         now = self._clock_fn()
         inst_meta = {
@@ -463,7 +523,12 @@ class PortfolioNettingCoordinator:
         ind_map = load_industry_map(self._lake_query, clock)
         netted_packages: list[EodSignalPackage] = []
         first_block: AppProcessError | None = None
-        for portfolio in self._portfolio_store.list_all(status="active"):
+        for portfolio in portfolios:
+            if (
+                only_portfolio_ids is not None
+                and portfolio.portfolio_id not in only_portfolio_ids
+            ):
+                continue
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             if is_partial_emission and not all(
                 sid in hydrated_pkgs for sid in enabled_sids
@@ -475,36 +540,37 @@ class PortfolioNettingCoordinator:
                     target_date=target_date.isoformat(),
                 )
                 continue
-            member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
-                portfolio=portfolio,
-                enabled_sids=enabled_sids,
-                target_date=target_date,
-                intended_date=intended_date,
-                now=now,
-                pkg_by_strategy=hydrated_pkgs,
-            )
-            if not member_pkgs:
-                continue
-            fixed_map = {
-                m.strategy_id: float(m.fixed_weight)
-                for m in portfolio.enabled_members
-                if m.fixed_weight is not None
-            }
-            return_series = (
-                self.estimate_member_return_series(enabled_sids, clock=clock)
-                if portfolio.weighting_mode != "fixed"
-                else None
-            )
-            member_weights = compute_strategy_member_weights(
-                enabled_sids,
-                weighting_mode=portfolio.weighting_mode,
-                fixed_weights=fixed_map if fixed_map else None,
-                return_series=return_series,
-            )
-            total_capital_cny = self._resolve_portfolio_capital_cny(
-                enabled_sids, clock=clock
-            )
             try:
+                self._verify_recovered_members(enabled_sids, recovered, intended_date)
+                member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
+                    portfolio=portfolio,
+                    enabled_sids=enabled_sids,
+                    target_date=target_date,
+                    intended_date=intended_date,
+                    now=now,
+                    pkg_by_strategy=hydrated_pkgs,
+                )
+                if not member_pkgs:
+                    continue
+                fixed_map = {
+                    m.strategy_id: float(m.fixed_weight)
+                    for m in portfolio.enabled_members
+                    if m.fixed_weight is not None
+                }
+                return_series = (
+                    self.estimate_member_return_series(enabled_sids, clock=clock)
+                    if portfolio.weighting_mode != "fixed"
+                    else None
+                )
+                member_weights = compute_strategy_member_weights(
+                    enabled_sids,
+                    weighting_mode=portfolio.weighting_mode,
+                    fixed_weights=fixed_map if fixed_map else None,
+                    return_series=return_series,
+                )
+                total_capital_cny = self._resolve_portfolio_capital_cny(
+                    enabled_sids, clock=clock
+                )
                 netted_pkg, _ = build_netted_portfolio_package(
                     NettedPortfolioPackageRequest(
                         portfolio=portfolio,

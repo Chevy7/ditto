@@ -104,6 +104,9 @@ from ditto_application.processes.execution.eod_signal_overlays import (
     spec_to_mask_config,
     spec_to_preprocess_config,
 )
+from ditto_application.processes.execution.signal_readiness_gate import (
+    confirmed_next_session,
+)
 from ditto_application.processes.strategy.inputs import (
     FullBacktestOutput,
     FullBacktestRequest,
@@ -134,31 +137,11 @@ __all__ = [
     "ScreenerService",
     "StrategyRuntimeDeps",
     "StrategyService",
-    "confirmed_next_session",
 ]
 
 _WEEKEND_WEEKDAY = 5
-# Same horizon as the lake calendar. Require explicit closed days in between.
-_MAX_SESSION_GAP_DAYS = 20
 _ACTIVATION_LOCKS_GUARD = threading.Lock()
 _ACTIVATION_LOCKS: WeakKeyDictionary[object, threading.RLock] = WeakKeyDictionary()
-
-
-def confirmed_next_session(calendar: ReferenceReaderPort, basis: date) -> date | None:
-    """Open-day lookups skip missing rows. Never infer a holiday across a gap."""
-    try:
-        if not calendar.is_trading_day(basis):
-            return None
-        next_day = calendar.next_trading_day(basis)
-        span = (next_day - basis).days
-        if not 0 < span <= _MAX_SESSION_GAP_DAYS or any(
-            calendar.is_trading_day(basis + timedelta(days=offset))
-            for offset in range(1, span)
-        ):
-            return None
-    except LookupError:
-        return None
-    return next_day
 
 
 @dataclass(frozen=True, slots=True)

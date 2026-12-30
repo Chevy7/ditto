@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
+import polars as pl
 from ditto_kernel.etf_taxonomy import (
     ETFAssetClassGroup,
     classify_etf_record,
@@ -29,6 +30,7 @@ __all__ = [
     "compute_log_ols_slope_r2",
     "compute_trailing_return",
     "compute_ytd_return",
+    "etf_ranking_bars",
     "latest_visible_etf_nav",
     "latest_visible_unit_nav_for_date",
     "resolve_lagged_etf_premium",
@@ -309,6 +311,48 @@ def compute_ytd_return(dated_prices: Sequence[tuple[date, float]]) -> float | No
     if len(curr_year_prices) >= _MIN_YTD_POINTS:
         return (curr_price / curr_year_prices[0]) - 1.0
     return None
+
+
+def etf_ranking_bars(bars: pl.DataFrame) -> pl.DataFrame:
+    """
+    Bound the first pass to ranking inputs from PIT-visible ETF bars.
+
+    The last quote controls eligibility, even if invalid. Keep the last 21
+    usable closes for 20-session return and slope, plus evidence of any older
+    adjustment or jump. Losing either could admit a spurious raw-price trend.
+    Full metrics for the selected instruments still require the original bars.
+    """
+    if bars.is_empty():
+        return bars
+    ordered = bars.sort(["instrument_id", "trade_date"], maintain_order=True)
+    close = pl.col("close")
+    factor = pl.col("adj_factor")
+    usable = close.is_finite() & (close > 0)
+    adjusted = usable & factor.is_finite() & (factor > 0)
+    jump = pl.col("adj_status") == _ADJ_QUARANTINED_STATUS
+    window = max(_RET_20D_LOOKBACK + 1, _SLOPE_WINDOW)
+    row = pl.col("_row")
+    positions = (
+        ordered.with_row_index("_row")
+        .group_by("instrument_id")
+        .agg(
+            row.filter(usable).tail(window).alias("prices"),
+            row.filter(adjusted).last().alias("basis"),
+            row.filter(jump).last().alias("jump"),
+            row.last().alias("quote"),
+        )
+    )
+    keep = (
+        positions.select(
+            pl.concat_list("prices", "basis", "jump", "quote").alias("rows")
+        )
+        .get_column("rows")
+        .explode()
+        .drop_nulls()
+        .unique()
+        .sort()
+    )
+    return ordered[keep]
 
 
 def build_consistent_etf_price_series(

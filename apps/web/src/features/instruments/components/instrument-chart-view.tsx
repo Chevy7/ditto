@@ -340,6 +340,8 @@ function InstrumentChartWorkspace({
 		{ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase },
 		effectiveEndDate,
 	);
+	const minuteLabel =
+		minuteClock.clockMode === "live" ? "盘中参考" : minuteClock.phase === "PRE_OPEN" ? "历史盘前" : "历史盘后";
 	const intradayQuery = useQuery(
 		instrumentEntityQueries.intradayBars({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
@@ -904,6 +906,12 @@ function InstrumentChartWorkspace({
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
 
+	// Plan, candidate and trial levels are quoted in original prices. The main
+	// axis follows the actual pane, including daily fallback and the 1+2 layout.
+	const rawDaily = effectiveAdjustment === "none" && query.data?.adjustment === "none";
+	const rawAxis = usingIntraday ? intradayAdj === "none" && intradayQuery.data?.adjustment === "none" : rawDaily;
+	const allowTrialLevels = rawAxis && !replayActive;
+	const drawPlanLines = allowTrialLevels && showPlanLines;
 	const dualObjectLines = useMemo(
 		() =>
 			buildDualObjectChartOverlays(activeObjectMode, syncedPlan, dualContext, {
@@ -913,25 +921,26 @@ function InstrumentChartWorkspace({
 			}),
 		[activeObjectMode, dualContext, syncedPlan, pricePrecision.precision, activeTrialEntry, activeTrialStop],
 	);
+	// Use the price visible in this chart. A separately refreshed order book can
+	// belong to a different session or survive a clock switch as placeholder data.
 	const dualObjectBracket = useMemo(
 		() =>
 			buildDualObjectOffsetBracket({
 				activeObjectMode,
 				syncedPlan,
 				dualContext,
-				activeMicroLastPrice: activeMicroItem?.last_price,
-				fallbackClose: effectiveAnswer?.close,
+				measurePrice: effectiveAnswer?.close,
 			}),
-		[activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
+		[activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
 	);
 
 	const mergedReferenceLines = useMemo(
-		() => [...barReplay.visibleReferenceLines, ...(showPlanLines ? dualObjectLines.referenceLines : [])],
-		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, showPlanLines],
+		() => [...barReplay.visibleReferenceLines, ...(drawPlanLines ? dualObjectLines.referenceLines : [])],
+		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, drawPlanLines],
 	);
 	const mergedPriceLabels = useMemo(
-		() => [...(usingIntraday ? activePriceLabels : []), ...(showPlanLines ? dualObjectLines.priceLabels : [])],
-		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
+		() => [...(usingIntraday ? activePriceLabels : []), ...(drawPlanLines ? dualObjectLines.priceLabels : [])],
+		[activePriceLabels, dualObjectLines.priceLabels, drawPlanLines, usingIntraday],
 	);
 
 	const quoteComparison =
@@ -943,7 +952,8 @@ function InstrumentChartWorkspace({
 					intraday: hasValidIntradayBars ? intradayQuery.data : undefined,
 					minutePeriod: intradaySelected ? period : "15m",
 					digits: pricePrecision.precision,
-					plan: activeTodayPlanMeta?.plan_price,
+					plan: activeTodayPlanMeta,
+					minuteLabel,
 					dailyState,
 					staleDaily: query.data?.stale_reason != null,
 					minuteState: intradayFallbackActive ? "error" : intradayQuery.isLoading ? "loading" : "settled",
@@ -1052,7 +1062,8 @@ function InstrumentChartWorkspace({
 					onLayoutModeChange={handleLayoutModeChange}
 					focusMode={focusMode}
 					onToggleFocusMode={() => setFocusMode((prev) => !prev)}
-					showPlanLines={showPlanLines}
+					showPlanLines={drawPlanLines}
+					planLinesDisabled={!allowTrialLevels}
 					onTogglePlanLines={() => setShowPlanLines((prev) => !prev)}
 					hasDualContext={Boolean(dualContext)}
 					candidateLabel={
@@ -1117,6 +1128,14 @@ function InstrumentChartWorkspace({
 					className={showRightRail ? "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px]" : "grid grid-cols-1"}
 				>
 					<div className="min-w-0">
+						{!rawAxis &&
+							!replayActive &&
+							dualObjectLines.referenceLines.length > 0 &&
+							(usingIntraday || dailyState === "settled") && (
+								<p role="status" className="px-3 text-sm text-(--status-warn-fg)">
+									原价未换算，主图已隐藏计划、候选、试算价位及偏离。切回原始价查看。
+								</p>
+							)}
 						<InstrumentChartStatusBanners
 							id={id}
 							period={period}
@@ -1170,10 +1189,10 @@ function InstrumentChartWorkspace({
 								}
 								multiPinnedTime={multiPinnedTime}
 								onPinTimeChange={setMultiPinnedTime}
-								limitBand={replayActive ? null : limitBand}
+								limitBand={allowTrialLevels && rawDaily ? limitBand : null}
 								trialEntryLabel={`试算${tradeLevelAction(activeTodayPlanMeta?.side)}`}
-								activeTrialEntry={replayActive ? null : activeTrialEntry}
-								activeTrialStop={replayActive ? null : activeTrialStop}
+								activeTrialEntry={allowTrialLevels ? activeTrialEntry : null}
+								activeTrialStop={allowTrialLevels ? activeTrialStop : null}
 								onTrialLevelChange={(kind, price) => setTrialOverride((prev) => ({ ...prev, [kind]: price }))}
 								visibleBars={barReplay.visibleBars}
 								visibleOverlays={barReplay.visibleOverlays}
@@ -1183,7 +1202,7 @@ function InstrumentChartWorkspace({
 								visibleVolumeProfile={barReplay.visibleVolumeProfile}
 								mergedReferenceLines={replayActive ? [] : mergedReferenceLines}
 								mergedPriceLabels={replayActive ? [] : mergedPriceLabels}
-								dualObjectBracket={replayActive ? null : dualObjectBracket}
+								dualObjectBracket={allowTrialLevels ? dualObjectBracket : null}
 								drillTime={drillTime}
 								drillAsOf={drillAsOf}
 								queryData={query.data}
@@ -1191,7 +1210,7 @@ function InstrumentChartWorkspace({
 								intradayOverlays={mappedIntraday?.overlays}
 								intradaySource={intradayQuery.data?.source}
 								minuteUnavailable={intradayFallbackActive}
-								intradayFreshness={intradayQuery.data?.freshness_semantics}
+								minuteLabel={minuteLabel}
 								intradayFetchedAt={intradayQuery.data?.fetched_at}
 								intradayIsLoading={intradayQuery.isLoading}
 								chartAsOf={chartAsOf}
@@ -1234,8 +1253,8 @@ function InstrumentChartWorkspace({
 							watchlistItems={watchlistItems}
 							activeMicroItem={activeMicroItem ?? undefined}
 							liveMicroActive={liveMicrostructure.isActive}
-							trialEntry={activeTrialEntry}
-							trialStop={activeTrialStop}
+							trialEntry={allowTrialLevels ? activeTrialEntry : null}
+							trialStop={allowTrialLevels ? activeTrialStop : null}
 							onResetTrialLevels={trialOverride ? () => setTrialOverride(null) : undefined}
 						/>
 					)}

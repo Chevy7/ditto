@@ -72,11 +72,14 @@ from ditto_strategy.specs.store import (
     StrategySpecStorePort,
 )
 
+from ditto_application.exceptions import AppProcessError
+
 __all__ = [
     "SignalPrecheckResult",
     "SignalReadinessGate",
     "Wave2AutomationStores",
     "apply_kill_switch_to_package",
+    "confirmed_next_session",
     "default_wave2_kill_switch_policy",
     "evaluate_signal_precheck",
     "extract_active_strategy_datasets",
@@ -85,18 +88,32 @@ __all__ = [
 ]
 
 _EPS: Final[float] = 1e-12
-_WEEKEND_WEEKDAY: Final[int] = 5
+_MAX_SESSION_GAP_DAYS: Final[int] = 20
+
+
+def confirmed_next_session(calendar: ReferenceReaderPort, basis: date) -> date | None:
+    """Open-day lookups skip missing rows. Never infer a holiday across a gap."""
+    try:
+        if not calendar.is_trading_day(basis):
+            return None
+        next_day = calendar.next_trading_day(basis)
+        span = (next_day - basis).days
+        if not 0 < span <= _MAX_SESSION_GAP_DAYS or any(
+            calendar.is_trading_day(basis + timedelta(days=offset))
+            for offset in range(1, span)
+        ):
+            return None
+    except LookupError:
+        return None
+    return next_day
 
 
 def next_session_date(reference_store: ReferenceReaderPort, day: date) -> date:
-    """Resolve the next trading session after ``day`` (weekday fallback)."""
-    try:
-        return reference_store.next_trading_day(day)
-    except LookupError:
-        nxt = day + timedelta(days=1)
-        while nxt.weekday() >= _WEEKEND_WEEKDAY:
-            nxt += timedelta(days=1)
-        return nxt
+    """Require the full exchange calendar before issuing or settling a signal."""
+    session = confirmed_next_session(reference_store, day)
+    if session is None:
+        raise AppProcessError(f"无法确认 {day} 及下一交易日。请补齐交易日历。")
+    return session
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/test/setup-msw";
-import { useWaveTarget } from "../stores/wave-inspection-store";
+import { useUnconfirmedWaveStore, useWaveTargetStore } from "../stores/wave-inspection-store";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
 
@@ -23,7 +23,8 @@ function createWrapper() {
 }
 
 beforeEach(() => {
-	useWaveTarget.setState(null);
+	useWaveTargetStore.setState(null);
+	useUnconfirmedWaveStore.setState([], true);
 	window.localStorage.clear();
 	document.documentElement.removeAttribute("data-theme");
 	document.documentElement.removeAttribute("data-density");
@@ -53,7 +54,7 @@ describe("SystemPage v2", () => {
 						sqlite_size_bytes: 100,
 						sqlite_budget_bytes: 1000,
 						sqlite_within_budget: true,
-						scheduler: { running: false, alive: true, timezone: "Asia/Shanghai", heartbeat_at: null },
+						scheduler: { running: false, alive: true, timezone: "Asia/Shanghai", heartbeat_at: "2026-06-30T12:18:00Z" },
 						upstream_sources: [
 							{ provider: "fred", role: "secondary", active: false, status: "unconfigured", detail: "凭据未配置" },
 						],
@@ -67,7 +68,7 @@ describe("SystemPage v2", () => {
 							next_run_at: "2026-07-01T12:15:00Z",
 							ready_datasets: !i && firstRecovered ? 1 : 0,
 							total_datasets: 1,
-							failed_datasets: !i && firstRecovered ? [] : [i ? "etf_nav" : "eq_bar_daily"],
+							failed_datasets: !i && firstRecovered ? [] : [i ? "etf_nav_daily" : "eq_bar_daily"],
 							cutoff_status: !i && firstRecovered ? "caught_up" : "overdue",
 							expected_business_date: i ? day : "2026-06-29",
 						})),
@@ -92,6 +93,13 @@ describe("SystemPage v2", () => {
 		// A long inspection may outlive the original query cache.
 		const settings = render(<SystemSettingsPage />, { wrapper: createWrapper() });
 		expect(await screen.findByText(/20:15 · 目标数据日 2026-06-30/)).toBeVisible();
+		const inspection = screen.getByRole("region", { name: "波次核对" });
+		expect(inspection).toHaveTextContent("资金与情绪");
+		expect(inspection).toHaveTextContent("ETF 净值");
+		expect(inspection).toHaveTextContent("etf_nav_daily");
+		expect(inspection).toHaveTextContent("调度已停止");
+		expect(inspection).toHaveTextContent("末次心跳 2026-06-30 20:18");
+		expect(inspection).not.toHaveTextContent(/fred|2026-07-01 20:15/i);
 		fireEvent.click(screen.getByRole("button", { name: /定位 1 项连接异常/ }));
 		expect(document.activeElement).toHaveTextContent("fred");
 		fireEvent.click(screen.getByTestId("settings-theme-carbon"));
@@ -122,7 +130,7 @@ describe("SystemPage v2", () => {
 					data: {
 						overall_status: "degraded",
 						service_alive: true,
-						scheduler: { running: true, alive: true, timezone: "Asia/Shanghai" },
+						scheduler: { running: true, alive: true, timezone: "Asia/Shanghai", heartbeat_at: "2026-12-26T00:44:00Z" },
 						lake_initialized: true,
 						current_clock: { as_of_date: "2026-12-26", phase: "PRE_OPEN" },
 						latest_available_date: "2026-12-28",
@@ -268,6 +276,80 @@ describe("SystemPage v2", () => {
 		expect(await screen.findByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
 
+	it("shows the failing wave directly from settings without a prior system visit", async () => {
+		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+		const summary = await screen.findByRole("region", { name: "波次核对" });
+		expect(summary).toHaveTextContent("资金与情绪");
+		expect(summary).toHaveTextContent("ETF 净值");
+		expect(summary).toHaveTextContent("末次心跳");
+	});
+
+	it.each(["2026-10-16", null])(
+		"never clears an unknown receipt using a new or unknown target (original %s)",
+		async (original) => {
+			let day = original;
+			let writes = 0;
+			server.use(
+				http.get("/api/v1/system/data-health", () =>
+					HttpResponse.json({
+						data: {
+							overall_status: "degraded",
+							service_alive: true,
+							lake_initialized: true,
+							current_clock: { as_of_date: "2026-10-19", phase: "PRE_OPEN" },
+							scheduler: {
+								running: true,
+								alive: true,
+								heartbeat_at: "2026-10-19T00:47:00Z",
+								active_wave: null,
+								timezone: "Asia/Shanghai",
+							},
+							waves: [
+								{
+									wave: "wave4",
+									label: "盘前参考",
+									schedule_time_shanghai: "08:45",
+									expected_business_date: day,
+									latest_status: "success",
+									failed_datasets: [],
+									ready_datasets: 1,
+									total_datasets: 1,
+								},
+							],
+							datasets: [],
+							use_readiness: [],
+							upstream_sources: [],
+							anomalies: [],
+							drift_logs: [],
+							affected_uses: [],
+							sqlite_size_bytes: 1,
+							sqlite_budget_bytes: 2,
+							sqlite_within_budget: true,
+						},
+					}),
+				),
+				http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+					writes++;
+					expect(await request.json()).toEqual({ wave: "wave4" });
+					return HttpResponse.json({ detail: "lost" }, { status: 503 });
+				}),
+			);
+			const initial = render(<SystemPage />, { wrapper: createWrapper() });
+			fireEvent.click(await screen.findByTestId("system-trigger-wave-wave4"));
+			await screen.findByTestId("system-action-receipt");
+			initial.unmount();
+			if (original) day = "2026-10-19";
+			render(<SystemPage />, { wrapper: createWrapper() });
+			const start = await screen.findByTestId("system-trigger-wave-wave4");
+			fireEvent.click(screen.getByRole("button", { name: "核对 wave4 进度" }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "核对 wave4 进度" })).toBeEnabled());
+			expect(screen.queryByRole("button", { name: "已核实 wave4 未在执行" })).toBeNull();
+			expect(screen.getByText(/回执待核，原目标数据日/)).toHaveTextContent(original ?? "待核");
+			expect(start).toBeDisabled();
+			expect(writes).toBe(1);
+		},
+	);
+
 	it.each([
 		[403, "无权执行", "确认工作站入口与权限后再试"],
 		[408, "结果待核", "核实前不要重复提交"],
@@ -300,6 +382,24 @@ describe("SystemPage v2", () => {
 			expect(receipt).toHaveTextContent("operation diagnostic");
 			if (status === 503) expect(receipt).toHaveTextContent(requestId);
 			expect(receipt).not.toHaveTextContent("untrusted-id");
+		}
+		const trigger = screen.getByTestId("system-trigger-wave-wave3");
+		if (status === 403) {
+			expect(trigger).toBeEnabled();
+		} else {
+			expect(trigger).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: "关闭回执" }));
+			fireEvent.click(trigger);
+			expect(screen.getByTestId("system-trigger-wave-wave2")).toBeEnabled();
+			fireEvent.click(screen.getByRole("button", { name: "核对 wave3 进度" }));
+			expect(await screen.findByRole("button", { name: "已核实 wave3 未在执行" })).toBeEnabled();
+			expect(trigger).toBeDisabled();
+			expect(screen.getByTestId("system-wave-inspector")).toHaveTextContent("财务与全球宏观");
+			fireEvent.click(screen.getByTestId("system-wave-wave2"));
+			expect(screen.queryByRole("button", { name: "已核实 wave3 未在执行" })).toBeNull();
+			fireEvent.click(screen.getByTestId("system-wave-wave3"));
+			fireEvent.click(screen.getByRole("button", { name: "已核实 wave3 未在执行" }));
+			expect(trigger).toBeEnabled();
 		}
 		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
 		expect(await screen.findByTestId("system-watermarks-table")).toHaveTextContent("eq_bar_daily");

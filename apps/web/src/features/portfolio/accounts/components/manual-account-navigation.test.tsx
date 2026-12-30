@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, expect, it } from "vitest";
 import { server } from "@/test/setup-msw";
+import { fetchManualAccountLedger } from "../../api/manual-accounts";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
 import { manualAccountChoice } from "../hooks/use-manual-account-choice";
@@ -74,3 +75,23 @@ it("requires a choice with two accounts, including after Paper, and honors a lin
 	expect(screen.getByLabelText("评估账户")).toHaveValue("");
 	expect(await screen.findByText(/请先选择实盘账户/)).toBeVisible();
 });
+
+it.each([false, true])(
+	"keeps the returned ledger day and missing-price limit beside manual equity (complete=%s)",
+	async (complete) => {
+		const ledger = await fetchManualAccountLedger("manual-a", "2026-08-31");
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				HttpResponse.json({
+					data: { ...ledger, snapshot: { ...ledger.snapshot, valuation_complete: complete } },
+				}),
+			),
+		);
+		portfolio(["manual-b", "manual-a"]);
+		fireEvent.click(await screen.findByRole("button", { name: "打开 乙" }));
+		const total = screen.getByTestId("accounts-hero-equity");
+		await waitFor(() => expect(total).toHaveTextContent("账本截至 2026-08-31"));
+		if (complete) expect(total).not.toHaveTextContent("缺价");
+		else expect(total).toHaveTextContent("缺价 · 含成本占位");
+	},
+);

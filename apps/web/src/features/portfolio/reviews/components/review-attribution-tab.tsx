@@ -208,8 +208,7 @@ export function ReviewAttributionTab({
 					>
 						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布（缺少独立对照）</h2>
 						<p className="text-(--text-secondary)">
-							严禁静默以 Manual 冒充 Paper 或以 Paper 冒充 Model 伪造 0.00% 对平结论；请在顶部「三轨对照」中绑定独立的
-							Paper 账户与 Model 策略。
+							在顶部「三轨对照」选择独立的 Paper 账户和 Model 策略，用同一期间的信号和成交核对执行偏差。
 						</p>
 						{(cockpit.comparability?.missing_comparators ?? []).length > 0 && (
 							<div className="flex flex-wrap gap-1.5">
@@ -345,7 +344,7 @@ export function ReviewAttributionTab({
 				ref={evidenceRef}
 				aria-label="瀑布归因个案证据栏"
 				data-testid="review-waterfall-evidence-rail"
-				className="space-y-2 px-4 py-3.5 text-sm"
+				className="space-y-1.5 px-4 py-2 text-sm"
 			>
 				<div className="flex items-baseline justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">
@@ -367,7 +366,6 @@ export function ReviewAttributionTab({
 				{activeWaterfallLeg?.detail_note && linkedVetoIds.length === 0 && (
 					<p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>
 				)}
-				{caseActions && <p className="text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</p>}
 				{linkedVetoIds.length > 0 && (
 					<ul data-testid="waterfall-evidence-vetoes" className="divide-y divide-(--border-subtle)">
 						{linkedVetoIds.map((id) => {
@@ -462,8 +460,10 @@ export function ReviewAttributionTab({
 						))}
 					</ul>
 				)}
-				<div className="flex items-center justify-between pt-1 text-(--text-tertiary)">
-					<span>下周复查重点：对照已确认偏差与追高成本</span>
+				<div className="flex flex-wrap items-center justify-end gap-2 text-(--text-tertiary)">
+					{caseActions && (
+						<span className="mr-auto text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</span>
+					)}
 					<button
 						type="button"
 						onClick={onOpenBlindReplay}
@@ -476,7 +476,7 @@ export function ReviewAttributionTab({
 			</aside>
 
 			{/* Per-trade MAE/MFE & 1R Table */}
-			<section aria-label="周期逐笔交易复盘表" className="space-y-2 px-4 py-3.5 text-sm">
+			<section aria-label="周期逐笔交易复盘表" className="space-y-1.5 px-4 py-2 text-sm">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
 					{selectedLegId && (

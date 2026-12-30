@@ -11,6 +11,7 @@ import { useSystemSettings } from "../hooks/use-system-settings";
 import { useWaveInspection } from "../hooks/use-wave-inspection";
 import { SettingsAlertsSection } from "./settings-alerts-section";
 import { SettingsLivePreview } from "./settings-live-preview";
+import { WaveInspectionSummary } from "./wave-evidence";
 
 const THEME_OPTIONS: readonly SegmentedOption<Theme>[] = [
 	{ value: "mist", label: "银雾", testId: "settings-theme-mist" },
@@ -94,7 +95,7 @@ export function SystemSettingsPage({
 	const { runtime } = useSystemSettings();
 
 	const health = healthQuery.isError || healthQuery.isPaused ? undefined : healthQuery.data;
-	const { context } = useWaveInspection(health);
+	const { context, evidence } = useWaveInspection(health);
 	const upstreamSources = health?.upstream_sources ?? [];
 	const connections = useRef<HTMLElement>(null);
 	const faults = upstreamSources.filter((s) => s.status !== "ready" && s.status !== "standby");
@@ -129,6 +130,15 @@ export function SystemSettingsPage({
 					data-reading-container="settings"
 					className="flex max-w-6xl flex-col divide-y divide-(--border-subtle) text-sm"
 				>
+					{evidence && (
+						<div className="px-4">
+							<WaveInspectionSummary
+								evidence={evidence}
+								refreshing={healthQuery.isFetching}
+								onRefresh={() => void healthQuery.refetch()}
+							/>
+						</div>
+					)}
 					{/* 1. Appearance, Color Polarity, Density, Home Account */}
 					<section
 						aria-label="外观与交互偏好"

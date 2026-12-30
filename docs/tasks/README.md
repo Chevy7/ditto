@@ -10,13 +10,13 @@
 
 ## 一、当前活跃主线
 
-**Frontier**　[local-240](tickets/local-240.md) 软件 `0b7bc615e2`，[56 项复核](../runbooks/local-240/repair.md)中 43 项通过、3 项失败、10 项待证。B14 同卷恢复与重启通过，B13、B14 的迟到重放触发内存保护，仍待证。解禁存量不可信，正式更正、改旧报告、切版、跟跑和发布继续暂缓。仅在 [227](tickets/local-227.md#统一签收) 决定。
+**Frontier**　[#193](https://github.com/Chevy7/ditto/pull/193) 已合入 `a4cec8a1f`。[local-240 剩余问题修复计划](tickets/local-240.md#剩余问题修复计划)承接[56 项复核](../runbooks/local-240/repair.md#逐项复核)。43 项通过，B08、B09、H51 失败，另 10 项待证。[后续代码修复与限制](../runbooks/local-240/focus.md)记录解禁新增 6 个暂停日、校验峰值、市场耗时和工作台复测。正式更正、旧报告修改、切版、跟跑与发布继续暂缓，分项由 [227](tickets/local-227.md#统一签收) 决定。
 
 **已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
 
 **#186 合入时的核对**　[#186](https://github.com/Chevy7/ditto/pull/186) 已将 [238](tickets/local-238.md) 和 [239](tickets/local-239.md) 合入 `fe8d6d52d`。送审提交 `0cb55605c` 和合入提交的文件树相同，主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52398584085) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52398584128) 通过。两项均完成程序修复及隔离验证。
 
-**D7 交接**　已合入主干 `267e4c0b5` 未达验收线。[修订记录及分数](../runbooks/local-236/README.md)按原版保留。R10 整体待重评。隔离全量重建仍有来源冲突。见 [240 版本与判定](tickets/local-240.md#problem-statement)。
+**D7 交接**　原始 D7 `267e4c0b5` 未达验收线。[修订记录及分数](../runbooks/local-236/README.md)按原版保留。软件 `0b7bc615e2` 两席得分仍未达线。见 [240 版本与判定](tickets/local-240.md#problem-statement)。
 
 **#185 合入时的核对**　`main` 与 `origin/main` 当时同为 `cce9e4870`，对应 [#185](https://github.com/Chevy7/ditto/pull/185)。#170–185 均已合入，逐一核过候选与合入文件树及双门。主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52333265577) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52333265842) 通过。复核时远端开放 PR 和 Issues 各 0。`:8100` 仍为 `040062d10`，无 `v0.1.0` Tag。
 
@@ -25,7 +25,7 @@
 | 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
 | [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
-| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | 软件 `0b7bc615e2`，[56 项复核](../runbooks/local-240/repair.md)中 43 项通过、3 项失败、10 项待证。B14 同卷恢复与重启通过，B13、B14 的迟到重放触发内存保护，仍待证。 |
+| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | [13 项验收表](tickets/local-240.md#十三项验收表)覆盖解禁与重放 4 项、实机与辨识 4 项、市场与来源 3 项、独立操作与评分 2 项。 |
 | [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
 | [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | D7 同版交错及复读已验，两段共用单次登记结果。240 的 41–42 随计时复核试验次数。 |
 | [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | [D7 差异复验](../runbooks/local-236/README.md)未达线，原题继续适用。240 的 15–39 补缺口，47–52 做同版独立复评。 |

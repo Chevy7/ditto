@@ -208,6 +208,7 @@ class EodSignalGenerator:
         *,
         degraded_datasets: tuple[str, ...] = (),
         only_strategy_ids: frozenset[str] | None = None,
+        only_portfolio_ids: frozenset[str] | None = None,
         data_provenance: tuple[tuple[str, str], ...] = (),
     ) -> tuple[
         tuple[EodSignalPackage, ...],
@@ -276,6 +277,7 @@ class EodSignalGenerator:
             degraded_datasets=degraded_datasets,
             data_provenance=data_provenance,
             is_partial_emission=only_strategy_ids is not None,
+            only_portfolio_ids=only_portfolio_ids,
         )
         return tuple(packages), netted_packages, tuple(precheck_results)
 

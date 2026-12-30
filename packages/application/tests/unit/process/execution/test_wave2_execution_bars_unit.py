@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -204,16 +204,13 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
         SqlitePaperSessionStore(str(database)) as store,
         SqliteAccountEventJournal(str(database)) as journal,
     ):
-        # ``_execute_planned_orders`` only reads these two collaborators.
+        # Trade on Monday, settle on Tuesday.
         owner = cast(
             PaperAutoFollowExecutor,
             SimpleNamespace(
                 _account_journal=journal,
                 _operate_paper=OperatePaperSession(
                     store=store, account_journal=journal
-                ),
-                _reference_store=SimpleNamespace(
-                    next_trading_day=lambda day: day + timedelta(days=1)
                 ),
             ),
         )
@@ -222,6 +219,7 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
             session_id="paper-session-1",
             binding=binding,
             pkg_signal_date=date(2026, 8, 28),
+            settlement_date=date(2026, 9, 1),
             clock=QueryClock.post_close(date(2026, 8, 31)),
             order_batches=(("buy", [(600519, 100)]),),
             bars=bars,

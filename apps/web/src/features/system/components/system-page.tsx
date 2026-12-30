@@ -20,10 +20,12 @@ import {
 import { useWaveInspection } from "../hooks/use-wave-inspection";
 import type { ParsedRecoveryAction } from "../lib/recovery-action";
 import { formatMiB, type SystemTab, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
+import { useUnconfirmedWaveStore } from "../stores/wave-inspection-store";
 import { SystemOverviewLeft } from "./system-overview-left";
 import { SystemOverviewRight } from "./system-overview-right";
 import { type ActionReceipt, actionFailure, SystemReceiptBanner } from "./system-receipt-banner";
 import { SystemDqAnomaliesTab, SystemDriftLogTab, SystemWatermarksTab } from "./system-secondary-tabs";
+import { UnconfirmedWaves } from "./unconfirmed-waves";
 
 export interface SystemPageProps {
 	readonly activeTab?: SystemTab | undefined;
@@ -115,8 +117,13 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		[health],
 	);
 
+	const unconfirmed = useUnconfirmedWaveStore();
+	const waveBlocked = (wave: string) =>
+		triggerWaveMutation.isPending ||
+		unconfirmed.some((entry) => entry.wave === wave) ||
+		health?.scheduler?.active_wave === wave;
 	const handleTriggerWave = (wave: string) => {
-		if (triggerWaveMutation.isPending) return;
+		if (waveBlocked(wave)) return;
 		const validWave: TriggerWaveActionRequest["wave"] | null =
 			wave === "wave4" ||
 			wave === "wave1" ||
@@ -129,7 +136,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		if (!validWave) return;
 		setTriggeringWave(validWave);
 		triggerWaveMutation.mutate(
-			{ wave: validWave },
+			{
+				wave: validWave,
+				expectedBusinessDate: health?.waves.find((entry) => entry.wave === validWave)?.expected_business_date ?? null,
+			},
 			{
 				onSuccess: (data) => setReceipt({ kind: "wave", data }),
 				onError: (err) => setReceipt(actionFailure(`触发波次（${validWave}）`, "表水位矩阵与波次记录", err)),
@@ -220,7 +230,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	};
 
 	const isRecoveryPending = (parsed: ParsedRecoveryAction): boolean => {
-		if (parsed.kind === "trigger_wave") return triggerWaveMutation.isPending;
+		if (parsed.kind === "trigger_wave") return waveBlocked(parsed.wave);
 		if (parsed.kind === "refetch") return refetchMutation.isPending;
 		if (parsed.kind === "restore_primary") return !canToggleFallback;
 		return true;
@@ -328,6 +338,18 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					</div>
 				</div>
 			)}
+			<UnconfirmedWaves
+				pending={unconfirmed}
+				health={health}
+				selected={selectedWave?.wave}
+				refreshing={healthQuery.isFetching}
+				onInspect={async (wave) => {
+					selectWave(wave);
+					handleTabChange("overview");
+					const result = await healthQuery.refetch();
+					return result.isSuccess && !result.isPaused ? result.data : undefined;
+				}}
+			/>
 			{receipt && <SystemReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />}
 		</div>
 	);
@@ -380,7 +402,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 						health={health}
 						selectedWaveKey={selectedWave?.wave ?? null}
 						triggeringWave={triggeringWave}
-						waveMutationPending={triggerWaveMutation.isPending}
+						waveBlocked={waveBlocked}
 						onSelectWave={selectWave}
 						onTriggerWave={handleTriggerWave}
 						onRecoveryAction={handleRecoveryAction}

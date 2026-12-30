@@ -211,6 +211,12 @@ class WaveSchedulerSignalContext:
     account_journal: AccountEventJournalPort | None = None
     market_store: MarketWorkspaceStorePort | None = None
 
+    def pending_portfolio_ids(
+        self, emitted: frozenset[str], ready: frozenset[str]
+    ) -> frozenset[str]:
+        netter = self.eod_signal_automation.portfolio_netter
+        return netter.pending_portfolio_ids(emitted, ready)
+
 
 def _resolve_priority_audit_ts_codes(
     signal_context: WaveSchedulerSignalContext,
@@ -376,11 +382,13 @@ def _build_scheduler_signal_callbacks(
         *,
         degraded_datasets: tuple[str, ...] = (),
         only_strategy_ids: tuple[str, ...] | None = None,
+        only_portfolio_ids: frozenset[str] | None = None,
     ) -> None:
         signal_context.eod_signal_automation.on_eod_signal_ready(
             target_date,
             degraded_datasets=degraded_datasets,
             only_strategy_ids=only_strategy_ids,
+            only_portfolio_ids=only_portfolio_ids,
             data_provenance=_non_primary_provenance(),
         )
 
@@ -400,7 +408,11 @@ def _build_scheduler_signal_callbacks(
         emitted_ids = _emitted_strategy_ids(target_date)
         active_specs = signal_context.strategy_store.list_active()
         if active_specs:
-            return all(spec.strategy_id in emitted_ids for spec in active_specs)
+            active_ids = frozenset(spec.strategy_id for spec in active_specs)
+            return (
+                active_ids <= emitted_ids
+                and not signal_context.pending_portfolio_ids(emitted_ids, active_ids)
+            )
         return len(emitted_ids) > 0
 
     (
@@ -769,6 +781,7 @@ class AppLakeProvider(Provider):
                 active_strategy_requirements_resolver=_active_strategy_requirements,
                 is_eod_signal_emitted=_is_signal_emitted,
                 emitted_strategy_ids_resolver=_emitted_strategy_ids,
+                pending_portfolio_ids_resolver=signal_context.pending_portfolio_ids,
                 on_tier2_degraded_alert=_on_tier2_degraded_alert,
                 on_partial_hold_alert=_on_partial_hold_alert,
                 on_historical_tamper_blocked=_on_historical_tamper_blocked,

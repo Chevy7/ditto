@@ -11,7 +11,7 @@ import {
 	type ReferenceLineSpec,
 	type VolumeProfileSpec,
 } from "@/components/chart";
-import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
+import { type BarPeriod, type CockpitBar, formatExportTime } from "@/components/chart/cockpit/chart-data";
 import type { EtfNavResponse } from "../api/indicator-overlays";
 import type { BarAdjustment, InstrumentChart } from "../api/instrument-workspace";
 import type { chartVisit } from "../stores/chart-session";
@@ -58,7 +58,7 @@ export interface InstrumentChartCanvasProps {
 	readonly intradayBars: readonly CockpitBar[] | undefined;
 	readonly intradayOverlays: readonly CockpitOverlay[] | undefined;
 	readonly intradaySource?: string | undefined;
-	readonly intradayFreshness?: string | undefined;
+	readonly minuteLabel: string;
 	readonly intradayFetchedAt?: string | null | undefined;
 	readonly intradayIsLoading: boolean;
 	readonly minuteUnavailable: boolean;
@@ -109,7 +109,7 @@ export function InstrumentChartCanvas({
 	intradayBars,
 	intradayOverlays,
 	intradaySource,
-	intradayFreshness,
+	minuteLabel,
 	intradayFetchedAt,
 	intradayIsLoading,
 	minuteUnavailable,
@@ -163,6 +163,12 @@ export function InstrumentChartCanvas({
 		[usingIntraday, drillAsOf, cutoff],
 	);
 
+	// Replay exports stop at the last visible bar. The end of a forming bar
+	// is still in the future, so its price only represents the fetched snapshot.
+	const lastMinute = (usingIntraday ? visibleBars : intradayBars)?.at(-1);
+	const minuteSource = `${intradaySource ?? "分钟线"} · ${minuteLabel} · ${lastMinute?.isComplete ? "已完柱" : "未完柱"}（日内缓存，非盘后定稿）`;
+	const minuteAsOf = lastMinute?.isComplete ? formatExportTime(lastMinute.time) : (intradayFetchedAt ?? null);
+
 	const primaryChartNode = (
 		<ChartCockpit
 			key={visit?.identity}
@@ -209,9 +215,9 @@ export function InstrumentChartCanvas({
 			height={resolvedHeight}
 			identity={{
 				dataSourceName: usingIntraday
-					? `分钟线${intradayFreshness !== "pit" ? "（日内缓存，非盘后定稿）" : ""}`
+					? minuteSource
 					: `K线 ${queryData?.sources.join(", ") ?? ""}${queryData?.data_version_id ? `；版本 ${queryData.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && navEnabled ? `；ETF 净值 ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"})` : "覆盖未知"}` : ""}`,
-				asOfIso: usingIntraday ? (intradayFetchedAt ?? null) : (queryData?.as_of ?? null),
+				asOfIso: usingIntraday ? minuteAsOf : (queryData?.as_of ?? null),
 				snapshotId: usingIntraday ? null : (queryData?.source_snapshot_ids.join(",") ?? null),
 				calendarSnapshotIds: usingIntraday ? null : (queryData?.calendar_snapshot_ids.join(",") ?? null),
 				missingSessions: usingIntraday ? [] : missingSessions,
@@ -265,7 +271,8 @@ export function InstrumentChartCanvas({
 							pricePrecision={pricePrecision}
 							height={220}
 							identity={{
-								dataSourceName: `${intradaySource ?? "日内"} ${auxiliaryPeriod} VWAP`,
+								dataSourceName: minuteSource,
+								asOfIso: minuteAsOf,
 								period: auxiliaryPeriod,
 								adjustment: intradayAdj,
 							}}

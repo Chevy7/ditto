@@ -214,6 +214,9 @@ class WaveSchedulerHooks:
     ) = None
     is_eod_signal_emitted: Callable[[date], bool] | None = None
     emitted_strategy_ids_resolver: Callable[[date], frozenset[str]] | None = None
+    pending_portfolio_ids_resolver: (
+        Callable[[frozenset[str], frozenset[str]], frozenset[str]] | None
+    ) = None
     on_tier2_degraded_alert: Callable[[date, tuple[str, ...]], None] | None = None
     on_partial_hold_alert: (
         Callable[
@@ -280,6 +283,9 @@ class DataLakeWaveScheduler:
         self._emitted_strategy_ids_resolver: Callable[[date], frozenset[str]] | None = (
             None
         )
+        self._pending_portfolio_ids_resolver: (
+            Callable[[frozenset[str], frozenset[str]], frozenset[str]] | None
+        ) = None
         self._on_tier2_degraded_alert: (
             Callable[[date, tuple[str, ...]], None] | None
         ) = None
@@ -319,6 +325,7 @@ class DataLakeWaveScheduler:
         )
         self._is_eod_signal_emitted = hooks.is_eod_signal_emitted
         self._emitted_strategy_ids_resolver = hooks.emitted_strategy_ids_resolver
+        self._pending_portfolio_ids_resolver = hooks.pending_portfolio_ids_resolver
         self._on_tier2_degraded_alert = hooks.on_tier2_degraded_alert
         self._on_partial_hold_alert = hooks.on_partial_hold_alert
         self._on_historical_tamper_blocked = hooks.on_historical_tamper_blocked
@@ -916,19 +923,17 @@ class DataLakeWaveScheduler:
         return False
 
     def _emitted_strategy_ids_for_date(self, target_date: date) -> frozenset[str]:
-        in_mem = self._emitted_strategies_by_date.get(target_date, set())
         if self._emitted_strategy_ids_resolver is None:
-            return frozenset(in_mem)
+            return frozenset(self._emitted_strategies_by_date.get(target_date, set()))
         try:
-            persisted = self._emitted_strategy_ids_resolver(target_date)
+            return self._emitted_strategy_ids_resolver(target_date)
         except Exception as exc:
             logger.warning(
                 "Persisted emitted-strategy check failed",
                 event="eod_signal_emitted_strategies_check_error",
                 error=str(exc),
             )
-            return frozenset(in_mem)
-        return frozenset(in_mem) | frozenset(persisted)
+            raise
 
     def _has_alertable_degraded_datasets(
         self, degraded_datasets: tuple[str, ...]
@@ -947,6 +952,7 @@ class DataLakeWaveScheduler:
         *,
         degraded_datasets: tuple[str, ...] = (),
         only_strategy_ids: tuple[str, ...] | None = None,
+        only_portfolio_ids: frozenset[str] | None = None,
     ) -> bool:
         if self._on_eod_signal_ready is None:
             return False
@@ -958,6 +964,10 @@ class DataLakeWaveScheduler:
             accepts_degraded = has_var_kw or "degraded_datasets" in sig.parameters
             accepts_only_ids = has_var_kw or "only_strategy_ids" in sig.parameters
             kwargs: dict[str, object] = {}
+            if only_portfolio_ids is not None:
+                if not accepts_only_ids:
+                    raise DataError("Portfolio recovery requires a strategy filter")
+                kwargs["only_portfolio_ids"] = only_portfolio_ids
             if accepts_degraded:
                 kwargs["degraded_datasets"] = degraded_datasets
             if only_strategy_ids is not None and accepts_only_ids:
@@ -1002,6 +1012,10 @@ class DataLakeWaveScheduler:
                 event="wave2_eod_signal_error",
                 error=str(exc),
             )
+            if only_strategy_ids is not None:
+                # Individual packages commit before the callback finishes. Never
+                # publish a successful wave report for an interrupted batch.
+                raise
             return False
 
     def _run_wave_backup(
@@ -1098,19 +1112,29 @@ class DataLakeWaveScheduler:
         degraded_union = tuple(
             sorted({ds for d in ready_decisions for ds in d.degraded_datasets})
         )
-        triggered_signal = False
-        if spec.triggers_eod_signal:
-            to_emit = tuple(
-                d.strategy_id
-                for d in ready_decisions
-                if d.strategy_id not in already_emitted
+        to_emit = tuple(
+            d.strategy_id
+            for d in ready_decisions
+            if d.strategy_id not in already_emitted
+        )
+        pending_portfolios = (
+            self._pending_portfolio_ids_resolver(
+                already_emitted, frozenset(d.strategy_id for d in ready_decisions)
             )
-            if to_emit:
-                triggered_signal = self._trigger_eod_signal(
-                    target_date,
-                    degraded_datasets=degraded_union,
-                    only_strategy_ids=to_emit,
-                )
+            if self._pending_portfolio_ids_resolver is not None
+            else None
+        )
+        triggered_signal = False
+        if to_emit or pending_portfolios:
+            # An empty selection skips Paper and strategy writes, but still nets
+            # complete portfolios from same-day packages left by an earlier run.
+            triggered_signal = self._trigger_eod_signal(
+                target_date,
+                degraded_datasets=degraded_union,
+                only_strategy_ids=to_emit,
+                only_portfolio_ids=pending_portfolios,
+            )
+        if spec.triggers_eod_signal:
             if (
                 triggered_signal
                 and to_emit
@@ -1136,26 +1160,14 @@ class DataLakeWaveScheduler:
                     held=[d.strategy_id for d in held_decisions],
                     blocked_datasets=list(blocked_union),
                 )
-        elif spec.can_recover_eod_signal:
-            to_recover = tuple(
-                d.strategy_id
-                for d in ready_decisions
-                if d.strategy_id not in already_emitted
+        elif spec.can_recover_eod_signal and triggered_signal:
+            logger.info(
+                "Wave3 recovered pending EOD signals idempotently",
+                event="wave3_eod_signal_recovered",
+                target_date=target_date.isoformat(),
+                recovered_strategies=list(to_emit),
+                degraded_tier2=list(degraded_union),
             )
-            if to_recover:
-                triggered_signal = self._trigger_eod_signal(
-                    target_date,
-                    degraded_datasets=degraded_union,
-                    only_strategy_ids=to_recover,
-                )
-                if triggered_signal:
-                    logger.info(
-                        "Wave3 recovered held strategy signals idempotently",
-                        event="wave3_eod_signal_recovered",
-                        target_date=target_date.isoformat(),
-                        recovered_strategies=list(to_recover),
-                        degraded_tier2=list(degraded_union),
-                    )
         return triggered_signal, degraded_union, blocked_union, decisions
 
     def _evaluate_and_dispatch_eod_signal(
@@ -1732,25 +1744,27 @@ class DataLakeWaveScheduler:
             ]
             skipped = [o.dataset_key for o in outcomes if o.status == "skipped"]
 
-            (
-                triggered_signal,
-                degraded_signal_datasets,
-                blocked_tier1_datasets,
-                strategy_gate_decisions,
-            ) = self._evaluate_and_dispatch_eod_signal(
-                wave=wave, target_date=target_date, outcomes=outcomes
-            )
-            backup_created, backup_path, backup_status, backup_error = (
-                self._run_wave_backup()
-                if spec.runs_sqlite_backup
-                else (False, None, None, None)
-            )
-            self._maybe_run_weekly_reconcile(
-                wave=wave, target_date=target_date, only_datasets=only_datasets
-            )
-            self._maybe_audit_calendar_holes_after_wave3(
-                wave=wave, target_date=target_date, only_datasets=only_datasets
-            )
+            try:
+                (
+                    triggered_signal,
+                    degraded_signal_datasets,
+                    blocked_tier1_datasets,
+                    strategy_gate_decisions,
+                ) = self._evaluate_and_dispatch_eod_signal(
+                    wave=wave, target_date=target_date, outcomes=outcomes
+                )
+            finally:
+                backup_created, backup_path, backup_status, backup_error = (
+                    self._run_wave_backup()
+                    if spec.runs_sqlite_backup
+                    else (False, None, None, None)
+                )
+                self._maybe_run_weekly_reconcile(
+                    wave=wave, target_date=target_date, only_datasets=only_datasets
+                )
+                self._maybe_audit_calendar_holes_after_wave3(
+                    wave=wave, target_date=target_date, only_datasets=only_datasets
+                )
 
         return WaveRunReport(
             wave=wave,

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
@@ -40,7 +42,15 @@ from ditto_application.processes.strategy.track2_runner import (
     Track2RunRequest,
     run_strategy_track2,
 )
+from ditto_application.providers.lake import (
+    AppLakeProvider,
+    WaveSchedulerSignalContext,
+    WaveSchedulerSources,
+)
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
+from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.ingestion.wave_scheduler import DataLakeWaveScheduler
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -732,6 +742,9 @@ def test_wave2_defensive_etf_requires_a_visible_close_before_saving(
             ),
         )
         before = date(2025, 2, 7)
+        fx.reference_store.upsert_trading_calendar(
+            "SSE", [(before + timedelta(days=i), i == 0) for i in range(3)]
+        )
         with pytest.raises(AppProcessError, match="9001") as err:
             fx.wave2.generate_signal_package(spec, signal_date=before)
         assert err.value.details["signal_date"] == before.isoformat()
@@ -1237,6 +1250,184 @@ def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
         fx.close()
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "change", ["none", "active_version", "spec_hash", "trade_date"]
+)
+def test_wave3_reopens_and_writes_only_missing_portfolio(
+    tmp_path: Path, change: str
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=12)
+    day = fx.days[-2]
+    client = SQLiteClient(fx.pools[1])
+    paper = SqlitePaperSessionStore(client)
+    journal = SqliteAccountEventJournal(client)
+
+    backup = MagicMock(
+        return_value=MagicMock(
+            succeeded=True, archive_path=None, status="skipped_unchanged", error=None
+        )
+    )
+
+    def scheduler(pool: SQLitePool) -> DataLakeWaveScheduler:
+        strategies = SQLiteStrategySpecStore(pool)
+        signals = SQLiteEodSignalStore(pool)
+        automation = Wave2EodSignalAutomation(
+            stores=Wave2AutomationStores(
+                strategy_store=strategies,
+                signal_store=signals,
+                reference_store=fx.reference_store,
+                portfolio_store=SQLiteStrategyPortfolioStore(pool),
+                paper_store=paper,
+                account_journal=journal,
+            ),
+            panel_builder=fx.panel_builder,
+            lake_query=fx.lake_query,
+            operate_paper=OperatePaperSession(store=paper, account_journal=journal),
+            clock_fn=lambda: _NOW,
+        )
+        return AppLakeProvider().data_lake_wave_scheduler(
+            fx.reference_store,
+            fx.catalog_store,
+            LakePartitionWriter(
+                lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
+            ),
+            LakePartitionReader(lake_root=tmp_path / "lake"),
+            backup,
+            WaveSchedulerSources(
+                cn_bond_provider=MagicMock(),
+                source_settings=DataSourceSettings(),
+                fallback_guard=FuyaoEmergencyFallbackGuard(state_root=tmp_path),
+            ),
+            WaveSchedulerSignalContext(automation, strategies, signals),
+        )
+
+    try:
+        pool = fx.pools[0]
+        portfolios = SQLiteStrategyPortfolioStore(pool)
+        portfolios.init_schema()
+        for sid in ("a", "b", "c"):
+            fx.strategy_store.save(_make_spec(sid))
+        for offset, pid in enumerate(("first", "missing", "independent")):
+            portfolios.create(
+                StrategyPortfolio(
+                    portfolio_id=pid,
+                    name=pid,
+                    weighting_mode="fixed",
+                    members=tuple(
+                        StrategyPortfolioMember(sid, fixed_weight=0.5)
+                        for sid in (("b", "c") if pid == "independent" else ("a", "b"))
+                    ),
+                    created_at=_NOW - timedelta(days=offset),
+                    updated_at=_NOW - timedelta(days=offset),
+                )
+            )
+        pool.get_connection().execute("""
+            CREATE TEMP TRIGGER interrupt_package BEFORE INSERT ON eod_signal_package
+            WHEN NEW.strategy_id = 'portfolio:missing'
+            BEGIN SELECT RAISE(ABORT, 'portfolio write interrupted'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="portfolio write interrupted"):
+            scheduler(pool).run_wave("wave2", target_date=day, only_datasets=())
+        with pytest.raises(sqlite3.IntegrityError, match="portfolio write interrupted"):
+            scheduler(pool).run_wave("wave3", target_date=day, only_datasets=())
+        backup.assert_called_once()
+        pool.close_all()
+
+        reopened = SQLitePool(str(tmp_path / "metadata.sqlite"))
+        fx.pools.append(reopened)
+        signals = SQLiteEodSignalStore(reopened)
+        before = {p.strategy_id: p for p in signals.list_by_date(day)}
+        assert set(before) == {"a", "b", "c", "portfolio:first"}
+        if change == "spec_hash":
+            before["a"] = signals.save_package(replace(before["a"], spec_hash="0" * 64))
+        reopened.get_connection().execute("""
+            CREATE TEMP TRIGGER forbid_reissue BEFORE INSERT ON eod_signal_package
+            WHEN NEW.strategy_id NOT IN ('portfolio:missing', 'portfolio:independent')
+            BEGIN SELECT RAISE(ABORT, 'already issued'); END
+        """)
+        fresh = scheduler(reopened)
+        blocked_bar = IngestionRunInput(
+            wave="wave3", dataset_key="eq_bar_daily", status="failed", target_date=day
+        )
+        fx.catalog_store.record_ingestion_run(blocked_bar)
+        blocked = fresh.run_wave("wave3", target_date=day, only_datasets=())
+        assert not blocked.triggered_downstream_signal
+        assert {p.strategy_id: p for p in signals.list_by_date(day)} == before
+        fx.catalog_store.record_ingestion_run(replace(blocked_bar, status="success"))
+        if change == "active_version":
+            strategies = SQLiteStrategySpecStore(reopened)
+            assert strategies.clone_latest("a", now=_NOW) is not None
+            activated = strategies.activate_version("a", now=_NOW)
+            assert activated is not None
+            assert activated.version == 2
+        elif change == "trade_date":
+            next_day = fx.days[-1]
+            fx.reference_store.upsert_trading_calendar(
+                "SSE", [(next_day, False), (next_day + timedelta(days=1), True)]
+            )
+        if change != "none":
+            with pytest.raises(AppProcessError, match="成员信号"):
+                fresh.run_wave("wave3", target_date=day, only_datasets=())
+            kept = {p.strategy_id: p for p in signals.list_by_date(day)}
+            if change != "trade_date":
+                assert (
+                    kept.pop("portfolio:independent").intended_trade_date == fx.days[-1]
+                )
+            assert kept == before
+            return
+
+        retry = fresh.run_wave("wave3", target_date=day, only_datasets=())
+        assert retry.triggered_downstream_signal
+        after = {p.strategy_id: p for p in signals.list_by_date(day)}
+        assert after.pop("portfolio:missing").intended_trade_date == fx.days[-1]
+        assert after.pop("portfolio:independent").intended_trade_date == fx.days[-1]
+        assert after == before
+        repeat = fresh.run_wave("wave3", target_date=day, only_datasets=())
+        assert not repeat.triggered_downstream_signal
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_wave2_requires_a_complete_calendar_before_publishing(tmp_path: Path) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, start=date(2025, 9, 29), num_days=3)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        day = daily.signal_date
+        fx.reference_store.upsert_trading_calendar("SSE", [(fx.days[2], False)])
+        spec = _make_spec(
+            "holiday-cash", regime=RegimeExitBlock(macro_regime_filter="defensive_cash")
+        )
+
+        def net() -> tuple[EodSignalPackage, ...]:
+            return auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(day),
+                pkg_by_strategy={daily.strategy_id: daily},
+            )
+
+        # No following session, then a later open with a hole in the holiday.
+        reopen = date(2025, 10, 9)
+        for next_open in (None, reopen):
+            if next_open:
+                fx.reference_store.upsert_trading_calendar("SSE", [(next_open, True)])
+            with pytest.raises(AppProcessError, match="下一交易日"):
+                net()
+            with pytest.raises(AppProcessError, match="下一交易日"):
+                fx.wave2.generate_signal_package(spec, signal_date=day)
+            assert fx.signal_store.list_by_date(day) == ()
+        fx.reference_store.upsert_trading_calendar(
+            "SSE", [(date(2025, 10, d), False) for d in range(2, 9)]
+        )
+        cash = fx.wave2.generate_signal_package(spec, signal_date=day)
+        assert not cash.items
+        assert cash.intended_trade_date == reopen
+        (netted,) = net()
+        assert netted.intended_trade_date == reopen
+    finally:
+        fx.close()
+
+
 @pytest.mark.pit
 def test_netting_never_promotes_pre_open_to_post_close(tmp_path: Path) -> None:
     fx = _seed_cross_asset_lake(tmp_path, num_days=3)
@@ -1646,5 +1837,22 @@ def test_wave2_on_eod_signal_ready_exercises_kill_switch_and_gates_buys(
         assert saved_pkgs[0].regime_active is False
         assert "kill_switch" in saved_pkgs[0].regime_note
         assert all(item.direction != "buy" for item in saved_pkgs[0].items)
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_empty_portfolio_run_does_not_require_a_future_session(tmp_path: Path) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        assert SQLiteStrategyPortfolioStore(fx.pools[0]).delete("mixed")
+        assert (
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(fx.days[-1]),
+                pkg_by_strategy={daily.strategy_id: daily},
+            )
+            == ()
+        )
     finally:
         fx.close()
