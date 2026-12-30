@@ -250,6 +250,29 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		expect(await screen.findByText(/行业热力图暂时无法读取/)).toBeVisible();
 		expect(screen.queryByText(/共 2 个行业/)).toBeNull();
 	});
+	it("skips abandoned overview work on immediate drill-down and still reads the selected detail", async () => {
+		const calls: string[] = [];
+		const record = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.searchParams.has("projection") || url.pathname.endsWith("/industry-heatmap")) {
+				calls.push(`${url.pathname.split("/").at(-1)}/${url.searchParams.get("projection") ?? "full"}`);
+			}
+		};
+		server.events.on("request:start", record);
+		vi.useFakeTimers();
+		try {
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await act(async () => vi.advanceTimersByTimeAsync(40));
+			expect(screen.queryByText(/暂无 ETF 轮动数据|暂无申万行业热力数据|没有共同有效的基准日/)).toBeNull();
+			fireEvent.click(screen.getByTestId("markets-view-tab-industry"));
+			await act(async () => vi.advanceTimersByTimeAsync(500));
+			expect(screen.getByTestId("industry-area-amount")).toBeVisible();
+			expect(calls).toEqual(["industry-heatmap/full"]);
+		} finally {
+			vi.useRealTimers();
+			server.events.removeListener("request:start", record);
+		}
+	});
 	it("opens only the three projections and caches each separately from its detail", async () => {
 		const calls: string[] = [];
 		function record({ request }: { request: Request }) {

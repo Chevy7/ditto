@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { type ResearchStudyDraftResponse, studyContext, studyQuestion } from "@/entities/query-clock";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { FactorMaskConfig, FactorPreprocessConfig, MacroRegimeDimensionParam } from "../api/factor-lab";
@@ -8,6 +7,7 @@ export type StudyProcessing = {
 	readonly preprocess: FactorPreprocessConfig;
 	readonly regime_dimension: MacroRegimeDimensionParam;
 	readonly member_digest: string | null;
+	readonly member_count: number | null;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -98,29 +98,4 @@ export function studyInputs(draft: ResearchStudyDraftResponse) {
 					? "原掩码、预处理或环境维度未完整记录"
 					: null;
 	return { holdingPeriod, processing, issue, market, memberDigest: origin["member_digest"] } as const;
-}
-
-/** The snapshot holds a bounded fingerprint, never a second copy of every security. */
-export function useMemberDigest(members: string) {
-	const [result, setResult] = useState<{ members: string; digest: string | null } | null>(null);
-	useEffect(() => {
-		if (!members) return;
-		let active = true;
-		const compute = async () => {
-			const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(members));
-			return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
-		};
-		void compute().then(
-			(digest) => {
-				if (active) setResult({ members, digest });
-			},
-			() => {
-				if (active) setResult({ members, digest: null });
-			},
-		);
-		return () => {
-			active = false;
-		};
-	}, [members]);
-	return !members ? null : result?.members === members ? result.digest : undefined;
 }

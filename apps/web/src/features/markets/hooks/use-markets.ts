@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { type QueryClockKey, selectQueryClockKey, useQueryClockStore } from "@/features/shell";
-import type { MarketProjection } from "../api/markets";
 import { liveMarketOverviewQueryOptions } from "../queries/live-overview";
 import { marketsKeys, marketsQueries } from "../queries/markets-queries";
 
@@ -50,9 +49,23 @@ export function useLiveMarketOverview(enabled = true) {
 	);
 }
 
-export function useMacroOverview(lookbackYears = 10) {
+// Keep the global board and market context live. Only the three overview scans
+// wait one interaction budget, so a direct drill-down never queues them first.
+const OVERVIEW_DWELL_MS = 100;
+
+export function useMarketOverviewQueries(lookbackYears: number) {
 	const clock = useActiveClockKey();
-	return useQuery(marketsQueries.macroOverview(lookbackYears, clock));
+	const [settled, setSettled] = useState<QueryClockKey>();
+	useEffect(() => {
+		if (!clock.asOfDate) return;
+		const timer = window.setTimeout(() => setSettled(clock), OVERVIEW_DWELL_MS);
+		return () => window.clearTimeout(timer);
+	}, [clock]);
+	const enabled = settled === clock;
+	const macroQuery = useQuery(marketsQueries.macroOverview(lookbackYears, clock, enabled));
+	const industryQuery = useQuery(marketsQueries.industry(clock, enabled, "overview"));
+	const etfQuery = useQuery(marketsQueries.etf(clock, enabled, "overview"));
+	return { hasClock: !!clock.asOfDate, macroQuery, industryQuery, etfQuery };
 }
 
 export function useMacroQuadrants(lookbackYears = 10, enabled = true) {
@@ -60,12 +73,12 @@ export function useMacroQuadrants(lookbackYears = 10, enabled = true) {
 	return useQuery(marketsQueries.macro(lookbackYears, clock, enabled));
 }
 
-export function useIndustryHeatmap(projection: MarketProjection = "full") {
+export function useIndustryHeatmap() {
 	const clock = useActiveClockKey();
-	return useQuery(marketsQueries.industry(clock, true, projection));
+	return useQuery(marketsQueries.industry(clock));
 }
 
-export function useEtfRotation(projection: MarketProjection = "full") {
+export function useEtfRotation() {
 	const clock = useActiveClockKey();
-	return useQuery(marketsQueries.etf(clock, true, projection));
+	return useQuery(marketsQueries.etf(clock));
 }

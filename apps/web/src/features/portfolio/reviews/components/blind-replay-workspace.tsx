@@ -25,6 +25,7 @@ export interface BlindReplayWorkspaceProps {
 	readonly instrumentLabel?: string | undefined;
 	readonly entryDate: string;
 	readonly cutoff: string;
+	readonly paused: boolean;
 	readonly onExit: () => void;
 }
 
@@ -83,6 +84,7 @@ export function BlindReplayWorkspace({
 	instrumentLabel,
 	entryDate,
 	cutoff,
+	paused,
 	onExit,
 }: BlindReplayWorkspaceProps) {
 	const queryClient = useQueryClient();
@@ -148,10 +150,10 @@ export function BlindReplayWorkspace({
 	});
 
 	useEffect(() => {
-		if (initStartedRef.current) return;
+		if (paused || initStartedRef.current) return;
 		initStartedRef.current = true;
 		createMutation.mutate();
-	}, [createMutation]);
+	}, [createMutation, paused]);
 
 	const stepMutation = useMutation({
 		mutationFn: ({
@@ -251,6 +253,7 @@ export function BlindReplayWorkspace({
 
 	// Global `[` / `]` bar stepping inside full-canvas blind replay (ignore while typing in inputs)
 	useEffect(() => {
+		if (paused) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			const target = event.target;
 			if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
@@ -266,7 +269,7 @@ export function BlindReplayWorkspace({
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [handleStepDelta]);
+	}, [handleStepDelta, paused]);
 
 	const stepView = session?.step_view ?? null;
 	// Defense-in-depth anti-peeking filter on client: strictly never render bars > current_step before lock
@@ -305,6 +308,15 @@ export function BlindReplayWorkspace({
 
 	const futureMaskX = PAD_X + safeVisibleBars.length * slotW;
 	const futureMaskW = Math.max(0, SVG_W - PAD_X - futureMaskX);
+
+	if (paused) {
+		return (
+			<section className="flex min-h-screen flex-col items-center justify-center gap-3 bg-(--surface-canvas) text-sm text-(--text-primary)">
+				<p role="alert">业务时钟暂不可用，盲测已暂停。恢复后将核对原成交和行情截止日。</p>
+				<Button onClick={onExit}>退出盲测并放弃未提交的草稿</Button>
+			</section>
+		);
+	}
 
 	return (
 		<section

@@ -88,6 +88,7 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 				tradeRef="TRD-001"
 				instrumentId={100001}
 				entryDate="2026-09-18"
+				paused={false}
 				cutoff="2026-09-18"
 				onExit={() => {}}
 			/>,
@@ -147,6 +148,7 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 					tradeRef="TRD-001"
 					instrumentId={100001}
 					entryDate="2026-09-18"
+					paused={false}
 					cutoff="2026-09-18"
 					onExit={() => {}}
 				/>,
@@ -193,6 +195,7 @@ describe("BlindReplayWorkspace regression guards (#17-UI)", () => {
 				tradeRef="TRD-001"
 				instrumentId={100001}
 				entryDate="2026-09-18"
+				paused={false}
 				cutoff="2026-09-18"
 				onExit={() => {}}
 			/>,

@@ -1074,6 +1074,15 @@ export function StrategyStudioPage({
 						edited={dirty}
 						startDate={startDate}
 						endDate={endDate}
+						anchorDate={anchorDate}
+						onApplyDates={
+							activationLocked || runningKind !== null || !startReady || !endReady
+								? null
+								: (start, end) => {
+										setStartDate(start);
+										setEndDate(end);
+									}
+						}
 						initialStudyId={initialStudyId}
 						initialMonth={initialMonth}
 					/>

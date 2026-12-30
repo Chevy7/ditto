@@ -14,6 +14,7 @@ import {
 import { type BarPeriod, type CockpitBar, formatExportTime } from "@/components/chart/cockpit/chart-data";
 import type { EtfNavResponse } from "../api/indicator-overlays";
 import type { BarAdjustment, InstrumentChart } from "../api/instrument-workspace";
+import { MINUTE_PRICE_NOTE } from "../model/chart-quote";
 import type { chartVisit } from "../stores/chart-session";
 import { InstrumentChartMultiLayout } from "./instrument-chart-multi-layout";
 import type { ChartBenchmarkKey, ChartLayoutMode } from "./instrument-chart-toolbar";
@@ -166,7 +167,7 @@ export function InstrumentChartCanvas({
 	// Replay exports stop at the last visible bar. The end of a forming bar
 	// is still in the future, so its price only represents the fetched snapshot.
 	const lastMinute = (usingIntraday ? visibleBars : intradayBars)?.at(-1);
-	const minuteSource = `${intradaySource ?? "分钟线"} · ${minuteLabel} · ${lastMinute?.isComplete ? "已完柱" : "未完柱"}（日内缓存，非盘后定稿）`;
+	const minuteSource = `${intradaySource ?? "分钟线"} · ${minuteLabel} · ${lastMinute?.isComplete ? "已完柱" : "未完柱"}（日内缓存，非盘后定稿）· ${MINUTE_PRICE_NOTE}`;
 	const minuteAsOf = lastMinute?.isComplete ? formatExportTime(lastMinute.time) : (intradayFetchedAt ?? null);
 
 	const primaryChartNode = (

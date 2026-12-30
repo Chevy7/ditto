@@ -31,6 +31,7 @@ __all__ = [
     "compute_trailing_return",
     "compute_ytd_return",
     "etf_ranking_bars",
+    "etf_ranking_candidates",
     "latest_visible_etf_nav",
     "latest_visible_unit_nav_for_date",
     "resolve_lagged_etf_premium",
@@ -355,11 +356,69 @@ def etf_ranking_bars(bars: pl.DataFrame) -> pl.DataFrame:
     return ordered[keep]
 
 
+def _consistent_prices(
+    closes: list[float], adjustments: list[float | None]
+) -> list[float]:
+    """Use raw closes only if no usable close ever had an adjustment."""
+    if all(adj is None for adj in adjustments):
+        return closes
+    suffix: list[float] = []
+    for close, adj in zip(reversed(closes), reversed(adjustments), strict=True):
+        if adj is None:
+            break
+        suffix.append(close * adj)
+    suffix.reverse()
+    return suffix
+
+
+def etf_ranking_candidates(
+    ranked: pl.DataFrame, day: date, *, limit: int
+) -> tuple[int, set[int]]:
+    """
+    Count current quotes and retain every possible winner including ties.
+
+    Input is the chronological PIT window from etf_ranking_bars. Only the
+    original rotation calculation resolves ties by group, slope, amount and ID.
+    """
+    close = pl.col("close")
+    factor = pl.col("adj_factor")
+    usable = close.is_finite() & (close > 0) & pl.col("trade_date").is_not_null()
+    current = (
+        ranked.group_by("instrument_id")
+        .agg(
+            ((pl.col("trade_date") == day) & usable).last().alias("quoted"),
+            (pl.col("adj_status") == _ADJ_QUARANTINED_STATUS).any().alias("jump"),
+            close.filter(usable).alias("closes"),
+            pl.when(factor.is_finite() & (factor > 0))
+            .then(factor)
+            .filter(usable)
+            .alias("factors"),
+        )
+        .filter("quoted")
+    )
+    scores: dict[int, float] = {}
+    for iid, _, jump, closes, factors in current.iter_rows():
+        rate = (
+            None
+            if jump
+            else compute_trailing_return(
+                _consistent_prices(closes, factors), _RET_20D_LOOKBACK
+            )
+        )
+        scores[iid] = rate if rate is not None else -math.inf
+    if len(scores) <= limit or any(math.isnan(rate) for rate in scores.values()):
+        return len(scores), set(scores)
+    cutoff = sorted(scores.values(), reverse=True)[limit - 1]
+    return len(scores), {iid for iid, rate in scores.items() if rate >= cutoff}
+
+
 def build_consistent_etf_price_series(
     history: Sequence[Mapping[str, object]],
 ) -> list[tuple[date, float]]:
     """Build contiguous adjusted-close suffix (or raw-close series if unadjusted)."""
-    valid_rows: list[tuple[date, float, float | None]] = []
+    days: list[date] = []
+    closes: list[float] = []
+    adjustments: list[float | None] = []
     for row in history:
         td = row.get("trade_date")
         c_v = _safe_float(row.get("close"))
@@ -367,18 +426,11 @@ def build_consistent_etf_price_series(
         if not isinstance(td, date) or c_v is None or c_v <= 0.0:
             continue
         pos_adj = adj_v if (adj_v is not None and adj_v > 0.0) else None
-        valid_rows.append((td, c_v, pos_adj))
-    if not valid_rows:
-        return []
-    if all(adj is None for _, _, adj in valid_rows):
-        return [(td, c_v) for td, c_v, _ in valid_rows]
-    suffix: list[tuple[date, float]] = []
-    for td, c_v, adj_v in reversed(valid_rows):
-        if adj_v is None:
-            break
-        suffix.append((td, c_v * adj_v))
-    suffix.reverse()
-    return suffix
+        days.append(td)
+        closes.append(c_v)
+        adjustments.append(pos_adj)
+    prices = _consistent_prices(closes, adjustments)
+    return list(zip(days[len(days) - len(prices) :], prices, strict=True))
 
 
 @dataclass(frozen=True, slots=True)

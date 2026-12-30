@@ -219,6 +219,9 @@ def test_dual_caliber_ew_vs_vw_missing_executed_at_honesty_bootstrap_and_n20() -
 
     # Explicit orthogonality note separating Intraday TCA from daily 4/8-step waterfall
     assert "VWAP" in rep1.orthogonality_note
+    assert "分笔" in rep1.orthogonality_note
+    assert "5 分钟典型价" in rep1.orthogonality_note
+    assert "估算" in rep1.orthogonality_note
     assert (
         "waterfall" in rep1.orthogonality_note.lower()
         or "瀑布" in rep1.orthogonality_note

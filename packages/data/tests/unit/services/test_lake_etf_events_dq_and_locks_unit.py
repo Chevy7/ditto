@@ -1085,16 +1085,18 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
         ("20260601", "20260601"),
         ("20260602", "20260602"),
     ]
-    # Same-PK split rows for 股东A summed: 10+5 = 15, 股东B = 20.
+    # Different quantities do not identify independent tranches. Retain
+    # both holders, including the single 20-share lot for 股东B.
     day1 = out.filter(pl.col("unlock_date") == date(2026, 6, 1)).sort("holder_name")
     assert day1.height == 2
-    assert day1["unlock_shares"].to_list() == pytest.approx([15.0, 20.0])
+    assert day1["unlock_shares"].to_list() == [None, 20.0]
+    assert day1["unlock_share_ratio"].to_list() == [None, 0.02]
 
     # Consumer aggregation collapses per (instrument_id, unlock_date) cleanly.
     agg = aggregate_share_float_by_unlock_date(out).sort("unlock_date")
     assert agg.height == 2
-    assert agg["unlock_shares"][0] == pytest.approx(35.0)
-    assert agg["unlock_share_ratio"][0] == pytest.approx(0.035)
+    assert agg["unlock_shares"].to_list() == [None, None]
+    assert agg["unlock_share_ratio"].to_list() == [None, None]
 
 
 @pytest.mark.unit
@@ -2223,13 +2225,19 @@ def test_missing_ratio_preserves_only_plausible_known_quantity(
         (
             ["甲", "甲", "乙"],
             [60, None, 40],
-            [(50.0, None), (50.0, 0.40)],
-            (100.0, None),
+            [(None, None), (50.0, 0.40)],
+            (None, None),
         ),
         (["甲"] * 3, [101, None, 0], [(None, None)], (None, None)),
         (["甲"] * 3, [60, None, 41], [(None, None)], (None, None)),
-        (["甲"] * 3, [60, None, 40], [(100.0, None)], (100.0, None)),
-        (["甲"] * 3, [60, 0, 41], [(100.0, 1.01)], (None, None)),
+        (["甲"] * 3, [60, None, 40], [(None, None)], (None, None)),
+        (["甲"] * 3, [60, 0, 41], [(None, None)], (None, None)),
+        (
+            ["甲", "乙", "丙"],
+            [60, None, 40],
+            [(20.0, 0.6), (30.0, None), (50.0, 0.40)],
+            (100.0, None),
+        ),
         (
             ["甲", "乙", "丙"],
             [60, None, 41],
@@ -2446,6 +2454,136 @@ def test_same_key_repeated_unlock_quantity_is_not_evidence_of_a_split(
         None,
         None,
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("by_announcement", [True, False])
+@pytest.mark.parametrize(
+    ("holders", "shares", "ratios"),
+    [
+        # A single holder had just 7,312,500 shares released in the filing.
+        ("AA", [125_000_000, 62_000_000], [7.2337, 3.5879]),
+        # A second set of six rows would inflate 1,425,000 to 5,530,000.
+        (
+            "ABCDEF" * 2,
+            [
+                2_805_000,
+                306_000,
+                300_000,
+                280_000,
+                264_000,
+                150_000,
+                450_000,
+                229_500,
+                225_000,
+                210_000,
+                198_000,
+                112_500,
+            ],
+            [
+                3.1862,
+                0.3476,
+                0.3408,
+                0.3181,
+                0.2999,
+                0.1704,
+                0.5112,
+                0.2607,
+                0.2556,
+                0.2385,
+                0.2249,
+                0.1278,
+            ],
+        ),
+        ("AA", [10_904_188.5, 10_904_189], [1.8723, 1.8723]),
+        ("AA", [10, 15], [2.0, 3.0]),
+        ("AA", [None, None], [2.0, 3.0]),
+    ],
+)
+def test_unverified_lots_never_create_a_large_unlock(
+    tmp_path: Path,
+    by_announcement: bool,
+    holders: str,
+    shares: list[float | None],
+    ratios: list[float],
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+    raw = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ"] * len(holders),
+            "ann_date": ["20261120"] * len(holders),
+            "float_date": ["20261125"] * len(holders),
+            "float_share": shares,
+            "float_ratio": ratios,
+            "holder_name": list(holders),
+            "share_type": ["首发原始股"] * len(holders),
+        }
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return raw if by_announcement else raw.reverse()
+
+    day = date(2026, 11, 20 if by_announcement else 25)
+    result = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=day,
+        end_date=day,
+        options=ShareFloatFetchOptions(by_ann_date=by_announcement),
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    assert set(result["holder_name"]) == set(holders)
+    assert aggregate_share_float_by_unlock_date(result).select(fields).rows() == [
+        (None, None)
+    ]
+    assert result.select(fields).rows() == [(None, None)] * len(set(holders))
+
+
+@pytest.mark.unit
+def test_independent_unlocks_keep_the_threshold_and_other_dates(tmp_path: Path) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 5,
+                    "ann_date": ["20261120"] * 5,
+                    "float_date": ["20261125"] * 3 + ["20261126"] * 2,
+                    "float_share": [10, 15, 0, 10, 15],
+                    "float_ratio": [2.0, 3.0, 0.0, 2.0, 3.0],
+                    "holder_name": ["A", "B", "B", "A", "A"],
+                    "share_type": ["首发"] * 5,
+                }
+            )
+
+    result = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=date(2026, 11, 20),
+        end_date=date(2026, 11, 20),
+        options=ShareFloatFetchOptions(by_ann_date=True),
+    )
+    totals = aggregate_share_float_by_unlock_date(result).sort("unlock_date")
+    assert totals.select("unlock_shares", "unlock_share_ratio").rows() == [
+        (25.0, 0.05),
+        (None, None),
+    ]
 
 
 @pytest.mark.unit

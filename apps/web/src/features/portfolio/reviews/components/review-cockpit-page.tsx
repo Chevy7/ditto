@@ -26,6 +26,15 @@ const LazyMarkdownReportModal = lazy(() =>
 	import("./review-markdown-report-modal").then((module) => ({ default: module.ReviewMarkdownReportModal })),
 );
 
+interface ReplaySelection {
+	readonly accountKind: "manual" | "paper";
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly historical: boolean;
+	readonly exitDate: TradeReplayMetricsResponse["exit_date"];
+	readonly sample: Omit<BlindReplayWorkspaceProps, "onExit" | "paused">;
+}
+
 export type { ReviewInstrumentLabel, ReviewStrategyOption };
 
 export interface ReviewCockpitPageProps {
@@ -52,7 +61,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const rc = useReviewCockpit(props);
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
-	const [sample, setSample] = useState<Omit<BlindReplayWorkspaceProps, "onExit"> | null>(null);
+	const [selection, setSelection] = useState<ReplaySelection | null>(null);
 	const replayCutoff = props.clockSyncFailed ? null : rc.replayCutoff;
 	const eligibleTrades = useMemo(
 		() =>
@@ -73,21 +82,48 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 		[rc.tradeRecord, rc.startDate, replayCutoff],
 	);
 	const seed = eligibleTrades?.[0];
+	// A clock outage can pause this session. A new ledger scope or a missing
+	// original trade must never inherit the previous session's decisions.
+	const sample = selection?.sample;
 	const activeSample =
-		sample && sample.accountId === rc.effectiveAccountId && sample.cutoff === replayCutoff ? sample : null;
+		selection &&
+		sample &&
+		cockpit &&
+		selection.accountKind === rc.activeAccountKind &&
+		selection.historical === rc.isHistoricalReadOnly &&
+		selection.startDate === rc.startDate &&
+		selection.endDate === rc.endDate &&
+		sample.accountId === rc.effectiveAccountId &&
+		(!replayCutoff || sample.cutoff === replayCutoff) &&
+		rc.tradeRecord?.trades.some(
+			(t) =>
+				t.trade_id === sample.tradeRef &&
+				t.instrument_id === sample.instrumentId &&
+				t.entry_date === sample.entryDate &&
+				t.exit_date === selection.exitDate,
+		)
+			? sample
+			: null;
 	useEffect(() => {
-		if (sample && !activeSample) setSample(null);
-	}, [sample, activeSample]);
+		if (selection && !activeSample) setSelection(null);
+	}, [selection, activeSample]);
 	const openBlindReplay =
 		cockpit && rc.effectiveAccountId && replayCutoff && seed
 			? () =>
-					setSample({
-						accountId: rc.effectiveAccountId,
-						tradeRef: seed.trade_id,
-						entryDate: seed.entry_date,
-						cutoff: replayCutoff,
-						instrumentId: seed.instrument_id,
-						instrumentLabel: `${seed.ticker} ${seed.name}`,
+					setSelection({
+						accountKind: rc.activeAccountKind,
+						startDate: rc.startDate,
+						endDate: rc.endDate,
+						historical: rc.isHistoricalReadOnly,
+						exitDate: seed.exit_date,
+						sample: {
+							accountId: rc.effectiveAccountId,
+							tradeRef: seed.trade_id,
+							entryDate: seed.entry_date,
+							cutoff: replayCutoff,
+							instrumentId: seed.instrument_id,
+							instrumentLabel: `${seed.ticker} ${seed.name}`,
+						},
 					})
 			: undefined;
 	const linkedTradeId =
@@ -301,7 +337,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					</div>
 				}
 			>
-				<LazyBlindReplayWorkspace {...activeSample} onExit={() => setSample(null)} />
+				<LazyBlindReplayWorkspace {...activeSample} paused={!replayCutoff} onExit={() => setSelection(null)} />
 			</Suspense>
 		);
 	}

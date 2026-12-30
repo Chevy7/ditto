@@ -1,3 +1,5 @@
+import { formatLevelPrice } from "@/lib/format-market";
+
 export interface BootstrapCi95ViewModel {
 	readonly point_estimate: number;
 	readonly lower: number;
@@ -118,9 +120,15 @@ const VA_LABEL: Readonly<Record<TradeIntradayTcaViewModel["fill_va_position"], s
 	unavailable: "—",
 };
 
+const VWAP_LABEL: Readonly<Record<TradeIntradayTcaViewModel["vwap_caliber"], string>> = {
+	tick_exact: "分笔估算",
+	bar_5m_typical: "5 分钟典型价估算",
+	unavailable: "无可用基准",
+};
+
 /**
  * A-share T+1 Dual-Caliber Intraday TCA Card:
- * - Orthogonal Overnight Gap / vs-Open / Value- & Equal-Weighted vs Real Tick VWAP Alpha
+ * - Orthogonal Overnight Gap / vs-Open / Value- & Equal-Weighted vs Estimated VWAP
  * - Bootstrap 95% CI + N<20 warning + `with_executed_at_count / total_trades` coverage
  * - T+0 lock-in 5m MAE/MFE (% & R) + 5 session buckets + 3-part cost breakdown + orthogonality note
  */
@@ -148,15 +156,15 @@ export function IntradayTcaCard({
 
 	return (
 		<section
-			aria-label="A 股 T+1 日内执行 TCA 分析"
+			aria-label="日内执行 TCA 分析"
 			data-testid="intraday-tca-card"
 			className="space-y-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
 		>
 			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
 				<div>
-					<h3 className="text-sm font-semibold text-(--text-primary)">A 股 T+1 日内执行 TCA（真实逐笔 VWAP 口径）</h3>
+					<h3 className="text-sm font-semibold text-(--text-primary)">日内执行 TCA（VWAP 估算）</h3>
 					<p className="mt-0.5 font-data text-xs text-(--text-tertiary)">
-						区间 {tca.start_date} ~ {tca.end_date} · 样本 N={tca.total_trades} ·{" "}
+						区间 {tca.start_date} ~ {tca.end_date} · VWAP 样本 {tca.vwap_sample_count}/{tca.total_trades} ·{" "}
 						<strong className="text-(--text-primary)">
 							{tca.with_executed_at_count}/{tca.total_trades} 笔含成交时刻
 						</strong>
@@ -166,11 +174,17 @@ export function IntradayTcaCard({
 					</p>
 				</div>
 				<div className="font-data tabular-nums text-(--text-secondary)">
-					三段汇总：价差 <strong>{fmtSignedCny(tca.total_price_diff_cny)}</strong> − 费用{" "}
-					<strong>¥{tca.total_fees_cny.toFixed(2)}</strong> = 费后超额{" "}
-					<strong className={tca.total_net_excess_cny >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"}>
-						{fmtSignedCny(tca.total_net_excess_cny)}
-					</strong>
+					{tca.vwap_sample_count > 0 ? (
+						<>
+							VWAP 样本价差 <strong>{fmtSignedCny(tca.total_price_diff_cny)}</strong> − 样本费用{" "}
+							<strong>¥{tca.total_fees_cny.toFixed(2)}</strong> = 费后超额{" "}
+							<strong className={tca.total_net_excess_cny >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"}>
+								{fmtSignedCny(tca.total_net_excess_cny)}
+							</strong>
+						</>
+					) : (
+						"无可用 VWAP 样本，无法汇总费后超额"
+					)}
 				</div>
 			</header>
 
@@ -219,13 +233,13 @@ export function IntradayTcaCard({
 				>
 					ℹ {tca.orthogonality_note}
 				</p>
-				{(tca.insufficient_sample_warning || tca.total_trades < 20) && (
+				{(tca.insufficient_sample_warning || tca.vwap_sample_count < 20) && (
 					<p
 						role="status"
 						data-testid="intraday-tca-sample-warning"
 						className="rounded-(--radius-3) border border-(--feedback-banner-warning-border) bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
 					>
-						⚠ {tca.insufficient_sample_message ?? `样本不足（N=${tca.total_trades} < 20），仅供个案复核`}
+						⚠ {tca.insufficient_sample_message ?? `样本不足（N=${tca.vwap_sample_count} < 20），仅供个案复核`}
 					</p>
 				)}
 			</div>
@@ -247,7 +261,7 @@ export function IntradayTcaCard({
 					<p className="mt-0.5 text-xs text-(--text-tertiary)">开盘价 → 成交价</p>
 				</div>
 				<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5">
-					<p className="text-xs text-(--text-tertiary)">金额加权 vs 真实 VWAP</p>
+					<p className="text-xs text-(--text-tertiary)">金额加权 vs 估算 VWAP</p>
 					<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--brand-accent)">
 						{fmtSignedBps(tca.value_weighted_vs_vwap_bps)}
 					</p>
@@ -256,7 +270,7 @@ export function IntradayTcaCard({
 					</p>
 				</div>
 				<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5">
-					<p className="text-xs text-(--text-tertiary)">等权 vs 真实 VWAP</p>
+					<p className="text-xs text-(--text-tertiary)">等权 vs 估算 VWAP</p>
 					<p className="mt-1 font-data text-base font-semibold tabular-nums text-(--text-primary)">
 						{fmtSignedBps(tca.equal_weighted_vs_vwap_bps)}
 					</p>
@@ -408,7 +422,11 @@ export function IntradayTcaCard({
 												{trade.trade_date} {trade.has_exact_timestamp && trade.executed_at ? trade.executed_at : "缺失"}
 											</td>
 											<td className="px-2 py-1.5 text-right text-(--text-primary)">
-												{trade.fill_price.toFixed(2)} / {trade.day_vwap != null ? trade.day_vwap.toFixed(2) : "—"}
+												{formatLevelPrice(trade.fill_price, 2)} /{" "}
+												{trade.vwap_caliber === "unavailable" ? "—" : (trade.day_vwap?.toFixed(4) ?? "—")}{" "}
+												<span className="block text-(--text-secondary)">
+													{VWAP_LABEL[trade.day_vwap == null ? "unavailable" : trade.vwap_caliber]}
+												</span>
 											</td>
 											<td className="px-2 py-1.5 text-right text-(--text-primary)">
 												{fmtSignedCny(trade.price_diff_cny)}
@@ -416,10 +434,14 @@ export function IntradayTcaCard({
 											<td className="px-2 py-1.5 text-right text-(--text-tertiary)">¥{trade.fees_cny.toFixed(2)}</td>
 											<td
 												className={`px-2 py-1.5 text-right font-medium ${
-													(trade.net_excess_cny ?? 0) >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"
+													trade.net_excess_cny == null
+														? "text-(--text-secondary)"
+														: trade.net_excess_cny >= 0
+															? "text-(--market-up-fg)"
+															: "text-(--market-down-fg)"
 												}`}
 											>
-												{fmtSignedCny(trade.net_excess_cny)}
+												{trade.net_excess_cny == null ? "无法估算" : fmtSignedCny(trade.net_excess_cny)}
 											</td>
 											<td className="px-2 py-1.5 text-right font-sans text-(--text-tertiary)">
 												{VA_LABEL[trade.fill_va_position]}

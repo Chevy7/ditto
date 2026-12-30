@@ -247,12 +247,14 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 		expect(basis).toHaveTextContent("tushare");
 		expect(basis).toHaveTextContent("15m 12-25 15:00 3.984");
 		expect(basis).toHaveTextContent("eltdx");
+		expect(basis).toHaveTextContent("分钟分界可能不同，量价仅供参考");
 		expect(basis).toHaveTextContent("未复权");
 		expect(basis).toHaveTextContent(complete ? "已完柱" : "未完柱");
 		if (layout === "1+2") {
 			const aux = screen.getByTestId("mock-cockpit-instrument-multi-intraday-1000004");
 			expect(aux).toHaveAttribute("data-export-time", "2026-12-25T07:00:00Z");
 			expect(aux).toHaveAttribute("data-export-source", expect.stringContaining("盘中参考 · 已完柱"));
+			expect(aux).toHaveAttribute("data-export-source", expect.stringContaining("分钟分界可能不同，量价仅供参考"));
 			await userEvent.setup().click(screen.getByTestId("instrument-bar-replay-toggle"));
 			expect(screen.queryByTestId("chart-quote-basis")).not.toBeInTheDocument();
 			expect(screen.queryByTestId("mock-cockpit-instrument-multi-intraday-1000004")).not.toBeInTheDocument();

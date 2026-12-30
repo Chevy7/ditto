@@ -23,6 +23,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.market_context.etf_rotation import (
     compute_etf_rotation_item_metrics,
     etf_ranking_bars,
+    etf_ranking_candidates,
 )
 from ditto_features.market_context.macro_quadrants import (
     CSI300_CODE,
@@ -109,6 +110,7 @@ _UNCLASSIFIED_NAME: Final[str] = "未分类"
 _FLAT_ZERO_EPS: Final[float] = 1e-12
 _LEADER_TOP_N: Final[int] = 3
 _ETF_HISTORY_LOOKBACK_DAYS: Final[int] = 160
+_OVERVIEW_ETF_LIMIT: Final[int] = 6
 
 
 # ----------------------------------------------------------------------
@@ -481,20 +483,14 @@ def _leading_etf_ids(
         key=lambda it: it.return_20d if it.return_20d is not None else float("-inf"),
         reverse=True,
     )
-    return {item.instrument_id for item in ordered[:6]}
+    return {item.instrument_id for item in ordered[:_OVERVIEW_ETF_LIMIT]}
 
 
-def _by_instrument(
-    frame: pl.DataFrame, *, ranking_only: bool = False
-) -> dict[int, pl.DataFrame]:
-    """Keep histories columnar and sort once, including in the ranking pass."""
+def _by_instrument(frame: pl.DataFrame) -> dict[int, pl.DataFrame]:
+    """Keep histories columnar until computing a displayed instrument."""
     if frame.is_empty():
         return {}
-    ordered = (
-        etf_ranking_bars(frame)
-        if ranking_only
-        else frame.sort(["instrument_id", "trade_date"], maintain_order=True)
-    )
+    ordered = frame.sort(["instrument_id", "trade_date"], maintain_order=True)
     return {
         int(part.item(0, "instrument_id")): part
         for part in ordered.partition_by("instrument_id")
@@ -1543,9 +1539,24 @@ class MarketsQueryFacade:
             ),
         )
         latest_trade_date = latest_visible_date(etf_df, "trade_date")
-        bars = _by_instrument(etf_df, ranking_only=overview)
+        current_quote_count = 0
+        universe = set(meta_by_id)
+        if overview and latest_trade_date is not None:
+            # Keep every instrument in the category denominator. Only candidates
+            # at or above the 20D cutoff need the more expensive tie-breaks.
+            ranked = etf_ranking_bars(etf_df)
+            universe.update(ranked.get_column("instrument_id").unique())
+            current_quote_count, candidates = etf_ranking_candidates(
+                ranked, latest_trade_date, limit=_OVERVIEW_ETF_LIMIT
+            )
+            bars = _by_instrument(
+                ranked.filter(pl.col("instrument_id").is_in(candidates))
+            )
+        else:
+            bars = _by_instrument(etf_df)
+            universe.update(bars)
         navs = {} if overview else self._etf_nav_history(resolved_clock, history_start)
-        all_etf_ids = sorted(set(meta_by_id) | set(bars))
+        all_etf_ids = sorted(universe)
 
         def build_item(iid: int) -> ETFRotationItemView:
             m = compute_etf_rotation_item_metrics(
@@ -1585,10 +1596,9 @@ class MarketsQueryFacade:
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
-        current_quote_count = 0
         for iid in all_etf_ids:
             item = build_item(iid)
-            if _quoted_on(item, latest_trade_date):
+            if not overview and _quoted_on(item, latest_trade_date):
                 current_quote_count += 1
             bucketed[item.asset_class_group].append(item)
 

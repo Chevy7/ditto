@@ -1653,7 +1653,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				total_fees_cny: 310.0,
 				total_net_excess_cny: 930.0,
 				orthogonality_note:
-					"日内 TCA（相对当日真实逐笔 VWAP）与四腿执行 Alpha 瀑布（相对信号基准开盘价）属于两个正交观测视角，不可直接相加。",
+					"日内 TCA 比较成交价与当日开盘价、VWAP。另看锁仓期 MAE/MFE。VWAP 按分笔价量或 5 分钟典型价估算。四腿执行瀑布采用信号基准和模拟开盘价。两组结果不可直接相加。",
 				time_buckets: [
 					{
 						bucket_key: "open_30m",

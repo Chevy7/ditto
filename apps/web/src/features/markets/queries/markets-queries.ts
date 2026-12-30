@@ -76,12 +76,12 @@ function publicationPolicy(
 }
 
 export const marketsQueries = {
-	macroOverview: (lookbackYears: number, clock: QueryClockKey) =>
+	macroOverview: (lookbackYears: number, clock: QueryClockKey, enabled = true) =>
 		queryOptions({
 			queryKey: marketsKeys.macro(lookbackYears, clock, "overview"),
 			queryFn: ({ signal }) => fetchMacroOverview({ lookbackYears, ...selectedBoundary(clock) }, signal),
 			...publicationPolicy(clock, observesMacroDataset),
-			enabled: !!clock.asOfDate,
+			enabled: enabled && !!clock.asOfDate,
 			staleTime: 60_000,
 		}),
 	macro: (lookbackYears: number, clock: QueryClockKey, enabled = true) => {

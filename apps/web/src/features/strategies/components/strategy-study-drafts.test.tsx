@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -295,6 +295,48 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		const options = within(screen.getByTestId("study-draft-select"));
 		expect(options.getByRole("option", { name: /study-small-cap-3of3/ })).toHaveValue("study-small-cap-3of3");
 		expect(options.getByRole("option", { name: /copy-1/ })).toHaveValue("copy-1");
+	});
+
+	it.each([
+		[null, "策略未限定成员名单"],
+		[[2, 1], "指定名单与原池截止日成员一致"],
+		[[1, 3], "指定名单与原池截止日成员不同"],
+	] as const)("核对研究范围与策略名单 %j，手动套用日期不替换名单", async (ids, expected) => {
+		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
+		vi.mocked(strategyV3Api.getStrategy).mockResolvedValue({
+			...DEMO_STRATEGY,
+			universe: { ...DEMO_STRATEGY.universe, instrument_ids: ids ? [...ids] : null },
+		});
+		const draft = {
+			study_id: "custom-month",
+			preset_key: "custom-factor",
+			formula: "eq.close",
+			universe_scope: "custom_core",
+			start_date: "2025-11-03",
+			end_date: "2026-06-05",
+			question_type: "concentration",
+			validation_scope: "full",
+			ablated_months: [],
+			observation_months: [],
+			active_month: null,
+			updated_at: "2026-06-05T09:08:00Z",
+			origin_snapshot: {
+				member_count: 2,
+				member_digest: "17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0",
+			},
+		};
+		server.use(http.get("/api/v1/research/study-drafts", () => HttpResponse.json({ data: { drafts: [draft] } })));
+		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" initialStudyId={draft.study_id} />);
+		const panel = await screen.findByTestId("strategy-study-draft-panel");
+		await waitFor(() => expect(panel).toHaveTextContent(expected));
+		expect(panel).toHaveTextContent("原池 custom_core · 截止日 2 只");
+		const apply = within(panel).getByRole("button", { name: "仅套用研究日期" });
+		act(() => useQueryClockStore.getState().enterHistorical("2026-06-04", "POST_CLOSE"));
+		expect(apply).toBeDisabled();
+		act(() => useQueryClockStore.getState().returnToLive());
+		fireEvent.click(apply);
+		expect(panel).toHaveTextContent("回测日期一致");
+		expect(panel).toHaveTextContent(expected);
 	});
 
 	it("reopens the pressure question independently of the validation scope and current strategy", async () => {

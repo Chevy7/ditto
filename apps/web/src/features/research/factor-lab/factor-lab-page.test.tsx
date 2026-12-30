@@ -414,6 +414,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 				universe_scope: "custom_core",
 				origin_snapshot: {
 					member_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+					member_count: size,
 					mask: { excludeSt: false },
 					preprocess: { winsorizeMad: false },
 				},

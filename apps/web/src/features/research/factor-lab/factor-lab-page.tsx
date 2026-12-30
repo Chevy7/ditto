@@ -10,6 +10,7 @@ import {
 	type StudyValidationScopeLiteral,
 	toDisplayRegime,
 	useQueryClockStore,
+	useStudyMembers,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -57,7 +58,7 @@ import {
 	type ScratchpadEntry,
 	saveStrategyBlock2Draft,
 } from "./scratchpad-storage";
-import { originalStudyLabel, studyInputs, useMemberDigest } from "./study-evaluation";
+import { originalStudyLabel, studyInputs } from "./study-evaluation";
 import { StudyMonthTable } from "./study-month-table";
 
 export interface FactorLabPageProps {
@@ -276,11 +277,7 @@ export function FactorLabPage({
 		[selectedUniverse, universeMembersQuery.data],
 	);
 
-	const members = useMemo(
-		() => (universeMemberIds.length ? [...universeMemberIds].sort((a, b) => a - b).join(",") : ""),
-		[universeMemberIds],
-	);
-	const memberDigest = useMemberDigest(members);
+	const { members, digest: memberDigest } = useStudyMembers(universeMemberIds);
 	const originalPoolId = study ? (original?.market ? null : study.universe_scope) : initialResume?.universeId;
 	const originalCutoff = study?.end_date ?? initialResume?.endDate;
 	const samePool = originalPoolId && requestedUniverseId === originalPoolId;
@@ -1095,7 +1092,13 @@ export function FactorLabPage({
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
 					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
 					assetClass={assetClass}
-					processing={{ mask, preprocess, regime_dimension: regimeDimension, member_digest: memberDigest ?? null }}
+					processing={{
+						mask,
+						preprocess,
+						regime_dimension: regimeDimension,
+						member_digest: memberDigest ?? null,
+						member_count: selectedUniverse ? universeMemberIds.length : null,
+					}}
 					universeScope={selectedUniverse?.universeId ?? (assetClass === "etf" ? "all_etf" : "all_stock")}
 					startDate={effectiveWindow.start}
 					endDate={effectiveWindow.end}

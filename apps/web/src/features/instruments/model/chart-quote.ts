@@ -3,6 +3,8 @@ import type { IntradayBarsResponseModel } from "@/entities/instrument";
 import { formatLevelPrice } from "@/lib/format-market";
 import type { InstrumentChart } from "../api/instrument-workspace";
 
+export const MINUTE_PRICE_NOTE = "分钟分界可能不同，量价仅供参考";
+
 function adjustment(value: string | undefined) {
 	return value === "none" ? "未复权" : value === "qfq" ? "前复权" : value === "hfq" ? "后复权" : "复权口径未知";
 }
@@ -35,7 +37,7 @@ export function chartQuoteComparison(input: {
 		intraday && !last?.is_complete ? formatBarTimestamp(Date.parse(intraday.fetched_at) / 1000, true) : "";
 	const minute =
 		last && end && intraday
-			? `${input.minuteLabel} · ${intraday.period} ${end} ${last.close.toFixed(digits)} · ${last.is_complete ? "已完柱" : "未完柱"}${fetched ? ` · 采集 ${fetched}` : ""} · ${intraday.source === "cache" ? "本地缓存" : intraday.source} ${adjustment(intraday.adjustment)}`
+			? `${input.minuteLabel} · ${intraday.period} ${end} ${last.close.toFixed(digits)} · ${last.is_complete ? "已完柱" : "未完柱"}${fetched ? ` · 采集 ${fetched}` : ""} · ${intraday.source === "cache" ? "本地缓存" : intraday.source} ${adjustment(intraday.adjustment)} · ${MINUTE_PRICE_NOTE}`
 			: `${input.minutePeriod} ${input.minuteState === "loading" ? "读取中" : input.minuteState === "error" ? "分钟读取失败" : "缺分钟数据"}`;
 	const plan =
 		input.plan != null
