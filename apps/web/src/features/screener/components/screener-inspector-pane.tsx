@@ -12,6 +12,7 @@ import type {
 import { comparisonPriceDate, type ScreenerManualAccountOption } from "../model/screener-view-types";
 
 export interface ScreenerInspectorPaneProps {
+	readonly visit?: string | undefined;
 	readonly priceLabel: string;
 	readonly mode: "changes" | "run";
 	readonly focusedChange: ScreenerChangeItemResponse | null;
@@ -25,6 +26,7 @@ export interface ScreenerInspectorPaneProps {
 	readonly isHistoricalReadOnly: boolean;
 	readonly onOpenPlanModal: (row: ScreenerChangeItemResponse, src: ScreenerChangeSourceResponse) => void;
 	readonly onOpenQuickChart: () => void;
+	readonly onOpenChart: (id: number, expanded: boolean) => void;
 }
 
 function PlanDates({ plan }: { readonly plan: SignalPlanDetailResponse }) {
@@ -87,6 +89,7 @@ function PlanInspection({
  *   `保存观察` primary CTA & `打开图表 (Enter)` link.
  */
 export function ScreenerInspectorPane({
+	visit,
 	priceLabel,
 	mode,
 	focusedChange,
@@ -100,7 +103,15 @@ export function ScreenerInspectorPane({
 	isHistoricalReadOnly,
 	onOpenPlanModal,
 	onOpenQuickChart,
+	onOpenChart,
 }: ScreenerInspectorPaneProps) {
+	const openChart = (event: React.MouseEvent<HTMLAnchorElement>) => {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		const focused = mode === "run" ? focusedCandidate : focusedChange;
+		if (!focused) return;
+		event.preventDefault();
+		onOpenChart(focused.instrument_id, false);
+	};
 	if (mode === "changes" && focusedChange) {
 		const primarySrc = focusedChange.sources[0] ?? null;
 		const rankDelta =
@@ -226,6 +237,7 @@ export function ScreenerInspectorPane({
 						</Button>
 						<a
 							href={chartHref}
+							onClick={openChart}
 							className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs font-medium text-(--text-link) hover:bg-(--interaction-hover-subtle-bg)"
 						>
 							<span>打开图表</span>
@@ -238,7 +250,7 @@ export function ScreenerInspectorPane({
 	}
 
 	if (mode === "run" && focusedCandidate) {
-		const chartHref = `/instruments/${focusedCandidate.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+		const chartHref = `/instruments/${focusedCandidate.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}${visit ? `&visit=${encodeURIComponent(visit)}` : ""}`;
 		return (
 			<aside
 				aria-label="聚焦标的检视"
@@ -283,6 +295,7 @@ export function ScreenerInspectorPane({
 					</Button>
 					<a
 						href={chartHref}
+						onClick={openChart}
 						className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs font-medium text-(--text-link) hover:bg-(--interaction-hover-subtle-bg)"
 					>
 						<span>打开图表</span>

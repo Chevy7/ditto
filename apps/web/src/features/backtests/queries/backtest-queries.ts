@@ -110,7 +110,11 @@ export function backtestRunDetailQueryOptions(
 					// Split the first two-second interval only. Keep the normal cadence for long runs.
 					if (pollInProgress === "studio" && query.state.status === "success") {
 						if (query.state.dataUpdateCount === 1) return 500;
-						if (query.state.dataUpdateCount === 2) return 1500;
+						if (query.state.dataUpdateCount === 2) {
+							// Queued launches can still be awaiting a worker at 500 ms.
+							// Move the existing read forward without adding another poll.
+							return query.state.data?.status === "pending" ? 1250 : 1500;
+						}
 					}
 					return 2000;
 				}

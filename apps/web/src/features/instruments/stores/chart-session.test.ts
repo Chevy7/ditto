@@ -34,6 +34,15 @@ const chart: InstrumentChart = {
 };
 
 describe("同一标签页的看图记录", () => {
+	it("同证券同日换条件重跑不带入原筛选周线和钉点", () => {
+		const source = { id: "100001", source: "screener", observeDate: "2026-06-01", visit: "a" } as const;
+		const key = chartVisitKey(source, clock);
+		if (!key) throw Error("需要筛选身份");
+		chartVisit(key, "weekly", "snapshot").onViewClose(windowState);
+		expect(previousChartVisit(chartVisitKey({ ...source }, clock))?.view).toEqual(windowState);
+		expect(previousChartVisit(chartVisitKey({ ...source, visit: "b" }, clock))).toBeUndefined();
+		expect(previousChartVisit(chartVisitKey({ ...source, visit: undefined }, clock))).toBeUndefined();
+	});
 	it("同一计划重开时忽略临时勾选凭证，仍区分原始信号和代际", () => {
 		const href = `${signal.returnTo}&signal_id=s1`;
 		const first = { ...signal, returnTo: `${href}&review_key=one` };

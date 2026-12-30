@@ -22,6 +22,8 @@ from ditto_data.intraday_cache.protocols import (
 
 __all__ = [
     "SHANGHAI_TZ",
+    "bar_measure",
+    "bar_volume_shares",
     "calibrate_etf_price_scale",
     "clean_trade_batch_to_df",
     "empty_5m_bars_df",
@@ -164,6 +166,26 @@ def _to_shanghai_dt(raw: datetime) -> datetime:
     return raw.astimezone(SHANGHAI_TZ)
 
 
+def bar_measure(value: object) -> float | None:
+    """Require finite numbers in the eltdx bar feed, including literal zeros."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def bar_volume_shares(bar: object) -> float | None:
+    """Preserve wire units, including odd shares lost by a rounded lot count."""
+    wire = getattr(bar, "volume_wire_value", None)
+    if wire is not None:
+        return bar_measure(wire)
+    lots = bar_measure(getattr(bar, "volume_lots", None))
+    return bar_measure(lots * _LOTS_TO_SHARES) if lots is not None else None
+
+
 def normalize_and_split_5m_bars(
     bars: Sequence[object],
     *,
@@ -179,24 +201,26 @@ def normalize_and_split_5m_bars(
         )
     shift = _BAR_5M_DURATION if bar_time == "start" else timedelta(0)
     cutoff = _to_shanghai_dt(now_cst)
-    rows: list[dict[str, object]] = []
+    # Pages overlap. Select the last observation before validation, otherwise a
+    # bad correction can silently resurrect the earlier, apparently complete bar.
+    latest: dict[datetime, object] = {}
     for bar in bars:
         raw_time = getattr(bar, "time", None)
-        if not isinstance(raw_time, datetime):
+        if isinstance(raw_time, datetime):
+            latest[_to_shanghai_dt(raw_time) + shift] = bar
+
+    rows: list[dict[str, object]] = []
+    for bar_end, bar in latest.items():
+        vol_shares = bar_volume_shares(bar)
+        amt = bar_measure(getattr(bar, "amount", None))
+        if vol_shares is None or vol_shares <= 0.0 or amt is None or amt < 0.0:
             continue
-        vol_shares = float(getattr(bar, "volume_wire_value", 0.0) or 0.0)
-        if not math.isfinite(vol_shares) or vol_shares <= 0.0:
+        o = bar_measure(getattr(bar, "open", None))
+        h = bar_measure(getattr(bar, "high", None))
+        low_px = bar_measure(getattr(bar, "low", None))
+        c = bar_measure(getattr(bar, "close", None))
+        if not all(v is not None and v > 0.0 for v in (o, h, low_px, c)):
             continue
-        o = float(getattr(bar, "open", 0.0))
-        h = float(getattr(bar, "high", 0.0))
-        low_px = float(getattr(bar, "low", 0.0))
-        c = float(getattr(bar, "close", 0.0))
-        amt = float(getattr(bar, "amount", 0.0) or 0.0)
-        if not all(math.isfinite(v) and v > 0.0 for v in (o, h, low_px, c)):
-            continue
-        if not math.isfinite(amt) or amt < 0.0:
-            amt = 0.0
-        bar_end = _to_shanghai_dt(raw_time) + shift
         rows.append(
             {
                 "bar_end": bar_end,
@@ -212,11 +236,7 @@ def normalize_and_split_5m_bars(
     if not rows:
         return empty_5m_bars_df(), None
 
-    frame = (
-        pl.DataFrame(rows, schema=BARS_5M_SCHEMA)
-        .unique(subset=["bar_end"], keep="last")
-        .sort("bar_end")
-    )
+    frame = pl.DataFrame(rows, schema=BARS_5M_SCHEMA).sort("bar_end")
     if bar_time == "end":
         frame = align_5m_session_ends(frame, one_feed=True)
     frame = session_atoms(frame)

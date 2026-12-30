@@ -44,13 +44,19 @@ import {
 import { type SignalReceipt, signalHref, signalSearch } from "../model/signal-receipt";
 import { buildPlanComparisonMatrix, type OrderProposal, wholeVetoBlock } from "../model/signals-view-model";
 import { comparisonKey } from "../queries/signals-queries";
+
+const DEFAULT_EXECUTED_AT = "10:15:00";
+
 export interface SignalPlanExecutionPanelProps {
 	readonly verification?: PlanReceiptBinding;
+	readonly batchLine?: { readonly excluded: boolean; readonly availableShares: number } | undefined;
+	readonly onShowBatch?: (() => void) | undefined;
 	readonly onSaveReview?: (source: SignalReceipt) => void;
 	readonly origin?: SignalReceipt | undefined;
 	readonly signal: TodaySignalRowResponse;
 	readonly plan: SignalPlanDetailResponse | null;
 	readonly accountId: string;
+	readonly accountName?: string | undefined;
 	readonly totalEquity: number;
 	readonly valuationDate?: string | undefined;
 	readonly valuationPhase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
@@ -87,11 +93,14 @@ function fmtMoney(val: number): string {
  */
 export function SignalPlanExecutionPanel({
 	verification,
+	batchLine,
+	onShowBatch,
 	origin,
 	onSaveReview,
 	signal,
 	plan,
 	accountId,
+	accountName,
 	totalEquity,
 	valuationDate,
 	valuationPhase,
@@ -132,13 +141,15 @@ export function SignalPlanExecutionPanel({
 		() => ({
 			task: "signal-plan-draft",
 			accountId: accountId || "none",
-			objectId: signal.signal_id,
+			objectId: plan?.plan_id ? JSON.stringify([signal.signal_id, plan.plan_id]) : signal.signal_id,
 			clockKey: `${signal.signal_date}:${clockPhase}`,
 			version: plan?.plan_version ?? 0,
 		}),
-		[accountId, clockPhase, plan?.plan_version, signal.signal_date, signal.signal_id],
+		[accountId, clockPhase, plan?.plan_id, plan?.plan_version, signal.signal_date, signal.signal_id],
 	);
+	const draftOrigin = `${accountName || accountId} · ${signal.ticker} · ${signal.signal_date} · v${draftScope.version}`;
 	const restoredDraftRef = useRef<{
+		readonly planId: string;
 		readonly signalId: string;
 		readonly version: number;
 		readonly shares: string;
@@ -217,7 +228,7 @@ export function SignalPlanExecutionPanel({
 	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
 		if (!confirmedPending && initialDraftRead.draft?.payload.executedAt)
 			return initialDraftRead.draft.payload.executedAt;
-		return confirmedPending?.executed_at ?? "10:15:00";
+		return confirmedPending?.executed_at ?? DEFAULT_EXECUTED_AT;
 	});
 	const [draftWarning, setDraftWarning] = useState<string | null>(() => {
 		if (initialDraftRead.storageUnprotected) return "当前浏览器存储不可用 · 未提交草稿未受保护";
@@ -230,7 +241,7 @@ export function SignalPlanExecutionPanel({
 		const res = writeScopedSessionDraft(
 			draftScope,
 			{ shares: nextShares, price: nextPrice, executedAt: nextExecutedAt },
-			`${signal.ticker} (${signal.signal_date})`,
+			draftOrigin,
 		);
 		if (res.storageUnprotected) {
 			setDraftWarning("当前浏览器存储不可用 · 未提交草稿未受保护");
@@ -254,13 +265,14 @@ export function SignalPlanExecutionPanel({
 		if (
 			restoredDraftRef.current &&
 			restoredDraftRef.current.signalId === signal.signal_id &&
+			restoredDraftRef.current.planId === plan?.plan_id &&
 			restoredDraftRef.current.version === plan?.plan_version
 		) {
 			const restored = restoredDraftRef.current;
 			const save = writeScopedSessionDraft(
 				draftScope,
 				{ shares: restored.shares, price: restored.price, executedAt: restored.executedAt },
-				signal.ticker,
+				draftOrigin,
 			);
 			if (!save.storageUnprotected) restoredDraftRef.current = null;
 			setDraftSharesStr(restored.shares);
@@ -282,6 +294,7 @@ export function SignalPlanExecutionPanel({
 			setDraftWarning(saved.staleOriginNotice);
 		}
 		restoredDraftRef.current = null;
+		setExecutedAtStr(DEFAULT_EXECUTED_AT);
 		setDraftSharesStr(String(Math.max(0, plannedShares - bookedShares)));
 		setDraftPriceStr(String(Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price));
 	}, [
@@ -292,10 +305,11 @@ export function SignalPlanExecutionPanel({
 		planSyncKey,
 		unverified,
 		awaitingFacts,
+		plan?.plan_id,
 		plan?.plan_version,
 		plannedShares,
 		signal.reference_price,
-		signal.ticker,
+		draftOrigin,
 		signal.signal_id,
 	]);
 
@@ -384,6 +398,7 @@ export function SignalPlanExecutionPanel({
 			if (!matchesFillReceipt(unverified, plan, signal.signal_id)) return;
 			if (unverified.kind === "create") {
 				restoredDraftRef.current = {
+					planId: plan.plan_id,
 					signalId: signal.signal_id,
 					version: plan.plan_version,
 					shares: String(unverified.shares),
@@ -392,7 +407,11 @@ export function SignalPlanExecutionPanel({
 				};
 				onFeedback({ kind: "ok", text: "已核对创建回执，尚未确认成交。请核对原输入后手动确认。" });
 			} else {
-				clearScopedSessionDraftIfMatching({ ...draftScope, version: unverified.draftVersion });
+				clearScopedSessionDraftIfMatching({
+					...draftScope,
+					objectId: unverified.draftVersion === 0 ? signal.signal_id : draftScope.objectId,
+					version: unverified.draftVersion,
+				});
 				onFeedback({
 					kind: "ok",
 					text: `已确认本笔成交待登记（${unverified.shares} 股 @ ¥${unverified.price}），尚未入账。按 Tab 核对时刻并登记。`,
@@ -407,7 +426,7 @@ export function SignalPlanExecutionPanel({
 		// A later edit or a new leg must never inherit this older draft.
 		if (unverified.targetLegId && plan.plan_version === unverified.version && !plan.confirmed_pending) {
 			const restored = { shares: String(leg.shares), price: String(leg.price), executedAt: leg.executed_at };
-			const saved = writeScopedSessionDraft(draftScope, restored, signal.ticker);
+			const saved = writeScopedSessionDraft(draftScope, restored, draftOrigin);
 			if (saved.storageUnprotected) setDraftWarning("当前浏览器存储不可用 · 未提交草稿未受保护");
 			setDraftSharesStr(restored.shares);
 			setDraftPriceStr(restored.price);
@@ -426,7 +445,7 @@ export function SignalPlanExecutionPanel({
 		plan,
 		accountId,
 		signal.signal_id,
-		signal.ticker,
+		draftOrigin,
 		manualLedgerEvents,
 		onFeedback,
 		draftScope,
@@ -471,7 +490,7 @@ export function SignalPlanExecutionPanel({
 			instrument_id: signal.instrument_id,
 			side,
 			planned_shares: recordingWithoutAllocation ? draftSharesNum : plannedShares,
-			plan_price: draftPriceNum > 0 ? draftPriceNum : Math.max(signal.reference_price, 0.01),
+			plan_price: draftPriceNum,
 			stop_price: stopPriceNum,
 			target_price: targetPriceNum,
 			risk_1r: riskEval?.risk1rCny ?? null,
@@ -488,6 +507,8 @@ export function SignalPlanExecutionPanel({
 	};
 
 	const confirmMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法确认成交");
@@ -508,8 +529,8 @@ export function SignalPlanExecutionPanel({
 				executedAt,
 			};
 			let attempt = request;
-			setUnverified({ kind: "submitting", planId });
 			try {
+				if (creation) setUnverified({ kind: "submitting", intent: request });
 				const target = creation ? await upsertSignalPlan(creation) : plan;
 				if (
 					!target ||
@@ -523,6 +544,7 @@ export function SignalPlanExecutionPanel({
 				}
 				if (!activePanel.current) return { receipt: creation ? request : null, unknown: false };
 				attempt = { ...request, kind: "confirm", version: target.plan_version + 1 };
+				setUnverified({ kind: "submitting", intent: attempt });
 				const updated = await confirmSignalPlanLeg(planId, {
 					account_id: accountId,
 					expected_plan_version: target.plan_version,
@@ -564,6 +586,8 @@ export function SignalPlanExecutionPanel({
 	}, [signal.signal_id, awaitingFacts, confirmMutation.isPending, unverified]);
 
 	const withdrawMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (!plan) throw new Error("当前无已确认草稿");
@@ -574,15 +598,13 @@ export function SignalPlanExecutionPanel({
 		},
 		onSuccess: (res) => {
 			restoredDraftRef.current = {
+				planId: res.plan.plan_id,
 				signalId: signal.signal_id,
 				version: res.plan.plan_version,
 				shares: String(res.cleared_shares),
 				price: String(res.cleared_price),
 				executedAt: res.cleared_executed_at,
 			};
-			setDraftSharesStr(String(res.cleared_shares));
-			setDraftPriceStr(String(res.cleared_price));
-			setExecutedAtStr(res.cleared_executed_at);
 			onFeedback({
 				kind: "ok",
 				text: `已撤回本笔确认（${res.cleared_shares} 股退回草稿，零账本写入）。`,
@@ -621,6 +643,8 @@ export function SignalPlanExecutionPanel({
 	};
 
 	const bookMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法登记成交");
@@ -639,7 +663,7 @@ export function SignalPlanExecutionPanel({
 				price: plan.confirmed_pending.price,
 				executedAt: normalizedTime,
 			};
-			setUnverified({ kind: "submitting", planId: plan.plan_id });
+			setUnverified({ kind: "submitting", intent: ledgerIntent.current });
 			return bookSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				signal_id: signal.signal_id,
@@ -658,6 +682,8 @@ export function SignalPlanExecutionPanel({
 	});
 
 	const undoLastLegMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法撤销登记");
@@ -671,7 +697,7 @@ export function SignalPlanExecutionPanel({
 				version: plan.plan_version + 1,
 				targetLegId: targetLeg.leg_id,
 			};
-			setUnverified({ kind: "submitting", planId: plan.plan_id });
+			setUnverified({ kind: "submitting", intent: ledgerIntent.current });
 			return undoLastSignalPlanLeg(plan.plan_id, {
 				actor: "trader",
 				note: "撤销末笔分批登记（追加不可变 reversal 冲正）",
@@ -687,6 +713,8 @@ export function SignalPlanExecutionPanel({
 	});
 
 	const stopRemainingMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法停止执行余量");
@@ -712,6 +740,8 @@ export function SignalPlanExecutionPanel({
 
 	const [deleteTarget, setDeleteTarget] = useState<SignalPlanDetailResponse | null>(null);
 	const deletePlanMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => queryClient.cancelQueries({ queryKey: comparisonKey }),
 		mutationFn: async (target: SignalPlanDetailResponse) => {
 			if (writesUnavailable) throw new Error("当前只读，无法删除计划");
@@ -827,9 +857,9 @@ export function SignalPlanExecutionPanel({
 		<section
 			aria-label="分批执行计划与守恒控制"
 			data-testid="signal-plan-execution-panel"
-			className="space-y-2 bg-(--surface-canvas) px-4 py-3 text-sm"
+			className="space-y-1.5 bg-(--surface-canvas) px-4 py-2 text-sm"
 		>
-			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-2">
+			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-1.5">
 				<h2 className="contents">
 					<span className="flex items-center gap-2 text-sm font-medium text-(--text-primary)">
 						<TriStateDecisionGlyph state={glyphState} label="单笔核对" />
@@ -842,19 +872,23 @@ export function SignalPlanExecutionPanel({
 						data-testid="signal-quantity-headline"
 						className="col-span-2 row-start-2 font-tabular text-3xl leading-tight font-semibold text-(--text-primary)"
 					>
-						{hasConfirmedPending
-							? `已成交 ${confirmedPendingShares} 股，待登记`
-							: plan?.status === "vetoed" || signal.is_vetoed
-								? "已否决，暂停执行"
-								: plan?.stopped_remaining_shares && remainingBeforeConfirm === 0
-									? `已登记 ${bookedShares} 股，余量已停止`
-									: bookedShares > 0
-										? remainingBeforeConfirm === 0
-											? `已全部登记 ${bookedShares} 股`
-											: `已登记 ${bookedShares} 股，当前剩余 ${remainingBeforeConfirm} 股`
-										: !plan
-											? "待建计划"
-											: `当前剩余 ${remainingBeforeConfirm} 股`}
+						{blocked
+							? "旧版计划 · 请重新核对"
+							: unverified && unverified.kind !== "submitting"
+								? "回执待核 · 暂停本笔操作"
+								: hasConfirmedPending
+									? `已成交 ${confirmedPendingShares} 股，待登记`
+									: plan?.status === "vetoed" || signal.is_vetoed
+										? "已否决，暂停执行"
+										: plan?.stopped_remaining_shares && remainingBeforeConfirm === 0
+											? `已登记 ${bookedShares} 股，余量已停止`
+											: bookedShares > 0
+												? remainingBeforeConfirm === 0
+													? `已全部登记 ${bookedShares} 股`
+													: `已登记 ${bookedShares} 股，当前剩余 ${remainingBeforeConfirm} 股`
+												: !plan
+													? "待建计划"
+													: `当前剩余 ${remainingBeforeConfirm} 股`}
 					</strong>
 				</h2>
 				<p className="col-span-2 row-start-3 text-sm text-(--text-secondary)">
@@ -909,7 +943,7 @@ export function SignalPlanExecutionPanel({
 				<div role="alert" className="text-sm text-(--status-danger-fg)">
 					原回执尚未核实，暂停本笔操作。
 					{unverified.kind === "ledger"
-						? "请重读计划和账户流水。"
+						? `请重读计划 ${unverified.planId} 的${unverified.targetLegId ? "冲正" : "登记"}记录与账户流水，核实前请勿重交。`
 						: `请核对计划 ${unverified.planId}，原输入 ${unverified.shares} 股 × ${unverified.price} 元 · ${unverified.executedAt}。`}
 					<Button
 						type="button"
@@ -934,7 +968,10 @@ export function SignalPlanExecutionPanel({
 						variant="secondary"
 						onClick={async () => {
 							await queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }, { throwOnError: true }).then(
-								() => setConflict(null),
+								() => {
+									setConflict(null);
+									onFeedback({ kind: "ok", text: "计划已重读，请按最新股数与成交时刻核对。原操作未重发。" });
+								},
 								(err: unknown) => onFeedback({ kind: "error", text: `重读失败，${describeApiError(err)}` }),
 							);
 						}}
@@ -962,6 +999,22 @@ export function SignalPlanExecutionPanel({
 				stoppedShares={plan?.stopped_remaining_shares ?? 0}
 			/>
 
+			{batchLine && !blocked && !staleProposal && !unverified && (
+				<div className="flex flex-wrap items-baseline gap-x-3 font-tabular text-sm" data-testid="plan-batch-scope">
+					<strong className="whitespace-nowrap">
+						本批计入 {confirmedPendingShares + (batchLine.excluded ? 0 : batchLine.availableShares)} 股
+					</strong>
+					{batchLine.excluded && <span className="whitespace-nowrap">暂不计入 {batchLine.availableShares} 股</span>}
+					{!hasConfirmedPending && canEnterFill && trialShares !== null && (
+						<span className="text-(--text-secondary)">本笔草稿 {trialShares} 股，未确认</span>
+					)}
+					{onShowBatch && (
+						<button type="button" onClick={onShowBatch} className="ml-auto min-h-6 text-(--text-link) underline">
+							查看批量范围
+						</button>
+					)}
+				</div>
+			)}
 			{recordingWithoutAllocation && (
 				<p role="status" className="text-(--status-warn-fg)">
 					无可新报数量。如已实际成交，请按成交回执填写，仅供登记。
@@ -1147,7 +1200,7 @@ export function SignalPlanExecutionPanel({
 				</div>
 			)}
 			{comparisonMatrix && (
-				<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
+				<div className="space-y-1.5 border-b border-(--border-subtle) pb-1.5">
 					<div className="overflow-x-auto">
 						<table className="w-full border-collapse font-tabular text-sm">
 							<thead>
@@ -1222,7 +1275,7 @@ export function SignalPlanExecutionPanel({
 			{/* Muscle-Memory Keyboard Flow Strip:
 			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
 			    Zero stray focusable elements inserted between these three controls! */}
-			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 space-y-2">
+			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1.5">
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
 					<div ref={confirmAnchor} className="inline-flex h-8 items-center font-medium text-(--text-primary)">
 						<DittoCheckbox
@@ -1259,7 +1312,7 @@ export function SignalPlanExecutionPanel({
 							data-testid="plan-executed-at-input"
 							type="text"
 							placeholder="10:15:00"
-							disabled={writesUnavailable || !!unverified}
+							disabled={writesUnavailable || blocked || !!unverified}
 							value={executedAtStr}
 							onChange={(e) => {
 								const next = e.currentTarget.value;
@@ -1290,7 +1343,7 @@ export function SignalPlanExecutionPanel({
 				)}
 
 				{/* Secondary actions: strictly separated draft withdraw vs immutable reversal undo */}
-				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2">
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-1.5">
 					<div className="flex flex-wrap items-center gap-1.5">
 						{hasConfirmedPending ? (
 							<Button

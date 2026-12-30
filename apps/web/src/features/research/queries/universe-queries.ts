@@ -14,11 +14,13 @@ export const universeQueries = {
 		queryOptions({
 			queryKey: universeKeys.list(),
 			queryFn: fetchUniverses,
+			staleTime: 0,
 		}),
 	members: (universeId: string, asOf: string) =>
 		queryOptions({
 			queryKey: universeKeys.members(universeId, asOf),
 			queryFn: () => fetchUniverseMembers(universeId, asOf),
+			staleTime: 0,
 			enabled: universeId.length > 0 && ISO_DATE.test(asOf),
 		}),
 };

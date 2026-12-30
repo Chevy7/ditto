@@ -13,7 +13,7 @@ import pytest
 import yaml
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors.network import SourceFetchError
+from ditto_data.errors.network import DataValidationError, SourceFetchError
 from ditto_data.ingestion.fetchers._fetcher_primitives import assert_exchange_coverage
 from ditto_data.ingestion.fetchers.corporate_events import (
     ShareFloatFetchOptions,
@@ -39,10 +39,12 @@ from ditto_data.ingestion.fetchers.indices_futures import (
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
     enrich_event_lifecycle_columns,
     filter_implemented_etf_dividends,
+    unresolved_repurchase,
 )
 from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
@@ -2155,3 +2157,369 @@ def test_unlock_non_finite_inputs_do_not_produce_a_partial_amount() -> None:
     day = aggregate_share_float_by_unlock_date(frame)
     assert day.item(0, "unlock_share_ratio") is None
     assert day.item(0, "unlock_shares") is None
+
+
+@pytest.mark.unit
+def test_disputed_unlock_does_not_cancel_independent_lots_or_other_days() -> None:
+    day = date(2026, 12, 18)
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [101, 101, 102, 102, 101],
+            "unlock_date": [day] * 4 + [day + timedelta(days=3)],
+            "ann_date": [date(2026, 12, 10)] * 5,
+            "holder_name": ["甲", "甲", "甲", "乙", "甲"],
+            "share_type": ["首发", "战略", "首发", "战略", "首发"],
+            "unlock_shares": [50.0] * 5,
+            "unlock_share_ratio": [0.025] * 4 + [0.0],
+        }
+    )
+    for frame in (rows, rows.reverse()):
+        totals = aggregate_share_float_by_unlock_date(frame).sort(
+            "instrument_id", "unlock_date"
+        )
+        assert totals.select("unlock_shares", "unlock_share_ratio").rows() == [
+            (None, None),
+            (50.0, 0.0),
+            (100.0, 0.05),
+        ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("ratios", "expected"),
+    [
+        ([1.01, None, 0.0], None),
+        ([0.6, None, 0.41], None),
+        ([0.6, None, 0.40], 100.0),
+        ([0.6, None, 0.0], 100.0),
+    ],
+)
+def test_missing_ratio_preserves_only_plausible_known_quantity(
+    ratios: list[float | None], expected: float | None
+) -> None:
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "unlock_date": [date(2026, 12, 18)] * 3,
+            "unlock_shares": [60.0, 30.0, 10.0],
+            "unlock_share_ratio": ratios,
+        }
+    )
+    total = aggregate_share_float_by_unlock_date(rows)
+    assert total.item(0, "unlock_share_ratio") is None
+    assert total.item(0, "unlock_shares") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("holders", "ratios", "stored", "daily"),
+    [
+        (
+            ["甲", "甲", "乙"],
+            [60, None, 41],
+            [(None, None), (50.0, 0.41)],
+            (None, None),
+        ),
+        (
+            ["甲", "甲", "乙"],
+            [60, None, 40],
+            [(50.0, None), (50.0, 0.40)],
+            (100.0, None),
+        ),
+        (["甲"] * 3, [101, None, 0], [(None, None)], (None, None)),
+        (["甲"] * 3, [60, None, 41], [(None, None)], (None, None)),
+        (["甲"] * 3, [60, None, 40], [(100.0, None)], (100.0, None)),
+        (["甲"] * 3, [60, 0, 41], [(100.0, 1.01)], (None, None)),
+        (
+            ["甲", "乙", "丙"],
+            [60, None, 41],
+            [(20.0, 0.6), (30.0, None), (50.0, 0.41)],
+            (None, None),
+        ),
+    ],
+)
+def test_split_unlock_known_excess_survives_missing_ratio(
+    tmp_path: Path,
+    holders: list[str],
+    ratios: list[int | None],
+    stored: list[tuple[float | None, float | None]],
+    daily: tuple[float | None, float | None],
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "平安银行", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            assert api_name == "share_float"
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 3,
+                    "ann_date": ["20260501"] * 3,
+                    "float_date": ["20260601"] * 3,
+                    "float_share": [20, 30, 50],
+                    "float_ratio": ratios,
+                    "holder_name": holders,
+                    "share_type": ["首发"] * 3,
+                }
+            )
+
+    fetched = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 1),
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    assert fetched.select(fields).rows() == stored
+    calendar = aggregate_share_float_by_unlock_date(fetched)
+    assert calendar.select(fields).rows() == [daily]
+
+
+@pytest.mark.unit
+def test_missing_ratio_cannot_clear_known_excess_from_an_earlier_split() -> None:
+    # The first key merges 60% and a missing ratio. The later 41% belongs
+    # to another holder with a different quantity.
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "unlock_date": [date(2026, 6, 1)] * 2,
+            "ann_date": [date(2026, 5, 6), date(2026, 5, 7)],
+            "holder_name": ["甲", "乙"],
+            "share_type": ["首发"] * 2,
+            "unlock_shares": [50.0, 51.0],
+            "unlock_share_ratio": [None, 0.41],
+        }
+    )
+    first = aggregate_share_float_by_unlock_date(rows.head(1))
+    assert first.select("unlock_shares", "unlock_share_ratio").rows() == [(50.0, None)]
+    for visible in (rows, rows.reverse()):
+        daily = aggregate_share_float_by_unlock_date(visible)
+        assert daily.select("unlock_shares", "unlock_share_ratio").rows() == [
+            (None, None)
+        ]
+    complete = rows.with_columns(pl.col("unlock_share_ratio").fill_null(0.59))
+    assert aggregate_share_float_by_unlock_date(complete)[
+        "unlock_shares"
+    ].to_list() == [101.0]
+    cancelled = rows.with_columns(pl.Series("is_cancelled", [False, True]))
+    remaining = active_unlock_versions(cancelled, as_of=date(2026, 5, 8))
+    assert aggregate_share_float_by_unlock_date(remaining).equals(first)
+
+
+@pytest.mark.unit
+def test_unlock_same_holder_across_types_needs_lot_evidence() -> None:
+    # A fractional pre-allotment and rounded listing quantity are not proof
+    # of independent lots. Never merge the evidence or assume a share count.
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "unlock_date": [date(2022, 9, 22)] * 2,
+            "ann_date": [date(2021, 9, 17), date(2022, 9, 19)],
+            "holder_name": ["甲", "甲"],
+            "share_type": ["首发原始股", "首发战略配售股份"],
+            "unlock_shares": [4_708_804.8, 4_708_805.0],
+            "unlock_share_ratio": [0.025, 0.025],
+        }
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    for frame in (rows, rows.reverse()):
+        assert aggregate_share_float_by_unlock_date(frame).select(fields).row(0) == (
+            None,
+            None,
+        )
+    other_holder = rows.with_columns(pl.Series("holder_name", ["甲", "乙"]))
+    assert aggregate_share_float_by_unlock_date(other_holder).select(fields).row(0) == (
+        9_417_609.8,
+        0.05,
+    )
+    for ratios in ([0.024999, 0.025001], [0.0, 0.0], [None, 0.05]):
+        for quantities in ([4_708_804.8, 4_708_805.0], [4_708_804.8, 4_708_804.0]):
+            corrected = rows.with_columns(
+                pl.Series("unlock_share_ratio", ratios),
+                pl.Series("unlock_shares", quantities),
+            )
+            for ordered in (corrected, corrected.reverse()):
+                assert aggregate_share_float_by_unlock_date(ordered).select(fields).row(
+                    0
+                ) == (
+                    None,
+                    None,
+                )
+    distinct = rows.with_columns(
+        pl.Series("unlock_shares", [100.0, 101.0]),
+        pl.Series("unlock_share_ratio", [0.024999, 0.025001]),
+    )
+    for day in (distinct, distinct.with_columns(pl.col("ann_date").max())):
+        for ordered in (day, day.reverse()):
+            assert aggregate_share_float_by_unlock_date(ordered).select(fields).row(
+                0
+            ) == (None, None)
+
+    # A later, not yet visible announcement cannot change the earlier decision.
+    early = distinct.filter(pl.col("ann_date") <= date(2021, 9, 17))
+    assert aggregate_share_float_by_unlock_date(early).select(fields).row(0) == (
+        100.0,
+        0.024999,
+    )
+    # A literal zero is not a second positive lot.
+    zero = distinct.with_columns(
+        pl.Series("unlock_shares", [100.0, 0.0]),
+        pl.Series("unlock_share_ratio", [0.024999, 0.0]),
+    )
+    assert aggregate_share_float_by_unlock_date(zero).select(fields).row(0) == (
+        100.0,
+        0.024999,
+    )
+
+
+@pytest.mark.parametrize("expiry", [None, date(2026, 12, 31)])
+def test_separate_repurchase_plans_never_merge_on_equal_expiry(
+    expiry: date | None,
+) -> None:
+    events = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "event_key": ["1:repurchase:1", "1:repurchase:2", "1:repurchase:1"],
+            "stage": ["实施"] * 3,
+            "ann_date": [date(2026, 4, d) for d in (2, 3, 5)],
+            "cutoff_date": [date(2026, 4, d) for d in (1, 2, 4)],
+            "expiration_date": [expiry] * 3,
+        }
+    )
+    for rows in (events, events.reverse()):
+        result = classify_and_dedup_repurchases(rows)
+        assert result.sort("event_key")["ann_date"].to_list() == [
+            date(2026, 4, 5),
+            date(2026, 4, 3),
+        ]
+
+
+@pytest.mark.unit
+def test_same_page_identical_unlock_lots_are_not_evidence_of_a_split(
+    tmp_path: Path,
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 3,
+                    "ann_date": ["20260501"] * 3,
+                    "float_date": ["20260601"] * 3,
+                    "float_share": [50, 50, 50],
+                    "float_ratio": [2.5] * 3,
+                    "holder_name": ["甲", "甲", "乙"],
+                    "share_type": ["首发"] * 3,
+                }
+            )
+
+    day = date(2026, 6, 1)
+    result = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=store,
+        start_date=day,
+        end_date=day,
+    )
+    fields = ["unlock_shares", "unlock_share_ratio"]
+    assert result.sort("holder_name").select(fields).rows() == [
+        (50.0, 0.025),
+        (None, None),
+    ]
+    assert aggregate_share_float_by_unlock_date(result).select(fields).row(0) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.unit
+def test_repurchase_same_key_conflicts_are_not_ordered_by_provider(
+    tmp_path: Path,
+) -> None:
+    store = ReferenceStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000001.SZ", "000001", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+    day = date(2026, 6, 1)
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            return rows
+
+    def read() -> pl.DataFrame:
+        return fetch_smart_repurchase_range(
+            client=cast(TushareClient, Source()),
+            reference_store=store,
+            start_date=day,
+            end_date=day,
+        )
+
+    rows = pl.DataFrame(
+        {
+            "ts_code": ["000001.SZ"] * 2,
+            "ann_date": ["20260601"] * 2,
+            "end_date": ["20260531"] * 2,
+            "exp_date": ["20261231"] * 2,
+            "proc": ["实施"] * 2,
+            "vol": [200] * 2,
+            "amount": [0.0] * 2,
+            "high_limit": [12.0] * 2,
+            "low_limit": [8.0] * 2,
+        }
+    )
+    assert read().height == 1
+    for column, new in (("amount", None), ("vol", None), ("high_limit", 12.01)):
+        original = rows
+        for reverse in (False, True):
+            rows = original.with_columns(pl.Series(column, [original[column][0], new]))
+            if reverse:
+                rows = rows.reverse()
+            with pytest.raises(
+                DataValidationError, match="repurchase disclosure conflict"
+            ):
+                read()
+        rows = original
+
+
+@pytest.mark.parametrize("expiry", [None, date(2026, 12, 31)])
+def test_repurchase_terminal_tie_keeps_both_disclosures_in_either_order(
+    expiry: date | None,
+) -> None:
+    day = date(2026, 12, 3)
+    events = pl.DataFrame(
+        {
+            "instrument_id": [1] * 3,
+            "event_key": ["1:repurchase:1"] * 2 + ["1:repurchase:2"],
+            "ann_date": [day] * 3,
+            "stage": ["实施", "完成", "实施"],
+            "cutoff_date": [date(2026, 11, 30)] * 3,
+            "expiration_date": [expiry] * 3,
+            "amount": [0.0, None, 20.0],
+        }
+    )
+    for rows in (events, events.reverse()):
+        result = classify_and_dedup_repurchases(rows).with_columns(
+            unresolved_repurchase().alias("pending")
+        )
+        assert set(result.select("event_key", "stage", "amount", "pending").rows()) == {
+            ("1:repurchase:1", "实施", 0.0, True),
+            ("1:repurchase:1", "完成", None, True),
+            ("1:repurchase:2", "实施", 20.0, False),
+        }

@@ -214,6 +214,30 @@ describe("multi-run-mapping", () => {
 		expect(missing.missingReason).toContain("变体在所选区间内缺端点");
 	});
 
+	it("keeps proportional NAVs flat without hiding small spreads or changing their direction", () => {
+		const series = (nav: number) => [
+			{ tradeDate: "2026-04-13", nav: 100 },
+			{ tradeDate: "2026-04-21", nav },
+		];
+		const base = series(100.41997605268409);
+		const matched = series(100.41997605268412);
+		const changed = series(100.41997605278412);
+		expect(variantMinusBaselinePointSeries(base, matched).map((row) => row.close)).toEqual([0, 0]);
+		expect(variantMinusBaselinePointSeries(matched, base)[1]?.close).toBe(0);
+		expect(computeIntervalComparison(base, matched, "2026-04-13", "2026-04-21").navPointDiff).toBe(0);
+		const interval = (left: typeof base, right: typeof base) =>
+			computeIntervalComparison(left, right, "2026-04-13", "2026-04-21");
+		expect(interval(base, matched).diffPp).toBe(0);
+		expect(interval(matched, base).diffPp).toBe(0);
+		expect(interval(base, changed).diffPp).toBeGreaterThan(0);
+		expect(interval(changed, base).diffPp).toBeLessThan(0);
+		const a = series(100.008);
+		const b = series(100.00800000000008);
+		expect(interval(a, b).navPointDiff).toBe(variantMinusBaselinePointSeries(a, b)[1]?.close);
+		expect(variantMinusBaselinePointSeries(base, changed)[1]?.close).toBeGreaterThan(0);
+		expect(variantMinusBaselinePointSeries(changed, base)[1]?.close).toBeLessThan(0);
+	});
+
 	describe("hasPinnedFeeEvidence", () => {
 		const closedTrade = {
 			tradeDate: "2024-11-09",
@@ -227,6 +251,102 @@ describe("multi-run-mapping", () => {
 			pnl: 100,
 		};
 		const freeFill = { ...closedTrade, commission: 0, stampDuty: 0, transferFee: 0, totalFee: 0 };
+
+		it("shows both source codes if distinct directions have the same display name", () => {
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [{ ...freeFill, direction: "BUY" }],
+				variantTrades: [{ ...freeFill, direction: "buy" }],
+			});
+			expect(row).toMatchObject({ hasDifference: true, diffSummary: "方向 买入（BUY）→买入（buy）" });
+		});
+
+		it("compares a mixed day by direction regardless of page order", () => {
+			const trades = [
+				{ ...freeFill, direction: "buy" },
+				{ ...freeFill, quantity: 200 },
+			];
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: trades,
+				variantTrades: trades.toReversed(),
+			});
+			expect(row).toMatchObject({ hasDifference: false, diffSummary: "两侧一致" });
+		});
+
+		it("distinguishes opposite net fills even with the same directions, count, gross quantity and fees", () => {
+			const buy = { ...freeFill, direction: "buy" };
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [buy, { ...freeFill, quantity: 200 }],
+				variantTrades: [{ ...buy, quantity: 200 }, freeFill],
+			});
+			expect(row?.hasDifference).toBe(true);
+			expect(row?.diffSummary).toMatch(/买入.*100 股.*卖出.*200 股→买入.*200 股.*卖出.*100 股/);
+		});
+
+		it("keeps identical fees equal when the same fills arrive in reverse order", () => {
+			const trades = [...Array<number>(10).fill(5.35), 35.1].map((amount) => ({
+				...freeFill,
+				commission: amount,
+				totalFee: amount,
+			}));
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: trades,
+				variantTrades: trades.toReversed(),
+			});
+			expect(row).toMatchObject({
+				hasDifference: false,
+				diffSummary: "两侧一致",
+				feeDiff: 0,
+				baseline: { billedFee: 88.6, commission: 88.6 },
+				variant: { billedFee: 88.6, commission: 88.6 },
+			});
+		});
+
+		it.each([
+			[[5.02, 32.02], [5.01, 32.04], 0.01],
+			[[5.01, 32.04], [5.02, 32.02], -0.01],
+			[[5.04, 8.04], [5.03, 8.05], 0],
+			[[5.03, 8.05], [5.04, 8.04], 0],
+		] as const)("keeps cent boundaries for multiple fills %j → %j", (baseline, variant, expected) => {
+			const fills = (amounts: readonly number[]) =>
+				amounts.map((amount) => ({
+					...freeFill,
+					commission: amount,
+					totalFee: amount,
+				}));
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: fills(baseline),
+				variantTrades: fills(variant),
+			});
+			expect(row?.feeDiff).toBe(expected);
+		});
+
+		it.each([
+			[32, 32.01, "费用 +0.01 元"],
+			[32.01, 32, "费用 −0.01 元"],
+			[24.32, 24.33, "费用 +0.01 元"],
+			[1000.01, 1000, "费用 −0.01 元"],
+			[32, 32.009999, "费用 增加不足 0.01 元"],
+			[32.009999, 32, "费用 减少不足 0.01 元"],
+			[32, 32.0101, "费用 +0.0101 元"],
+			[0.5849, 0.5851, "费用 增加不足 0.01 元"],
+			[0.5851, 0.5849, "费用 减少不足 0.01 元"],
+			[0, 0.005, "费用 增加不足 0.01 元"],
+			[0.005, 0, "费用 减少不足 0.01 元"],
+			[0, 0, "两侧一致"],
+			[0.1 + 0.2, 0.3, "两侧一致"],
+		] as const)("distinguishes sub-cent fees %s → %s from equal bills", (base, variant, expected) => {
+			const [row] = buildPinnedDaySecurityComparison({
+				pinnedDate: freeFill.tradeDate,
+				baselineTrades: [{ ...freeFill, transferFee: base, totalFee: base }],
+				variantTrades: [{ ...freeFill, transferFee: variant, totalFee: variant }],
+			});
+			expect(row?.diffSummary).toBe(expected);
+		});
 
 		it("distinguishes a confirmed empty bill from an empty legacy trade log", () => {
 			expect(hasPinnedFeeEvidence([], null)).toBe(false);
@@ -383,6 +503,10 @@ describe("multi-run-mapping", () => {
 		expect(formatSignedPct4(0)).toBe("0.0000%");
 		expect(formatSignedPp(0.25)).toBe("+0.2500 pp");
 		expect(formatSignedPp(0)).toBe("0.0000 pp");
+		expect(formatSignedPp(-1e-10)).toBe("减少不足 0.0001 pp");
+		expect(formatSignedPp(1e-10)).toBe("增加不足 0.0001 pp");
+		expect(formatNavPointDiff(-0.001)).toBe("减少不足 0.01 点");
+		expect(formatSignedPct4(0.00001)).toBe("增加不足 0.0001%");
 		expect(formatNavPointDiff(1.5)).toBe("+1.50 点");
 		expect(formatNavPointDiff(-0.25)).toBe("−0.25 点");
 		expect(formatNavPointDiff(0)).toBe("0.00 点");

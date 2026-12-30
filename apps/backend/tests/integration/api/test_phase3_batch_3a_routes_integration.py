@@ -179,6 +179,168 @@ def phase3_client(
         yield client, days
 
 
+def _close_screener() -> dict[str, object]:
+    return {
+        "screener_id": "scr-close",
+        "name": "收盘筛选",
+        "universe": {"asset_class": "stock"},
+        "alpha": {"factors": [{"name": "price", "expression": "eq.close"}]},
+    }
+
+
+def test_screener_without_quotes_does_not_save_a_zero_hit_run(
+    phase3_client: tuple[TestClient, list[date]],
+) -> None:
+    client, _ = phase3_client
+    spec = _close_screener()
+    path = "/api/v1/markets/screener"
+    watch = client.post(f"{path}/watched", json={"spec": spec, "enabled": True})
+    assert watch.status_code == 201, watch.text
+    day = "2026-12-27"
+    run = client.post(
+        f"{path}/run",
+        json={"spec": spec, "as_of_date": day, "phase": "PRE_OPEN", "save_run": True},
+    )
+    assert run.status_code == 422, run.text
+    assert run.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+    changes = client.get(
+        f"{path}/changes", params={"observation_date": day, "phase": "PRE_OPEN"}
+    )
+    assert changes.json()["data"]["status"] == "waiting_close"
+    assert changes.json()["data"]["temporal_context"] is None
+
+
+def test_screener_never_bridges_calendar_gaps(
+    phase3_client: tuple[TestClient, list[date]], tmp_path: Path
+) -> None:
+    client, days = phase3_client
+    path = "/api/v1/markets/screener"
+    # The only later sessions seeded here are in December 2026.
+    last = days[-1]
+    changes = client.get(
+        f"{path}/changes", params={"observation_date": last.isoformat()}
+    )
+    assert changes.json()["data"]["temporal_context"] is None
+    # Known weekend, but Thursday/Friday's session status is unknown.
+    sunday = last + timedelta(days=4)
+    ReferenceStore(tmp_path / "state_root").upsert_trading_calendar(
+        "SSE", [(sunday, False), (sunday + timedelta(days=1), True)]
+    )
+    run = client.post(
+        f"{path}/run",
+        json={
+            "spec": _close_screener(),
+            "as_of_date": sunday.isoformat(),
+            "phase": "PRE_OPEN",
+        },
+    )
+    assert run.status_code == 422, run.text
+    assert run.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+
+
+def test_screener_uses_the_scheduled_close_not_the_last_available_quote(
+    phase3_client: tuple[TestClient, list[date]], tmp_path: Path
+) -> None:
+    client, days = phase3_client
+    close = days[-1]
+    holiday, next_open, later = (close + timedelta(days=n) for n in (1, 2, 5))
+    ReferenceStore(tmp_path / "state_root").upsert_trading_calendar(
+        "SSE",
+        [
+            (holiday, False),
+            (next_open, True),
+            (next_open + timedelta(days=1), False),
+            (next_open + timedelta(days=2), False),
+            (later, True),
+        ],
+    )
+    path = "/api/v1/markets/screener/run"
+    spec = _close_screener()
+    request = {"spec": spec, "phase": "PRE_OPEN", "save_run": False}
+    for day in (holiday, next_open):
+        response = client.post(path, json={**request, "as_of_date": day.isoformat()})
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["candidates"]
+        assert data["temporal_context"] == {
+            "observation_date": day.isoformat(),
+            "basis_close_date": close.isoformat(),
+            "earliest_executable_date": next_open.isoformat(),
+        }
+
+    # The next session never published a close. Earlier rows still exist for warmup.
+    for day, phase in ((next_open, "POST_CLOSE"), (later, "PRE_OPEN")):
+        missing = client.post(
+            path, json={**request, "as_of_date": day.isoformat(), "phase": phase}
+        )
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+
+
+def test_screener_distinguishes_no_matches_from_an_incomplete_requested_pool(
+    phase3_client: tuple[TestClient, list[date]],
+) -> None:
+    client, days = phase3_client
+    path = "/api/v1/markets/screener/run"
+    spec = _close_screener()
+    spec["universe"] = {"asset_class": "stock", "instrument_ids": [1, 2]}
+    request = {"spec": spec, "as_of_date": days[-2].isoformat(), "save_run": False}
+    baseline = client.post(path, json=request)
+    assert baseline.status_code == 200, baseline.text
+    assert {r["instrument_id"] for r in baseline.json()["data"]["candidates"]} == {1, 2}
+    spec["filter_rules"] = [{"column": "score", "operator": "gt", "threshold": 100.0}]
+    no_hits = client.post(path, json=request)
+    assert no_hits.status_code == 200, no_hits.text
+    assert no_hits.json()["data"]["candidates"] == []
+
+    spec["universe"] = {"asset_class": "stock", "instrument_ids": [1, 2, 99]}
+    incomplete = client.post(path, json=request)
+    assert incomplete.status_code == 422, incomplete.text
+    assert incomplete.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+
+
+def test_screener_requires_some_evaluable_scores_when_members_are_tradable(
+    phase3_client: tuple[TestClient, list[date]], tmp_path: Path
+) -> None:
+    client, days = phase3_client
+    friday = days[1]
+    ReferenceStore(tmp_path / "state_root").upsert_trading_calendar(
+        "SSE", [(friday + timedelta(days=n), False) for n in (1, 2)]
+    )
+    spec = _close_screener()
+    spec["alpha"] = {
+        "factors": [{"name": "mom5", "expression": "ts_pct_change(eq.close, 5)"}]
+    }
+    path = "/api/v1/markets/screener/run"
+    request = {"spec": spec, "phase": "POST_CLOSE"}
+    early = client.post(path, json={**request, "as_of_date": friday.isoformat()})
+    assert early.status_code == 422, early.text
+    assert early.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+    ready = client.post(path, json={**request, "as_of_date": days[5].isoformat()})
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["data"]["candidates"]
+
+
+@pytest.mark.parametrize("use_cap_bound", [True, False])
+def test_screener_cannot_infer_exclusion_from_missing_valuation(
+    phase3_client: tuple[TestClient, list[date]], use_cap_bound: bool
+) -> None:
+    client, days = phase3_client
+    spec = _close_screener()
+    if use_cap_bound:
+        spec["universe"] = {"asset_class": "stock", "min_market_cap": 1.0}
+    else:
+        spec["filter_rules"] = [
+            {"column": "eq.total_mv", "operator": "gt", "threshold": 1.0}
+        ]
+    run = client.post(
+        "/api/v1/markets/screener/run",
+        json={"spec": spec, "as_of_date": days[-2].isoformat()},
+    )
+    assert run.status_code == 422, run.text
+    assert run.json()["error_code"] == "SCREENER_DATA_UNAVAILABLE"
+
+
 def _exercise_screener_v2(client: TestClient, days: list[date]) -> dict[str, object]:
     d_prev = days[-3].isoformat()
     d_curr = days[-2].isoformat()

@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { screenerVisitKeys } from "@/entities/instrument";
 
 export type ScreenerSpecRequest = components["schemas"]["ScreenerSpecRequest"];
 export type ScreenerSpecResponse = components["schemas"]["ScreenerSpecResponse"];
@@ -14,7 +15,7 @@ export type UpsertWatchedScreenerRequest = components["schemas"]["UpsertWatchedS
 export type StrategyDraftReceipt = components["schemas"]["StrategySpecResponse"];
 
 export const screenerKeys = {
-	all: ["screener-v2"] as const,
+	...screenerVisitKeys,
 	watched: (enabledOnly: boolean) => [...screenerKeys.all, "watched", enabledOnly] as const,
 	changes: (observationDate: string, screenerIds?: readonly string[]) =>
 		[...screenerKeys.all, "changes", observationDate, ...(screenerIds ?? [])] as const,

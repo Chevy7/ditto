@@ -623,3 +623,83 @@ def test_eltdx_5m_bar_time_end_excludes_inflight_and_preserves_opening_bars() ->
     assert closed_s["bar_end"].to_list() == [datetime(2026, 6, 5, 9, 35, tzinfo=CST)]
     assert in_flight_s is not None
     assert in_flight_s["bar_end"].to_list() == [datetime(2026, 6, 5, 10, 5, tzinfo=CST)]
+
+
+@pytest.mark.parametrize("bad", [None, -1, float("inf"), float("nan"), True, "0"])
+def test_intraday_invalid_revision_is_a_gap_not_a_zero_or_stale_bar(
+    bad: object,
+) -> None:
+    start = datetime(2026, 12, 25, 9, 35, tzinfo=CST)
+    base = {"open": 4.0, "high": 4.1, "low": 3.9, "close": 4.0}
+    bars = [
+        SimpleNamespace(**base, time=start, volume_wire_value=103, amount=412),
+        SimpleNamespace(**base, time=start, volume_wire_value=103, amount=bad),
+        SimpleNamespace(
+            **base, time=start + timedelta(minutes=5), volume_lots=2, amount=0
+        ),
+        SimpleNamespace(
+            **base, time=start + timedelta(minutes=10), volume_wire_value=bad, amount=1
+        ),
+        SimpleNamespace(
+            **base, time=start + timedelta(minutes=15), volume_wire_value=100
+        ),
+    ]
+    closed, forming = normalize_and_split_5m_bars(
+        bars, now_cst=start + timedelta(minutes=5)
+    )
+    assert closed.select("bar_end", "volume", "amount").rows() == [
+        (start + timedelta(minutes=5), 200, 0)
+    ]
+    assert forming is None
+
+
+def test_daily_bars_preserve_wire_shares_lots_and_zeros_but_skip_invalid_days() -> None:
+    start = datetime(2026, 12, 1, tzinfo=CST)
+    raw: list[dict[str, object]] = [
+        {"volume_wire_value": 103, "volume_lots": 1, "amount": 412},
+        {"volume_lots": 2, "amount": 800},
+        {"volume_wire_value": 0, "amount": 0},
+        {"volume_wire_value": 100},
+        {"amount": 100},
+        {"volume_lots": 1e308, "amount": 100},
+        {"volume_wire_value": 10**400, "amount": 100},
+    ]
+    for bad in (-1, float("nan"), float("inf"), True, "1"):
+        raw.append({"volume_wire_value": bad, "volume_lots": 1, "amount": 100})
+        raw.append({"volume_wire_value": 100, "amount": bad})
+    bars = [
+        SimpleNamespace(
+            time=start + timedelta(days=i), open=4, high=4, low=4, close=4, **fields
+        )
+        for i, fields in enumerate(raw)
+    ]
+
+    # The last observation of a day is authoritative even if unusable.
+    bars.insert(
+        0, SimpleNamespace(time=start + timedelta(days=3), volume_lots=1, amount=400)
+    )
+    bars.insert(0, SimpleNamespace(time=start, volume_lots=5, amount=2000))
+
+    class DailyClient:
+        def __init__(self) -> None:
+            self.bars = SimpleNamespace(get=self.get)
+
+        def get(self, code: str, **kwargs: object) -> SimpleNamespace:
+            assert kwargs["period"] == "1d"
+            return SimpleNamespace(bars=bars)
+
+        def close(self) -> None:
+            pass
+
+    pool = EldtxClientPool(settings=DataSourceSettings(), client_factory=DailyClient)
+    try:
+        got = EldtxIntradayAdapter(pool=pool).fetch_daily_bars(
+            "510300.SH", count=len(bars)
+        )
+    finally:
+        pool.close()
+    assert [(b.trade_date, b.volume_shares, b.amount_cny) for b in got] == [
+        (date(2026, 12, 1), 103, 412),
+        (date(2026, 12, 2), 200, 800),
+        (date(2026, 12, 3), 0, 0),
+    ]

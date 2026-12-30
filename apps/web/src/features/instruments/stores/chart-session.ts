@@ -31,6 +31,7 @@ export function chartVisitKey(
 		return null;
 	return JSON.stringify([
 		source.source,
+		source.source === "screener" ? source.visit : undefined,
 		source.id,
 		source.observeDate,
 		source.accountId,

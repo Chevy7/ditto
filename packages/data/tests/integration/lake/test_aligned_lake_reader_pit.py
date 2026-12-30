@@ -1793,3 +1793,96 @@ def test_aligned_lake_reader_cn_macro_vintages_and_intervals_edge_cases(
         columns=("l1_code",),
     )
     assert future_ind["l1_code"].to_list() == [None]
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_same_day_repurchase_keys_survive_replay_in_any_input_order(
+    closing: bool,
+) -> None:
+    first = date(2026, 4, 1)
+    second = date(2026, 4, 10)
+    earlier, later = date(2027, 3, 30), date(2027, 4, 24)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 5,
+            "ann_date": [first, second, second, second, second],
+            "stage": ["预案", "完成" if closing else "实施", "预案", "预案", "预案"],
+            "expiration_date": [first, first, None, earlier, later],
+        }
+    )
+
+    def keys(rows: pl.DataFrame) -> dict[tuple[object, ...], str]:
+        tagged = sessionize_repurchase_events(rows)
+        return {
+            row[:-1]: row[-1]
+            for row in tagged.select(*frame.columns, "event_key").iter_rows()
+        }
+
+    result = keys(frame)
+    assert result == keys(frame.reverse())
+    assert result[(1, second, "预案", earlier)] != result[(1, second, "预案", later)]
+    if closing:
+        assert result[(1, second, "完成", first)] == result[(1, first, "预案", first)]
+
+
+@pytest.mark.parametrize("progress", ["实施", "完成", "股东大会通过", "终止"])
+@pytest.mark.parametrize("missing_plan_expiry", [False, True])
+def test_parallel_proposals_never_infer_progress_from_order(
+    progress: str, missing_plan_expiry: bool
+) -> None:
+    first, second = date(2026, 4, 1), date(2026, 4, 10)
+    expiries: list[date | None] = [date(2027, 3, 30), date(2027, 4, 24)]
+    if missing_plan_expiry:
+        expiries.append(None)
+    count = len(expiries)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * (count + 1),
+            "ann_date": [first] * count + [second],
+            "stage": ["预案"] * count + [progress],
+            "expiration_date": [*expiries, None],
+        }
+    )
+    tagged = sessionize_repurchase_events(frame)
+    assert tagged["event_key"].n_unique() == count + 1
+    assert tagged["is_cancelled"].to_list() == [False] * count + [progress == "终止"]
+    assert tagged.equals(sessionize_repurchase_events(frame.reverse()).reverse())
+
+
+def test_unidentified_approval_cannot_replace_parallel_purchase() -> None:
+    events = pl.DataFrame(
+        {
+            "instrument_id": [2] * 6,
+            "ann_date": [date(2026, 12, d) for d in (11, 11, 23, 29, 30, 31)],
+            "stage": ["预案", "预案", "实施", "股东大会通过", "预案", "实施"],
+            "expiration_date": [
+                None,
+                date(2027, 3, 10),
+                None,
+                None,
+                date(2027, 9, 1),
+                None,
+            ],
+        }
+    )
+    keys = sessionize_repurchase_events(events)["event_key"].to_list()
+    assert len(set(keys[:4])) == 4
+    assert keys[4] == keys[5]
+    assert keys[4] not in keys[:4]
+
+
+def test_missing_expiry_does_not_disambiguate_older_overlapping_plans() -> None:
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4,
+            "ann_date": [
+                date(2018, 4, 10),
+                date(2018, 4, 10),
+                date(2018, 5, 26),
+                date(2018, 6, 8),
+            ],
+            "stage": ["预案", "预案", "预案", "完成"],
+            "expiration_date": [date(2018, 6, 5), date(2018, 6, 7), None, None],
+        }
+    )
+    assert sessionize_repurchase_events(frame)["event_key"].n_unique() == 4

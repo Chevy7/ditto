@@ -77,6 +77,8 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(document.activeElement).toHaveTextContent(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
 		expect(document.activeElement).toHaveAttribute("data-testid", "waterfall-evidence-case-trd-1");
 		expect(getStatusHint()).toContain("回放成交");
+		expect(evidenceRail).toHaveTextContent("买入 1500");
+		expect(evidenceRail).toHaveTextContent("2026-10-14 卖出 1532");
 		await user.tab({ shift: true });
 		expect(slider).toHaveFocus();
 		await user.keyboard("{ArrowRight}");
@@ -90,6 +92,9 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(document.activeElement).toHaveTextContent("等待公告落地");
 		expect(getStatusHint()).toContain("展开否决依据");
 		expect(getStatusHint()).not.toContain("回放");
+		await user.keyboard("{Enter}");
+		expect(screen.getByLabelText("逐笔否决测算")).toHaveTextContent("回避阻力位假突破");
+		expect(evidenceRail).toHaveTextContent("sig-1");
 		await user.keyboard("{Escape}");
 		expect(slider).toHaveFocus();
 		expect(slider).toHaveAttribute("aria-valuenow", "4");

@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { defaultParseSearch, useParams } from "@tanstack/react-router";
+import { defaultParseSearch, Link, useParams, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { StageProgressBar } from "@/components/data";
@@ -22,7 +22,14 @@ import { cancelBacktestRun, fetchBacktestReport, fetchBacktestRequest } from "..
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
 import { useReportClock, useReportComparison } from "../hooks/use-report-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
-import { backtestStatusLabel, backtestStatusVariant, formatRunTime, runOutcome, runProgress } from "../lib/run-display";
+import {
+	backtestDisplayTitle,
+	backtestStatusLabel,
+	backtestStatusVariant,
+	formatRunTime,
+	runOutcome,
+	runProgress,
+} from "../lib/run-display";
 import { backtestRunDetailQueryOptions } from "../queries/backtest-queries";
 
 import { type BacktestRun, type BacktestTradeRecord, isBacktestInProgress, legacyBacktestUsage } from "../types";
@@ -58,6 +65,21 @@ export interface BacktestPageProps {
 	readonly onOpenTradeQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
+function CatalogLink({ active = false }: { readonly active?: boolean }) {
+	const router = useRouter({ warn: false });
+	const label = active ? "进行中的回测" : "回测目录";
+	const className = "shrink-0 font-medium text-(--brand-accent) underline";
+	return router ? (
+		<Link to="/research/backtests" search={active ? { status: "active" } : {}} className={className}>
+			{label}
+		</Link>
+	) : (
+		<a href={active ? "/research/backtests?status=active" : "/research/backtests"} className={className}>
+			{label}
+		</a>
+	);
+}
+
 function WorkbenchPanel({
 	children,
 	description,
@@ -75,6 +97,58 @@ function WorkbenchPanel({
 			</header>
 			{children}
 		</section>
+	);
+}
+
+function rebalanceLabel(frequency: string): string {
+	switch (frequency) {
+		case "daily":
+			return "日频";
+		case "weekly":
+			return "周频";
+		case "monthly":
+			return "月频";
+		default:
+			return frequency;
+	}
+}
+
+function RunIdentity({ runId }: { readonly runId: string }) {
+	const [status, setStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+
+	async function copy() {
+		setStatus("copying");
+		try {
+			await navigator.clipboard.writeText(runId);
+			setStatus("copied");
+		} catch {
+			setStatus("failed");
+		}
+	}
+
+	return (
+		<div className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
+			<div className="flex items-center justify-between gap-2">
+				{status === "failed" ? (
+					<input
+						aria-label="完整运行 ID"
+						readOnly
+						value={runId}
+						onFocus={(event) => event.currentTarget.select()}
+						className="min-w-0 flex-1 font-mono text-(--color-foreground)"
+					/>
+				) : (
+					<code className="select-all break-all font-mono text-(--color-foreground)">{runId}</code>
+				)}
+				<Button type="button" size="xs" variant="outline" disabled={status === "copying"} onClick={copy}>
+					复制 ID
+				</Button>
+			</div>
+			<span role="status">
+				{status === "copied" && "已复制"}
+				{status === "failed" && "复制失败，请选中完整 ID 后手动复制"}
+			</span>
+		</div>
 	);
 }
 
@@ -153,7 +227,6 @@ function ReportWorkspace({
 	}
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
 	const [caliberOpen, setCaliberOpen] = useState(false);
-	const [copiedId, setCopiedId] = useState(false);
 	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
 		baselineRunId: baselineId,
@@ -241,6 +314,7 @@ function ReportWorkspace({
 	}
 
 	const run = runQuery.data;
+	const displayTitle = backtestDisplayTitle(run);
 	const report = reportQuery.data;
 	const inProgress = isBacktestInProgress(run.status);
 	const progress = runProgress(run);
@@ -268,17 +342,20 @@ function ReportWorkspace({
 		setActiveOverlay(null);
 	}
 
-	const copyRunId = () => {
-		if (typeof navigator !== "undefined" && navigator.clipboard) {
-			void navigator.clipboard.writeText(run.runId).then(() => {
-				setCopiedId(true);
-				window.setTimeout(() => setCopiedId(false), 1800);
-			});
-		}
-	};
-
 	const delistingCount = report?.delistingValuation?.holdings.length ?? 0;
 	const benchmarkLabel = archivedBenchmarkLabel(report);
+	const noteDate = isHistoricalMode ? clockAsOfDate : (report?.periodEnd ?? run.endDate);
+	const inlineNotes = isHistoricalMode && tab === "overview";
+	const notes = noteDate && (
+		<PrivateResearchNotesPanel
+			key={`${run.runId}:${clockMode}:${noteDate}`}
+			snapshotAsOfDate={noteDate}
+			subjectType="backtest_run"
+			subjectId={run.runId}
+			isHistoricalMode={isHistoricalMode}
+			title={`回测私人研究手记（绑定快照日） · ${run.runId}`}
+		/>
+	);
 
 	return (
 		<section aria-label="回测结果工作台" className="flex h-full min-h-0 flex-col">
@@ -320,11 +397,15 @@ function ReportWorkspace({
 								data-testid="backtest-detail-identity"
 								className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs"
 							>
-								<h1 className="shrink-0 font-heading ditto-page-title font-semibold text-(--color-foreground)">
-									{run.strategyId}{" "}
+								<h1
+									className="min-w-0 break-all font-heading ditto-page-title font-semibold text-(--color-foreground)"
+									title={run.strategyId}
+								>
+									{displayTitle}{" "}
 									<span className="font-data font-normal text-(--color-foreground-secondary)">
-										v{run.strategyVersion || "—"}
+										修订 {run.strategyVersion || "—"}
 									</span>
+									{displayTitle !== run.strategyId && <span className="sr-only"> · {run.strategyId}</span>}
 								</h1>
 								<StatusBadge
 									label={backtestStatusLabel(run.status)}
@@ -339,7 +420,9 @@ function ReportWorkspace({
 											: ""}
 								</span>
 								{report?.rebalanceFreq && (
-									<span className="font-data text-(--color-foreground-secondary)">调仓 {report.rebalanceFreq}</span>
+									<span className="font-data text-(--color-foreground-secondary)">
+										调仓 {rebalanceLabel(report.rebalanceFreq)}
+									</span>
 								)}
 								{benchmarkLabel && (
 									<span className="font-data text-(--color-foreground-secondary)">基准 {benchmarkLabel}</span>
@@ -439,14 +522,16 @@ function ReportWorkspace({
 										独立报告 · 不属于 {clockAsOfDate} 当时可知信息 · 比较仅限本快照
 									</span>
 								)}
-								{!isHistoricalMode && (
+								{!inlineNotes && (
 									<button
 										type="button"
 										data-testid="backtest-private-notes-toggle"
-										onClick={() => setNotesOpen((v) => !v)}
+										disabled={!noteDate}
+										aria-haspopup="dialog"
+										onClick={() => setNotesOpen(true)}
 										className="ml-auto font-sans text-xs text-(--brand-accent) hover:underline"
 									>
-										{notesOpen ? "收起私人手记" : "私人研究手记"}
+										{noteDate ? "私人研究手记" : "手记日期待核"}
 									</button>
 								)}
 							</div>
@@ -483,12 +568,7 @@ function ReportWorkspace({
 												? `${runOutcome(run)} · 查看原请求与冻结来源`
 												: `${runOutcome(run)} · 查看原请求与冻结版本`)}
 									</span>
-									<a
-										href="/research/backtests?status=active"
-										className="shrink-0 font-medium text-(--brand-accent) hover:underline"
-									>
-										进行中的回测
-									</a>
+									<CatalogLink active />
 								</div>
 							)}
 						</div>
@@ -539,20 +619,7 @@ function ReportWorkspace({
 											</p>
 										)}
 										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
-										{(isHistoricalMode || notesOpen) && (
-											<PrivateResearchNotesPanel
-												key={`${run.runId}:${clockMode}:${clockAsOfDate}`}
-												snapshotAsOfDate={
-													isHistoricalMode && clockAsOfDate
-														? clockAsOfDate
-														: (report?.periodEnd ?? new Date().toISOString().slice(0, 10))
-												}
-												subjectType="backtest_run"
-												subjectId={run.runId}
-												isHistoricalMode={isHistoricalMode}
-												title={`回测私人研究手记（绑定快照日） · ${run.runId}`}
-											/>
-										)}
+										{inlineNotes && notes}
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>
@@ -624,10 +691,7 @@ function ReportWorkspace({
 											<p>
 												当前对比集仅含 {activeCompareIds.length} 笔运行
 												{activeCompareIds.length > 0 ? `（${activeCompareIds.join(" · ")}）` : ""}。请前往{" "}
-												<a href="/research/backtests" className="text-(--brand-accent) underline">
-													回测目录
-												</a>{" "}
-												勾选 2–8 笔运行，或点击顶栏「加入对比」。
+												<CatalogLink /> 勾选 2–8 笔运行，或点击顶栏「加入对比」。
 											</p>
 										</div>
 									) : failedCompareRunIds.length > 0 ? (
@@ -762,6 +826,19 @@ function ReportWorkspace({
 				/>
 			</Tabs>
 
+			<Sheet open={notesOpen && !inlineNotes} onOpenChange={setNotesOpen}>
+				<SheetContent side="right" className="w-full max-w-xl space-y-4 overflow-y-auto p-4">
+					<SheetHeader>
+						<SheetTitle>私人研究手记</SheetTitle>
+						<SheetDescription>
+							绑定当前报告与{isHistoricalMode ? "历史快照日" : "报告截止日"} {noteDate}
+							。同一报告同日共用手记，内容不计入当时可知信息。
+						</SheetDescription>
+					</SheetHeader>
+					{notes}
+				</SheetContent>
+			</Sheet>
+
 			{/* Expandable Caliber & Raw Run ID Popover Sheet (keeps first-screen compact) */}
 			<Sheet open={caliberOpen} onOpenChange={setCaliberOpen}>
 				<SheetContent side="right" className="w-full max-w-xl overflow-y-auto">
@@ -770,12 +847,7 @@ function ReportWorkspace({
 						<SheetDescription>查看并复制完整 Run ID、数据版本、费用/退市假设及冻结请求证据。</SheetDescription>
 					</SheetHeader>
 					<div className="mt-4 space-y-3 text-xs">
-						<div className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
-							<code className="break-all font-mono text-(--color-foreground)">{run.runId}</code>
-							<Button type="button" size="xs" variant="outline" onClick={copyRunId}>
-								{copiedId ? "已复制" : "复制 ID"}
-							</Button>
-						</div>
+						<RunIdentity key={run.runId} runId={run.runId} />
 						<BacktestUsage report={report} />
 						<BacktestRequestPanel key={`sheet-${run.runId}`} run={run} />
 					</div>

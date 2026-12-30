@@ -8,7 +8,11 @@ from datetime import date
 from hashlib import sha256
 
 import polars as pl
-from ditto_data.lake.corporate_events import active_unlock_versions, unlock_total
+from ditto_data.lake.corporate_events import (
+    active_unlock_versions,
+    unlock_total,
+    unresolved_repurchase,
+)
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_kernel.scalars import finite_float
 from ditto_platform.foundation import json_dumps_bytes
@@ -87,7 +91,7 @@ def monthly_notices(
             revision = pl.col("update_flag").cast(pl.String) == "1"
             superseded |= (~revision) & revision.any().over(["event_key", "ann_date"])
         elif not earnings:
-            ambiguous = pl.struct("event_key", "ann_date", "stage").is_duplicated()
+            ambiguous = unresolved_repurchase()
     return notices.with_columns(
         superseded.alias("_replaced"), ambiguous.alias("_ambiguous")
     )

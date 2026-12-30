@@ -177,8 +177,10 @@ export function BacktestMultiRunCompare({
 	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
 	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
-	const [tradesRequested, setTradesDrawerOpen] = useState(false);
+	const [tradeSource, setTradeSource] = useState<"first" | "pinned" | null>(null);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const firstDayTrigger = useRef<HTMLButtonElement | null>(null);
+	const tradesResult = useRef<HTMLElement>(null);
 
 	useEffect(() => setBaselineId(initialBaselineId), [initialBaselineId]);
 	useEffect(() => setVariantId(initialVariantId), [initialVariantId]);
@@ -338,6 +340,7 @@ export function BacktestMultiRunCompare({
 		[pairQuery.data, pairQuery.isError, effectiveBaselineId, effectiveVariantId],
 	);
 	const pairVerified = comparison !== null && comparison.analysis.comparison_status !== "incomparable_no_overlap";
+	const firstDay = pairVerified ? comparison.analysis.first_divergence_date : null;
 	const commonRequested = Boolean(commonStart && commonEnd);
 	const exportPending =
 		selectionBlocked || pairQuery.isFetching || (commonRequested && resources.some((item) => item.navLoading));
@@ -465,7 +468,7 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
-	const tradesDrawerOpen = tradesRequested && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
+	const tradesDrawerOpen = tradeSource !== null && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -517,9 +520,12 @@ export function BacktestMultiRunCompare({
 	);
 
 	const closeTradesDrawer = useCallback(() => {
-		setTradesDrawerOpen(false);
-		window.requestAnimationFrame(() => tradesTriggerRef.current?.focus());
-	}, []);
+		setTradeSource(null);
+		window.requestAnimationFrame(() => {
+			const trigger = tradeSource === "first" ? firstDayTrigger.current : null;
+			(trigger ?? tradesTriggerRef.current)?.focus();
+		});
+	}, [tradeSource]);
 
 	const reports = useMemo(
 		() =>
@@ -670,10 +676,12 @@ export function BacktestMultiRunCompare({
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-				<p className="text-(--status-warn-fg)">
-					受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
+				<p className="space-y-1">
+					<span className="block text-(--status-warn-fg)">
+						受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
+					</span>
 					{comparison && (
-						<strong className="ml-2" data-testid="full-period-decision">
+						<strong className="block text-sm text-(--text-primary) tabular-nums" data-testid="full-period-decision">
 							<IdentityText value={comparison.variant} /> − <IdentityText value={comparison.baseline} /> ·{" "}
 							{comparison.analysis.comparison_status === "incomparable_no_overlap"
 								? "全期不可比较"
@@ -699,6 +707,21 @@ export function BacktestMultiRunCompare({
 					)}
 				</p>
 				<div className="flex flex-wrap items-center gap-1.5">
+					{firstDay && (
+						<Button
+							ref={firstDayTrigger}
+							type="button"
+							size="xs"
+							variant="outline"
+							onClick={() => {
+								setTradeSource("first");
+								setPinnedDate(firstDay);
+								tradesResult.current?.focus();
+							}}
+						>
+							核对首分歧日逐笔与费用
+						</Button>
+					)}
 					{compareTabHref && (
 						<a
 							href={compareTabHref}
@@ -899,7 +922,10 @@ export function BacktestMultiRunCompare({
 							onVariantChange={(next) => choosePair(selectedBaselineId, next)}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}
-							onToggleTradesDrawer={() => (tradesDrawerOpen ? closeTradesDrawer() : setTradesDrawerOpen(true))}
+							onToggleTradesDrawer={() => {
+								if (tradesDrawerOpen) return closeTradesDrawer();
+								setTradeSource("pinned");
+							}}
 							onCloseTradesDrawer={closeTradesDrawer}
 						/>
 					</div>
@@ -960,6 +986,7 @@ export function BacktestMultiRunCompare({
 
 					{tradesDrawerOpen && pinnedDate && (
 						<BacktestComparePinnedTrades
+							result={tradesResult}
 							pinnedDate={pinnedDate}
 							effectiveBaselineId={effectiveBaselineId}
 							effectiveVariantId={effectiveVariantId}

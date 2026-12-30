@@ -51,6 +51,16 @@ const BASE_RUN: BacktestRun = {
 };
 
 describe("backtestQueries & run-display helpers", () => {
+	it("advances the second check only for a studio run still in the queue, then resumes normal polling", () => {
+		const client = new QueryClient();
+		const studio = observedBacktestRunQueryOptions("queued", "studio");
+		const status = new QueryObserver(client, studio).getCurrentQuery();
+		for (const ms of [500, 1250, 2000, 2000]) {
+			client.setQueryData(studio.queryKey, { ...BASE_RUN, status: "pending" });
+			expect(typeof studio.refetchInterval === "function" && studio.refetchInterval(status)).toBe(ms);
+		}
+	});
+
 	it("adds one early studio check without missing the two-second check, shares the cache, and stops on completion", () => {
 		const client = new QueryClient();
 		const studio = observedBacktestRunQueryOptions("bt-1", "studio");

@@ -8,7 +8,6 @@ industry concentration gating, and immutable ``EodSignalPackage`` persistence.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal
@@ -33,7 +32,7 @@ from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
     apply_tradable_mask,
 )
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import logger
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
@@ -49,6 +48,7 @@ from ditto_strategy.specs.store import (
     EodSignalPackage,
 )
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.eod_signal_overlays import (
     EquitySignalRowInput,
     apply_defensive_and_vol_target,
@@ -60,6 +60,7 @@ from ditto_application.processes.execution.eod_signal_overlays import (
     extract_open_entry_dates,
     is_trailing_stop_breached,
     package_id,
+    require_signal_reference_price,
     resolve_signal_lookback_and_deps,
     signal_id,
     spec_to_mask_config,
@@ -194,6 +195,7 @@ class EodSignalGenerator:
             if portfolio_netter is not None
             else PortfolioNettingCoordinator(
                 stores=stores,
+                panel_builder=panel_builder,
                 lake_query=lake_query,
                 clock_fn=resolved_clock_fn,
             )
@@ -573,29 +575,35 @@ class EodSignalGenerator:
         return extract_open_entry_dates(raw_events, open_iids)
 
     def _load_latest_close(self, instrument_id: int, clock: QueryClock) -> float:
-        """Load strictly PIT-visible close price at ``clock``."""
+        """Only the signal day's visible, unadjusted close can price a signal."""
+        if clock.phase != POST_CLOSE:
+            raise AppProcessError("防御调仓信号只能使用盘后业务时钟。")
         signal_date = clock.as_of_date
-        start = signal_date - timedelta(days=15)
+        price = None
         for dataset in ("etf_bar_daily", "eq_bar_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
-                start_date=start,
+                start_date=signal_date,
                 end_date=signal_date,
                 instrument_ids=[instrument_id],
             )
-            if df.is_empty() or "close" not in df.columns:
+            if df.is_empty() or not {"instrument_id", "trade_date", "close"}.issubset(
+                df.columns
+            ):
                 continue
-            latest = (
-                df.filter(pl.col("close").is_not_null() & (pl.col("close") > 0.0))
-                .sort("trade_date")
-                .tail(1)
+            matching = df.filter(
+                (pl.col("trade_date") == signal_date)
+                & (pl.col("instrument_id") == instrument_id)
             )
-            if not latest.is_empty():
-                val = float(latest["close"][0])
-                if math.isfinite(val) and val > 0.0:
-                    return val
-        return 1.0
+            if matching.is_empty():
+                continue
+            if matching.height == 1:
+                price = matching["close"].item()
+            break
+        return require_signal_reference_price(
+            price, instrument_id=instrument_id, signal_date=signal_date
+        )
 
     def _build_defensive_item(
         self,
@@ -624,7 +632,7 @@ class EodSignalGenerator:
             target_weight=round(weight, 6),
             score=0.0,
             rank=1,
-            reference_price=max(ref_price, 0.01),
+            reference_price=ref_price,
             is_one_word_limit=False,
             is_suspended=False,
             has_recent_unlock_30d=False,
@@ -690,7 +698,7 @@ class EodSignalGenerator:
                     target_weight=0.0,
                     score=0.0,
                     rank=9999,
-                    reference_price=max(ref_price, 0.01),
+                    reference_price=ref_price,
                     is_one_word_limit=False,
                     is_suspended=False,
                     has_recent_unlock_30d=False,
@@ -874,7 +882,7 @@ class EodSignalGenerator:
             target_weight=0.0,
             score=0.0,
             rank=9999,
-            reference_price=max(ref_price, 0.01),
+            reference_price=ref_price,
             is_one_word_limit=False,
             is_suspended=False,
             has_recent_unlock_30d=False,

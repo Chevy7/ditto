@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { parseInstrumentSearch, serializeInstrumentSearch } from "./$id";
 
 describe("parseInstrumentSearch", () => {
+	it("只在筛选入口保留运行访问标识", () => {
+		const parsed = parseInstrumentSearch({ source: "screener", visit: "a" });
+		expect(serializeInstrumentSearch(parsed, "technical")).toMatchObject({ source: "screener", visit: "a" });
+		expect(parseInstrumentSearch({ source: "signals", visit: "a" }).visit).toBeUndefined();
+	});
 	it("解析合法观察日锚点（自选/筛选带入图表截至日期）", () => {
 		const search = parseInstrumentSearch({ tab: "chart", observeDate: "2026-03-10" });
 		expect(search.tab).toBe("chart");

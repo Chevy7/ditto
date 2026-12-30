@@ -20,6 +20,7 @@ import {
 	formatHolderTradeStageLabel,
 	holderTradeEventKey,
 } from "../lib/holder-trade-format";
+import { repurchaseDisclosures } from "../model/repurchase-disclosures";
 import { instrumentUnlocks } from "../model/share-unlocks";
 
 const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
@@ -353,17 +354,12 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 									</div>
 								);
 							})}
-							{repurchaseEvents.map((ev) => (
-								<div
-									key={`${ev.ann_date}-${ev.proc}-${ev.amount ?? 0}`}
-									className="flex flex-wrap justify-between gap-2 py-1.5"
-								>
+							{repurchaseDisclosures(repurchaseEvents).map((ev) => (
+								<div key={ev.key} className="flex flex-wrap justify-between gap-2 py-1.5">
 									<span>
-										<strong className="text-(--color-foreground)">股份回购</strong>（{ev.proc}）
+										<strong className="text-(--color-foreground)">股份回购</strong>（{ev.stage}）
 									</span>
-									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 金额 {formatCnyCompact(ev.amount)} 元 · 数量 {formatCnyCompact(ev.vol)} 股
-									</span>
+									<span className="font-data text-(--color-foreground-secondary)">{ev.detail}</span>
 								</div>
 							))}
 						</div>

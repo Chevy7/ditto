@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ export function SystemWatermarksTab({
 	onTargetDateChange,
 	onRefetchDataset,
 }: SystemWatermarksTabProps) {
+	const [dateReady, setDateReady] = useState(true);
 	return (
 		<section
 			aria-label="Tier 1 黄金湖表水位矩阵"
@@ -35,12 +37,13 @@ export function SystemWatermarksTab({
 					<p className="text-(--text-tertiary)">物理 Parquet 表最新业务日、行数、代次与真实定点重拉</p>
 				</div>
 				<div className="flex items-center gap-2">
-					<span className="text-(--text-secondary)">重拉目标日</span>
+					<span className="text-(--text-secondary)">{dateReady ? "重拉目标日" : "请补全有效日期"}</span>
 					<DittoDateInput
 						ariaLabel="重拉目标日"
 						testId="system-refetch-date"
 						value={targetDate}
 						onChange={onTargetDateChange}
+						onDraftReadyChange={setDateReady}
 						className="w-36"
 					/>
 				</div>
@@ -200,7 +203,7 @@ export function SystemWatermarksTab({
 										size="xs"
 										variant="outline"
 										data-testid={`system-refetch-${d.dataset_key}`}
-										disabled={refetchPending}
+										disabled={refetchPending || !dateReady}
 										onClick={() => onRefetchDataset(d.dataset_key, d.wave)}
 									>
 										{refetchingKey === d.dataset_key ? "重拉中…" : "定点重拉"}

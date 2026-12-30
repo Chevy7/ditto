@@ -13,6 +13,9 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 
 		const { rerender } = render(
 			<SignalsEmptyState
+				signalDate="2026-10-15"
+				accounts={[]}
+				liveDate={undefined}
 				reason={{ label: "原因待核", strategyAction: "核对策略" }}
 				standaloneCalcOpen={false}
 				onToggleStandaloneCalc={onToggle}
@@ -31,6 +34,9 @@ describe("V15 Portfolio Workbench Subcomponents", () => {
 
 		rerender(
 			<SignalsEmptyState
+				signalDate="2026-10-15"
+				accounts={[]}
+				liveDate={undefined}
 				reason={{ label: "原因待核", strategyAction: "核对策略" }}
 				standaloneCalcOpen={true}
 				onToggleStandaloneCalc={onToggle}

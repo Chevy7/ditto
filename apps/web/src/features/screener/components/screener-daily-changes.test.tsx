@@ -259,3 +259,33 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 		expect(chartLink.getAttribute("href")).toContain("source=screener");
 	});
 });
+
+it("keeps the screener result and retries only the failed cross-account plan list", async () => {
+	useQueryClockStore.getState().setLiveBoundary("2026-10-15", "PRE_OPEN");
+	mockDailyChanges();
+	const reads: string[] = [];
+	server.use(
+		http.get("/api/v1/portfolio/signal-plans", ({ request }) => {
+			reads.push(request.url);
+			return reads.length === 1
+				? HttpResponse.json({ detail: "private" }, { status: 503 })
+				: HttpResponse.json({ data: { plans: [] } });
+		}),
+	);
+	try {
+		renderWithQuery(<ScreenerPage />);
+		await screen.findByTestId("ditto-table-row");
+		const banner = screen.getByTestId("screener-dual-temporal-banner");
+		await waitFor(() => expect(banner).toHaveTextContent("全账户计划读取失败"));
+		expect(banner).toHaveTextContent("2026-10-15 盘前");
+		expect(banner).not.toHaveTextContent(/private|活跃 0 笔/);
+		await userEvent.click(within(banner).getByRole("button", { name: "重查计划列表" }));
+		await waitFor(() => expect(banner).toHaveTextContent("活跃 0 笔"));
+		expect(reads).toHaveLength(2);
+		expect(reads[1]).toBe(reads[0]);
+		expect(screenerApi.fetchScreenerDailyChanges).toHaveBeenCalledTimes(1);
+	} finally {
+		useQueryClockStore.getState().reset();
+		vi.restoreAllMocks();
+	}
+});

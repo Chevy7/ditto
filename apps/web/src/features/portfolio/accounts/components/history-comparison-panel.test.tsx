@@ -207,6 +207,25 @@ afterEach(() => {
 });
 
 describe("HistoryComparisonPanel", () => {
+	it("shows the missing version and points to the account history without substituting latest", async () => {
+		const user = userEvent.setup();
+		const { fetchMock, requests } = stubApi();
+		vi.stubGlobal("fetch", fetchMock);
+		renderPanel();
+		await screen.findByText(/2026-03-02 · paper-session-1/);
+		for (const name of ["比较开始日期", "比较结束日期"]) {
+			await user.clear(screen.getByLabelText(name));
+			await user.type(screen.getByLabelText(name), "2026-03-02");
+		}
+		await user.type(screen.getByLabelText("比较规范数据版本"), " , ");
+		expect(screen.getByTestId("history-comparison-submit")).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "填写规范数据版本" }));
+		expect(screen.getByLabelText("比较规范数据版本")).toHaveFocus();
+		expect(screen.getByText(/账户历史结果/)).toBeVisible();
+		await user.type(screen.getByLabelText("比较规范数据版本"), "snapshot:stock_daily:1");
+		expect(screen.queryByText(/账户历史结果/)).toBeNull();
+		expect(requests.some((href) => href.includes("/portfolio/history-comparison"))).toBe(false);
+	});
 	it("restores an ETF linked common-window request without deriving history from its target", async () => {
 		window.history.replaceState(null, "", "/portfolio?etfAllocation=demo&etfVersion=v1&etfReviewAccount=paper:paper-1");
 		const user = userEvent.setup();

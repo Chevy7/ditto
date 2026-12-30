@@ -1,8 +1,11 @@
+import { ascending, fsum, rollups } from "d3-array";
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
 import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
 import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
+import { billedFeeDifference, comparisonFeeDelta } from "./comparison-fees";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 import { validNav } from "./report-evidence";
+import { sideOf } from "./trade-direction";
 
 /**
  * 多 run 净值叠加视图模型（12-03 定案 + Phase 2 升级）：
@@ -50,19 +53,25 @@ export function formatBase100(value: number): string {
 	return value.toFixed(2);
 }
 
-export function formatNavPointDiff(value: number): string {
+function signedReading(value: number, digits: number, unit: string): string {
+	const magnitude = Math.abs(value).toFixed(digits);
+	if (value !== 0 && Number(magnitude) === 0) {
+		return `${value > 0 ? "增加" : "减少"}不足 ${(10 ** -digits).toFixed(digits)}${unit}`;
+	}
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(2)} 点`;
+	return `${sign}${magnitude}${unit}`;
+}
+
+export function formatNavPointDiff(value: number): string {
+	return signedReading(value, 2, " 点");
 }
 
 export function formatSignedPp(value: number, digits = 4): string {
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(digits)} pp`;
+	return signedReading(value, digits, " pp");
 }
 
 export function formatSignedPct4(value: number): string {
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(4)}%`;
+	return signedReading(value, 4, "%");
 }
 
 /**
@@ -132,6 +141,13 @@ export function multiRunSeries(
 	});
 }
 
+// Independently rebased NAVs may differ by a few floating-point steps. Auto-scaling would magnify that noise.
+function navPointSpread(variant: number, baseline: number): number {
+	const spread = variant - baseline;
+	const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(variant), Math.abs(baseline));
+	return Math.abs(spread) <= tolerance ? 0 : spread;
+}
+
 /** 计算下窗「变体 − 基线」归一净值点差序列（两者都归一到共同起点 100）。 */
 export function variantMinusBaselinePointSeries(
 	baselineNav: readonly { readonly tradeDate: string; readonly nav: number }[],
@@ -161,7 +177,7 @@ export function variantMinusBaselinePointSeries(
 		if (baseVal === undefined || varVal === undefined) return [];
 		const b100 = (baseVal / base0) * 100;
 		const v100 = (varVal / var0) * 100;
-		return [{ time: dateToUnix(d), close: v100 - b100, volume: null }];
+		return [{ time: dateToUnix(d), close: navPointSpread(v100, b100), volume: null }];
 	});
 }
 
@@ -246,14 +262,16 @@ export function computeIntervalComparison(
 	const variantReturnPct =
 		varStart && varEnd && varSlice.length >= 2 ? ((varEnd.nav - varStart.nav) / varStart.nav) * 100 : null;
 
+	// Rebase exactly as the chart does. Only a matched pair can suppress numerical noise.
+	const navPointDiff = alignedEndpoints
+		? navPointSpread((varEnd.nav / varStart.nav) * 100, (baseEnd.nav / baseStart.nav) * 100)
+		: null;
 	const diffPp =
-		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
-			? variantReturnPct - baselineReturnPct
-			: null;
-	const navPointDiff =
-		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
-			? 100 + variantReturnPct - (100 + baselineReturnPct)
-			: null;
+		navPointDiff === null || baselineReturnPct === null || variantReturnPct === null
+			? null
+			: navPointDiff === 0
+				? 0
+				: variantReturnPct - baselineReturnPct;
 
 	return {
 		fromDate,
@@ -268,7 +286,8 @@ export function computeIntervalComparison(
 
 export interface PinnedDaySideSummary {
 	readonly count: number;
-	readonly directions: string;
+	readonly directions: readonly { readonly code: string; readonly count: number; readonly quantity: number }[];
+	readonly directionLabel: string;
 	readonly quantity: number;
 	readonly billedFee: number;
 	readonly commission: number;
@@ -314,39 +333,37 @@ function summarizeSide(
 	trades: readonly BacktestTradeRecord[],
 	fills: BacktestFeeStatement["fills"] | undefined,
 ): PinnedDaySideSummary {
-	if (fills && fills.length > 0) {
-		const commission = fills.reduce((acc, f) => acc + f.commission, 0);
-		const stampDuty = fills.reduce((acc, f) => acc + f.stampDuty, 0);
-		const transferFee = fills.reduce((acc, f) => acc + f.transferFee, 0);
-		const billedFee = fills.reduce((acc, f) => acc + f.totalFee, 0);
-		const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
-		const directions = [...new Set(fills.map((f) => f.direction))].join("/");
-		const quantity = fills.reduce((acc, f) => acc + f.quantity, 0);
-		return {
-			count: fills.length,
-			directions: directions || "—",
-			quantity,
-			billedFee,
-			commission,
-			stampDuty,
-			transferFee,
-			slippage,
-			trades,
-		};
-	}
-	const commission = trades.reduce((acc, t) => acc + (t.commission ?? 0), 0);
-	const stampDuty = trades.reduce((acc, t) => acc + (t.stampDuty ?? 0), 0);
-	const transferFee = trades.reduce((acc, t) => acc + (t.transferFee ?? 0), 0);
-	const billedFee = trades.reduce(
-		(acc, t) => acc + (t.totalFee ?? (t.commission ?? 0) + (t.stampDuty ?? 0) + (t.transferFee ?? 0)),
-		0,
+	// Preserve sub-cent amounts without treating a change of fill order as a fee difference.
+	const entries: readonly (BacktestTradeRecord | BacktestFeeStatement["fills"][number])[] = fills?.length
+		? fills
+		: trades;
+	const commission = fsum(entries, (entry) => entry.commission ?? 0);
+	const stampDuty = fsum(entries, (entry) => entry.stampDuty ?? 0);
+	const transferFee = fsum(entries, (entry) => entry.transferFee ?? 0);
+	const billedFee = fsum(
+		entries,
+		(entry) => entry.totalFee ?? fsum([entry.commission, entry.stampDuty, entry.transferFee]),
 	);
-	const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
-	const directions = [...new Set(trades.map((t) => t.direction))].join("/");
-	const quantity = trades.reduce((acc, t) => acc + t.quantity, 0);
+	const slippage = fsum(trades, (trade) => trade.slippage ?? 0);
+	// A page reorder must not manufacture a difference or hide a change to the net position.
+	const directions = rollups(
+		entries,
+		(group) => ({ count: group.length, quantity: fsum(group, (entry) => entry.quantity) }),
+		(entry) => entry.direction,
+	)
+		.map(([code, totals]) => ({ code, ...totals }))
+		.sort((left, right) => ascending(left.code, right.code));
+	const quantity = entries.reduce((acc, entry) => acc + entry.quantity, 0);
 	return {
-		count: trades.length,
-		directions: directions || "—",
+		count: entries.length,
+		directions,
+		directionLabel:
+			directions
+				.map(({ code, count, quantity }) => {
+					const name = sideOf(code).label;
+					return directions.length === 1 ? name : `${name} ${count} 笔 ${quantity} 股`;
+				})
+				.join("/") || "—",
 		quantity,
 		billedFee,
 		commission,
@@ -389,18 +406,33 @@ export function buildPinnedDaySecurityComparison(params: {
 		const vFills = varFillsOnDay.filter((f) => f.instrumentId === instrumentId);
 		const baseline = summarizeSide(bTrades, bFills);
 		const variant = summarizeSide(vTrades, vFills);
-		const feeDiff = variant.billedFee - baseline.billedFee;
+		const feeDiff = billedFeeDifference(variant.billedFee, baseline.billedFee);
 		const countDiff = variant.count - baseline.count;
 		const qtyDiff = variant.quantity - baseline.quantity;
-		const dirDiff = variant.directions !== baseline.directions;
-		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || Math.abs(feeDiff) > 0.005;
+		const dirDiff =
+			variant.directions.length !== baseline.directions.length ||
+			baseline.directions.some((side, index) => {
+				const other = variant.directions[index];
+				return (
+					side.code !== other?.code ||
+					(baseline.directions.length > 1 && (side.count !== other.count || side.quantity !== other.quantity))
+				);
+			});
+		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || feeDiff !== 0;
 
 		const reasons: string[] = [];
 		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
-		if (dirDiff) reasons.push(`方向 ${baseline.directions}→${variant.directions}`);
+		if (dirDiff) {
+			const showSource = baseline.directionLabel === variant.directionLabel;
+			const label = (side: PinnedDaySideSummary) =>
+				showSource
+					? `${side.directionLabel}（${side.directions.map((entry) => entry.code).join("/")}）`
+					: side.directionLabel;
+			reasons.push(`方向 ${label(baseline)}→${label(variant)}`);
+		}
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
-		if (Math.abs(feeDiff) > 0.005) {
-			reasons.push(`费用 ${feeDiff > 0 ? "+" : "−"}${Math.abs(feeDiff).toFixed(2)} 元`);
+		if (feeDiff !== 0) {
+			reasons.push(`费用 ${comparisonFeeDelta(feeDiff, "元")}`);
 		}
 
 		return {

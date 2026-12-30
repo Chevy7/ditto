@@ -17,7 +17,25 @@ import { describeApiError } from "@/lib/api-error-text";
 import { deleteSignalVeto, recordSignalVeto } from "../../api/signals";
 import { type SignalFeedback, VETO_REASONS, type VetoDraft, wholeVetoBlock } from "../model/signals-view-model";
 
+// A veto cancels the proposed change in exposure. The server supplies a
+// signed delta rounded to six decimal places.
+function vetoTradeWeight(row: SignalQueueRow) {
+	const delta = row.weight_delta_vs_manual;
+	const change = row.target_weight - row.manual_current_weight;
+	if (
+		!Number.isFinite(change) ||
+		!Number.isFinite(delta) ||
+		Math.abs(change - delta) > 0.0000005 ||
+		Math.abs(delta) > 1 ||
+		(row.direction === "buy" ? delta <= 0 : delta >= 0)
+	)
+		throw new Error("否决缺少与买卖方向一致的调整权重，请核对账户持仓");
+	return Math.abs(delta);
+}
+
 export interface UseSignalsVetoControllerOptions {
+	readonly signals: readonly SignalQueueRow[];
+	readonly generation: number | null;
 	readonly signalDate: string;
 	readonly effectiveClockAsOfDate?: string | undefined;
 	readonly effectiveClockPhase?: QueryClockPhase | undefined;
@@ -41,6 +59,8 @@ export interface UseSignalsVetoControllerOptions {
  * 维护 Veto 面板草稿、组合资金影响预演，以及撤销否决时的批量勾选状态无损回滚。
  */
 export function useSignalsVetoController({
+	signals,
+	generation,
 	signalDate,
 	effectiveClockAsOfDate,
 	effectiveClockPhase = "POST_CLOSE",
@@ -111,7 +131,8 @@ export function useSignalsVetoController({
 
 	const openVetoForRow = useCallback(
 		(row: SignalQueueRow) => {
-			if (isHistoricalReadOnly || wholeVetoBlock(getPlanForSignal(row))) return;
+			const plan = getPlanForSignal(row);
+			if (isHistoricalReadOnly || wholeVetoBlock(plan)) return;
 			onBeforeOpenVeto();
 			vetoPreviewSeqRef.current += 1;
 			setVetoPreviewResult(null);
@@ -122,6 +143,9 @@ export function useSignalsVetoController({
 						? "in_batch"
 						: "not_in_batch";
 			setVetoDraft({
+				planId: plan?.plan_id ?? null,
+				planVersion: plan?.plan_version ?? null,
+				generation,
 				accountId: effectiveManualId,
 				signalDate,
 				row,
@@ -140,6 +164,7 @@ export function useSignalsVetoController({
 			effectiveManualId,
 			isHistoricalReadOnly,
 			getPlanForSignal,
+			generation,
 			onBeforeOpenVeto,
 			signalDate,
 			vetoPreviewMutation,
@@ -147,6 +172,8 @@ export function useSignalsVetoController({
 	);
 
 	const vetoMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => ({ scope: scope.current, preview: vetoPreviewSeqRef.current }),
 		mutationFn: async (draft: VetoDraft) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可记录信号否决");
@@ -156,6 +183,20 @@ export function useSignalsVetoController({
 				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
 			}
 			const plan = getPlanForSignal(draft.row);
+			const current = signals.find((s) => s.signal_id === draft.row.signal_id);
+			if (
+				(plan?.plan_id ?? null) !== draft.planId ||
+				(plan?.plan_version ?? null) !== draft.planVersion ||
+				generation !== draft.generation ||
+				!current ||
+				current.instrument_id !== draft.row.instrument_id ||
+				current.strategy_id !== draft.row.strategy_id ||
+				current.direction !== draft.row.direction ||
+				current.weight_delta_vs_manual !== draft.row.weight_delta_vs_manual ||
+				current.reference_price !== draft.row.reference_price
+			)
+				throw new Error("否决依据或计划版本已变化，请重新核对");
+			const weight = vetoTradeWeight(current);
 			const blocked = wholeVetoBlock(plan);
 			if (blocked) throw new Error(blocked);
 			if (plan) {
@@ -164,7 +205,7 @@ export function useSignalsVetoController({
 					expected_plan_version: plan.plan_version,
 					signal_id: draft.row.signal_id,
 					strategy_id: draft.row.strategy_id,
-					signal_weight: Math.max(draft.row.target_weight, 0.0001),
+					signal_weight: weight,
 					veto_reason_code: draft.reasonCode,
 					veto_tags: [...draft.tags],
 					note: draft.note.trim(),
@@ -179,6 +220,8 @@ export function useSignalsVetoController({
 					signalId: draft.row.signal_id,
 				};
 			}
+			if (!Number.isFinite(current.reference_price) || current.reference_price <= 0)
+				throw new Error("否决缺少有效参考价格，请刷新后核对");
 			const saved = await recordSignalVeto({
 				signal_id: draft.row.signal_id,
 				strategy_id: draft.row.strategy_id,
@@ -186,8 +229,8 @@ export function useSignalsVetoController({
 				instrument_id: draft.row.instrument_id,
 				ticker: draft.row.ticker,
 				direction: draft.row.direction === "sell" ? "sell" : "buy",
-				signal_weight: Math.max(draft.row.target_weight, 0.0001),
-				reference_price: Math.max(draft.row.reference_price, 0.0001),
+				signal_weight: weight,
+				reference_price: current.reference_price,
 				veto_reason_code: draft.reasonCode,
 				veto_tags: [...draft.tags],
 				note: draft.note.trim(),
@@ -215,6 +258,8 @@ export function useSignalsVetoController({
 	});
 
 	const unvetoMutation = useMutation({
+		networkMode: "always",
+		retry: false,
 		onMutate: () => scope.current,
 		mutationFn: async (row: SignalQueueRow) => {
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不可撤销否决");

@@ -1,12 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+	batchSimulateSignals,
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
+	signalPlanKeys,
 	undoLastSignalPlanLeg,
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
@@ -14,12 +16,23 @@ import {
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { useSignalsBatchBasket } from "../hooks/use-signals-batch-basket";
+import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
 import { readBasketReview, saveBasketReview } from "../model/basket-review";
 import { buildPlanComparisonMatrix } from "../model/signals-view-model";
+import { SignalBatchSimulationPanel } from "./signal-batch-simulation-panel";
 import { SignalsPage } from "./signals-page";
 
-function createWrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function captureDrafts(requests: unknown[]) {
+	return http.post("/api/v1/portfolio/order-draft-batches", async ({ request }) => {
+		const input = await request.json();
+		if (!input || typeof input !== "object") throw new Error("invalid order draft");
+		requests.push(input);
+		const time = "2026-12-15T01:00:00Z";
+		return HttpResponse.json({ data: { ...input, created_at: time, updated_at: time } }, { status: 201 });
+	});
+}
+
+function createWrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -103,6 +116,154 @@ describe("Reopening a dated signal", () => {
 			}),
 		);
 
+	it.each(["direct", "plan", "tiny", "missing-price", "opposite", "replacement", "removed", "created"] as const)(
+		"binds veto evidence to the original trade and plan (%s)",
+		async (example) => {
+			const signal = {
+				...EXIT_SIGNAL,
+				manual_current_weight: example === "tiny" ? 0.00003 : 0.15,
+				weight_delta_vs_manual: example === "tiny" ? -0.00003 : example === "opposite" ? 0.15 : -0.15,
+				reference_price: example === "missing-price" ? 0 : 60,
+			};
+			const first = await upsertSignalPlan({
+				plan_id: "veto-original",
+				signal_id: signal.signal_id,
+				account_id: origin.accountId,
+				signal_date: origin.signalDate,
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: origin.signalDate,
+				instrument_id: signal.instrument_id,
+				side: "sell",
+				planned_shares: 200,
+				plan_price: 95.64,
+			});
+
+			let plans = ["plan", "replacement", "removed"].includes(example) ? [first] : [];
+			const sent: unknown[] = [];
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			server.use(
+				today([signal]),
+				http.get("/api/v1/portfolio/signal-plans", () =>
+					HttpResponse.json({ data: { plans, ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } }),
+				),
+				http.post(/[/]portfolio[/](signals|signal-plans[/][^/]+)[/]veto$/, async ({ request }) => {
+					sent.push(await request.json());
+					return HttpResponse.json({ detail: "拒绝写入" }, { status: 409 });
+				}),
+			);
+			render(<SignalsPage receipt={{ ...origin, signalId: signal.signal_id }} />, { wrapper: createWrapper(client) });
+			const open = await screen.findByTestId("signal-veto-btn-sig-exit-700");
+			await waitFor(() => expect(open).toBeEnabled());
+			fireEvent.click(open);
+			const submit = await screen.findByTestId("signal-veto-submit");
+
+			if (["replacement", "removed", "created"].includes(example)) {
+				plans = example === "removed" ? [] : [{ ...first, plan_id: "new-plan" }];
+				await act(async () => {
+					await client.refetchQueries({ type: "active" });
+				});
+			}
+			await waitFor(() => expect(submit).toBeEnabled());
+			fireEvent.click(submit);
+			if (["plan", "direct", "tiny"].includes(example)) {
+				await waitFor(() => expect(sent).toHaveLength(1));
+				expect(sent[0]).toMatchObject({ signal_weight: example === "tiny" ? 0.00003 : 0.15 });
+			} else {
+				await screen.findByText(/否决.*(变化|价格|权重|方向|失败)/);
+				expect(sent).toEqual([]);
+			}
+		},
+	);
+	it("finds the original partially booked sell from the empty live queue without guessing its date or account", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
+		const signal = EXIT_SIGNAL;
+		const plan = await upsertSignalPlan({
+			plan_id: "prior-sell",
+			account_id: "manual-b",
+			signal_id: signal.signal_id,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+		});
+		await confirmSignalPlanLeg(plan.plan_id, { shares: 300, price: 60, executed_at: "10:15:00" });
+		const booked = await bookSignalPlanLeg(plan.plan_id);
+		server.use(
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: ["manual-a", "manual-b"].map((id) => ({
+							account_id: id,
+							account_name: id === "manual-a" ? "甲账户" : "乙账户",
+							kind: "manual",
+						})),
+					},
+				}),
+			),
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signal_date: "2026-10-16", signals: [], active_strategy_count: 1, has_package: false },
+				}),
+			),
+			http.get("/api/v1/portfolio/signal-plans", ({ request }) =>
+				HttpResponse.json({
+					data: {
+						plans: new URL(request.url).searchParams.has("account_id")
+							? []
+							: [
+									booked.plan,
+									{
+										...booked.plan,
+										plan_id: "stopped",
+										progress: {
+											...booked.plan.progress,
+											actionable_remaining_shares: 0,
+											stopped_remaining_shares: 400,
+										},
+									},
+									{
+										...booked.plan,
+										plan_id: "pending",
+										progress: {
+											...booked.plan.progress,
+											remaining_shares: 0,
+											actionable_remaining_shares: 0,
+											confirmed_pending_shares: 400,
+										},
+									},
+								],
+						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+					},
+				}),
+			),
+		);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<SignalsPage />, { wrapper: createWrapper(client) });
+		const link = await screen.findByRole("link", { name: /乙账户.*2026-10-15.*卖出.*已登记 300.*余 400 股/ });
+		expect(screen.getByRole("region", { name: "跨日计划" })).toHaveTextContent("2 笔");
+		expect(screen.getByRole("link", { name: /待登记 400 股/ })).toHaveAttribute(
+			"href",
+			expect.stringContaining("plan_id=pending"),
+		);
+		expect(link).toHaveAttribute("href", expect.stringContaining("account_id=manual-b"));
+		expect(link).toHaveAttribute("href", expect.stringContaining("plan_id=prior-sell"));
+		expect(link).toHaveAttribute("href", expect.stringContaining(`plan_version=${booked.plan.plan_version}`));
+		const online = onlineManager.isOnline();
+		try {
+			onlineManager.setOnline(false);
+			await act(() => client.invalidateQueries());
+			await screen.findByText(/跨日计划核对已暂停/);
+			expect(screen.queryByRole("link", { name: /乙账户.*已登记/ })).toBeNull();
+		} finally {
+			onlineManager.setOnline(online);
+		}
+		act(() => useQueryClockStore.getState().enterHistorical("2026-10-15", "PRE_OPEN"));
+		expect(screen.queryByRole("link", { name: /乙账户.*已登记/ })).toBeNull();
+	});
+
 	it("never assigns one unlabelled plan to two strategies after filtering", async () => {
 		await upsertSignalPlan({
 			plan_id: "lone-legacy",
@@ -147,33 +308,634 @@ describe("Reopening a dated signal", () => {
 		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 		expect(reads).toEqual([]);
 	});
-	it("always checks the latest plan after a second tab writes into a warm return", async () => {
-		server.use(today([BUY_SMIC_SIGNAL]));
-		const plan = {
-			plan_id: "warm",
-			signal_id: origin.signalId,
-			account_id: origin.accountId,
-			signal_date: origin.signalDate,
-			basis_close_date: "2026-10-14",
-			earliest_executable_date: origin.signalDate,
-			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
-			side: "buy" as const,
-			planned_shares: 200,
-			plan_price: 95.64,
-			stop_price: 83,
-			status: "pending" as const,
-		};
-		await upsertSignalPlan(plan);
-		const wrapper = createWrapper();
-		const page = <SignalsPage receipt={{ ...origin, planId: "warm", version: 1 }} />;
-		const first = render(page, { wrapper });
-		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
-		first.unmount();
-		await upsertSignalPlan({ ...plan, planned_shares: 400 });
-		render(page, { wrapper });
-		expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("版本");
-		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+	it.each(["reopen", "replace", "remove", "withdraw"])(
+		"isolates an old draft after another plan takes the same signal and version (%s)",
+		async (scenario) => {
+			const first = await upsertSignalPlan({
+				plan_id: `deleted-plan-${scenario}`,
+				signal_id: origin.signalId,
+				account_id: origin.accountId,
+				signal_date: origin.signalDate,
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: origin.signalDate,
+				instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+				side: "buy",
+				planned_shares: 200,
+				plan_price: 95.64,
+			});
+			let current: typeof first | null = first;
+			server.use(
+				today([BUY_SMIC_SIGNAL]),
+				http.get("/api/v1/portfolio/signal-plans", () =>
+					HttpResponse.json({
+						data: { plans: current ? [current] : [], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" },
+					}),
+				),
+			);
+			if (scenario === "withdraw") {
+				const confirmed = await confirmSignalPlanLeg(first.plan_id, {
+					shares: 100,
+					price: 94,
+					executed_at: "14:56:30",
+				});
+				current = confirmed;
+				const cleared = await withdrawSignalPlanConfirm(first.plan_id, {
+					account_id: origin.accountId,
+					expected_plan_version: confirmed.plan_version,
+				});
+				server.use(
+					http.post("/api/v1/portfolio/signal-plans/:id/withdraw-confirm", () => {
+						current = { ...cleared.plan, plan_id: "replacement-with-same-version" };
+						return HttpResponse.json({ data: cleared });
+					}),
+				);
+			}
+			const page = <SignalsPage receipt={origin} />;
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const before = render(page, { wrapper: createWrapper(client) });
+			const time = await screen.findByTestId("plan-executed-at-input");
+			const input = screen.getByTestId("plan-draft-shares-input");
+			if (scenario === "withdraw") {
+				await userEvent.click(await screen.findByTestId("plan-withdraw-confirm-btn"));
+				await waitFor(() => expect(screen.queryByTestId("plan-withdraw-confirm-btn")).toBeNull());
+			} else {
+				await waitFor(() => expect(input).toHaveValue(200));
+				fireEvent.change(input, { target: { value: "113" } });
+				fireEvent.change(time, { target: { value: "14:56:30" } });
+				expect(input).toHaveValue(113);
+				expect(time).toHaveValue("14:56:30");
+				current = scenario === "remove" ? null : { ...first, plan_id: "new-plan" };
+				if (scenario === "reopen") {
+					before.unmount();
+					render(page, { wrapper: createWrapper() });
+				} else {
+					await act(() => client.invalidateQueries());
+				}
+			}
+			// A refetch can finish before React updates the already-visible input.
+			await waitFor(() => {
+				const updatedTime = screen.getByTestId("plan-executed-at-input");
+				expect(updatedTime).toBeVisible();
+				if (scenario !== "reopen") expect(updatedTime).toBe(time);
+				expect(updatedTime).toHaveValue("10:15:00");
+				if (scenario !== "remove") expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
+				if (scenario === "reopen")
+					expect(screen.getByTestId("signal-plan-draft-warning")).toHaveTextContent(/2026-10-15.*v1.*未自动套用/);
+			});
+		},
+	);
+	it.each(["account", "day"])("isolates risk and fees on %s switch", async (axis) => {
+		server.use(
+			today([BUY_SMIC_SIGNAL]),
+			http.get("/api/v1/portfolio/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: ["manual-a", "manual-b"].map((id) => ({ account_id: id, account_name: id, kind: "manual" })),
+					},
+				}),
+			),
+		);
+		const { result } = renderHook(() => useSignalsWorkbench("batch", undefined, origin), { wrapper: createWrapper() });
+		await waitFor(() => expect(result.current.factsPending).toBe(false));
+		act(() => {
+			result.current.setRiskPctStr("2");
+			result.current.setFeePercent("0");
+			result.current.toggleBatchSelection(origin.signalId);
+		});
+		expect(result.current.riskPctStr).toBe("2");
+		expect(result.current.feePercent).toBe("0");
+		act(() =>
+			axis === "account" ? result.current.setManualAccountId("manual-b") : result.current.setSignalDate("2026-10-16"),
+		);
+		expect(result.current.batchSelectedIds).toEqual([]);
+		act(() => result.current.toggleBatchSelection(origin.signalId));
+		expect([result.current.riskPctStr, result.current.feePercent]).toEqual(["1", "0.03"]);
 	});
+	it.each([false, true])(
+		"retains unplanned sizing inputs when reopening a basket from a chart (hypothetical %s)",
+		async (hypothetical) => {
+			server.use(today([BUY_SMIC_SIGNAL]));
+			const first = renderHook(() => useSignalsWorkbench("batch", undefined, origin), { wrapper: createWrapper() });
+			await waitFor(() => expect(first.result.current.factsPending).toBe(false));
+			act(() => {
+				if (hypothetical) first.result.current.setCapitalOverride({ accountId: origin.accountId, value: "500000" });
+				first.result.current.setRiskPctStr("2");
+				first.result.current.setFeePercent("0");
+				first.result.current.updateActivePlanField("entry", "80");
+				first.result.current.updateActivePlanField("stop", "75");
+				first.result.current.toggleBatchSelection(origin.signalId);
+			});
+			const snapshot = first.result.current;
+			expect(snapshot.selectedBatchItems[0]).toMatchObject({ plan_price: 80, stop_price: 75 });
+			const back = { ...origin, selectedIds: snapshot.batchSelectedIds, reviewKey: snapshot.reviewKey };
+			snapshot.saveReview(back);
+			first.unmount();
+			const { result } = renderHook(() => useSignalsWorkbench("batch", undefined, back), { wrapper: createWrapper() });
+			await waitFor(() => expect(result.current.factsPending).toBe(false));
+			expect(result.current.reviewError).toBeNull();
+			expect(result.current.selectedBatchItems).toEqual(snapshot.selectedBatchItems);
+			expect(result.current.riskPctStr).toBe("2");
+			expect(result.current.hypothetical).toBe(hypothetical);
+			expect(result.current.effectiveCapitalNum).toBe(snapshot.effectiveCapitalNum);
+			expect(result.current.feePercent).toBe("0");
+		},
+	);
+	it.each(["replaced", "replaced at same size", "removed", "resized", "replaced during selection"])(
+		"blocks a freshly checked plan when it is %s under the same signal",
+		async (change) => {
+			const original = await createBasketPlan("manual-a", 700);
+			const size = change === "replaced at same size" ? 700 : 500;
+			const replacement = {
+				...original,
+				plan_id: change.startsWith("replaced") ? "replacement" : original.plan_id,
+				plan_version: change === "resized" ? original.plan_version + 1 : original.plan_version,
+				planned_shares: size,
+				progress: {
+					...original.progress,
+					planned_shares: size,
+					remaining_shares: size,
+					actionable_remaining_shares: size,
+				},
+			};
+			let current: typeof original | null = original;
+			let checks = 0;
+			const delayed = change === "replaced during selection";
+			let release: () => void = () => {};
+			const refresh = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			server.use(
+				today([basketSignal]),
+				http.get("/api/v1/portfolio/signal-plans", async () => {
+					if (delayed && current !== original) await refresh;
+					return HttpResponse.json({
+						data: { plans: current ? [current] : [], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" },
+					});
+				}),
+				http.post("/api/v1/portfolio/signals/batch-simulate", () => {
+					checks++;
+					return undefined;
+				}),
+			);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<SignalsPage initialViewMode="batch" receipt={{ ...origin, signalId: basketSignal.signal_id }} />, {
+				wrapper: createWrapper(client),
+			});
+			const select = await screen.findByTestId("signal-batch-check-waiting");
+			await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+			if (!delayed) {
+				fireEvent.click(select);
+				await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("700 × 50.00"));
+			}
+			const before = checks;
+			current = change === "removed" ? null : replacement;
+			const reading = client.invalidateQueries({ queryKey: signalPlanKeys.all });
+			if (delayed) {
+				await screen.findByText("正在更新账户和计划…");
+				fireEvent.click(select);
+				expect(select).toBeChecked();
+				release();
+			}
+			await act(() => reading);
+			const reselect = await screen.findByRole("button", { name: "清除旧试算并重选" });
+			expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible();
+			expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+			expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+			expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+			expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
+			expect(checks).toBe(before);
+			fireEvent.click(reselect);
+			expect(select).not.toBeChecked();
+			if (current) {
+				fireEvent.click(select);
+				await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent(`${size} × 50.00`));
+			}
+		},
+	);
+	function unplannedReview(generation: number) {
+		const back = { ...origin, generation, selectedIds: [origin.signalId], reviewKey: crypto.randomUUID() };
+		const line = {
+			signalId: origin.signalId,
+			instrumentId: BUY_SMIC_SIGNAL.instrument_id,
+			planId: null,
+			version: null,
+			proposal: null,
+			excluded: false,
+			localPlan: { entry: "80", stop: "75", target: "100" },
+		};
+		expect(saveBasketReview(back, [line], "0", { riskPct: "2", capitalOverride: null })).toBe(true);
+		return back;
+	}
+	it.each(["row", "quick chart"])("blocks an old generation basket after selecting the same %s", async (action) => {
+		let requests = 0;
+		server.use(
+			today([BUY_SMIC_SIGNAL]),
+			http.post("/api/v1/portfolio/signals/batch-simulate", () => {
+				requests++;
+				return undefined;
+			}),
+		);
+		render(<SignalsPage initialViewMode="batch" receipt={unplannedReview(17)} />, { wrapper: createWrapper() });
+		expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("行情代际已变化");
+		const row = screen.getByTestId("ditto-table-row");
+		if (action === "row") fireEvent.click(row);
+		else fireEvent.keyDown(row, { key: " " });
+		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "清除旧试算并重选" }));
+		expect(screen.getByTestId(`signal-batch-check-${origin.signalId}`)).not.toBeChecked();
+		expect(screen.getByLabelText("指令预估费率百分比")).toHaveValue(0.03);
+		fireEvent.click(row);
+		expect(await screen.findByLabelText("计划入场价")).toHaveValue(BUY_SMIC_SIGNAL.reference_price);
+		expect(screen.getByLabelText("单笔风险比例")).toHaveValue(1);
+		expect(requests).toBe(0);
+	});
+	it("preserves matching generation basket through a paused first load", async () => {
+		const online = onlineManager.isOnline();
+		server.use(today([BUY_SMIC_SIGNAL]));
+		const back = unplannedReview(18);
+		onTestFinished(() => onlineManager.setOnline(online));
+		onlineManager.setOnline(false);
+		const view = renderHook(() => useSignalsWorkbench("batch", undefined, back), { wrapper: createWrapper() });
+		await waitFor(() => expect(view.result.current.factsPaused).toBe(true));
+		expect(view.result.current.batchSelectedIds).toEqual([origin.signalId]);
+		onlineManager.setOnline(online);
+		await waitFor(() => expect(view.result.current.factsPending).toBe(false));
+		expect(view.result.current.reviewError).toBeNull();
+		expect(view.result.current.selectedBatchItems[0]).toMatchObject({ plan_price: 80, stop_price: 75 });
+		expect(view.result.current.riskPctStr).toBe("2");
+		expect(view.result.current.feePercent).toBe("0");
+	});
+	it("stops old unplanned baskets missing the original sizing inputs", async () => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		const back = { ...origin, selectedIds: [origin.signalId], reviewKey: crypto.randomUUID() };
+		const line = {
+			signalId: origin.signalId,
+			instrumentId: BUY_SMIC_SIGNAL.instrument_id,
+			planId: null,
+			version: null,
+			excluded: false,
+			proposal: null,
+		};
+		expect(saveBasketReview(back, [line])).toBe(true);
+		render(<SignalsPage initialViewMode="batch" receipt={back} />, { wrapper: createWrapper() });
+		await screen.findByRole("button", { name: "清除旧试算并重选" });
+		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+	});
+	it("distinguishes a cold paused read from a missing signal package", async () => {
+		const online = onlineManager.isOnline();
+		try {
+			onlineManager.setOnline(false);
+			render(<SignalsPage initialViewMode="browse" receipt={origin} />, { wrapper: createWrapper() });
+			await screen.findByText(/离线，核对已暂停/);
+			expect(screen.queryByText(/当前信号日未见信号包/)).toBeNull();
+		} finally {
+			onlineManager.setOnline(online);
+		}
+	});
+	it.each(["online", "paused"])(
+		"always checks the latest plan after a second tab writes into a warm return (%s)",
+		async (mode) => {
+			server.use(today([BUY_SMIC_SIGNAL]));
+			const plan = {
+				plan_id: "warm",
+				signal_id: origin.signalId,
+				account_id: origin.accountId,
+				signal_date: origin.signalDate,
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: origin.signalDate,
+				instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+				side: "buy" as const,
+				planned_shares: 200,
+				plan_price: 95.64,
+				stop_price: 83,
+				status: "pending" as const,
+			};
+			await upsertSignalPlan(plan);
+			const wrapper = createWrapper();
+			const page = <SignalsPage receipt={{ ...origin, planId: "warm", version: 1 }} />;
+			const first = render(page, { wrapper });
+			await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+			first.unmount();
+			await upsertSignalPlan({ ...plan, planned_shares: 400 });
+			const online = onlineManager.isOnline();
+			try {
+				if (mode === "paused") onlineManager.setOnline(false);
+				render(page, { wrapper });
+				if (mode === "paused") {
+					await screen.findByText(/离线，核对已暂停/);
+					expect(screen.queryByTestId("signal-plan-execution-panel")).not.toBeVisible();
+				}
+			} finally {
+				onlineManager.setOnline(online);
+			}
+			expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("版本");
+			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+		},
+	);
+	it("never saves the visible subset when a selected row disappeared", async () => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		render(<SignalsPage initialViewMode="batch" receipt={{ ...origin, selectedIds: [origin.signalId, "missing"] }} />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByRole("button", { name: "清除旧试算并重选" });
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+	});
+
+	it("distinguishes returning to the original risk scenario from reviewing the active selection", async () => {
+		server.use(today([BUY_SMIC_SIGNAL]));
+		const receipt = { ...origin, selectedIds: [origin.signalId], returnTo: "/portfolio/risk?account=manual-a" };
+		render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
+		const link = await screen.findByRole("link", { name: "返回组合风险" });
+		expect(link).toHaveAttribute("href", receipt.returnTo);
+		expect(link).toHaveAccessibleDescription(/原情景.*核对/);
+		await userEvent.setup().click(screen.getByTestId("signals-mode-verify"));
+		expect(link).not.toHaveAccessibleDescription(/原情景/);
+		expect(screen.getByTestId(`signal-batch-check-${origin.signalId}`)).toBeChecked();
+	});
+
+	function draftSnapshot() {
+		const item = {
+			instrument_id: 600519,
+			plan_price: 60,
+			stop_price: 55,
+			ticker: "600519.SH",
+			name: "贵州茅台",
+			plan_id: "p",
+			expected_plan_version: 2,
+			expected_stopped_shares: 0,
+			planned_shares: 700,
+			confirmed_pending_shares: 300,
+			remaining_unconfirmed_shares: 400,
+			exclude_unconfirmed_remaining: false,
+		};
+		const props = {
+			reviewError: null,
+			accountId: origin.accountId,
+			signalDate: origin.signalDate,
+			selectedCount: 1,
+			simulation: null,
+			isSimulating: false,
+			awaitingReceipt: false,
+			isHistoricalReadOnly: false,
+			batchLines: [{ signalId: "s", strategy: "策略", availableShares: 400 }],
+			onFeedback: vi.fn(),
+			onRunCompare: vi.fn(),
+		};
+		return { item, props };
+	}
+
+	it.each([
+		[253038, 300, 4, "先买缺口 ¥2,310.00", "当前范围 ¥72,520.00"],
+		[285108, 0, 4, "先买后余 ¥29,760.00", "当前范围 ¥72,520.00"],
+		[285108, 0, 2, "先买后余 ¥130,788.00", "当前范围 ¥173,548.00"],
+	] as const)(
+		"reads %i cash with %i pending and %i rows before hypothetical sale proceeds",
+		async (cash, pending, count, balance, total) => {
+			const { props } = draftSnapshot();
+			const items = [
+				{
+					instrument_id: 603501,
+					name: "韦尔股份",
+					ticker: "603501.SH",
+					side: "sell" as const,
+					plan_price: 106.9,
+					planned_shares: 700,
+					booked_shares: 300 - pending,
+					confirmed_pending_shares: pending,
+					confirmed_pending_price: pending ? 106.9 : null,
+					remaining_unconfirmed_shares: 400,
+				},
+				{
+					instrument_id: 688981,
+					name: "中芯国际",
+					ticker: "688981.SH",
+					side: "buy" as const,
+					plan_price: 96.45,
+					planned_shares: 1600,
+				},
+				{
+					instrument_id: 300750,
+					name: "宁德时代",
+					ticker: "300750.SZ",
+					side: "buy" as const,
+					plan_price: 150.4,
+					planned_shares: 300,
+				},
+				{
+					instrument_id: 510300,
+					name: "沪深300ETF",
+					ticker: "510300.SH",
+					side: "buy" as const,
+					plan_price: 6.212,
+					planned_shares: 9000,
+				},
+			]
+				.slice(0, count)
+				.map((item) => ({ ...item, exclude_unconfirmed_remaining: false }));
+			const simulation = await batchSimulateSignals({
+				starting_cash: cash,
+				total_equity: 350000,
+				starting_cash_includes_booked: !pending,
+				items,
+			});
+			render(
+				<SignalBatchSimulationPanel
+					{...props}
+					simulation={simulation}
+					selectedCount={count}
+					batchItems={items}
+					batchLines={items.map((item) => ({
+						signalId: item.ticker,
+						strategy: "策略",
+						availableShares: item.remaining_unconfirmed_shares ?? item.planned_shares,
+					}))}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+			const panel = screen.getByTestId("signals-batch-panel");
+			expect(panel).toHaveTextContent(balance);
+			expect(panel).toHaveTextContent(total);
+			expect(panel).toHaveTextContent(/账本可用.*先买.*当前范围.*未应用预览/);
+		},
+	);
+
+	it("locates a missing fourth price without inventing a 10 yuan fill or permitting a partial basket", async () => {
+		const rows = [12, 24, 30, 0].map((price, index) => ({
+			...BUY_SMIC_SIGNAL,
+			signal_id: `row-${index}`,
+			instrument_id: index + 1000400,
+			ticker: `60040${index}.SH`,
+			reference_price: price,
+		}));
+		server.use(today(rows));
+		render(
+			<SignalsPage
+				initialViewMode="batch"
+				receipt={{ ...origin, signalId: "row-0", selectedIds: rows.map((r) => r.signal_id) }}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("signals-order-check")).toHaveTextContent("第 4 行 600403.SH 缺少有效申报价"),
+		);
+		expect(screen.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-batch-compare-btn")).toBeDisabled();
+	});
+
+	it("captures the clicked draft while offline without queueing the next selection", async () => {
+		const { item, props } = draftSnapshot();
+		const requests: unknown[] = [];
+		server.use(captureDrafts(requests));
+		const view = render(<SignalBatchSimulationPanel {...props} batchItems={[item]} />, { wrapper: createWrapper() });
+		const online = onlineManager.isOnline();
+		try {
+			onlineManager.setOnline(false);
+			await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+			view.rerender(
+				<SignalBatchSimulationPanel
+					{...props}
+					batchItems={[{ ...item, plan_id: "replacement", planned_shares: 800 }]}
+				/>,
+			);
+			await waitFor(() =>
+				expect(requests[0]).toMatchObject({
+					account_id: origin.accountId,
+					items: [{ plan_id: "p", planned_shares: 700 }],
+				}),
+			);
+		} finally {
+			onlineManager.setOnline(online);
+		}
+		await waitFor(() => expect(props.onFeedback).toHaveBeenCalledWith(expect.objectContaining({ kind: "ok" })));
+		expect(requests).toHaveLength(1);
+	});
+
+	it("does not claim an unsaved draft after POST when session storage becomes unreadable", async () => {
+		const { item, props } = draftSnapshot();
+		const endpoint = "/api/v1/portfolio/order-draft-batches";
+		const slot = `ditto.pending-batch:${JSON.stringify([origin.accountId, origin.signalDate])}`;
+		let sent = false;
+		const getItem = Storage.prototype.getItem;
+		const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+			if (sent && key === slot) throw new Error("denied");
+			return getItem.call(this, key);
+		});
+		onTestFinished(() => {
+			read.mockRestore();
+			sessionStorage.removeItem(slot);
+		});
+		server.use(
+			http.post(endpoint, () => {
+				sent = true;
+				return HttpResponse.error();
+			}),
+			http.get(endpoint, () => HttpResponse.json({ data: { batches: [] } })),
+		);
+		render(<SignalBatchSimulationPanel {...props} batchItems={[item]} />, { wrapper: createWrapper() });
+		await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+		await waitFor(() =>
+			expect(props.onFeedback).toHaveBeenCalledWith({ kind: "error", text: expect.stringMatching(/未确认.*未重发/) }),
+		);
+		expect(props.onFeedback).not.toHaveBeenCalledWith(
+			expect.objectContaining({ text: expect.stringContaining("未保存") }),
+		);
+	});
+
+	it.each(["immediate", "delayed"] as const)(
+		"checks a lost draft response with GET only (%s receipt)",
+		async (mode) => {
+			const { item, props } = draftSnapshot();
+			const endpoint = "/api/v1/portfolio/order-draft-batches";
+			const requests: unknown[] = [];
+			let saved: object | null = null;
+			let visible = mode === "immediate";
+			const reads: string[] = [];
+			server.use(
+				http.post(endpoint, async ({ request }) => {
+					const input = await request.json();
+					if (!input || typeof input !== "object") throw new Error("invalid draft");
+					requests.push(input);
+					saved = { ...input, created_at: "2026-10-15T10:00:00Z", updated_at: "2026-10-15T10:00:00Z" };
+					return HttpResponse.error();
+				}),
+				http.get(endpoint, ({ request }) => {
+					if (saved) reads.push(request.url);
+					return HttpResponse.json({
+						data: { batches: saved ? [visible ? saved : { ...saved, account_id: "other" }] : [] },
+					});
+				}),
+			);
+			const page = <SignalBatchSimulationPanel {...props} batchItems={[item]} />;
+			const view = render(page, { wrapper: createWrapper() });
+			await userEvent.click(screen.getByTestId("signals-save-batch-draft-btn"));
+			await waitFor(() => expect(requests[0]).toHaveProperty("batch_id", expect.any(String)));
+			await waitFor(() => expect(reads[0]).toContain("account_id=manual-a"));
+			expect(reads[0]).toContain(`signal_date=${origin.signalDate}`);
+			if (mode === "delayed") {
+				await waitFor(() =>
+					expect(props.onFeedback).toHaveBeenCalledWith({ kind: "error", text: expect.stringContaining("未确认") }),
+				);
+				view.rerender(<SignalBatchSimulationPanel {...props} accountId="other" batchItems={[item]} />);
+				expect(screen.getByTestId("signals-save-batch-draft-btn")).toHaveTextContent("保存批量草稿");
+				view.unmount();
+				render(<SignalBatchSimulationPanel {...props} batchItems={[]} selectedCount={0} isHistoricalReadOnly />, {
+					wrapper: createWrapper(),
+				});
+				visible = true;
+				const check = await screen.findByRole("button", { name: "核对草稿回执" });
+				expect(check).toBeEnabled();
+				await userEvent.click(check);
+				await waitFor(() => expect(check).toBeDisabled());
+			}
+			await waitFor(() =>
+				expect(props.onFeedback).toHaveBeenCalledWith({ kind: "ok", text: expect.stringContaining("已保存非账本") }),
+			);
+			expect(await screen.findByRole("button", { name: "另存新草稿" })).toBeVisible();
+			expect(requests).toHaveLength(1);
+		},
+	);
+
+	it.each([
+		[{ exclude_unconfirmed_remaining: true }, "排除余量"],
+		[{ expected_stopped_shares: 400 }, "已停止"],
+		[{ proposed_shares: 200, booked_shares: 300, confirmed_pending_shares: 0 }, "原股数"],
+		[{ proposed_stop: "54.90", booked_shares: 300, confirmed_pending_shares: 0 }, "止损"],
+	] as const)("rejects a lossy batch %o and saves only the restored snapshot", async (change, reason) => {
+		const requests: unknown[] = [];
+		server.use(captureDrafts(requests));
+		const { item, props } = draftSnapshot();
+		const view = render(<SignalBatchSimulationPanel {...props} batchItems={[{ ...item, ...change }]} />, {
+			wrapper: createWrapper(),
+		});
+		const save = screen.getByTestId("signals-save-batch-draft-btn");
+		expect(save).toBeDisabled();
+		expect(screen.getByTestId("batch-scope").textContent).toBe("勾选范围 · 贵州茅台买入");
+		expect(save).toHaveAccessibleDescription(new RegExp(reason));
+		await userEvent.click(save);
+		expect(requests).toHaveLength(0);
+		view.rerender(<SignalBatchSimulationPanel {...props} batchItems={[item]} />);
+		expect(save).toBeEnabled();
+		await userEvent.click(save);
+		await waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0]).toMatchObject({
+			items: [{ plan_id: "p", planned_shares: 700, confirmed_pending_shares: 300, remaining_unconfirmed_shares: 400 }],
+		});
+		expect(requests[0]).not.toHaveProperty("items.0.expected_plan_version");
+		expect(requests[0]).not.toHaveProperty("items.0.exclude_unconfirmed_remaining");
+		await waitFor(() =>
+			expect(props.onFeedback).toHaveBeenCalledWith({
+				kind: "ok",
+				text: expect.stringMatching(/已保存非账本批量待核对草稿回执.*不随计划更新.*重核/),
+			}),
+		);
+	});
+
 	it("retains exclusions, guards unselected-version changes and never compares a filtered subset", async () => {
 		const peer = { ...EXIT_SIGNAL, strategy_id: BUY_SMIC_SIGNAL.strategy_id };
 		server.use(today([peer, BUY_SMIC_SIGNAL]));
@@ -216,6 +978,7 @@ describe("Reopening a dated signal", () => {
 		render(<SignalsPage initialViewMode="batch" receipt={receipt} />, { wrapper: createWrapper() });
 		const reset = await screen.findByRole("button", { name: "清除旧试算并重选" });
 		expect(screen.getByTestId("signals-basket-copy-btn")).toBeDisabled();
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 		fireEvent.click(reset);
 		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
 		expect(screen.queryByText("清除旧试算并重选")).toBeNull();
@@ -672,6 +1435,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("预览暂不计入余 400 股");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/当前范围 ¥122,885.*少 ¥24,000/);
+		expect(screen.getByRole("heading", { name: "当前范围 ¥122,885.00" })).toBeVisible();
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/400 股/);
@@ -680,12 +1444,28 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.keyboard("{Enter}");
 		const restore = await screen.findByRole("button", { name: /恢复贵州茅台未确认余量/ });
 		expect(restore).toHaveTextContent("已暂不计入 400 股");
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 		expect(await screen.findByTestId("batch-headline")).toHaveTextContent("当前范围 · 试算");
 		expect(restore).toHaveFocus();
 		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("按当前范围执行后");
 		await user.keyboard("{Enter}");
 		expect(await screen.findByTestId("shared-zero-cash-axis")).toHaveTextContent("全选执行后");
 		expect(screen.getByRole("button", { name: /暂不执行余量 · 贵州茅台/ })).toHaveFocus();
+
+		// A checked row can still exclude its unconfirmed shares. Keep the distinction on return.
+		const execution = screen.getByTestId("signal-plan-execution-panel");
+		expect(execution).toHaveTextContent("本批计入 700 股");
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("button", { name: "核对" }));
+		expect(exitBatchCb).toBeChecked();
+		expect(execution).toHaveTextContent(/本批计入 300 股.*暂不计入 400 股/);
+		expect(screen.getByTestId("signal-row-progress-1000001")).toHaveTextContent("本批暂不计入 400 股");
+		expect(execution).toHaveTextContent("本笔确认 300 股 · 尚未入账");
+		await user.click(within(execution).getByRole("button", { name: "查看批量范围" }));
+		expect(screen.getByTestId("batch-scope")).toHaveFocus();
+		await user.click(await screen.findByRole("button", { name: /恢复贵州茅台未确认余量/ }));
+		expect(execution).toHaveTextContent("本批计入 700 股");
+		expect(screen.getByTestId("signal-row-progress-1000001")).not.toHaveTextContent("本批暂不计入");
 
 		// Open Veto Preview on BUY_SMIC_SIGNAL (NOT in batch -> mode="not_in_batch", batch cash delta = ¥0.00)
 		await user.click(screen.getByTestId("signal-veto-btn-sig-buy-smic"));
@@ -708,11 +1488,27 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		);
 
 		// Confirm veto on EXIT_SIGNAL -> removes from batch; clicking "撤销否决" restores original batch checkbox!
-		await user.click(screen.getByTestId("signal-veto-submit"));
+		async function decide(button: string, path: string) {
+			let sent = 0;
+			server.use(
+				http.post(`/api/v1/portfolio/signal-plans/plan-exit-700/${path}`, () => {
+					sent++;
+				}),
+			);
+			const online = onlineManager.isOnline();
+			try {
+				onlineManager.setOnline(false);
+				await user.click(screen.getByTestId(button));
+				await waitFor(() => expect(sent).toBe(1));
+			} finally {
+				onlineManager.setOnline(online);
+			}
+		}
+		await decide("signal-veto-submit", "veto");
 		await waitFor(() => expect(screen.getByTestId("signal-unveto-btn-sig-exit-700")).toBeInTheDocument());
 		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
 
-		await user.click(screen.getByTestId("signal-unveto-btn-sig-exit-700"));
+		await decide("signal-unveto-btn-sig-exit-700", "unveto");
 		await waitFor(() => expect(screen.getByTestId("signal-batch-check-sig-exit-700")).toBeChecked());
 
 		// 4dp 1R precision: 200 shares * (95.64 - 83.125) / 250000 = 1.0012% (> 1.00%)
@@ -876,7 +1672,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 			created_at: "2026-10-15T01:00:00Z",
 			updated_at: "2026-10-15T02:00:00Z",
 		};
-		const { result } = renderHook(
+		let currentPlan = stoppedPlan;
+		const { result, rerender } = renderHook(
 			() =>
 				useSignalsBatchBasket({
 					hasPendingReceipt: () => false,
@@ -892,8 +1689,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					riskPctStr: "1",
 					signals: [EXIT_SIGNAL as never, { ...EXIT_SIGNAL, strategy_id: "peer", signal_id: "peer-row" } as never],
 					selectedSignal: EXIT_SIGNAL as never,
-					selectedPlan: stoppedPlan,
-					getPlanForSignal: () => stoppedPlan,
+					selectedPlan: currentPlan,
+					getPlanForSignal: () => currentPlan,
 					getPlanForRow: () => ({ entry: "60", stop: "55", target: "70" }),
 					onFeedback: () => undefined,
 				}),
@@ -916,6 +1713,51 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
 		expect(result.current.excludeRemainingSignalIds).toEqual([]);
 		expect(result.current.selectedBatchItems.map((row) => row.exclude_unconfirmed_remaining)).toEqual([false, false]);
+		currentPlan = {
+			...stoppedPlan,
+			plan_id: "p1",
+			plan_version: 1,
+			stopped_remaining_shares: 0,
+			progress: {
+				...stoppedPlan.progress,
+				booked_shares: 0,
+				remaining_shares: 700,
+				stopped_remaining_shares: 0,
+				actionable_remaining_shares: 700,
+			},
+		};
+		rerender();
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
+		expect(result.current.batchLines[1]).toMatchObject({ excluded: true, availableShares: 700 });
+		currentPlan = { ...currentPlan, plan_id: "p2" };
+		rerender();
+		expect(result.current.batchLines[1]).toMatchObject({ excluded: false, availableShares: 700 });
+		expect(result.current.reviewError).toContain("重新核对");
+		act(() => result.current.resetReview());
+		act(() => result.current.toggleBatchSelection(EXIT_SIGNAL.signal_id));
+		act(() => result.current.toggleExcludeRemaining(EXIT_SIGNAL.signal_id));
+		currentPlan = {
+			...currentPlan,
+			plan_version: 2,
+			progress: {
+				...currentPlan.progress,
+				confirmed_pending_shares: 300,
+				remaining_shares: 400,
+				actionable_remaining_shares: 400,
+			},
+		};
+		rerender();
+		expect(result.current.batchLines[0]).toMatchObject({ excluded: false, availableShares: 400 });
+		expect(result.current.selectedBatchItems[0]).toMatchObject({ confirmed_pending_shares: 300 });
+		expect(result.current.reviewError).toContain("重新核对");
+
+		act(() => result.current.resetReview());
+		act(() => result.current.toggleBatchSelection(EXIT_SIGNAL.signal_id));
+		act(() => result.current.changeProposal({ planId: "p2", version: 2, shares: 200, stop: null }));
+		expect(result.current.reviewError).toBeNull();
+		currentPlan = { ...currentPlan, plan_version: 3 };
+		rerender();
+		expect(result.current.reviewError).toContain("重新核对");
 	});
 
 	it("sends the active QueryClock (as_of_date, phase) instead of hardcoded signal_date on batch-simulate and veto/preview", async () => {
@@ -957,10 +1799,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					},
 				});
 			}),
-			http.post("/api/v1/portfolio/order-draft-batches", async ({ request }) => {
-				draftRequests.push(await request.json());
-				return HttpResponse.json({ data: { batch_id: "pre-draft", items: [] } });
-			}),
+			captureDrafts(draftRequests),
 			http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
 				const input = await request.json();
 				if (
@@ -1333,7 +2172,7 @@ it.each([
 					queueCount: 1,
 				}
 			: undefined;
-		const view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		let view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
 		const action = await screen.findByTestId(reversing ? "plan-undo-last-leg-btn" : "plan-book-leg-btn");
 		await waitFor(() => expect(action).toBeEnabled());
 		await user.click(action);
@@ -1346,6 +2185,11 @@ it.each([
 			await user.click(retry);
 		}
 		if (queued) await screen.findByText(/当前 0 笔待核对/);
+		await screen.findByRole("button", { name: "核对回执" });
+		view.unmount();
+		view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("原回执尚未核实");
 		const verify = await screen.findByRole("button", { name: "核对回执" });
 		expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeDisabled();
 		expect(screen.getByTestId("plan-confirm-checkbox")).toHaveAttribute("aria-disabled", "true");
@@ -1364,8 +2208,10 @@ it.each([
 			expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
 			view.unmount();
 			render(<SignalsPage />, { wrapper: createWrapper() });
-			await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200));
-			expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:40:00");
+			await waitFor(() => {
+				expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);
+				expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:40:00");
+			});
 		}
 		expect(writes).toBe(1);
 	},
@@ -1529,8 +2375,14 @@ it("does not apply a delayed confirmation to another selected signal or its draf
 	);
 	render(<SignalsPage />, { wrapper: createWrapper() });
 	await waitFor(() => expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(700));
-	await user.click(screen.getByTestId("plan-confirm-checkbox"));
-	await waitFor(() => expect(writes).toBe(1));
+	const wasOnline = onlineManager.isOnline();
+	try {
+		onlineManager.setOnline(false);
+		await user.click(screen.getByTestId("plan-confirm-checkbox"));
+		await waitFor(() => expect(writes).toBe(1));
+	} finally {
+		onlineManager.setOnline(wasOnline);
+	}
 	await user.click(screen.getByText("中芯国际"));
 	await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("中芯国际"));
 	fireEvent.change(screen.getByTestId("plan-draft-shares-input"), { target: { value: "113" } });
@@ -1588,6 +2440,8 @@ it("keeps the old clock input on a stale withdrawal and only adopts the replacem
 	const retry = await screen.findByRole("button", { name: "重新核对计划" });
 	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/计划已冲突，未重发.*10:11:00/);
 	expect(withdraw).toBeDisabled();
+	expect(screen.getByTestId("signal-quantity-headline")).toHaveTextContent("旧版计划");
+	expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
 	await user.click(retry);
 	await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toHaveTextContent("200 股"));
 	expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:20:00");
@@ -1716,9 +2570,13 @@ it.each([
 	},
 );
 
-it.each([1012.03, 1012.04])(
-	"shows the 7.04 ETF fee and guards both exports with exactly %s available",
-	async (cash) => {
+it.each([
+	[1012.03, true],
+	[1012.04, true],
+	[1012.03, false],
+] as const)(
+	"shows the 7.04 ETF fee and guards both exports with exactly %s available, valuation complete %s",
+	async (cash, complete) => {
 		const user = userEvent.setup();
 		const row = {
 			...BUY_SMIC_SIGNAL,
@@ -1775,7 +2633,7 @@ it.each([1012.03, 1012.04])(
 							account_id: "manual-a",
 							account_kind: "manual",
 							as_of: row.signal_date,
-							valuation_complete: true,
+							valuation_complete: complete,
 							total_value: "100000.00",
 							ledger_hash: hash,
 							cash: { available: String(cash) },
@@ -1809,7 +2667,10 @@ it.each([1012.03, 1012.04])(
 								required_cash: "1012.04",
 								pending_buy_reserve: "0",
 								shortfall: short ? "0.01" : "0",
-								reasons: short ? ["可用现金缺 0.01 元。未登记卖款不计入"] : [],
+								reasons: [
+									...(complete ? [] : ["第 1 行 510300.SH 账户估值不完整。无法核算风险预算和行业上限"]),
+									...(short ? ["可用现金缺 0.01 元。未登记卖款不计入"] : []),
+								],
 								rows: [order],
 							},
 						},
@@ -1835,6 +2696,12 @@ it.each([1012.03, 1012.04])(
 		}
 		expect(summary).toHaveTextContent("含费共需 ¥1012.04");
 		if (!short) expect(summary).toHaveTextContent("预估费用 ¥7.04");
+		if (!complete) {
+			const limits = within(summary).getByText(/查看 2 项限制/);
+			expect(limits).toBeVisible();
+			await user.click(limits);
+			expect(within(summary).getByRole("list")).toHaveTextContent("第 1 行 510300.SH 账户估值不完整");
+		}
 	},
 );
 
@@ -2198,6 +3065,7 @@ it("adopts 349 shares from a 500-share plan and rechecks that exact quantity for
 	await user.click(screen.getByRole("button", { name: "批量" }));
 	await user.click(screen.getByTestId("signal-batch-check-reduce"));
 	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("349 × 50.00"));
+	expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 	await user.clear(screen.getByLabelText("指令预估费率百分比"));
 	await user.type(screen.getByLabelText("指令预估费率百分比"), "0.70");
 	await waitFor(() => expect(screen.getByTestId("signals-order-check")).toHaveTextContent("17572.15"));

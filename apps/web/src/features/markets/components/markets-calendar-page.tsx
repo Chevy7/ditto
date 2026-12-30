@@ -765,6 +765,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 											{unlock && (
 												<span>
 													解禁 {unlock.shares} 股 · 解禁占比 {unlock.ratio} · {unlock.estimate}
+													{ev.float_ratio == null && " · 占比待核，无法判断是否达到 5%"}
 												</span>
 											)}
 											{progress && (

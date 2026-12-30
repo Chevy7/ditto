@@ -23,7 +23,9 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.ingestion.signal_gate import (
+    C0_CORE_DATASETS_BY_ASSET_CLASS,
     StrategyDatasetRequirement,
+    evaluate_cross_wave_signal_gate,
 )
 from ditto_data.lake.lineage import (
     build_dataset_lineage_summary,
@@ -409,6 +411,28 @@ class SignalReadinessGate:
     def active_requirements(self) -> tuple[StrategyDatasetRequirement, ...]:
         """Return per-strategy AST dataset requirements for zero-collateral gating."""
         return extract_active_strategy_requirements(self._strategy_store)
+
+    def latest_common_bar_date(
+        self, specs: list[StrategySpec], *, require_ready: bool
+    ) -> date | None:
+        """A failed refresh may leave the previous business date in the catalog."""
+        if self._catalog_store is None:
+            return None
+        datasets = frozenset(
+            key
+            for spec in specs
+            for key in C0_CORE_DATASETS_BY_ASSET_CLASS[spec.universe.asset_class]
+        )
+        day = self._catalog_store.get_aligned_business_date(sorted(datasets))
+        if day is None or not require_ready:
+            return day
+        decision = evaluate_cross_wave_signal_gate(
+            target_date=day,
+            catalog_store=self._catalog_store,
+            registered_datasets=datasets,
+            current_wave_statuses={},
+        )
+        return day if decision.can_trigger else None
 
     def snapshot_watermarks(self) -> dict[str, DatasetWatermarkRow] | None:
         """Snapshot current Tier 2 lake watermarks before panel evaluation."""

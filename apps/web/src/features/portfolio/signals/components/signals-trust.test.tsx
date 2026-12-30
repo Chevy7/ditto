@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as instruments from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import { manualAccountChoice } from "../../accounts/hooks/use-manual-account-choice";
 import { SignalsPage } from "./signals-page";
 
 function createWrapper() {
@@ -41,10 +42,17 @@ const SAMPLE_SIGNAL = {
 };
 
 afterEach(() => {
+	manualAccountChoice.setState(undefined);
 	server.resetHandlers();
 	useQueryClockStore.getState().reset();
 	vi.restoreAllMocks();
 });
+
+async function selectMainAccount() {
+	await screen.findByRole("option", { name: /Manual · (manual-a|主实盘账本)/ });
+	fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-a" } });
+	await waitFor(() => expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeEnabled());
+}
 
 describe("同一信号的否决归属", () => {
 	let reads: number;
@@ -89,6 +97,7 @@ describe("同一信号的否决归属", () => {
 			}),
 		);
 		render(<SignalsPage initialViewMode="browse" />, { wrapper: createWrapper() });
+		await selectMainAccount();
 		await openVeto();
 		fireEvent.click(screen.getByTestId("signal-veto-submit"));
 		await waitFor(() => expect(release).not.toBeNull());
@@ -107,6 +116,34 @@ describe("同一信号的否决归属", () => {
 		await waitFor(() => expect(screen.getByTestId("signal-veto-submit")).toBeEnabled());
 	});
 
+	it("keeps a late manual fill failure out of the second account on the same signal", async () => {
+		let release = () => {};
+		const failed = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const writes: string[] = [];
+		server.use(
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ params }) => {
+				writes.push(String(params["accountId"]));
+				await failed;
+				return HttpResponse.json({ detail: "late" }, { status: 503 });
+			}),
+		);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		await selectMainAccount();
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		fireEvent.click(screen.getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(writes).toEqual(["manual-a"]));
+		fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+		await waitFor(() => expect(screen.getByTestId("signal-fill-btn-sig-12")).toBeEnabled());
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
+		release();
+		await waitFor(() => expect(screen.getByTestId("signal-fill-submit")).toBeEnabled());
+		expect(screen.getByTestId("signal-fill-target-account")).toHaveTextContent("manual-b");
+		expect(screen.queryByTestId("signals-feedback")).toBeNull();
+		expect(writes).toEqual(["manual-a"]);
+	});
+
 	it("甲户否决后切乙户，甲户的撤销回执不在乙户恢复勾选", async () => {
 		let release: (() => void) | null = null;
 		let target = "";
@@ -120,6 +157,7 @@ describe("同一信号的否决归属", () => {
 			}),
 		);
 		render(<SignalsPage initialViewMode="browse" />, { wrapper: createWrapper() });
+		await selectMainAccount();
 		await openVeto();
 		fireEvent.click(screen.getByTestId("signal-veto-submit"));
 		await waitFor(() => expect(screen.getByTestId("signal-unveto-btn-sig-12")).toBeEnabled());
@@ -387,8 +425,10 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		);
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
+		await selectMainAccount();
 
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
+		fireEvent.change(screen.getByLabelText("计划入场价"), { target: { value: "13.68" } });
 		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-12"));
 
 		const fillPanel = await screen.findByTestId("signal-manual-fill-panel");
@@ -402,6 +442,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		// Re-opening fill draft now binds cleanly to manual-b and highlights "小盘实验账本"
 		fireEvent.click(await screen.findByTestId("signal-fill-btn-sig-12"));
 		const newPanel = await screen.findByTestId("signal-manual-fill-panel");
+		expect(within(newPanel).getByLabelText("计划入场价")).toHaveValue(12);
 		expect(within(newPanel).getByTestId("signal-fill-target-account")).toHaveTextContent("小盘实验账本");
 
 		// Submit writes ONLY to manual-b
@@ -817,6 +858,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 		);
 
 		render(<SignalsPage />, { wrapper: createWrapper() });
+		await selectMainAccount();
 		expect((await screen.findAllByText(/600036\.SH/)).length).toBeGreaterThanOrEqual(1);
 
 		// Start server 1R sizing while on manual-a, then switch to manual-b before it resolves

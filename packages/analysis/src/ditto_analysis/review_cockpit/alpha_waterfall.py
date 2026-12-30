@@ -21,6 +21,7 @@ __all__ = [
     "LiveBacktestDriftReport",
     "OverrideTradeInput",
     "TimingTradeInput",
+    "VetoPriceEvidence",
     "VetoSignalInput",
     "WaterfallLeg",
     "WaterfallLegId",
@@ -68,6 +69,16 @@ class TimingTradeInput:
 
 
 @dataclass(frozen=True, slots=True)
+class VetoPriceEvidence:
+    """Actual observation days and unadjusted close for the simulated exit."""
+
+    ticker: str
+    signal_date: date
+    exit_date: date
+    exit_close: float
+
+
+@dataclass(frozen=True, slots=True)
 class VetoSignalInput:
     """One vetoed signal with ex-post asset return vs cash return over horizon."""
 
@@ -83,6 +94,7 @@ class VetoSignalInput:
     commission_rate: float = 0.0
     stamp_duty_rate: float = 0.0
     transfer_fee_rate: float = 0.0
+    evidence: VetoPriceEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +205,26 @@ def _veto_counterfactual_contrib(v: VetoSignalInput) -> float:
     paper_cash_return = (exit_factor * (1.0 + r_cash)) - 1.0
     kept_asset_return = price_ratio - 1.0
     return w * (kept_asset_return - paper_cash_return)
+
+
+def _veto_evidence(v: VetoSignalInput, contribution: float) -> str:
+    evidence = v.evidence
+    if evidence is None:
+        return f"{v.veto_id} · 原行情日待核"
+    direction = "否决买入 · 持有现金" if v.direction == "buy" else "否决卖出 · 保留持仓"
+    points = contribution * 100
+    delta = f"{points:+.4f}" if abs(points) >= 0.0001 else f"{points:+.8g}"
+    return (
+        f"{evidence.ticker} · {v.veto_id} · 信号 {v.signal_id} · {direction} · "
+        f"权重 {v.signal_weight * 100:.12g}% · {delta} 个百分点\n"
+        f"{evidence.signal_date} 参考价 {v.reference_price:.12g} → "
+        f"{evidence.exit_date} 收盘 {evidence.exit_close:.12g} · "
+        f"按两日复权比折算退出价 {v.period_end_price:.12g}\n"
+        f"模拟滑点 {v.slippage_bps:g} bp · 佣金 {v.commission_rate * 100:g}% · "
+        f"卖出印花税 {v.stamp_duty_rate * 100:g}% · "
+        f"过户费 {v.transfer_fee_rate * 100:g}% · "
+        f"现金收益 {v.cash_return * 100:g}%"
+    )
 
 
 def _build_steps(
@@ -345,9 +377,12 @@ def compute_execution_alpha_waterfall(
     # Leg 3: Veto Alpha = ex-post Paper-parity counterfactual performance vs cash
     delta_veto = 0.0
     veto_ids: list[str] = []
+    veto_details: list[str] = []
     for v in vetoed_signals:
-        delta_veto += _veto_counterfactual_contrib(v)
+        contribution = _veto_counterfactual_contrib(v)
+        delta_veto += contribution
         veto_ids.append(v.veto_id)
+        veto_details.append(_veto_evidence(v, contribution))
 
     # Leg 4: Override & Exit = discretionary + early_exit ONLY (never absorbs residual)
     discretionary_ret = sum(
@@ -406,7 +441,7 @@ def compute_execution_alpha_waterfall(
             leg_id="friction",
             label="执行摩擦 (Paper - Model)",
             delta_return=delta_friction,
-            detail_note="滑点、冲击成本、一字板/停牌与佣金印花税拖累",
+            detail_note="模拟收益减模型收益。缺少逐笔映射。无法拆分滑点、费用或未成交影响。",
         ),
         WaterfallLeg(
             leg_id="timing",
@@ -420,7 +455,8 @@ def compute_execution_alpha_waterfall(
             label="主动否决",
             delta_return=delta_veto,
             linked_veto_ids=tuple(dict.fromkeys(veto_ids)),
-            detail_note="被主动放弃信号按固定退出窗口与 Paper 费滑测算的反事实超额",
+            detail_note="\n\n".join(veto_details)
+            or "本期无可核算的否决个案。未能解释的差额保留在残差。",
         ),
         WaterfallLeg(
             leg_id="override_exit",

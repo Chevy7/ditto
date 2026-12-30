@@ -84,6 +84,7 @@ export const factorLabQueries = {
 		queryOptions({
 			queryKey: researchWorkspaceKeys.studyDraft(studyId),
 			queryFn: ({ signal }) => getStudyDraft(studyId, signal),
+			staleTime: 0,
 			enabled: Boolean(studyId),
 		}),
 	falsifiedHypotheses: (enabled: boolean) => researchWorkspaceQueries.falsifiedHypotheses({ enabled }),

@@ -27,7 +27,10 @@ export interface FillReceipt {
 	readonly executedAt: string;
 }
 
-export type PendingPlanReceipt = LedgerReceipt | FillReceipt | { readonly kind: "submitting"; readonly planId: string };
+export type PendingPlanReceipt =
+	| LedgerReceipt
+	| FillReceipt
+	| { readonly kind: "submitting"; readonly intent: LedgerReceipt | FillReceipt };
 
 export interface PlanReceiptBinding {
 	readonly pending: PendingPlanReceipt | null;

@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 import numpy as np
 import polars as pl
@@ -22,6 +22,7 @@ from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.panel.pipeline import PreprocessConfig
 from ditto_features.panel.tradable_mask import TRADABLE_MASK_COL, TradableMaskConfig
 from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.scalars import finite_float
 from ditto_portfolio.account_ledger import AccountEvent, AccountEventType
 from ditto_portfolio.account_projection import resolve_effective_events
 from ditto_portfolio.rebalancing.turnover_optimizer import (
@@ -41,6 +42,8 @@ from ditto_strategy.macro_regime import MacroRegimeSnapshot
 from ditto_strategy.specs.models import StrategySpec
 from ditto_strategy.specs.store import EodSignalItem, EodSignalPackage
 
+from ditto_application.exceptions import AppProcessError
+
 __all__ = [
     "EquitySignalRowInput",
     "apply_defensive_and_vol_target",
@@ -52,6 +55,7 @@ __all__ = [
     "extract_open_entry_dates",
     "is_trailing_stop_breached",
     "package_id",
+    "require_signal_reference_price",
     "resolve_signal_lookback_and_deps",
     "signal_id",
     "spec_to_mask_config",
@@ -114,11 +118,20 @@ def signal_id(
     return f"sig-v3:{digest}"
 
 
-def _row_float(row: dict[str, object], key: str, default: float) -> float:
-    raw = row.get(key)
-    if raw is None:
-        return default
-    return float(cast(float | int | str, raw))
+def require_signal_reference_price(
+    price: object, *, instrument_id: int, signal_date: date
+) -> float:
+    """Reject the whole signal package when a required price is unavailable."""
+    value = finite_float(price)
+    if value is None or value <= 0.0:
+        raise AppProcessError(
+            f"{signal_date} 标的 {instrument_id} 缺少有效参考价。已停止生成信号包。",
+            details={
+                "instrument_id": instrument_id,
+                "signal_date": signal_date.isoformat(),
+            },
+        )
+    return value
 
 
 def empty_package(
@@ -315,7 +328,10 @@ def build_equity_signal_item(
     data: EquitySignalRowInput,
 ) -> EodSignalItem:
     """Construct a normalized ``EodSignalItem`` from evaluated panel row data."""
-    ref_price = _row_float(data.row, "close", _row_float(data.row, "adj_close", 1.0))
+    # A split-adjusted factor input is not an executable per-share quote.
+    ref_price = require_signal_reference_price(
+        data.row.get("close"), instrument_id=data.iid, signal_date=signal_date
+    )
     return EodSignalItem(
         signal_id=signal_id(
             spec.strategy_id, spec.version, signal_date, data.iid, data.direction
@@ -327,7 +343,7 @@ def build_equity_signal_item(
         target_weight=round(data.target_weight, 6),
         score=round(data.score, 6),
         rank=data.rank,
-        reference_price=max(ref_price, 0.01),
+        reference_price=ref_price,
         is_one_word_limit=bool(data.row.get("is_one_word_limit", False)),
         is_suspended=bool(data.row.get("is_suspended", False)),
         has_recent_unlock_30d=bool(data.row.get("has_recent_unlock_30d", False)),

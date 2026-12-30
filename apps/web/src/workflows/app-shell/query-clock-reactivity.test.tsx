@@ -111,6 +111,73 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		);
 	});
 
+	it.each(["2026-06-30", "2026-12-27"])(
+		"keeps live %s on unedited focus changes, snaps only an explicit date",
+		async (live) => {
+			server.use(
+				http.get("/api/v1/system/data-health", () => new HttpResponse(null, { status: 503 })),
+				http.get("/api/v1/system/trading-calendar", () => new HttpResponse(null, { status: 503 })),
+			);
+			const clock = useQueryClockStore.getState;
+			clock().setLiveBoundary(live, "PRE_OPEN");
+			clock().setTradingCalendar(["2026-05-11", "2026-06-30"]);
+			render(<QueryClockPillWorkflow open onOpenChange={vi.fn()} />, { wrapper: createWrapper() });
+			const field = await screen.findByTestId("query-clock-date-input");
+			expect(field).toHaveValue(live);
+			fireEvent.focus(field);
+			fireEvent.blur(field);
+			expect(clock()).toMatchObject({ mode: "live", liveDate: live, asOfDate: null });
+			fireEvent.change(field, { target: { value: "" } });
+			fireEvent.blur(field);
+			expect(clock().mode).toBe("live");
+			fireEvent.change(field, { target: { value: "2026-05-12" } });
+			expect(clock()).toMatchObject({ mode: "historical", asOfDate: "2026-05-11", phase: "PRE_OPEN" });
+		},
+	);
+
+	it("displays the calendar date actually selected even when a weekend rolls back to the current snapshot", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () => new HttpResponse(null, { status: 503 })),
+			http.get("/api/v1/system/trading-calendar", () => new HttpResponse(null, { status: 503 })),
+		);
+		const clock = useQueryClockStore.getState;
+		clock().setLiveBoundary("2026-05-15", "PRE_OPEN");
+		clock().setTradingCalendar(["2026-05-08", "2026-05-11", "2026-05-15"]);
+		clock().enterHistorical("2026-05-08", "PRE_OPEN");
+		render(<QueryClockPillWorkflow open onOpenChange={vi.fn()} />, { wrapper: createWrapper() });
+		const field = await screen.findByTestId("query-clock-date-input");
+		for (const closedDay of ["2026-05-09", "2026-05-10"]) {
+			fireEvent.change(field, { target: { value: closedDay } });
+			fireEvent.blur(field);
+			expect(clock().asOfDate).toBe("2026-05-08");
+			expect(field).toHaveValue("2026-05-08");
+		}
+		fireEvent.change(field, { target: { value: "2026-05-1" } });
+		expect(field).toHaveValue("2026-05-1");
+		expect(clock().asOfDate).toBe("2026-05-08");
+		fireEvent.change(field, { target: { value: "2026-05-11" } });
+		expect(field).toHaveValue("2026-05-11");
+		expect(clock().asOfDate).toBe("2026-05-11");
+	});
+
+	it("opens the same day historically only when the live date is explicitly re-entered", async () => {
+		server.use(
+			http.get("/api/v1/system/data-health", () => new HttpResponse(null, { status: 503 })),
+			http.get("/api/v1/system/trading-calendar", () => new HttpResponse(null, { status: 503 })),
+		);
+		const clock = useQueryClockStore.getState;
+		clock().setLiveBoundary("2026-05-15", "PRE_OPEN");
+		clock().setTradingCalendar(["2026-05-14", "2026-05-15"]);
+		render(<QueryClockPillWorkflow open onOpenChange={vi.fn()} />, { wrapper: createWrapper() });
+		const field = await screen.findByTestId("query-clock-date-input");
+		expect(field).toHaveValue("2026-05-15");
+		fireEvent.focus(field);
+		fireEvent.input(field, { target: { value: "2026-05-15" }, inputType: "insertText" });
+		fireEvent.blur(field);
+		fireEvent.click(screen.getByTestId("query-clock-phase-PRE_OPEN"));
+		expect(clock()).toMatchObject({ mode: "historical", asOfDate: "2026-05-15", phase: "PRE_OPEN" });
+	});
+
 	it("ScreenerPage reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 		const requestedDates: string[] = [];

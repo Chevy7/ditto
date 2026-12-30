@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { DittoTable, type DittoTableColumn, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,7 @@ export interface ScreenerResultsPaneProps {
 		  }
 		| null
 		| undefined;
-	readonly planSummary: string;
+	readonly planSummary: ReactNode;
 	readonly statusInfo: { readonly label: string; readonly hint: string } | null;
 	readonly fixedCrossingThresholds: { readonly k1: number; readonly k2: number; readonly maxRank: number };
 	readonly feedback: { readonly kind: "ok" | "error"; readonly text: string } | null;
@@ -82,6 +82,7 @@ export interface ScreenerResultsPaneProps {
 	readonly changesIsError: boolean;
 	readonly changesError: unknown;
 	readonly filteredChangeItems: readonly ScreenerChangeItemResponse[];
+	readonly runPending: boolean;
 	readonly runCandidates: readonly ScreenerCandidateResponse[];
 	readonly focusedChange: ScreenerChangeItemResponse | null;
 	readonly focusedCandidate: ScreenerCandidateResponse | null;
@@ -111,6 +112,7 @@ export function ScreenerResultsPane({
 	changesIsError,
 	changesError,
 	filteredChangeItems,
+	runPending,
 	runCandidates,
 	focusedChange,
 	focusedCandidate,
@@ -127,7 +129,9 @@ export function ScreenerResultsPane({
 	const router = useRouter({ warn: false });
 	const confirmation =
 		observationPhase === "PRE_OPEN"
-			? "观察中 · 待今日收盘确认"
+			? activeTab === "run"
+				? "盘前观察 · 待收盘确认"
+				: "观察中 · 待今日收盘确认"
 			: hasObservation
 				? "观察候选 · 已收盘确认"
 				: "观察候选 · 暂无收盘确认";
@@ -514,6 +518,7 @@ export function ScreenerResultsPane({
 				<section aria-label="即时运行候选列表" className="min-h-0 flex-1">
 					<DittoTable
 						tableId="screener-candidates"
+						onEnterRow={(row) => onOpenChart(row.instrument_id, false)}
 						caption="选股器即时筛选结果"
 						tableAriaLabel="选股器即时筛选结果"
 						rows={runCandidates}
@@ -524,7 +529,13 @@ export function ScreenerResultsPane({
 						activeRowKey={focusedCandidate ? String(focusedCandidate.instrument_id) : null}
 						onActiveRowChange={(row) => onSelectInstrument(row.instrument_id)}
 						onToggleQuickChart={(row, rowElement) => onToggleQuickChart(row.instrument_id, rowElement, true)}
-						emptyMessage="点击右上角「运行筛选」即可按 Block 1+2 规则产出最新候选排名。"
+						emptyMessage={
+							runPending
+								? "正在筛选，等待本次结果…"
+								: hasObservation
+									? "本次筛选已完成，当前条件下没有匹配标的。"
+									: "核对观察日和条件后，点击「运行筛选」查看候选排名。"
+						}
 					/>
 				</section>
 			)}

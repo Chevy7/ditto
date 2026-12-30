@@ -225,6 +225,8 @@ export function StrategyStudioPage({
 		validation.initial?.asOfDate === anchorDate && validation.initial.phase === clockPhase ? validation.initial : null;
 	const [explicitStart, setStartDate] = useState<string | null>(initial?.startDate ?? null);
 	const [explicitEnd, setEndDate] = useState<string | null>(initial?.endDate ?? null);
+	const [startReady, setStartReady] = useState(true);
+	const [endReady, setEndReady] = useState(true);
 	const startDate = explicitStart ?? (anchorDate ? isoDateOffset(anchorDate, -365) : "");
 	const endDate = explicitEnd ?? anchorDate;
 	const [paperPriceMode, setPaperPriceMode] = useState<"next_open" | "next_vwap">("next_open");
@@ -251,6 +253,8 @@ export function StrategyStudioPage({
 	const invalidRequest =
 		specQuery.isError ||
 		!clockAsOfDate ||
+		!startReady ||
+		!endReady ||
 		!startDate ||
 		!endDate ||
 		startDate > endDate ||
@@ -734,8 +738,18 @@ export function StrategyStudioPage({
 					disabled={specQuery.isError || activationLocked}
 					className="flex min-w-0 flex-wrap items-center gap-1.5"
 				>
-					<DittoDateInput ariaLabel="回测开始日" value={startDate} onChange={setStartDate} />
-					<DittoDateInput ariaLabel="回测结束日" value={endDate} onChange={setEndDate} />
+					<DittoDateInput
+						ariaLabel="回测开始日"
+						value={startDate}
+						onChange={setStartDate}
+						onDraftReadyChange={setStartReady}
+					/>
+					<DittoDateInput
+						ariaLabel="回测结束日"
+						value={endDate}
+						onChange={setEndDate}
+						onDraftReadyChange={setEndReady}
+					/>
 					<label className="flex items-center gap-1 text-xs text-(--text-secondary)">
 						回测本金
 						<input

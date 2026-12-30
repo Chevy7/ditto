@@ -21,6 +21,7 @@ from ditto_application.commands.account_ledger import (
 )
 from ditto_application.exceptions import AppConflictError, AppNotFoundError
 from ditto_application.processes.markets import calendar_workspace
+from ditto_application.processes.markets.calendar_disclosures import monthly_notices
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
     MarketsCalendarService,
@@ -44,6 +45,10 @@ from ditto_application.processes.research.workspace import (
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.corporate_events import (
+    classify_and_dedup_repurchases,
+    sessionize_repurchase_events,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
@@ -2005,3 +2010,28 @@ def test_calendar_limits_work_to_whole_disclosure_groups(
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_calendar_keeps_unassigned_repurchase_progress_distinct() -> None:
+    first, second = date(2026, 4, 1), date(2026, 4, 10)
+    raw = pl.DataFrame(
+        {
+            "instrument_id": [1] * 4,
+            "ann_date": [first, first, second, second],
+            "stage": ["预案", "预案", "实施", "实施"],
+            "cutoff_date": [None, None, date(2026, 4, 7), date(2026, 4, 9)],
+            "expiration_date": [date(2027, 3, 30), None, None, None],
+        }
+    )
+    tagged = sessionize_repurchase_events(raw)
+    notices = monthly_notices(
+        classify_and_dedup_repurchases(tagged),
+        start=first,
+        end=second,
+        as_of=second,
+        earnings=False,
+    )
+    assert notices["event_key"].n_unique() == 4
+    assert notices["_ambiguous"].to_list() == [True] * 4

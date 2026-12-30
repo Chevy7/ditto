@@ -20,6 +20,7 @@ import {
 } from "../../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../../api/portfolio-comparison";
 import { tradingKeys } from "../../api/query-keys";
+import { useManualAccountChoice } from "../hooks/use-manual-account-choice";
 import {
 	bindingMatches,
 	bindingReference,
@@ -431,8 +432,9 @@ export function UnifiedAccountsPage({
 }: UnifiedAccountsPageProps = {}) {
 	const [internalTab, setInternalTab] = useState<UnifiedAccountTab>(activeTab ?? "manual");
 	const [userSelectedTab, setUserSelectedTab] = useState(Boolean(activeTab));
-	const [selectedManualAccountId, setSelectedManualAccountId] = useState<string | undefined>(
+	const [selectedManualAccountId, setSelectedManualAccountId] = useManualAccountChoice(
 		(activeTab ?? "manual") === "manual" ? initialAccountId : undefined,
+		(activeTab ?? internalTab) === "manual",
 	);
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string | undefined>(
 		activeTab === "paper" ? initialAccountId : undefined,
@@ -460,7 +462,7 @@ export function UnifiedAccountsPage({
 		if (initialSessionId !== undefined && initialSessionId !== prev.sessionId) {
 			setSelectedPaperSessionId(initialSessionId);
 		}
-	}, [activeTab, initialAccountId, initialSessionId, internalTab]);
+	}, [activeTab, initialAccountId, initialSessionId, internalTab, setSelectedManualAccountId]);
 
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
@@ -489,7 +491,8 @@ export function UnifiedAccountsPage({
 		const firstPaper = paperAccounts[0];
 		if (firstManual) {
 			setInternalTab("manual");
-			if (!selectedManualAccountId) setSelectedManualAccountId(firstManual.account_id);
+			if (selectedManualAccountId === undefined && realManualAccounts.length === 1)
+				setSelectedManualAccountId(firstManual.account_id);
 		} else if (firstPaper) {
 			setInternalTab("paper");
 			if (!selectedPaperAccountId) setSelectedPaperAccountId(firstPaper.account_id);
@@ -504,6 +507,7 @@ export function UnifiedAccountsPage({
 		realManualAccounts,
 		selectedManualAccountId,
 		selectedPaperAccountId,
+		setSelectedManualAccountId,
 		userSelectedTab,
 	]);
 
@@ -809,11 +813,11 @@ export function UnifiedAccountsPage({
 								</>
 							)}
 							<LazyManualAccountWorkspace
-								accountId={selectedManualAccountId}
+								accountId={selectedManualAccountId ?? undefined}
 								asOf={effectiveAsOf}
 								initialOnboarding={initialOnboarding}
 								onAccountSelected={(accId) => setSelectedManualAccountId(accId)}
-								onSwitchAccount={() => setSelectedManualAccountId(undefined)}
+								onSwitchAccount={() => setSelectedManualAccountId(null)}
 								instrumentOptions={instrumentOptions}
 								isSearchingInstruments={isSearchingInstruments}
 								onRetryInstrumentSearch={onRetryInstrumentSearch}

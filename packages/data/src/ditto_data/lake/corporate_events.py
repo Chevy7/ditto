@@ -19,10 +19,13 @@ __all__ = [
     "classify_and_dedup_repurchases",
     "enrich_event_lifecycle_columns",
     "filter_implemented_etf_dividends",
+    "known_unlock_ratio_exceeds_one",
     "latest_unlock_disclosures",
     "sessionize_repurchase_events",
+    "unlinked_repurchase",
     "unlock_event_key",
     "unlock_total",
+    "unresolved_repurchase",
 ]
 
 OPEN_ENDED_EVENT_SENTINEL: Final[date] = date(9999, 12, 31)
@@ -88,21 +91,64 @@ def unlock_event_key() -> pl.Expr:
     )
 
 
-def unlock_total(column: str) -> pl.Expr:
-    """Never publish a partial sum. Sum ratios in decimal before the 5% test."""
+def _unlock_values(column: str) -> pl.Expr:
     raw = pl.col(column).cast(pl.Float64)
     values = pl.when(raw.is_finite()).then(raw)
     # Source ratios have up to eight observed decimal places. Keep extra digits
     # through split rows, batches and days, independent of parallel sum order.
-    amounts = (
-        values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
-    )
+    return values.cast(pl.Decimal(38, 16)) if column == "unlock_share_ratio" else values
+
+
+def known_unlock_ratio_exceeds_one() -> pl.Expr:
+    """Missing values cannot undo an excess already established by positive ratios."""
+    ratios = _unlock_values("unlock_share_ratio")
+    return ratios.filter(ratios > 0).sum() > 1
+
+
+def unlock_total(column: str) -> pl.Expr:
+    """Never publish a partial sum. Sum ratios in decimal before the 5% test."""
+    amounts = _unlock_values(column)
     return (
         pl.when(amounts.is_not_null().all())
         .then(amounts.sum())
         .cast(pl.Float64)
         .alias(column)
     )
+
+
+def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
+    """
+    Flag possible reuse of a lot within one active security-day.
+
+    Equal lots in a single tranche can belong to different holders. Across
+    announcements the holder may have been renamed. Across types the same
+    holder may be duplicated. Neither is authority to delete a row.
+    """
+    if "unlock_shares" not in columns:
+        return pl.lit(False)
+    day = ["instrument_id", "unlock_date"]
+    lot = [*day, "unlock_shares"]
+    incomplete = pl.lit(False)
+    repeated = pl.lit(False)
+    if "ann_date" in columns:
+        repeated = pl.col("ann_date").n_unique().over(lot) > 1
+        if "unlock_share_ratio" in columns:
+            # A merged key can hide a known partial contribution. Other
+            # announcements must not inherit clearance from that missing value.
+            incomplete = pl.col("unlock_share_ratio").is_null() & (
+                pl.col("ann_date").n_unique().over(day) > 1
+            )
+    if {"holder_name", "share_type"} <= columns:
+        # Different amounts, ratios or announcement days cannot establish
+        # separate lots. The source key has no independent tranche identifier.
+        positive = pl.col("unlock_shares") > 0
+        if "unlock_share_ratio" in columns:
+            positive |= pl.col("unlock_share_ratio") > 0
+        incomplete |= (
+            pl.col("share_type").filter(positive).n_unique().over(*day, "holder_name")
+            > 1
+        )
+    return incomplete | ((pl.col("unlock_shares") > 0) & repeated)
 
 
 def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
@@ -160,21 +206,32 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
             else pl.lit(None, dtype=pl.String).alias("share_type")
         ),
     ]
-    return (
-        # Keep ties in source order for matching month previews and day details.
-        frame.sort(sort_cols, maintain_order=True)
+    over_limit = (
+        known_unlock_ratio_exceeds_one()
+        if "unlock_share_ratio" in cols
+        else pl.lit(False)
+    )
+    # Only inspect versions visible and active at the decision clock. Retain
+    # the original batches for drill-down, but never value a disputed total.
+    daily = (
+        frame.with_columns(_ambiguous_unlock_lots(cols).alias("_overlap"))
+        .sort(sort_cols, maintain_order=True)
         .group_by(["instrument_id", "unlock_date"], maintain_order=True)
-        .agg(aggs)
-        .select(
-            "instrument_id",
-            "ticker",
-            "ann_date",
-            "unlock_date",
-            "unlock_shares",
-            "unlock_share_ratio",
-            "holder_name",
-            "share_type",
-        )
+        .agg(*aggs, pl.col("_overlap").any(), over_limit.alias("_over_limit"))
+    )
+    disputed = pl.col("_overlap") | pl.col("_over_limit")
+    return daily.with_columns(
+        pl.when(~disputed).then(pl.col(field)).alias(field)
+        for field in ("unlock_shares", "unlock_share_ratio")
+    ).select(
+        "instrument_id",
+        "ticker",
+        "ann_date",
+        "unlock_date",
+        "unlock_shares",
+        "unlock_share_ratio",
+        "holder_name",
+        "share_type",
     )
 
 
@@ -189,20 +246,23 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
     """
     if rows.is_empty():
         return rows
+    plans = ["instrument_id"]
+    if "event_key" in rows.columns:
+        plans.append("event_key")
     ordered = rows.sort(
-        ["instrument_id", "_progress_date", "ann_date"],
-        descending=[False, False, False],
+        [*plans, "_progress_date", "ann_date"],
         nulls_last=True,
     )
     round_ids: list[int] = []
     cur_round = 0
     prev_inst: int | None = None
+    prev_plan: str | None = None
     prev_date: date | None = None
     prev_done = False
 
-    for row in ordered.select(
-        "instrument_id", "_progress_date", "ann_date", "stage"
-    ).iter_rows(named=True):
+    for row in ordered.select(*plans, "_progress_date", "ann_date", "stage").iter_rows(
+        named=True
+    ):
         inst = int(row["instrument_id"])
         prog = (
             row["_progress_date"] if isinstance(row["_progress_date"], date) else None
@@ -213,6 +273,7 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
 
         is_new_round = (
             prev_inst != inst
+            or prev_plan != row.get("event_key")
             or prev_done
             or (
                 prev_date is not None
@@ -225,6 +286,7 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
 
         round_ids.append(cur_round)
         prev_inst = inst
+        prev_plan = row.get("event_key")
         prev_date = eff_date
         prev_done = stage_str == "完成"
 
@@ -240,6 +302,37 @@ def _dedup_null_exp_actual_repurchases(rows: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+_UNLINKED_REPURCHASE: Final = ":repurchase:unlinked:"
+
+
+def unlinked_repurchase() -> pl.Expr:
+    """Identify disclosures without an attributable plan on the stored key."""
+    return (
+        pl.col("event_key")
+        .cast(pl.String)
+        .str.contains(_UNLINKED_REPURCHASE, literal=True)
+        .fill_null(False)
+    )
+
+
+def unresolved_repurchase() -> pl.Expr:
+    """Same-day cumulative reports can compete even when one says completed."""
+    stage = pl.col("stage").cast(pl.String).str.strip_chars()
+    # The stage describes progress, not the order of publication. Preserve
+    # both identities before a terminal row can split a round by input order.
+    comparable_stage = (
+        pl.when(stage.is_in(list(_REPURCHASE_ACTUAL_STAGES)))
+        .then(pl.lit("实施"))
+        .otherwise(stage)
+    )
+    return (
+        unlinked_repurchase()
+        | pl.struct(
+            "instrument_id", "event_key", "ann_date", comparable_stage.alias("stage")
+        ).is_duplicated()
+    )
+
+
 def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     """
     Distinguish buyback plans from actual execution & deduplicate cumulative rows.
@@ -247,6 +340,7 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
     Per ``local-214`` D3:
     - Tags ``repurchase_stage`` as ``"plan"`` (``预案/董事会预案/股东大会通过``),
       ``"actual"`` (``实施/完成/实施中``), or ``"other"``.
+    - Keep distinct plan keys separate for both expiry paths.
     - For ``"actual"`` rows with non-null ``expiration_date``, keeps only the latest
       ``(cutoff_date, ann_date)`` row per ``(instrument_id, expiration_date)``.
     - For ``"actual"`` rows with null ``expiration_date``, partitions rounds by
@@ -264,8 +358,14 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
         .otherwise(pl.lit("other"))
         .alias("repurchase_stage")
     )
-    actual_rows = tagged.filter(pl.col("repurchase_stage") == "actual")
-    non_actual_rows = tagged.filter(pl.col("repurchase_stage") != "actual")
+    # Never collapse different plans into one cumulative progress report.
+    dedup = pl.col("repurchase_stage") == "actual"
+    if "event_key" in tagged.columns:
+        # Check before cumulative deduplication can discard a competing cutoff.
+        tagged = tagged.unique(maintain_order=True)
+        dedup &= ~unresolved_repurchase()
+    actual_rows = tagged.filter(dedup)
+    non_actual_rows = tagged.filter(~dedup)
     if actual_rows.is_empty():
         return non_actual_rows
 
@@ -277,13 +377,16 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
 
     dedup_parts: list[pl.DataFrame] = []
     if not dated_actual.is_empty():
+        plan_expiry = ["instrument_id", "expiration_date"]
+        if "event_key" in dated_actual.columns:
+            plan_expiry.append("event_key")
         dedup_parts.append(
             dated_actual.sort(
                 ["instrument_id", "expiration_date", "_progress_date", "ann_date"],
                 descending=[False, False, True, True],
                 nulls_last=True,
             ).unique(
-                subset=["instrument_id", "expiration_date"],
+                subset=plan_expiry,
                 keep="first",
                 maintain_order=True,
             )
@@ -403,19 +506,16 @@ def _order_same_day_repurchase_rows(
     if not (has_terminal and has_new_plan):
         return bucket
 
-    def _close_first_key(row: dict[str, object]) -> tuple[int, int]:
+    def _close_first_key(row: dict[str, object]) -> int:
         stage_s = str(row.get("stage") or "").strip()
         is_term = _is_repurchase_completed(stage_s) or _is_repurchase_cancelled(stage_s)
         if is_term:
-            group = 0
-        elif stage_s in _REPURCHASE_NEW_PLAN_STAGES:
-            group = 2
-        else:
-            group = 1
-        raw_id = row["_orig_row_id"]
-        row_idx = raw_id if isinstance(raw_id, int) else 0
-        return (group, row_idx)
+            return 0
+        if stage_s in _REPURCHASE_NEW_PLAN_STAGES:
+            return 2
+        return 1
 
+    # Python's stable sort preserves the canonical order within each group.
     return sorted(bucket, key=_close_first_key)
 
 
@@ -435,7 +535,10 @@ def _order_repurchase_rows_for_sessionizing(
         sort_cols.append("ann_date")
     if "cutoff_date" in cols:
         sort_cols.append("cutoff_date")
-    sort_cols.extend(["_stage_rank", "_orig_row_id"])
+    # Resolve ties by remaining primary-key fields. Physical order can change
+    # on each merge, even for instruments outside the incoming date window.
+    sort_cols.append("_stage_rank")
+    sort_cols.extend(c for c in ("stage", "expiration_date") if c in cols)
     stage_list = indexed.select(stage_expr.alias("_stage"))["_stage"].to_list()
     ranks = [_repurchase_stage_rank(str(s)) for s in stage_list]
     return indexed.with_columns(pl.Series("_stage_rank", ranks, dtype=pl.Int64)).sort(
@@ -477,6 +580,9 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     announcements chronologically assigns deterministic
     ``event_key = "{instrument_id}:repurchase:{plan_seq}"`` and ``is_cancelled``:
 
+    - Parallel proposals with competing expiries retain their announcement
+      identity. Until a standalone dated proposal, each disclosure retains
+      its own key so an unassigned update cannot supersede a different plan.
     - Terminal completed stages (``完成`` / ``实施完毕``) close the current
       ``plan_seq`` so the next announcement starts ``plan_seq + 1``.
     - Terminal cancelled stages (``停止实施`` / ``股东大会未通过`` / ``取消`` /
@@ -502,7 +608,11 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
                 "_orig_row_id",
                 "instrument_id",
                 time_col,
-                *(c for c in ("ann_date", "stage", "expiration_date") if c in cols),
+                *(
+                    c
+                    for c in ("ann_date", "stage", "cutoff_date", "expiration_date")
+                    if c in cols
+                ),
             ]
         )
     )
@@ -511,6 +621,7 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
 
     prev_inst: int | None = None
     plan_seq = 0
+    unlinked = False
     prev_terminal = False
     seen_execution = False
     prev_exp: date | None = None
@@ -519,6 +630,12 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
     for inst, bucket in _group_repurchase_day_buckets(
         ordered, time_col=time_col, select_cols=select_cols
     ):
+        # A missing expiry alongside a dated proposal is also ambiguous.
+        proposal_expiries = {
+            row.get("expiration_date")
+            for row in bucket
+            if str(row.get("stage") or "").strip() in _REPURCHASE_NEW_PLAN_STAGES
+        }
         session_open = prev_inst == inst and not prev_terminal
         for row in _order_same_day_repurchase_rows(bucket, session_open=session_open):
             raw_orig = row["_orig_row_id"]
@@ -535,6 +652,7 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
             is_exec = stage_str in _REPURCHASE_ACTUAL_STAGES or "实施" in stage_str
 
             if prev_inst != inst:
+                unlinked = False
                 plan_seq, prev_terminal, seen_execution = 1, False, False
                 prev_exp, prev_day = None, None
             elif _should_open_new_repurchase_session(
@@ -549,7 +667,17 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
                 plan_seq += 1
                 prev_terminal, seen_execution, prev_exp = False, False, None
 
-            event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
+            if is_new_plan:
+                unlinked = len(proposal_expiries) > 1 or (unlinked and exp_val is None)
+            if unlinked:
+                # A stable sort cannot identify which proposal a later report updates.
+                # Isolate each disclosure without renumbering other rounds.
+                event_keys_by_orig[orig_id] = (
+                    f"{inst}{_UNLINKED_REPURCHASE}{row.get('ann_date')}:"
+                    f"{stage_str}:{row.get('cutoff_date')}:{exp_val}"
+                )
+            else:
+                event_keys_by_orig[orig_id] = f"{inst}:repurchase:{plan_seq}"
             cancelled_by_orig[orig_id] = is_cancelled
 
             prev_inst = inst
@@ -756,27 +884,27 @@ def enrich_event_lifecycle_columns(
 
     out = _ensure_event_stage_column(dataset_key, out)
 
-    unique_dates = (
-        out.select(["event_key", "available_date"])
-        .drop_nulls()
-        .unique()
-        .sort(["event_key", "available_date"])
-        .with_columns(
-            pl.col("available_date")
-            .shift(-1)
-            .over("event_key")
-            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
-            .alias("_next_superseded")
-        )
-    )
-    out = out.drop("superseded_date") if "superseded_date" in out.columns else out
-    return (
-        out.join(unique_dates, on=["event_key", "available_date"], how="left")
-        .with_columns(
-            pl.col("_next_superseded")
-            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
+    # Keep the payload in place. A full hash join on long event keys costs
+    # several GiB on the unlock partition. Only sort the two lifecycle columns.
+    key = pl.col("event_key")
+    visible = pl.col("available_date")
+    ends = (
+        out.select("event_key", "available_date")
+        .with_row_index()
+        .sort("event_key", "available_date")
+        .select(
+            "index",
+            # Equal dates share one successor. Every key ends with a sentinel,
+            # so backward fill cannot cross keys, even on the last open.
+            pl.when(key.is_null() | visible.is_null() | key.ne_missing(key.shift(-1)))
+            .then(OPEN_ENDED_EVENT_SENTINEL)
+            .when(visible != visible.shift(-1))
+            .then(visible.shift(-1))
+            .backward_fill()
             .cast(pl.Date)
-            .alias("superseded_date")
+            .alias("superseded_date"),
         )
-        .drop("_next_superseded")
+        .sort("index")
     )
+    out = out.drop("superseded_date", strict=False)
+    return out.with_columns(ends["superseded_date"])

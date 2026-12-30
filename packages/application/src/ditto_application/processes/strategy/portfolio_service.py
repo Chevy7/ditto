@@ -70,7 +70,10 @@ from ditto_application.processes.strategy._joint_backtest_loader import (
     load_unadjusted_bars_and_microstructures,
     resolve_futures_hedge_config,
 )
-from ditto_application.processes.strategy.service import StrategyService
+from ditto_application.processes.strategy.service import (
+    StrategyService,
+    confirmed_next_session,
+)
 
 __all__ = [
     "CreateStrategyPortfolioInput",
@@ -88,8 +91,6 @@ __all__ = [
     "StrategyPortfolioView",
     "UpdateStrategyPortfolioInput",
 ]
-
-_WEEKEND_WEEKDAY = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,7 +392,7 @@ class StrategyPortfolioService:
     ) -> StrategyPortfolioAnalyticsView:
         """Compute PIT-safe member weights, correlation matrix & combined NAV."""
         portfolio = self._require_portfolio(portfolio_id)
-        effective_as_of = self._resolve_as_of_date(as_of_date)
+        effective_as_of = self._resolve_as_of_date(portfolio, as_of_date)
         start_d = effective_as_of - timedelta(
             days=max(30, int(lookback_days * 1.8) + 20)
         )
@@ -479,8 +480,12 @@ class StrategyPortfolioService:
     ) -> StrategyPortfolioNettedSignalsView:
         """Generate unified cross-strategy netted signal package & turnover savings."""
         portfolio = self._require_portfolio(portfolio_id)
-        effective_date = self._resolve_as_of_date(signal_date)
-        intended_date = self._next_session_date(effective_date)
+        effective_date = self._resolve_as_of_date(
+            portfolio, signal_date, require_ready=True
+        )
+        intended_date = confirmed_next_session(self._reference_store, effective_date)
+        if intended_date is None:
+            raise AppValidationError(f"无法确认 {effective_date} 信号日及下一交易日。")
         enabled = portfolio.enabled_members
         strategy_ids = tuple(m.strategy_id for m in enabled)
 
@@ -504,6 +509,7 @@ class StrategyPortfolioService:
             member_weights = analytics.member_weights
 
         member_packages: dict[str, EodSignalPackage] = {}
+        generated: list[EodSignalPackage] = []
         prior_packages: dict[str, EodSignalPackage | None] = {}
         now = self._clock_fn()
         for sid in strategy_ids:
@@ -512,6 +518,7 @@ class StrategyPortfolioService:
             )
             prior_packages[sid] = prior_p
             spec = self._get_active_spec(sid) or self._strategy_store.get(sid)
+            existing = self._signal_store.list_by_date(effective_date, strategy_id=sid)
             if (
                 portfolio.rebalance_sync_mode == "independent"
                 and prior_p is not None
@@ -524,20 +531,21 @@ class StrategyPortfolioService:
             ):
                 member_packages[sid] = carry_forward_signal_package(
                     prior_p,
+                    current=existing[0] if existing else None,
                     signal_date=effective_date,
                     intended_trade_date=intended_date,
                     now=now,
                 )
                 continue
-            existing = self._signal_store.list_by_date(effective_date, strategy_id=sid)
             if existing:
                 member_packages[sid] = existing[0]
             else:
                 if spec is None:
                     raise AppNotFoundError(f"member strategy not found: {sid}")
-                member_packages[sid] = self._wave2.generate_signal_package(
+                member_packages[sid] = self._wave2.preview_signal_package(
                     spec, signal_date=effective_date
                 )
+                generated.append(member_packages[sid])
 
         inst_meta = {
             row.instrument_id: row for row in self._reference_store.list_instruments()
@@ -557,9 +565,12 @@ class StrategyPortfolioService:
                 inst_meta=inst_meta,
                 industry_map=ind_map,
                 total_capital_cny=total_capital_cny,
-            )
+            ),
+            panel_builder=self._wave2.panel_builder,
         )
         if persist:
+            for member_pkg in generated:
+                self._signal_store.save_package(member_pkg)
             pkg = self._signal_store.save_package(pkg)
 
         item_by_iid = {item.instrument_id: item for item in pkg.items}
@@ -687,22 +698,28 @@ class StrategyPortfolioService:
                 raise AppValidationError(str(exc)) from exc
         return tuple(out)
 
-    def _resolve_as_of_date(self, explicit: date | None) -> date:
+    def _resolve_as_of_date(
+        self,
+        portfolio: StrategyPortfolio,
+        explicit: date | None,
+        *,
+        require_ready: bool = False,
+    ) -> date:
         if explicit is not None:
             return explicit
-        _, cal_max = self._reference_store.calendar_bounds()
-        if cal_max is not None:
-            return cal_max
-        raise AppCommandError("trading calendar is empty; explicit as_of_date required")
-
-    def _next_session_date(self, day: date) -> date:
-        try:
-            return self._reference_store.next_trading_day(day)
-        except LookupError:
-            nxt = day + timedelta(days=1)
-            while nxt.weekday() >= _WEEKEND_WEEKDAY:
-                nxt += timedelta(days=1)
-            return nxt
+        specs: list[StrategySpec] = []
+        for member in portfolio.enabled_members:
+            sid = member.strategy_id
+            spec = self._get_active_spec(sid) or self._strategy_store.get(sid)
+            if spec is None:
+                raise AppNotFoundError(f"member strategy not found: {sid}")
+            specs.append(spec)
+        latest = self._wave2.readiness_gate.latest_common_bar_date(
+            specs, require_ready=require_ready
+        )
+        if latest is None:
+            raise AppValidationError("组合成员的最新行情尚未就绪。请核对数据。")
+        return latest
 
     def _resolve_futures_product_lookup(
         self, frame: pl.DataFrame

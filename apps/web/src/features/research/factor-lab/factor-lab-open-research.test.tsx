@@ -22,7 +22,11 @@ vi.mock("@/components/chart", () => ({
 vi.mock("../hooks/use-universes", () => ({
 	useUniverses: () => ({ isLoading: false, isError: false, data: [] }),
 	useUniverseMembers: () => ({ isLoading: false, isError: false, data: [] }),
-	useUniverseCommands: () => ({ create: { mutate: vi.fn(), isPending: false, isError: false, error: null } }),
+	useUniverseCommands: () => ({
+		create: { mutate: vi.fn(), isPending: false, isError: false, error: null },
+		update: { isPending: false },
+		remove: { isPending: false },
+	}),
 }));
 
 vi.mock("../hooks/use-factor-catalog", () => ({

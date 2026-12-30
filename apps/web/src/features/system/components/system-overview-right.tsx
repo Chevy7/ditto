@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
@@ -8,17 +9,17 @@ import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, status
 export interface SystemOverviewRightProps {
 	readonly health: SystemDataHealth;
 	readonly selectedWave: WaveHealthSummary | null;
-	readonly triggeringWave: string | null;
-	readonly waveMutationPending: boolean;
+	readonly onInspectWatermarks: () => void;
 	readonly pruningCache: boolean;
 	readonly bootstrapStatus: BootstrapStatus | undefined;
+	readonly bootstrapIssue: string | null;
+	readonly onRetryBootstrapStatus: () => void;
 	readonly bootstrapStartDate: string;
 	readonly bootstrapEndDate: string;
 	readonly bootstrapPending: boolean;
 	readonly onBootstrapStartDateChange: (next: string) => void;
 	readonly onBootstrapEndDateChange: (next: string) => void;
 	readonly onStartBootstrap: () => void;
-	readonly onTriggerWave: (waveKey: string) => void;
 	readonly onPruneIntradayCache: () => void;
 }
 
@@ -48,19 +49,26 @@ function signalOutcome(dispatch: Dispatch) {
 export function SystemOverviewRight({
 	health,
 	selectedWave,
-	triggeringWave,
-	waveMutationPending,
+	onInspectWatermarks,
 	pruningCache,
 	bootstrapStatus,
+	bootstrapIssue,
+	onRetryBootstrapStatus,
 	bootstrapStartDate,
 	bootstrapEndDate,
 	bootstrapPending,
 	onBootstrapStartDateChange,
 	onBootstrapEndDateChange,
 	onStartBootstrap,
-	onTriggerWave,
 	onPruneIntradayCache,
 }: SystemOverviewRightProps) {
+	const [startReady, setStartReady] = useState(true);
+	const [endReady, setEndReady] = useState(true);
+	const invalidRange =
+		!startReady ||
+		!endReady ||
+		!bootstrapStartDate ||
+		(bootstrapEndDate !== "" && bootstrapEndDate < bootstrapStartDate);
 	const backupOutlook =
 		health.core_backup_estimated_bytes != null &&
 		health.core_backup_required_free_bytes != null &&
@@ -72,6 +80,8 @@ export function SystemOverviewRight({
 				}
 			: null;
 
+	const schedulerRunning = health.scheduler?.running && health.scheduler.alive;
+	const nextRun = schedulerRunning ? sessionDateTime(selectedWave?.next_run_at ?? "") : null;
 	const targetData = selectedWave?.expected_business_date
 		? `${selectedWave.expected_business_date} 的数据`
 		: "本批数据";
@@ -97,16 +107,32 @@ export function SystemOverviewRight({
 								size="sm"
 							/>
 						</div>
-						<Button
-							type="button"
-							size="xs"
-							variant="outline"
-							disabled={waveMutationPending}
-							onClick={() => onTriggerWave(selectedWave.wave)}
-						>
-							{triggeringWave === selectedWave.wave ? "执行中…" : "立即执行"}
+						<Button type="button" size="xs" variant="outline" onClick={onInspectWatermarks}>
+							核对表水位
 						</Button>
 					</div>
+					{selectedWave.cutoff_status === "overdue" && (
+						<p className="mt-1 font-medium text-(--status-warn-fg)">
+							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
+						</p>
+					)}
+					{selectedWave.failed_datasets?.length ? (
+						<p className="mt-1 wrap-anywhere text-(--status-warn-fg)">
+							失败表 {selectedWave.failed_datasets.join("、")}
+						</p>
+					) : null}
+					{!nextRun && (
+						<p className="mt-1 text-(--text-secondary)">
+							{!health.scheduler
+								? "调度状态待核"
+								: !health.scheduler.running
+									? "调度已停止"
+									: !health.scheduler.alive
+										? "调度心跳异常"
+										: "调度运行中"}{" "}
+							· 未取得下次运行时间。刷新后核对心跳与任务记录。
+						</p>
+					)}
 					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
 						<div>
 							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
@@ -128,19 +154,13 @@ export function SystemOverviewRight({
 							</span>
 						</div>
 						<div>
-							下次目标{" "}
-							<span className="text-(--text-primary)">
-								{sessionDateTime(selectedWave.next_run_at ?? "") ?? "待调度"}
-							</span>
+							下次目标 <span className="text-(--text-primary)">{nextRun ?? "待核"}</span>
 						</div>
 						<div>
 							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
 						</div>
 					</div>
 					{selectedWave.cutoff_status === "pending_window" && <p>{targetData}尚未到计划时刻，届时再核对。</p>}
-					{selectedWave.cutoff_status === "overdue" && (
-						<p>{targetData}已到期，尚未就绪。请核对表水位与任务记录，补跑后重验用途状态。</p>
-					)}
 					{selectedWave.cutoff_status === "caught_up" && <p>{targetData}已补齐，请在用途列表核实其他依赖。</p>}
 				</section>
 			)}
@@ -190,8 +210,8 @@ export function SystemOverviewRight({
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
 							<StatusBadge
-								label={health.scheduler.alive ? "运行中" : "已停止"}
-								variant={health.scheduler.alive ? "healthy" : "critical"}
+								label={!health.scheduler.running ? "已停止" : health.scheduler.alive ? "运行中" : "心跳异常"}
+								variant={schedulerRunning ? "healthy" : "critical"}
 								size="sm"
 							/>
 						</div>
@@ -383,16 +403,16 @@ export function SystemOverviewRight({
 				</section>
 			)}
 
-			{/* 4. Cold-Start 26-Table Bootstrap */}
+			{/* 4. Cold-start history bootstrap */}
 			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-2">
 				<div className="flex items-center justify-between gap-2">
-					<h2 className="font-semibold text-(--text-primary)">冷启动 26 表全量历史回补</h2>
+					<h2 className="font-semibold text-(--text-primary)">冷启动历史回补</h2>
 					<Button
 						type="button"
 						size="xs"
 						variant="outline"
 						data-testid="system-bootstrap-start-btn"
-						disabled={bootstrapPending || bootstrapStatus?.status === "running" || !bootstrapStartDate}
+						disabled={!bootstrapStatus || bootstrapStatus.status === "running" || invalidRange}
 						onClick={onStartBootstrap}
 					>
 						{bootstrapStatus?.status === "running" ? "回补中…" : bootstrapPending ? "启动中…" : "启动历史回补"}
@@ -406,6 +426,7 @@ export function SystemOverviewRight({
 							testId="system-bootstrap-start-date"
 							value={bootstrapStartDate}
 							onChange={onBootstrapStartDateChange}
+							onDraftReadyChange={setStartReady}
 						/>
 					</div>
 					<div className="space-y-1">
@@ -415,9 +436,23 @@ export function SystemOverviewRight({
 							testId="system-bootstrap-end-date"
 							value={bootstrapEndDate}
 							onChange={onBootstrapEndDateChange}
+							onDraftReadyChange={setEndReady}
 						/>
 					</div>
 				</div>
+				{invalidRange && <p className="mt-1 text-(--status-warn-fg)">请补全有效日期，起始日不能晚于截至日。</p>}
+				{bootstrapIssue ? (
+					<div className="mt-2 flex items-center gap-2">
+						<p role="alert" className="max-h-20 min-w-0 flex-1 overflow-y-auto text-(--status-warn-fg) wrap-anywhere">
+							{bootstrapIssue}
+						</p>
+						<Button type="button" size="xs" variant="outline" onClick={onRetryBootstrapStatus}>
+							重试读取回补进度
+						</Button>
+					</div>
+				) : !bootstrapStatus && !bootstrapPending ? (
+					<p role="status">正在核对历史回补进度…</p>
+				) : null}
 				{bootstrapStatus && (
 					<div className="mt-2 space-y-1">
 						<p data-testid="system-bootstrap-summary" className="font-data tabular-nums text-(--text-secondary)">
@@ -427,7 +462,7 @@ export function SystemOverviewRight({
 						</p>
 						{bootstrapStatus.status !== "idle" && (
 							<progress
-								aria-label="26 表历史回补进度"
+								aria-label={`${bootstrapStatus.total_datasets} 表历史回补进度`}
 								data-testid="system-bootstrap-progress"
 								max={100}
 								value={Math.max(0, Math.min(100, bootstrapStatus.progress_pct))}

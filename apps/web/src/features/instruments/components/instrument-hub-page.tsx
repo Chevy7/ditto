@@ -231,6 +231,7 @@ export function InstrumentHubPage({
 						meta={
 							<div data-info-level="l1" data-info-unit="instrument-meta">
 								<InstrumentMetaStrip
+									visit={search.visit}
 									source={search.source}
 									accountId={search.account_id}
 									planId={search.plan_id}
@@ -284,6 +285,7 @@ export function InstrumentHubPage({
 								<TabsContent value="chart" className="m-0 h-full min-h-0 overflow-y-auto">
 									<div data-info-level="l1" data-info-unit="instrument-chart">
 										<InstrumentChartView
+											visit={search.visit}
 											id={instrumentId}
 											drill={search.drill}
 											observeDate={search.observeDate}

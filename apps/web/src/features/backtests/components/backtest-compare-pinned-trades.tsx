@@ -1,9 +1,12 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { fsum } from "d3-array";
+import { type RefObject, useLayoutEffect, useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { billedFeeDifference, comparisonFee, comparisonFeeDelta } from "../lib/comparison-fees";
 import type { PinnedDaySecurityDiffRow } from "../lib/multi-run-mapping";
 
 export interface BacktestComparePinnedTradesProps {
+	readonly result: RefObject<HTMLElement | null>;
 	readonly pinnedDate: string;
 	readonly effectiveBaselineId: string | null;
 	readonly effectiveVariantId: string | null;
@@ -17,6 +20,7 @@ export interface BacktestComparePinnedTradesProps {
 }
 
 export function BacktestComparePinnedTrades({
+	result,
 	pinnedDate,
 	effectiveBaselineId,
 	effectiveVariantId,
@@ -28,14 +32,13 @@ export function BacktestComparePinnedTrades({
 	onRetry,
 	onClose,
 }: BacktestComparePinnedTradesProps) {
-	const result = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
 		result.current?.focus();
-	}, []);
+	}, [result]);
 	const rows = verifiedRows ?? [];
-	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
-	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);
-	const totalFeeDiff = totalVarFee - totalBaseFee;
+	const totalBaseFee = fsum(rows, (r) => r.baseline.billedFee);
+	const totalVarFee = fsum(rows, (r) => r.variant.billedFee);
+	const totalFeeDiff = billedFeeDifference(totalVarFee, totalBaseFee);
 	const totalBaseCount = rows.reduce((acc, r) => acc + r.baseline.count, 0);
 	const totalVarCount = rows.reduce((acc, r) => acc + r.variant.count, 0);
 	const totalCountDiff = totalVarCount - totalBaseCount;
@@ -71,7 +74,7 @@ export function BacktestComparePinnedTrades({
 				numeric: true,
 				render: (r) => (
 					<span className="font-data tabular-nums">
-						{r.baseline.count} 笔 · {r.baseline.directions} · {r.baseline.billedFee.toFixed(2)} 元
+						{r.baseline.count} 笔 · {r.baseline.directionLabel} · {comparisonFee(r.baseline.billedFee)} 元
 					</span>
 				),
 			},
@@ -81,7 +84,7 @@ export function BacktestComparePinnedTrades({
 				numeric: true,
 				render: (r) => (
 					<span className="font-data tabular-nums">
-						{r.variant.count} 笔 · {r.variant.directions} · {r.variant.billedFee.toFixed(2)} 元
+						{r.variant.count} 笔 · {r.variant.directionLabel} · {comparisonFee(r.variant.billedFee)} 元
 					</span>
 				),
 			},
@@ -93,10 +96,7 @@ export function BacktestComparePinnedTrades({
 				sortable: true,
 				sortKey: "feeDiff",
 				render: (r) => (
-					<span className="font-data font-medium tabular-nums">
-						{r.feeDiff > 0 ? "+" : r.feeDiff < 0 ? "−" : ""}
-						{Math.abs(r.feeDiff).toFixed(2)} 元
-					</span>
+					<span className="font-data font-medium tabular-nums">{comparisonFeeDelta(r.feeDiff, "元")}</span>
 				),
 			},
 		],
@@ -124,13 +124,9 @@ export function BacktestComparePinnedTrades({
 					</h4>
 					{verifiedRows && !baselineError && !variantError && !baselineLoading && !variantLoading && (
 						<span data-testid="pinned-day-fee-summary" className="font-data tabular-nums">
-							基线 {totalBaseFee.toFixed(2)} 元（{totalBaseCount} 笔） vs 变体 {totalVarFee.toFixed(2)} 元（
-							{totalVarCount} 笔） · 费用差{" "}
-							<strong>
-								{totalFeeDiff > 0 ? "+" : totalFeeDiff < 0 ? "−" : ""}
-								{Math.abs(totalFeeDiff).toFixed(2)} 元
-							</strong>{" "}
-							· 笔数差{" "}
+							合计按分显示 · 基线 {comparisonFee(totalBaseFee, "cents")} 元（{totalBaseCount} 笔） vs 变体{" "}
+							{comparisonFee(totalVarFee, "cents")} 元（
+							{totalVarCount} 笔） · 费用差 <strong>{comparisonFeeDelta(totalFeeDiff, "元", "cents")}</strong> · 笔数差{" "}
 							<strong>
 								{totalCountDiff > 0 ? "+" : totalCountDiff < 0 ? "−" : ""}
 								{Math.abs(totalCountDiff)} 笔
@@ -186,15 +182,15 @@ export function BacktestComparePinnedTrades({
 							<div className="border-l-2 border-(--chart-run-1) pl-2.5 font-data tabular-nums">
 								<div className="font-semibold">基线明细 ({row.baseline.count} 笔)</div>
 								<div>
-									佣金 {row.baseline.commission.toFixed(2)} · 印花税 {row.baseline.stampDuty.toFixed(2)} · 过户费{" "}
-									{row.baseline.transferFee.toFixed(2)} · 滑点(另计) {row.baseline.slippage.toFixed(2)}
+									佣金 {comparisonFee(row.baseline.commission)} · 印花税 {comparisonFee(row.baseline.stampDuty)} ·
+									过户费 {comparisonFee(row.baseline.transferFee)} · 滑点(另计) {comparisonFee(row.baseline.slippage)}
 								</div>
 							</div>
 							<div className="border-l-2 border-(--chart-run-2) pl-2.5 font-data tabular-nums">
 								<div className="font-semibold">变体明细 ({row.variant.count} 笔)</div>
 								<div>
-									佣金 {row.variant.commission.toFixed(2)} · 印花税 {row.variant.stampDuty.toFixed(2)} · 过户费{" "}
-									{row.variant.transferFee.toFixed(2)} · 滑点(另计) {row.variant.slippage.toFixed(2)}
+									佣金 {comparisonFee(row.variant.commission)} · 印花税 {comparisonFee(row.variant.stampDuty)} · 过户费{" "}
+									{comparisonFee(row.variant.transferFee)} · 滑点(另计) {comparisonFee(row.variant.slippage)}
 								</div>
 							</div>
 						</div>

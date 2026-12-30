@@ -8,16 +8,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useInstrumentSearchOptions } from "@/entities/instrument";
-import { describeApiError } from "@/lib/api-error-text";
+import { apiErrorDetail, describeApiError } from "@/lib/api-error-text";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";
+import { useUniverseReadIssue } from "../hooks/use-universe-readiness";
 import { useUniverseCommands, useUniverseMembers, useUniverses } from "../hooks/use-universes";
 
 export interface FactorUniverseDrawerProps {
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
 	readonly selectedUniverseId: string | null;
+	readonly originalPool?: string | null;
 	readonly asOfDate: string;
 	readonly onSelectUniverse: (universe: UniverseDefinition | null) => void;
 }
@@ -26,12 +28,14 @@ export function FactorUniverseDrawer({
 	open,
 	onOpenChange,
 	selectedUniverseId,
+	originalPool,
 	asOfDate,
 	onSelectUniverse,
 }: FactorUniverseDrawerProps) {
 	const universesQuery = useUniverses();
 	const membersQuery = useUniverseMembers(selectedUniverseId ?? "", asOfDate);
 	const commands = useUniverseCommands();
+	const [deleteId, setDeleteId] = useState<string | null>(null);
 	const [newId, setNewId] = useState("");
 	const [newName, setNewName] = useState("");
 	const [memberPick, setMemberPick] = useState<InstrumentAutocompleteOption | null>(null);
@@ -45,14 +49,23 @@ export function FactorUniverseDrawer({
 	);
 	const isSelectedCustom = selectedUniverse !== null && selectedUniverse.universeType === "custom";
 
+	const readIssue = useUniverseReadIssue(selectedUniverseId, universesQuery, membersQuery);
+	const membersLocked = Boolean(readIssue) || commands.update.isPending || commands.remove.isPending;
+	const retryPool = () => {
+		setDeleteId(null);
+		void universesQuery.refetch();
+		if (selectedUniverseId) void membersQuery.refetch();
+	};
 	const handleAddMember = () => {
-		if (!selectedUniverse || !memberPick) return;
+		if (membersLocked || !selectedUniverse || !memberPick) return;
 		const existing = (membersQuery.data ?? []).map((m) => String(m.instrumentId));
 		const nextCode = String(memberPick.instrumentId);
 		if (existing.includes(nextCode)) {
 			setMemberFeedback(`${memberPick.tsCode} 已在当前资产池中`);
 			return;
 		}
+		setDeleteId(null);
+		setMemberFeedback(null);
 		commands.update.mutate(
 			{
 				universeId: selectedUniverse.universeId,
@@ -65,17 +78,19 @@ export function FactorUniverseDrawer({
 				onSuccess: () => {
 					setMemberFeedback(`已添加 ${memberPick.tsCode} ${memberPick.name}（生效日 ${asOfDate}）`);
 					setMemberPick(null);
-					void membersQuery.refetch();
 				},
 			},
 		);
 	};
 
 	const handleRemoveMember = (instrumentId: number) => {
-		if (!selectedUniverse) return;
+		if (membersLocked || !selectedUniverse) return;
 		const nextMembers = (membersQuery.data ?? [])
 			.filter((m) => m.instrumentId !== instrumentId)
 			.map((m) => String(m.instrumentId));
+		if (!nextMembers.length) return;
+		setDeleteId(null);
+		setMemberFeedback(null);
 		commands.update.mutate(
 			{
 				universeId: selectedUniverse.universeId,
@@ -87,7 +102,6 @@ export function FactorUniverseDrawer({
 			{
 				onSuccess: () => {
 					setMemberFeedback(`已从 ${selectedUniverse.name} 移除标的 #${instrumentId}`);
-					void membersQuery.refetch();
 				},
 			},
 		);
@@ -127,6 +141,7 @@ export function FactorUniverseDrawer({
 							size="xs"
 							variant={active ? "default" : "outline"}
 							onClick={() => {
+								setDeleteId(null);
 								if (active) {
 									onSelectUniverse(null);
 								} else {
@@ -145,26 +160,38 @@ export function FactorUniverseDrawer({
 	);
 
 	return (
-		<Sheet open={open} onOpenChange={onOpenChange}>
-			<SheetContent side="right" className="w-full max-w-lg overflow-y-auto">
+		<Sheet
+			open={open}
+			onOpenChange={(next) => {
+				setDeleteId(null);
+				onOpenChange(next);
+			}}
+		>
+			<SheetContent side="right" className="w-full max-w-lg overflow-y-auto p-4">
 				<SheetHeader>
-					<SheetTitle>资产池抽屉</SheetTitle>
-					<SheetDescription>选择或新建研究资产池以约束 Factor Lab 截面范围（替代原独立资产池页）。</SheetDescription>
+					<SheetTitle>研究资产池</SheetTitle>
+					<SheetDescription>按评估截止日 {asOfDate} 取成员。编辑会修改自定义池，换池会改变试算样本。</SheetDescription>
 				</SheetHeader>
 
 				<div className="mt-4 space-y-4">
+					{originalPool && (
+						<p className="text-sm">
+							<strong className="block">{originalPool}</strong>
+							{selectedUniverseId
+								? "请核对池编号与成员，匹配结果见研究月表上方。"
+								: "保留原研究。请补齐原池后返回月表重查，新建同名池无法恢复成员。"}
+						</p>
+					)}
 					{selectedUniverseId && (
 						<div className="space-y-2 rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-2 text-xs">
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<span>
 									当前池 <strong className="font-mono">{selectedUniverseId}</strong>
-									{membersQuery.isLoading
-										? " · 正在按 PIT 截止日解析成员…"
-										: membersQuery.isError
-											? " · 成员读取失败"
-											: membersQuery.data
-												? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
-												: ""}
+									{readIssue
+										? ` · ${readIssue}`
+										: membersQuery.data
+											? ` · 成员 ${membersQuery.data.length} 只（截至 ${asOfDate}）`
+											: ""}
 								</span>
 								<div className="flex items-center gap-1.5">
 									{isSelectedCustom && (
@@ -173,25 +200,61 @@ export function FactorUniverseDrawer({
 											size="xs"
 											variant="destructive"
 											data-testid="factor-universe-delete-btn"
-											disabled={commands.remove.isPending}
+											disabled={membersLocked}
 											onClick={() => {
+												if (membersLocked) return;
+												if (deleteId !== selectedUniverseId) {
+													setDeleteId(selectedUniverseId);
+													return;
+												}
+												setDeleteId(null);
+												setMemberFeedback(null);
 												commands.remove.mutate(selectedUniverseId, {
-													onSuccess: () => {
-														onSelectUniverse(null);
-														setMemberFeedback(`已删除自定义资产池 ${selectedUniverseId}`);
+													onSuccess: (deleted) => {
+														if (deleted) onOpenChange(false);
 													},
 												});
 											}}
 										>
-											删除此池
+											{deleteId === selectedUniverseId ? `确认删除 ${selectedUniverseId}` : "删除此池"}
 										</Button>
 									)}
-									<Button type="button" size="xs" variant="outline" onClick={() => onSelectUniverse(null)}>
+									{deleteId === selectedUniverseId && (
+										<Button type="button" size="xs" variant="outline" onClick={() => setDeleteId(null)}>
+											取消删除
+										</Button>
+									)}
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => {
+											setDeleteId(null);
+											onSelectUniverse(null);
+										}}
+									>
 										清除过滤
 									</Button>
 								</div>
 							</div>
 
+							{(commands.remove.isError || commands.remove.data === false) && (
+								<p role="alert">
+									删除未确认。{readIssue ? "请先重查目录。" : "已重新读取，请核对当前目录。"}
+									{commands.remove.isError && apiErrorDetail(commands.remove.error)}
+								</p>
+							)}
+							{commands.update.isError && (
+								<p role="alert">
+									成员修改未确认。{readIssue ? "重查成功后再操作。" : "已重新读取，请核对当前成员。"}
+									{apiErrorDetail(commands.update.error)}
+								</p>
+							)}
+							{(membersQuery.isError || membersQuery.isPaused) && (
+								<Button type="button" size="xs" variant="outline" onClick={retryPool}>
+									重查成员
+								</Button>
+							)}
 							{isSelectedCustom && (
 								<div
 									data-testid="factor-universe-member-editor"
@@ -214,13 +277,13 @@ export function FactorUniverseDrawer({
 											type="button"
 											size="xs"
 											data-testid="factor-universe-add-member-btn"
-											disabled={!memberPick || commands.update.isPending}
+											disabled={!memberPick || membersLocked}
 											onClick={handleAddMember}
 										>
 											加入成员
 										</Button>
 									</div>
-									{membersQuery.data && membersQuery.data.length > 0 && (
+									{!membersQuery.isError && membersQuery.data && membersQuery.data.length > 0 && (
 										<div className="flex flex-wrap gap-1">
 											{membersQuery.data.slice(0, 24).map((m) => (
 												<span
@@ -230,6 +293,7 @@ export function FactorUniverseDrawer({
 													#{m.instrumentId}
 													<button
 														type="button"
+														disabled={membersLocked || membersQuery.data?.length === 1}
 														aria-label={`移除成员 ${m.instrumentId}`}
 														data-testid={`factor-universe-remove-member-${m.instrumentId}`}
 														onClick={() => handleRemoveMember(m.instrumentId)}
@@ -241,7 +305,10 @@ export function FactorUniverseDrawer({
 											))}
 										</div>
 									)}
-									{memberFeedback && (
+									{!membersLocked && membersQuery.data?.length === 1 && (
+										<p>不能移除最后一名成员。请先加入替代标的，再移除原成员。</p>
+									)}
+									{!membersLocked && memberFeedback && (
 										<p role="status" className="text-(--status-ok-fg)">
 											{memberFeedback}
 										</p>
@@ -258,7 +325,7 @@ export function FactorUniverseDrawer({
 							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
 						>
 							<span>资产池目录读取失败：{describeApiError(universesQuery.error)}</span>
-							<Button type="button" size="xs" variant="outline" onClick={() => void universesQuery.refetch()}>
+							<Button type="button" size="xs" variant="outline" onClick={retryPool}>
 								重试
 							</Button>
 						</div>
@@ -308,7 +375,7 @@ export function FactorUniverseDrawer({
 						</div>
 						{commands.create.isError && (
 							<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-								创建资产池失败：{describeApiError(commands.create.error)}
+								创建资产池失败：{apiErrorDetail(commands.create.error)}
 							</p>
 						)}
 						<Button type="submit" size="xs" disabled={commands.create.isPending}>

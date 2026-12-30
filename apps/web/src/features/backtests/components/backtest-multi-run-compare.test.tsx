@@ -88,6 +88,37 @@ function navHandler(runId: string, rows: { trade_date: string; nav: number }[]) 
 }
 
 describe("BacktestMultiRunCompare", () => {
+	it("opens the first divergent day's trades from the headline and restores the initiating focus", async () => {
+		const days = [
+			{ trade_date: "2026-06-11", nav: 100 },
+			{ trade_date: "2026-06-12", nav: 101 },
+		];
+		const reads: string[] = [];
+		server.use(
+			navHandler("run-a", days),
+			navHandler("run-b", days),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+			http.get("/api/v1/backtests/runs/:runId/trades", ({ request }) => {
+				reads.push(new URL(request.url).searchParams.get("trade_date") ?? "");
+				return HttpResponse.json({ data: [] });
+			}),
+		);
+		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		const trigger = await screen.findByRole("button", { name: "核对首分歧日逐笔与费用" });
+		expect(reads).toHaveLength(0);
+		fireEvent.click(trigger);
+		const result = await screen.findByTestId("pinned-day-trades-panel");
+		expect(result).toHaveFocus();
+		expect(result).toHaveTextContent("2026-06-12");
+		await waitFor(() => expect(reads).toEqual(["2026-06-12", "2026-06-12"]));
+		trigger.focus();
+		fireEvent.click(trigger);
+		expect(result).toHaveFocus();
+		fireEvent.keyDown(result, { key: "Escape" });
+		await waitFor(() => expect(trigger).toHaveFocus());
+	});
 	it("在各运行旁标出归档基准缺口或未配置状态", async () => {
 		server.use(
 			navHandler("run-a", [{ trade_date: "2026-01-05", nav: 100 }]),

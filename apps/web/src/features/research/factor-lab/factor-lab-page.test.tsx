@@ -383,58 +383,63 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/strategies" });
 	});
 
-	it("saves a custom pool and restores the same members and processing, refusing changed members with the same ID", async () => {
-		const evaluate = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
-		let saved: Record<string, unknown> | null = null;
-		server.use(
-			http.post("/api/v1/research/study-drafts", async ({ request }) => {
-				const body = await request.json();
-				if (!body || typeof body !== "object") return HttpResponse.error();
-				saved = { ...body, study_id: "saved-pool", updated_at: "2026-12-01T13:00:00Z" };
-				return HttpResponse.json({ data: saved }, { status: 201 });
-			}),
-			http.get("/api/v1/research/study-drafts/saved-pool", () => HttpResponse.json({ data: saved })),
-		);
-		const editor = renderWithQuery(<FactorLabPage />);
-		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
-		const custom = (await screen.findAllByRole("button", { name: "选用" })).at(1);
-		if (!custom) throw new Error("missing custom pool");
-		fireEvent.click(custom);
-		fireEvent.click(screen.getByTestId("factor-mask-preprocess-trigger"));
-		fireEvent.click(screen.getByTestId("factor-mask-excludeSt"));
-		fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
-		fireEvent.click(screen.getByTestId("factor-eval-run"));
-		fireEvent.click(await screen.findByTestId("factor-save-study-draft"));
-		await screen.findByTestId("factor-study-draft-receipt");
-		expect(saved).toMatchObject({
-			universe_scope: "custom_core",
-			origin_snapshot: {
-				member_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+	it.each([2, 11])(
+		"saves and reopens a custom pool with %i members, refusing changed members with the same ID",
+		async (size) => {
+			const members = Array.from({ length: size }, (_, i) => ({ instrumentId: i + 1 }));
+			mockUniverseMembersData = members;
+			const evaluate = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+			let saved: Record<string, unknown> | null = null;
+			server.use(
+				http.post("/api/v1/research/study-drafts", async ({ request }) => {
+					const body = await request.json();
+					if (!body || typeof body !== "object") return HttpResponse.error();
+					saved = { ...body, study_id: "saved-pool", updated_at: "2026-12-01T13:00:00Z" };
+					return HttpResponse.json({ data: saved }, { status: 201 });
+				}),
+				http.get("/api/v1/research/study-drafts/saved-pool", () => HttpResponse.json({ data: saved })),
+			);
+			const editor = renderWithQuery(<FactorLabPage />);
+			fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+			const custom = (await screen.findAllByRole("button", { name: "选用" })).at(1);
+			if (!custom) throw new Error("missing custom pool");
+			fireEvent.click(custom);
+			fireEvent.click(screen.getByTestId("factor-mask-preprocess-trigger"));
+			fireEvent.click(screen.getByTestId("factor-mask-excludeSt"));
+			fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
+			fireEvent.click(screen.getByTestId("factor-eval-run"));
+			fireEvent.click(await screen.findByTestId("factor-save-study-draft"));
+			await screen.findByTestId("factor-study-draft-receipt");
+			expect(saved).toMatchObject({
+				universe_scope: "custom_core",
+				origin_snapshot: {
+					member_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+					mask: { excludeSt: false },
+					preprocess: { winsorizeMad: false },
+				},
+			});
+			editor.unmount();
+			mockUniverseMembersData = [...members].reverse();
+			const reopened = renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
+			await screen.findByText(/原池成员已核对/);
+			fireEvent.click(screen.getByTestId("factor-horizon-btn-20"));
+			fireEvent.click(screen.getByTestId("factor-eval-run"));
+			await screen.findByTestId("factor-collapsed-summary-bar");
+			expect(evaluate.mock.calls.at(-1)?.[0]).toMatchObject({
+				holdingPeriod: 20,
 				mask: { excludeSt: false },
 				preprocess: { winsorizeMad: false },
-			},
-		});
-		editor.unmount();
-		mockUniverseMembersData = [{ instrumentId: 2 }, { instrumentId: 1 }];
-		const reopened = renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
-		await screen.findByText(/原池成员已核对/);
-		fireEvent.click(screen.getByTestId("factor-horizon-btn-20"));
-		fireEvent.click(screen.getByTestId("factor-eval-run"));
-		await screen.findByTestId("factor-collapsed-summary-bar");
-		expect(evaluate.mock.calls.at(-1)?.[0]).toMatchObject({
-			holdingPeriod: 20,
-			mask: { excludeSt: false },
-			preprocess: { winsorizeMad: false },
-		});
-		expect(screen.getByText(/独立试算，未应用到原策略/)).toHaveTextContent("持有 5 日");
-		reopened.unmount();
-		mockUniverseMembersData = [{ instrumentId: 1 }, { instrumentId: 3 }];
-		renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
-		await screen.findByText(/原池成员已变化/);
-		fireEvent.click(screen.getByTestId("factor-eval-run"));
-		expect(evaluate).toHaveBeenCalledTimes(2);
-		expect(mockNavigate).not.toHaveBeenCalled();
-	});
+			});
+			expect(screen.getByText(/独立试算，未应用到原策略/)).toHaveTextContent("持有 5 日");
+			reopened.unmount();
+			mockUniverseMembersData = [...members.slice(0, -1), { instrumentId: size + 1 }];
+			renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);
+			await screen.findByText(/原池成员已变化/);
+			fireEvent.click(screen.getByTestId("factor-eval-run"));
+			expect(evaluate).toHaveBeenCalledTimes(2);
+			expect(mockNavigate).not.toHaveBeenCalled();
+		},
+	);
 
 	it("opens Catalog and Universe drawers, switches mask & preprocessing controls, and restores scratchpad entries", async () => {
 		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
@@ -635,6 +640,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByTestId("factor-universe-remove-member-1000001"));
 		expect(mockUniverseUpdate).toHaveBeenCalled();
 		fireEvent.click(screen.getByTestId("factor-universe-delete-btn"));
+		expect(mockUniverseRemove).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "确认删除 custom_core" }));
 		expect(mockUniverseRemove).toHaveBeenCalledWith("custom_core", expect.anything());
 	});
 });

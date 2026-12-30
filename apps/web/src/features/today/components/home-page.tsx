@@ -321,7 +321,7 @@ export function HomePage({
 					}
 				: vm?.priorityDecision;
 
-	const studyDraftsQuery = useQuery(todayQueries.studyDrafts());
+	const studyDraftsQuery = useQuery(todayQueries.studyDrafts(clockMode !== "historical"));
 
 	const alertInstrumentIds = useMemo(
 		() => new Set((vm?.watchlistAlerts ?? []).map((a) => a.instrument_id)),
@@ -914,6 +914,7 @@ export function HomePage({
 	const rightPane = !quickChartOpen ? (
 		<TodayContinueRail
 			readiness={readiness}
+			historical={clockMode === "historical"}
 			snapshot={recentResearch ?? null}
 			studyDrafts={studyDraftsQuery.data?.drafts}
 			watchlistAlerts={vm?.watchlistAlerts}

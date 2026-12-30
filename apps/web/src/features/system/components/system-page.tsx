@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
@@ -17,11 +17,12 @@ import {
 	useSystemRefetchMutation,
 	useSystemTriggerWaveMutation,
 } from "../hooks/use-system-data-health";
+import { useWaveInspection } from "../hooks/use-wave-inspection";
 import type { ParsedRecoveryAction } from "../lib/recovery-action";
 import { formatMiB, type SystemTab, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
 import { SystemOverviewLeft } from "./system-overview-left";
 import { SystemOverviewRight } from "./system-overview-right";
-import { type ActionReceipt, SystemReceiptBanner } from "./system-receipt-banner";
+import { type ActionReceipt, actionFailure, SystemReceiptBanner } from "./system-receipt-banner";
 import { SystemDqAnomaliesTab, SystemDriftLogTab, SystemWatermarksTab } from "./system-secondary-tabs";
 
 export interface SystemPageProps {
@@ -39,6 +40,22 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const pruneCacheMutation = usePruneIntradayCacheMutation();
 	const bootstrapStatusQuery = useSystemBootstrapStatus();
 	const bootstrapMutation = useSystemBootstrapMutation();
+	const refreshSystem = () => {
+		void healthQuery.refetch();
+		if (!bootstrapMutation.isPending) void bootstrapStatusQuery.refetch();
+	};
+	const bootstrapIssue = bootstrapStatusQuery.isPaused
+		? "连接暂停，历史回补进度待核。"
+		: bootstrapStatusQuery.isError
+			? `历史回补进度${describeApiError(bootstrapStatusQuery.error)}`
+			: null;
+	// A cached idle state cannot authorize another start while the current job is being checked.
+	const bootstrapStatus =
+		bootstrapIssue ||
+		bootstrapMutation.isPending ||
+		(bootstrapStatusQuery.isFetching && bootstrapStatusQuery.data?.status !== "running")
+			? undefined
+			: bootstrapStatusQuery.data;
 
 	const [internalTab, setInternalTab] = useState<SystemTab>(controlledTab ?? "overview");
 	const activeTab = controlledTab ?? internalTab;
@@ -47,7 +64,6 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		onTabChange?.(next);
 	};
 
-	const [selectedWaveKey, setSelectedWaveKey] = useState<string | null>(null);
 	const [bootstrapStartDate, setBootstrapStartDate] = useState("2025-01-01");
 	const [bootstrapEndDate, setBootstrapEndDate] = useState("");
 	const [targetDate, setTargetDate] = useState("");
@@ -56,7 +72,11 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const [triggeringWave, setTriggeringWave] = useState<string | null>(null);
 	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
 
-	const health = healthQuery.data;
+	// A failed refetch retains data in the query cache. Never present those readings as current.
+	const health = healthQuery.isError || healthQuery.isPaused ? undefined : healthQuery.data;
+	useEffect(() => {
+		if (!health) setPendingFallbackConfirm(false);
+	}, [health]);
 	const fuyaoSource = health?.upstream_sources.find(
 		(source) => source.provider === "fuyao" || source.provider === "fuyao_fallback",
 	);
@@ -68,18 +88,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		!fallbackMutation.isPending &&
 		Boolean(health);
 
-	const effectiveWaveKey = useMemo(() => {
-		if (!health?.waves.length) return null;
-		if (selectedWaveKey && health.waves.some((w) => w.wave === selectedWaveKey)) {
-			return selectedWaveKey;
-		}
-		return health.waves[0]?.wave ?? null;
-	}, [health?.waves, selectedWaveKey]);
-
-	const selectedWave = useMemo(
-		() => health?.waves.find((w) => w.wave === effectiveWaveKey) ?? null,
-		[effectiveWaveKey, health?.waves],
-	);
+	const { selected: selectedWave, selectWave, changed, context } = useWaveInspection(health);
 
 	const tabOptions = useMemo<readonly SegmentedOption<SystemTab>[]>(
 		() => [
@@ -120,13 +129,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		if (!validWave) return;
 		setTriggeringWave(validWave);
 		triggerWaveMutation.mutate(
-			{
-				wave: validWave,
-				...(targetDate ? { target_date: targetDate } : {}),
-			},
+			{ wave: validWave },
 			{
 				onSuccess: (data) => setReceipt({ kind: "wave", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "波次触发失败") }),
+				onError: (err) => setReceipt(actionFailure(`触发波次（${validWave}）`, "表水位矩阵与波次记录", err)),
 				onSettled: () => setTriggeringWave(null),
 			},
 		);
@@ -135,14 +141,14 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 	const handleDoctor = () => {
 		doctorMutation.mutate(undefined, {
 			onSuccess: (data) => setReceipt({ kind: "doctor", data }),
-			onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "体检失败") }),
+			onError: (err) => setReceipt(actionFailure("系统体检", "运行总览的本地数据存储", err)),
 		});
 	};
 
 	const handleBackup = () => {
 		backupMutation.mutate(undefined, {
 			onSuccess: (data) => setReceipt({ kind: "backup", data }),
-			onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "热备失败") }),
+			onError: (err) => setReceipt(actionFailure("本地热备", "运行总览的每日分级热备回执与备份目录", err)),
 		});
 	};
 
@@ -151,7 +157,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 			{ blocking: true },
 			{
 				onSuccess: (data) => setReceipt({ kind: "prune", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "清理日内缓存失败") }),
+				onError: (err) => setReceipt(actionFailure("清理日内缓存", "运行总览的日内通道与行情缓存", err)),
 			},
 		);
 	};
@@ -164,12 +170,12 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 			{ enabled: nextEnabled, reason: nextEnabled ? "operator manual emergency failover" : "restore primary source" },
 			{
 				onSuccess: (data) => setReceipt({ kind: "fallback", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "切源失败") }),
+				onError: (err) => setReceipt(actionFailure(nextEnabled ? "应急切源" : "切回主源", "设置中的「数据连接」", err)),
 			},
 		);
 	};
 
-	const handleDatasetRefetch = (datasetKey: string, wave?: string) => {
+	const handleDatasetRefetch = (datasetKey: string, wave?: string, date?: string) => {
 		if (refetchMutation.isPending) return;
 		setRefetchingKey(datasetKey);
 		const validWave =
@@ -184,12 +190,15 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		refetchMutation.mutate(
 			{
 				dataset_key: datasetKey,
-				...(targetDate ? { target_date: targetDate } : {}),
+				...(date ? { target_date: date } : {}),
 				...(validWave ? { wave: validWave } : {}),
 			},
 			{
 				onSuccess: (data) => setReceipt({ kind: "refetch", data }),
-				onError: (err) => setReceipt({ kind: "error", message: describeApiError(err, "重拉失败") }),
+				onError: (err) =>
+					setReceipt(
+						actionFailure(`定点重拉（${datasetKey}${date ? ` · ${date}` : ""}）`, "表水位矩阵的业务日和代次", err),
+					),
 				onSettled: () => setRefetchingKey(null),
 			},
 		);
@@ -244,6 +253,9 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					)}
 				</div>
 				<div className="flex flex-wrap items-center gap-1.5">
+					<Button type="button" size="xs" variant="secondary" data-testid="system-refresh" onClick={refreshSystem}>
+						只读刷新
+					</Button>
 					<Button
 						type="button"
 						size="xs"
@@ -274,18 +286,14 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					>
 						{fuyaoActive ? "切回主源" : "应急切源"}
 					</Button>
-					<Button
-						type="button"
-						size="xs"
-						variant="outline"
-						data-testid="system-refresh"
-						onClick={() => void healthQuery.refetch()}
-					>
-						刷新
-					</Button>
 				</div>
 			</div>
-			{pendingFallbackConfirm && (
+			{health && (changed || (activeTab === "watermarks" && context)) && (
+				<p role="status" className="px-4 pb-1 text-sm font-medium text-(--text-primary)">
+					{changed ?? `正在核对 ${context}`}
+				</p>
+			)}
+			{pendingFallbackConfirm && health && (
 				<div
 					role="alertdialog"
 					aria-label="确认切换应急数据源"
@@ -335,15 +343,26 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		);
 	}
 
-	if (healthQuery.isError || !health) {
+	if (!health) {
 		return (
 			<section aria-label="数据与调度" className="flex h-full flex-col bg-(--surface-panel-base)">
 				<div className="border-b border-(--border-subtle)">{header}</div>
 				<div className="p-(--density-panel-padding)">
 					<p role="alert" className="text-sm text-(--status-danger-fg)">
-						无法加载数据健康状态：{describeApiError(healthQuery.error, "请检查本地后端服务")}
+						无法加载数据健康状态，暂时无法确认数据截止日和调度进度。
 					</p>
-					<Button type="button" size="xs" variant="outline" className="mt-3" onClick={() => void healthQuery.refetch()}>
+					<p className="mt-2 max-w-prose text-sm text-(--text-secondary)">
+						仍可核对已下载的报告。确认本地服务可用后重试，再到「表水位矩阵」核对业务日。重试只读取状态，不会启动补跑。
+					</p>
+					<details className="mt-2 max-w-prose text-xs text-(--text-secondary)">
+						<summary className="cursor-pointer">诊断详情</summary>
+						<p className="mt-1 wrap-anywhere">
+							{healthQuery.isPaused
+								? "连接暂停，恢复后重新读取。"
+								: describeApiError(healthQuery.error, "请检查本地后端服务")}
+						</p>
+					</details>
+					<Button type="button" size="xs" variant="outline" className="mt-3" onClick={refreshSystem}>
 						重试
 					</Button>
 				</div>
@@ -359,10 +378,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 				left={
 					<SystemOverviewLeft
 						health={health}
-						selectedWaveKey={effectiveWaveKey}
+						selectedWaveKey={selectedWave?.wave ?? null}
 						triggeringWave={triggeringWave}
 						waveMutationPending={triggerWaveMutation.isPending}
-						onSelectWave={setSelectedWaveKey}
+						onSelectWave={selectWave}
 						onTriggerWave={handleTriggerWave}
 						onRecoveryAction={handleRecoveryAction}
 						isRecoveryPending={isRecoveryPending}
@@ -372,10 +391,14 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					<SystemOverviewRight
 						health={health}
 						selectedWave={selectedWave}
-						triggeringWave={triggeringWave}
-						waveMutationPending={triggerWaveMutation.isPending}
+						onInspectWatermarks={() => {
+							if (selectedWave) selectWave(selectedWave.wave);
+							handleTabChange("watermarks");
+						}}
 						pruningCache={pruneCacheMutation.isPending}
-						bootstrapStatus={bootstrapStatusQuery.data}
+						bootstrapStatus={bootstrapStatus}
+						bootstrapIssue={bootstrapIssue}
+						onRetryBootstrapStatus={() => void bootstrapStatusQuery.refetch()}
 						bootstrapStartDate={bootstrapStartDate}
 						bootstrapEndDate={bootstrapEndDate}
 						bootstrapPending={bootstrapMutation.isPending}
@@ -389,13 +412,19 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 									run_async: true,
 								},
 								{
+									onSuccess: () => {
+										setReceipt((current) =>
+											current === receipt && current?.kind === "error" && current.source === "bootstrap"
+												? null
+												: current,
+										);
+									},
 									onError: (err) => {
-										setReceipt({ kind: "error", message: describeApiError(err, "启动历史回补失败") });
+										setReceipt({ ...actionFailure("历史回补", "运行总览的历史回补进度", err), source: "bootstrap" });
 									},
 								},
 							);
 						}}
-						onTriggerWave={handleTriggerWave}
 						onPruneIntradayCache={handlePruneIntradayCache}
 					/>
 				}
@@ -414,7 +443,7 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 						refetchPending={refetchMutation.isPending}
 						refetchingKey={refetchingKey}
 						onTargetDateChange={setTargetDate}
-						onRefetchDataset={handleDatasetRefetch}
+						onRefetchDataset={(datasetKey, wave) => handleDatasetRefetch(datasetKey, wave, targetDate)}
 					/>
 				)}
 				{activeTab === "dq" && <SystemDqAnomaliesTab anomalies={health.anomalies} />}

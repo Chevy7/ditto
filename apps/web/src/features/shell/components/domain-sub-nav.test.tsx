@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signalPlanKeys } from "@/entities/account";
@@ -68,6 +68,35 @@ describe("DomainSubNav", () => {
 		link.scrollIntoView = vi.fn();
 		link.focus();
 		expect(link.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+	});
+
+	it("indicates only directions with hidden tabs as the strip scrolls and resizes", () => {
+		render(<DomainSubNav activeDomain="portfolio" />);
+		const nav = screen.getByRole("navigation");
+		const left = () => screen.queryByTitle("向左滚动查看更多导航");
+		const right = () => screen.queryByTitle("向右滚动查看更多导航");
+		expect(left()).toBeNull();
+		expect(right()).toBeNull();
+		Object.defineProperties(nav, {
+			scrollWidth: { value: 350, configurable: true },
+			clientWidth: { value: 140, configurable: true },
+		});
+		fireEvent.scroll(nav);
+		expect(right()).toBeVisible();
+		expect(left()).toBeNull();
+		nav.scrollLeft = 100;
+		fireEvent.scroll(nav);
+		expect(left()).toBeVisible();
+		expect(right()).toBeVisible();
+		nav.scrollLeft = 210;
+		fireEvent.scroll(nav);
+		expect(left()).toBeVisible();
+		expect(right()).toBeNull();
+		nav.scrollLeft = 0;
+		Object.defineProperty(nav, "clientWidth", { value: 350 });
+		fireEvent.scroll(nav);
+		expect(left()).toBeNull();
+		expect(right()).toBeNull();
 	});
 
 	it("keeps focus visible when a late badge changes a sibling's width", () => {

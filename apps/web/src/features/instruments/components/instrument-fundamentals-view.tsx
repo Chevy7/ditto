@@ -6,6 +6,7 @@ import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
 import { formatHolderTradeStageLabel, holderTradeEventKey } from "../lib/holder-trade-format";
+import { repurchaseDisclosures } from "../model/repurchase-disclosures";
 import { instrumentUnlocks } from "../model/share-unlocks";
 
 interface InstrumentFundamentalsViewProps {
@@ -190,15 +191,10 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 											</span>
 										</li>
 									))}
-									{repurchaseEvents.map((ev) => (
-										<li
-											key={`${ev.ann_date}-${ev.proc}-${ev.amount ?? 0}`}
-											className="flex justify-between gap-2 py-1.5"
-										>
-											<span className="text-(--color-foreground)">股份回购（{ev.proc}）</span>
-											<span className="font-data text-(--color-foreground-secondary)">
-												公告 {ev.ann_date} · {formatCnyCompact(ev.amount)}
-											</span>
+									{repurchaseDisclosures(repurchaseEvents).map((ev) => (
+										<li key={ev.key} className="flex flex-wrap justify-between gap-2 py-1.5">
+											<span className="text-(--color-foreground)">股份回购（{ev.stage}）</span>
+											<span className="font-data text-(--color-foreground-secondary)">{ev.detail}</span>
 										</li>
 									))}
 								</ul>

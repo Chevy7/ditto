@@ -28,8 +28,10 @@ import {
 	RECENT_RESEARCH_STORAGE_KEY,
 	saveRecentResearchSnapshot,
 } from "@/lib/recent-research";
+import { buildPinnedDaySecurityComparison } from "../lib/multi-run-mapping";
 import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import type { BacktestRun } from "../types";
+import { BacktestComparePinnedTrades } from "./backtest-compare-pinned-trades";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 import { BacktestOverview } from "./backtest-overview";
@@ -96,6 +98,58 @@ function baseReport(runId: string) {
 }
 
 describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
+	it.each([
+		[
+			Array<number>(20).fill(5.35),
+			[...Array<number>(10).fill(5.34), ...Array<number>(10).fill(5.36)],
+			/基线 107.00 元.*变体 107.00 元.*费用差 0.00 元/,
+		],
+		[[5.04, 8.04], [5.03, 8.05], /费用差 0.00 元/],
+		[[5.02, 32.02], [5.01, 32.04], /费用差 \+0.01 元/],
+		[[5.01, 32.04], [5.02, 32.02], /费用差 −0.01 元/],
+	] as const)("reconciles daily fees across securities %j → %j", (baseline, variant, expected) => {
+		const pinnedDate = "2024-11-09";
+		const trades = (amounts: readonly number[]) =>
+			amounts.map((amount, index) => {
+				return {
+					tradeDate: pinnedDate,
+					instrumentId: 100 + index,
+					direction: "sell",
+					entryDate: "2024-11-08",
+					exitDate: pinnedDate,
+					entryPrice: 10,
+					exitPrice: 11,
+					quantity: 100,
+					pnl: 100,
+					commission: amount,
+					stampDuty: 0,
+					transferFee: 0,
+					totalFee: amount,
+				};
+			});
+		const rows = buildPinnedDaySecurityComparison({
+			pinnedDate,
+			baselineTrades: trades(baseline),
+			variantTrades: trades(variant),
+		});
+		render(
+			<BacktestComparePinnedTrades
+				result={{ current: null }}
+				pinnedDate={pinnedDate}
+				effectiveBaselineId="base"
+				effectiveVariantId="variant"
+				rows={rows}
+				baselineLoading={false}
+				variantLoading={false}
+				baselineError={false}
+				variantError={false}
+				onRetry={vi.fn()}
+				onClose={vi.fn()}
+			/>,
+		);
+		expect(screen.getByTestId("pinned-day-fee-summary")).toHaveTextContent(expected);
+	});
+
 	it("runs 5x5 parameter sweep, renders isolated statistics heatmap, and updates cell preview on click", async () => {
 		server.use(
 			http.post("*/api/v1/backtests/parameter-sweep", () =>
@@ -232,7 +286,7 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 										trade_date: "2024-11-09",
 										instrument_id: 1,
 										symbol: "000001.SZ",
-										direction: "buy",
+										direction: "sell",
 										entry_date: "2024-11-09",
 										exit_date: "2024-11-09",
 										entry_price: 10,
@@ -298,6 +352,10 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		const diffTable = screen.getByTestId("pinned-day-security-diff-table");
 		const rows = diffTable.querySelectorAll("tbody tr");
 		expect(rows[0]).toHaveTextContent("600519.SH");
+		expect(rows[0]).toHaveTextContent("方向 —→买入");
+		expect(rows[1]).toHaveTextContent("方向 买入→卖出");
+		expect(rows[1]).toHaveTextContent("1 笔 · 买入 · 35.06 元");
+		expect(rows[1]).toHaveTextContent("1 笔 · 卖出 · 35.06 元");
 
 		fireEvent.click(screen.getByTestId("collapse-pinned-day-trades"));
 		expect(screen.queryByTestId("pinned-day-trades-panel")).not.toBeInTheDocument();

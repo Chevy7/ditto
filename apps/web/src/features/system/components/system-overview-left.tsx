@@ -203,7 +203,7 @@ export function SystemOverviewLeft({
 							<Button
 								type="button"
 								size="xs"
-								variant="default"
+								variant="outline"
 								data-testid="system-recommended-action-btn"
 								disabled={isRecoveryPending(recommendedRecovery)}
 								onClick={() => onRecoveryAction(recommendedRecovery)}
@@ -337,7 +337,13 @@ export function SystemOverviewLeft({
 											<td className="px-1.5 py-1 font-data tabular-nums text-(--text-secondary) whitespace-nowrap">
 												<div className="leading-tight">{wave.schedule_time_shanghai}</div>
 												{wave.expected_business_date && (
-													<div className="text-xs leading-tight text-(--text-tertiary)">
+													<div
+														className={
+															wave.cutoff_status === "overdue"
+																? "text-xs font-medium leading-tight text-(--status-warn-fg)"
+																: "text-xs leading-tight text-(--text-secondary)"
+														}
+													>
 														目标数据日 {wave.expected_business_date}
 														{wave.cutoff_status && wave.cutoff_status !== "unknown"
 															? ` · ${
@@ -373,7 +379,8 @@ export function SystemOverviewLeft({
 												<Button
 													type="button"
 													size="xs"
-													variant="outline"
+													variant="ghost"
+													aria-label={`立即执行 · ${wave.label}`}
 													data-testid={`system-trigger-wave-${wave.wave}`}
 													disabled={waveMutationPending}
 													onClick={(event) => {

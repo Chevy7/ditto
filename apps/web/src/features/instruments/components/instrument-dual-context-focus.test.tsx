@@ -6,6 +6,7 @@ import { type ReactNode, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChartCockpitProps } from "@/components/chart";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan, vetoSignalPlan } from "@/entities/account";
+import { screenerVisitKeys } from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -72,8 +73,7 @@ vi.mock("@/components/chart", async () => {
 	};
 });
 
-function createWrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function createWrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -87,6 +87,84 @@ afterEach(() => {
 });
 
 describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Switch, SQLite Observation, Focus Mode F & Plan Progress Sync", () => {
+	it("历史钟打开更早的即时筛选只接受该行的原命中，不借最新已存结果", async () => {
+		const date = "2026-06-01";
+		const day = "2026-06-05";
+		useQueryClockStore.getState().enterHistorical(day, "POST_CLOSE");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = createWrapper(client);
+		const visitKey = (visit: string) =>
+			screenerVisitKeys.visit(visit, 1000001, screenerVisitKeys.clock("historical", day, "POST_CLOSE"));
+		const key = visitKey("run-a");
+		const original = {
+			run_id: "a",
+			screener_id: "mom",
+			screener_name: "当次即时结果",
+			trade_date: date,
+			as_of_phase: "POST_CLOSE",
+			temporal_context: { observation_date: date, basis_close_date: date, earliest_executable_date: "2026-06-02" },
+			candidates: [{ instrument_id: 1000001, rank: 8, score: 0.19 }],
+		};
+		client.setQueryData(key, { snapshot: original });
+		client.setQueryData(visitKey("run-b"), { snapshot: { ...original, run_id: "b", screener_name: "另一次条件" } });
+		const reads: string[] = [];
+		server.use(
+			http.get("/api/v1/instruments/:id/dual-context", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				reads.push(`${params.get("as_of_date")} ${params.get("phase")}`);
+				return HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						ticker: "600519.SH",
+						name: "贵州茅台",
+						asset_class: "stock",
+						clock: { mode: "historical", as_of_date: day, phase: "POST_CLOSE", display_label: day },
+						is_trading_day: true,
+						has_both_objects: false,
+						is_suspended: false,
+						candidate_object: {
+							source: "screener",
+							screener_id: "mom",
+							screener_name: "最新已存结果",
+							rank: 1,
+							thesis: "",
+							invalidation_condition: "",
+							screening_phase: "POST_CLOSE",
+							temporal_context: {
+								observation_date: day,
+								basis_close_date: day,
+								earliest_executable_date: "2026-06-08",
+							},
+						},
+						today_plan_object: null,
+					},
+				});
+			}),
+		);
+		const view = <InstrumentChartView id="1000001" source="screener" observeDate={date} visit="run-a" />;
+		const first = render(view, { wrapper });
+		const rail = await screen.findByTestId("chart-decision-rail");
+		expect(rail).not.toHaveTextContent("最新已存结果");
+		expect(rail).toHaveTextContent(/当次即时结果.*#8/);
+		expect(rail).toHaveTextContent("06-01 盘后候选已确认");
+		expect(reads).toEqual(["2026-06-01 POST_CLOSE"]);
+		const chart = () => screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		await userEvent.setup().click(screen.getByRole("button", { name: "周" }));
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "weekly"));
+		first.rerender(<InstrumentChartView id="1000001" source="screener" observeDate={date} visit="run-b" />);
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "daily"));
+		expect(chart()).not.toHaveAttribute("data-view");
+		expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent("另一次条件");
+		first.rerender(view);
+		await waitFor(() => expect(chart()).toHaveAttribute("data-period", "weekly"));
+		expect(chart().getAttribute("data-view")).toContain('"pinnedTime":1773100800');
+		first.unmount();
+		await client.invalidateQueries({ queryKey: key });
+		render(view, { wrapper });
+		const expired = await screen.findByTestId("chart-decision-rail");
+		expect(expired).not.toHaveTextContent(/最新已存结果|当次即时结果/);
+		expect(expired).toHaveTextContent("原筛选未恢复");
+	});
 	it("从选股行重新进入保留周线，独立研究、其他观察日和显式日线互不继承", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
@@ -541,7 +619,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			wrapper: createWrapper(),
 		});
 		if (down) {
-			const retry = await screen.findByRole("button", { name: "重新核对看图来源" });
+			const retry = await screen.findByRole("button", { name: "重查账户进度" });
 			expect(screen.queryByTestId("chart-transfer-manual-draft")).toBeNull();
 			down = false;
 			fireEvent.click(retry);
@@ -648,3 +726,52 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		}
 	});
 });
+
+it.each(["图上计划与候选", "账户进度"] as const)(
+	"rechecks only the failed %s and shows the original position",
+	async (target) => {
+		const date = "2026-12-15";
+		useQueryClockStore.getState().setLiveBoundary(date, "PRE_OPEN");
+		await upsertSignalPlan({
+			plan_id: "plan-retry",
+			account_id: "manual-a",
+			signal_id: "src",
+			signal_date: date,
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: date,
+			instrument_id: 1000001,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 60,
+			stop_price: 55,
+		});
+		const reads = { 图上计划与候选: 0, 账户进度: 0 };
+		const read = (name: keyof typeof reads) => {
+			reads[name]++;
+			if (target === name && reads[name] === 1) return HttpResponse.json({ detail: "private" }, { status: 503 });
+			return undefined;
+		};
+		server.use(
+			http.get("/api/v1/instruments/:id/dual-context", () => read("图上计划与候选")),
+			http.get("/api/v1/portfolio/signal-plans", () => read("账户进度")),
+		);
+		render(
+			<InstrumentChartView
+				id="1000001"
+				source="signals"
+				accountId="manual-a"
+				observeDate={date}
+				planId="plan-retry"
+				planVersion={1}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const retry = await screen.findByRole("button", { name: `重查${target}` });
+		expect(screen.getByText(new RegExp(`${target}读取失败`))).toHaveTextContent("2026-12-15 盘前");
+		expect(screen.queryByTestId("chart-create-plan-draft-link")).toBeNull();
+		await userEvent.click(retry);
+		await waitFor(() => expect(screen.getByTestId("chart-decision-rail")).toHaveTextContent("12-15 计划"));
+		expect(reads[target]).toBe(2);
+		expect(reads[target === "账户进度" ? "图上计划与候选" : "账户进度"]).toBe(1);
+	},
+);

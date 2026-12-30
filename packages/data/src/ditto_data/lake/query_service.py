@@ -46,6 +46,10 @@ from ditto_data.lake._align import (
 )
 from ditto_data.lake._partition_integrity import PartitionRevision
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.corporate_events import (
+    active_event_versions,
+    aggregate_share_float_by_unlock_date,
+)
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
@@ -712,6 +716,38 @@ class LakeQueryService:
             return active
         ordered = [c for c in dict.fromkeys(columns) if c in active.columns]
         return active.select(ordered)
+
+    def query_upcoming_unlocks(
+        self,
+        *,
+        clock: QueryClock,
+        instrument_ids: Sequence[int],
+        available_since: date,
+        unlock_through: date,
+    ) -> pl.DataFrame:
+        """Read one total per upcoming unlock day with a newly active disclosure."""
+        visible = self.query_active_events(
+            "corp_share_unlock_events", clock=clock, instrument_ids=instrument_ids
+        )
+        # A new disclosure triggers the check. Older active rows for that
+        # unlock day remain part of the total and can invalidate it.
+        keys = ["instrument_id", "unlock_date"]
+        upcoming = active_event_versions(visible, as_of=clock.as_of_date).filter(
+            pl.col("unlock_date").is_between(clock.as_of_date, unlock_through)
+        )
+        fresh = (
+            upcoming.filter(pl.col("available_date") >= available_since)
+            .group_by(keys)
+            .agg(pl.col("available_date").max())
+        )
+        totals = aggregate_share_float_by_unlock_date(
+            upcoming.join(fresh, on=keys, how="semi")
+        )
+        return (
+            totals.join(fresh, on=keys)
+            .select(*keys, "available_date", "unlock_shares", "unlock_share_ratio")
+            .sort(keys)
+        )
 
     def query_aligned(
         self,

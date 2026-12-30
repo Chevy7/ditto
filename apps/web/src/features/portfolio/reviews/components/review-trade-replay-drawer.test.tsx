@@ -78,6 +78,20 @@ const SAMPLE_TRADE = {
 };
 
 describe("TradeReplayDrawer intraday minute drill-down", () => {
+	it("separates an open valuation from a traded exit and keeps fill precision", () => {
+		render(
+			<TradeReplayDrawer
+				trade={{ ...SAMPLE_TRADE, is_closed: false, exit_date: null, entry_price: 1.237, exit_price: 1.401 }}
+				overlayBundle={null}
+				onClose={vi.fn()}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const header = screen.getByTestId("review-replay-header-metrics");
+		expect(header).toHaveTextContent("@1.237");
+		expect(header).toHaveTextContent("持仓中 · 估值 @1.401");
+		expect(header).not.toHaveTextContent("离场");
+	});
 	it.each(["sell", "buy", "round", "window"] as const)(
 		"anchors %s replay markers and recovers unavailable intraday bars",
 		async (side) => {

@@ -206,6 +206,37 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/strategies/$id", params: { id: "strat-demo" } });
 	});
 
+	it("blocks both simulations while either visible date is incomplete or invalid", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue({ ...DRAFT_SPEC, spec_hash: "before-edit" });
+		vi.spyOn(strategyV3Api, "diffStrategy").mockResolvedValue({
+			strategy_id: "strat-demo",
+			version: 2,
+			spec_hash: "current567890",
+			parent_version: 1,
+			parent_spec_hash: "parent1234",
+			diffs: [{ block: "allocation", path: "exit_rank", before: 30, after: 35, change_type: "changed" }],
+		});
+		renderWithQuery(<StrategyStudioPage strategyId="strat-demo" />);
+		await screen.findByTestId("strategy-studio-v3-page");
+		const start = screen.getByLabelText("回测开始日");
+		const end = screen.getByLabelText("回测结束日");
+		const fast = screen.getByTestId("strategy-v3-fast-screen");
+		const full = screen.getByTestId("strategy-v3-full-backtest");
+		await waitFor(() => expect(full).toBeEnabled());
+		fireEvent.change(start, { target: { value: "2024-02-31" } });
+		fireEvent.blur(start);
+		expect(fast).toBeDisabled();
+		expect(full).toBeDisabled();
+		fireEvent.change(end, { target: { value: "2024-0" } });
+		fireEvent.change(start, { target: { value: "2024-01-23" } });
+		expect(fast).toBeDisabled();
+		expect(full).toBeDisabled();
+		fireEvent.change(end, { target: { value: "2024-04-01" } });
+		expect(fast).toBeEnabled();
+		expect(full).toBeEnabled();
+	});
+
 	it("edits 5 blocks, highlights parent diff, runs fast-screen, and activates with Paper auto-follow", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
 		vi.spyOn(strategyV3Api, "getStrategy").mockResolvedValue({ ...DRAFT_SPEC, spec_hash: "before-edit" });

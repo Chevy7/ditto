@@ -518,8 +518,10 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("missing_exit", [True, False])
 def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
     tmp_path: Path,
+    missing_exit: bool,
 ) -> None:
     """Chained multi-rebalance Model + T+5 Paper-parity veto + 8-step closure + PIT."""
     # 9 trading days: Mar 2 .. Mar 10 + 1 future day Mar 11
@@ -528,9 +530,11 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
     # Stock 2: 20, 20, 20, 20, 22, 24, 26, 28, 30, [FUTURE: 300!]
     s1_px = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 180.0]
     s2_px = [20.0, 20.0, 20.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 300.0]
-    eq_rows = [_eq_row(1, "000001.SZ", d, s1_px[i]) for i, d in enumerate(days)] + [
-        _eq_row(2, "600519.SH", d, s2_px[i]) for i, d in enumerate(days)
-    ]
+    eq_rows = [
+        _eq_row(1, "000001.SZ", d, s1_px[i])
+        for i, d in enumerate(days)
+        if not (missing_exit and i == 6)
+    ] + [_eq_row(2, "600519.SH", d, s2_px[i]) for i, d in enumerate(days)]
     ind_rows = [
         {
             "taxonomy": "sw_pit",
@@ -687,6 +691,20 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         assert "rebalanced_signal_packages" in cockpit_before.comparability.model_basis
         assert "T+5" in cockpit_before.comparability.veto_counterfactual_rule
         assert cockpit_before.comparability.veto_total_count == 2
+        if missing_exit:
+            # No borrowing Mar 7 or Mar 9 when the Mar 8 close is absent.
+            assert cockpit_before.comparability.veto_evaluated_count == 0
+            unavailable = cockpit_before.alpha_waterfall
+            assert unavailable is not None
+            assert unavailable.delta_veto == 0
+            assert unavailable.steps[4].linked_veto_ids == ()
+            assert unavailable.delta_unexplained_residual == pytest.approx(
+                unavailable.manual_return
+                - unavailable.paper_return
+                - unavailable.delta_timing
+                - unavailable.delta_override_exit
+            )
+            return
         assert cockpit_before.comparability.veto_evaluated_count == 1
         assert cockpit_before.comparability.veto_coverage_ratio == pytest.approx(0.5)
 
@@ -704,6 +722,21 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         ) - 1.0
         expected_veto = 0.10 * (0.0 - net_asset)
         assert wf.delta_veto == pytest.approx(expected_veto, abs=1e-9)
+        evidence = wf.steps[4].detail_note
+        assert "sig-veto-1" in evidence
+        assert "2026-03-03" in evidence
+        assert "2026-03-08" in evidence
+        assert "否决买入" in evidence
+        assert "权重 10%" in evidence
+        assert "参考价 11" in evidence
+        assert "退出价 16" in evidence
+        assert "滑点 2 bp" in evidence
+        assert "佣金 0.03%" in evidence
+        assert "印花税 0.05%" in evidence
+        assert "过户费 0.001%" in evidence
+        assert f"{expected_veto * 100:+.4f} 个百分点" in evidence
+        assert "sig-veto-2" not in evidence
+        assert "缺少逐笔映射" in wf.steps[1].detail_note
 
         # 8-step closed waterfall assertions
         assert len(wf.steps) == 8

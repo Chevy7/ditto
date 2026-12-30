@@ -1702,8 +1702,10 @@ def test_share_unlock_source_units_survive_both_fetches_and_pit(
 
     original = sample
     for field in ("float_share", "float_ratio"):
-        for invalid in ("oops", True, float("inf"), float("nan")):
+        for invalid in ("oops", True, float("inf"), float("nan"), -1):
             sample = original.with_columns(pl.lit(invalid).alias(field))
+            with pytest.raises(ValidationError, match=field):
+                normalize_share_float_frame(sample)
             with pytest.raises(ValidationError, match=field):
                 fetch_smart_share_float_range(
                     client=cast(TushareClient, Source()),
@@ -1712,6 +1714,10 @@ def test_share_unlock_source_units_survive_both_fetches_and_pit(
                     end_date=unlock,
                 )
     sample = original.drop("float_share", "float_ratio")
+    assert (
+        normalize_share_float_frame(sample).select("float_share", "float_ratio").rows()
+        == [(None, None)] * 3
+    )
     missing = fetch_smart_share_float_range(
         client=cast(TushareClient, Source()),
         reference_store=reference,
@@ -1758,6 +1764,21 @@ def test_same_open_unlock_revisions_agree_on_raw_active_and_aligned_reads(
             visible.select("instrument_id", "ann_date", "unlock_share_ratio").rows()
             == expected
         )
+    fresh = service.query_upcoming_unlocks(
+        clock=clock,
+        instrument_ids=[1, 2],
+        available_since=monday,
+        unlock_through=date(2026, 6, 25),
+    )
+    assert fresh.select(
+        "instrument_id", "available_date", "unlock_share_ratio"
+    ).rows() == [(1, monday, 0.06)]
+    assert service.query_upcoming_unlocks(
+        clock=QueryClock.post_close(saturday),
+        instrument_ids=[1, 2],
+        available_since=friday,
+        unlock_through=date(2026, 6, 25),
+    ).is_empty()
     aligned = service.query_aligned(
         dataset,
         spine=EvaluationSpine(
@@ -1775,3 +1796,69 @@ def test_same_open_unlock_revisions_agree_on_raw_active_and_aligned_reads(
         ),
     )
     assert aligned.sort("instrument_id")["upcoming"].to_list() == [True, False]
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("by_ann_date", [True, False])
+def test_unlock_missing_announcements_and_master_mapping_are_accounted_for(
+    tmp_path: Path, *, by_ann_date: bool
+) -> None:
+    reference, writer, service = _build_env(tmp_path)
+    reference.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                101, "000425.SZ", "000425", "A", "stock", "SZSE", board="main"
+            )
+        ]
+    )
+    catalog = LakeCatalogStore(tmp_path / "state")
+    raw = pl.DataFrame(
+        {
+            "ts_code": ["000425.SZ"] * 4 + ["874885"],
+            "ann_date": ["20260605", None, "bad", "20260605", "20260605"],
+            "float_date": ["20260625"] * 3 + [None, "20260625"],
+            "float_share": [2_372_385, 99, 88, 77, 66],
+            "float_ratio": [4.9999, 1.0, 1.0, 1.0, 1.0],
+            "holder_name": ["A", "B", "C", "D", "E"],
+            "share_type": ["首发"] * 5,
+        }
+    )
+
+    class Source:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            assert api_name == "share_float"
+            return raw
+
+    target = date(2026, 6, 5 if by_ann_date else 25)
+    rows = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=reference,
+        catalog_store=catalog,
+        start_date=target,
+        end_date=target,
+        options=ShareFloatFetchOptions(by_ann_date=by_ann_date),
+    )
+    dataset = "corp_share_unlock_events"
+    writer.write_partition(dataset, rows)
+    assert service.query(
+        dataset, clock=QueryClock.post_close(date(2026, 6, 5))
+    ).is_empty()
+    visible = service.query(dataset, clock=QueryClock.pre_open(date(2026, 6, 8)))
+    assert visible["unlock_shares"].to_list() == [2_372_385.0]
+    assert visible["unlock_share_ratio"].to_list() == pytest.approx([0.049999])
+    anomalies = {
+        a.rule_code: a.reason for a in catalog.list_dq_anomalies(dataset_key=dataset)
+    }
+    assert "874885" in anomalies["UNMAPPED_TS_CODE_DROPPED"]
+    assert "ann_date=2" in anomalies["SHARE_FLOAT_INVALID_DATES"]
+    assert "float_date=1" in anomalies["SHARE_FLOAT_INVALID_DATES"]
+    raw = raw.tail(1)  # A whole supplemental day can miss the master.
+    unmapped_day = fetch_smart_share_float_range(
+        client=cast(TushareClient, Source()),
+        reference_store=reference,
+        start_date=target,
+        end_date=target,
+        options=ShareFloatFetchOptions(by_ann_date=by_ann_date),
+    )
+    assert unmapped_day.is_empty()
+    assert pl.concat([unmapped_day, rows]).equals(rows)

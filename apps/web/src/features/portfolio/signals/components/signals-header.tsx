@@ -62,6 +62,7 @@ export interface SignalsHeaderProps {
 	readonly onBasketFormatChange: (fmt: OrderBasketFormat) => void;
 	readonly exportableBasketCount: number;
 	readonly orderSummary: string;
+	readonly orderIssues: readonly string[];
 	readonly feePercent: string;
 	readonly onFeeChange: (value: string) => void;
 	readonly batchSelectedCount: number;
@@ -120,6 +121,7 @@ export function SignalsHeader({
 	onBasketFormatChange,
 	exportableBasketCount,
 	orderSummary,
+	orderIssues,
 	feePercent,
 	onFeeChange,
 	batchSelectedCount,
@@ -267,7 +269,7 @@ export function SignalsHeader({
 						onChange={(e) => onManualAccountChange(e.currentTarget.value)}
 						className={SELECT_CLASS}
 					>
-						<option value="">Manual 账户（默认）</option>
+						<option value="">选择 Manual 账户</option>
 						{manualAccounts.map((acc) => (
 							<option key={acc.account_id} value={acc.account_id}>
 								Manual · {acc.account_name}
@@ -365,13 +367,22 @@ export function SignalsHeader({
 						>
 							复制指令篮子
 						</Button>
-						<span
+						<div
 							data-testid="signals-order-check"
-							aria-live="polite"
-							className="basis-full text-sm text-(--text-primary)"
+							className="flex flex-wrap gap-x-3 basis-full text-sm text-(--text-primary)"
 						>
-							{orderSummary}
-						</span>
+							<span aria-live="polite">{orderSummary}</span>
+							{orderIssues.length > 0 && (
+								<details>
+									<summary className="text-(--text-link) cursor-pointer">查看 {orderIssues.length} 项限制</summary>
+									<ul className="max-h-32 overflow-auto py-1">
+										{orderIssues.map((issue) => (
+											<li key={issue}>{issue}</li>
+										))}
+									</ul>
+								</details>
+							)}
+						</div>
 					</div>
 				)}
 			</div>

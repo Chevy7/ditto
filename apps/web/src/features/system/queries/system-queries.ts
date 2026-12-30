@@ -38,8 +38,9 @@ export const systemQueries = {
 			queryFn: fetchAlertPreferences,
 			staleTime: 30_000,
 		}),
-	bootstrapStatus: () =>
+	bootstrapStatus: (refetchOnMount: () => false | "always") =>
 		queryOptions({
+			refetchOnMount,
 			queryKey: systemDataHealthKeys.bootstrapStatus,
 			queryFn: fetchSystemBootstrapStatus,
 			refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),

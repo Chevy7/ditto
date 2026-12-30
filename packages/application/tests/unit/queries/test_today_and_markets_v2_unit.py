@@ -2691,3 +2691,55 @@ def test_macro_overview_chooses_symbols_inside_three_years(tmp_path: Path) -> No
     assert [
         (p.obs_date, p.gold_close, p.nasdaq_close) for p in preview.price_points
     ] == [(first, 100.0, 200.0), (last, 110.0, 180.0)]
+
+
+@pytest.mark.pit
+def test_buyback_disclosures_retain_competing_cutoffs_and_relationships(
+    tmp_path: Path,
+) -> None:
+    store, catalog, writer, lake = _build_lake(tmp_path)
+    _seed_weekdays_calendar(store, date(2026, 5, 1), date(2026, 7, 15))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                100010, "920627.BJ", "920627", "测试股", "stock", "BSE", board="BSE"
+            )
+        ]
+    )
+    day = date(2026, 6, 2)
+    earlier = date(2026, 6, 1)
+    tomorrow = date(2026, 6, 3)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [100010] * 5,
+            "ann_date": [day, day, day, day, tomorrow],
+            "available_date": [tomorrow] * 4 + [date(2026, 6, 4)],
+            "event_key": [
+                "100010:repurchase:unlinked:1",
+                "100010:repurchase:unlinked:2",
+                "same",
+                "same",
+                "other",
+            ],
+            "is_cancelled": [False] * 4 + [True],
+            "superseded_date": [date.max] * 5,
+            "cutoff_date": [None, None, earlier, day, None],
+            "expiration_date": [date(2026, 12, 31), None, None, None, None],
+            "stage": ["预案", "预案", "实施", "实施", "终止"],
+            "repurchased_shares": [None, 0.0, 100.0, 100.0, None],
+            "amount": [None, 0.0, 1500.0, 1500.0, None],
+        }
+    )
+    writer.write_partition("corp_repurchase_events", frame)
+    svc = InstrumentRiskProfileQueryService(
+        lake_query=lake, reference_store=store, catalog_store=catalog
+    )
+    events = svc.get_risk_profile(
+        100010, clock=QueryClock.post_close(tomorrow), window_days=30
+    ).repurchase_events
+    assert {(e.proc, e.end_date, e.exp_date, e.amount) for e in events} == {
+        ("预案 · 披露关系待核", None, date(2026, 12, 31), None),
+        ("预案 · 披露关系待核", None, None, 0),
+        ("实施 · 披露关系待核", earlier, None, 1500),
+        ("实施 · 披露关系待核", day, None, 1500),
+    }

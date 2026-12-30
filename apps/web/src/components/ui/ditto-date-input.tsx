@@ -15,6 +15,8 @@ function isValidIsoDate(raw: string): boolean {
 export interface DittoDateInputProps {
 	readonly value: string;
 	readonly onChange: (value: string) => void;
+	/** Incomplete drafts do not change the committed value. Callers can suspend actions until commit. */
+	readonly onDraftReadyChange?: ((ready: boolean) => void) | undefined;
 	readonly min?: string | undefined;
 	readonly max?: string | undefined;
 	readonly id?: string | undefined;
@@ -32,6 +34,7 @@ export interface DittoDateInputProps {
 export function DittoDateInput({
 	value,
 	onChange,
+	onDraftReadyChange,
 	min,
 	max,
 	id,
@@ -41,31 +44,38 @@ export function DittoDateInput({
 	placeholder = "YYYY-MM-DD",
 	className,
 }: DittoDateInputProps) {
-	const [draft, setDraft] = useState(value);
-	const [invalid, setInvalid] = useState(false);
+	// Only uncommitted text needs local state. A calendar can also resolve an edit to the previous day.
+	const [edit, setEdit] = useState<{ origin: string; text: string; invalid: boolean } | null>(null);
+	const pending = edit?.origin === value ? edit : null;
+	const draft = pending?.text ?? value;
+	const invalid = pending?.invalid ?? false;
 
 	useEffect(() => {
-		setDraft(value);
-		setInvalid(false);
-	}, [value]);
+		if (edit && edit.origin !== value) {
+			setEdit(null);
+			onDraftReadyChange?.(true);
+		}
+	}, [edit, value, onDraftReadyChange]);
 
 	const commit = (raw: string) => {
 		const trimmed = raw.trim();
 		if (!trimmed) {
-			setInvalid(false);
+			setEdit({ origin: value, text: "", invalid: false });
 			onChange("");
+			onDraftReadyChange?.(true);
 			return;
 		}
 		if (!isValidIsoDate(trimmed)) {
-			setInvalid(true);
+			setEdit({ origin: value, text: raw, invalid: true });
+			onDraftReadyChange?.(false);
 			return;
 		}
 		let bounded = trimmed;
 		if (min && isValidIsoDate(min) && bounded < min) bounded = min;
 		if (max && isValidIsoDate(max) && bounded > max) bounded = max;
-		setInvalid(false);
-		setDraft(bounded);
+		setEdit(null);
 		onChange(bounded);
+		onDraftReadyChange?.(true);
 	};
 
 	return (
@@ -90,14 +100,23 @@ export function DittoDateInput({
 				aria-invalid={invalid || undefined}
 				data-testid={testId}
 				placeholder={placeholder}
+				onInput={(event) => {
+					// React skips onChange when a user replaces a selected date with the same text.
+					if (draft === value && event.currentTarget.value === value && isValidIsoDate(value)) commit(value);
+				}}
 				onChange={(event) => {
 					const next = event.currentTarget.value;
-					setDraft(next);
 					if (next === "" || isValidIsoDate(next)) {
 						commit(next);
+					} else {
+						setEdit({ origin: value, text: next, invalid: false });
+						onDraftReadyChange?.(false);
 					}
 				}}
-				onBlur={() => commit(draft)}
+				onBlur={() => {
+					// A focus change must not submit the current value as a new date selection.
+					if (draft !== value) commit(draft);
+				}}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") {
 						commit(draft);

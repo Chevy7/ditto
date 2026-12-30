@@ -424,6 +424,89 @@ def _other_unlock_partition(tmp_path: Path) -> LakeWriteReceipt:
 
 @pytest.mark.integration
 @pytest.mark.pit
+def test_unlock_late_revisions_close_all_rows_at_the_next_distinct_open(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=root, catalog_store=store)
+
+    def disclosure(day: int, visible: int, quantity: float) -> pl.DataFrame:
+        return _unlock(quantity).with_columns(
+            pl.lit(date(2026, 12, day)).alias("ann_date"),
+            pl.lit(date(2026, 12, visible)).alias("available_date"),
+            pl.lit(None, dtype=pl.String).alias("share_type"),
+        )
+
+    first = pl.concat([disclosure(11, 14, 99), _unlock(100, 2), disclosure(12, 14, 75)])
+    writer.write_partition(_UNLOCK, first)
+    cancellation = disclosure(16, 17, 0).with_columns(
+        pl.lit(True).alias("is_cancelled")
+    )
+    initial = writer.write_partition(_UNLOCK, cancellation, merge_existing=True)
+    assert (initial.rows_added, initial.rows_modified) == (1, 2)
+    late = disclosure(14, 15, 50)
+    changed = writer.write_partition(_UNLOCK, late, merge_existing=True)
+    assert (changed.rows_added, changed.rows_modified, changed.rows_removed) == (
+        1,
+        2,
+        0,
+    )
+    rows = LakePartitionReader(root).read_partition(_UNLOCK, "all")
+    assert rows.sort(["instrument_id", "ann_date"]).select(
+        "unlock_shares", "superseded_date", "is_cancelled"
+    ).rows() == [
+        (99, date(2026, 12, 15), False),
+        (75, date(2026, 12, 15), False),
+        (50, date(2026, 12, 17), False),
+        (0, date.max, True),
+        (100, date.max, False),
+    ]
+    repeat = writer.write_partition(
+        _UNLOCK, pl.concat([late, cancellation]).reverse(), merge_existing=True
+    )
+    assert repeat.lake_generation_id == changed.lake_generation_id
+
+
+@pytest.mark.integration
+def test_unlock_drift_counts_whole_instruments_at_unequal_partition_boundaries(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    # One instrument straddles a physical row group. A new leading instrument
+    # changes the split point in the replacement; the old tail disappears.
+    end = 131_072
+    rows = (
+        pl.DataFrame({"instrument_id": pl.int_range(2, end + 3, eager=True)})
+        .join(_unlock(10).drop("instrument_id"), how="cross")
+        .with_columns(pl.col("instrument_id").cast(pl.String).alias("event_key"))
+    )
+    split = rows.filter(pl.col("instrument_id") == end).with_columns(
+        pl.lit(None, dtype=pl.String).alias("holder_name"),
+        pl.lit("unidentified").alias("event_key"),
+    )
+    first = pl.concat([rows, split])
+    writer.write_partition(_UNLOCK, first)
+    earlier = _unlock(90).with_columns(pl.lit(date(2026, 12, 1)).alias("ann_date"))
+    replacement = first.filter(pl.col("instrument_id") <= end + 1).with_columns(
+        pl.when(pl.col("instrument_id") == end)
+        .then(15)
+        .otherwise(pl.col("unlock_shares"))
+        .alias("unlock_shares")
+    )
+    result = writer.write_partition(
+        _UNLOCK, pl.concat([earlier, replacement]).reverse()
+    )
+    assert (result.rows_added, result.rows_removed, result.rows_modified) == (1, 1, 2)
+    drift = store.list_drift_logs(dataset_key=_UNLOCK, limit=1)[0]
+    assert drift.business_date_min == drift.business_date_max == date(2026, 12, 16)
+    assert len(set(drift.sample_keys)) == 2
+    assert writer.write_partition(_UNLOCK, earlier).rows_removed == end + 1
+
+
+@pytest.mark.integration
+@pytest.mark.pit
 @pytest.mark.parametrize("instrument", [1, 2], ids=["same-size", "added"])
 def test_unlock_replay_does_not_adopt_an_interrupted_swap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, instrument: int

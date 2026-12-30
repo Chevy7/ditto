@@ -209,6 +209,28 @@ describe("ChartCockpit DOM 合同", () => {
 		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
 	});
 
+	it("keeps the initial fit through a same-frame refresh without replacing a later zoom", async () => {
+		const chart = () => (
+			<ChartCockpit
+				chartId="spec-close"
+				rangeId="spec-range"
+				ariaLabel="首帧"
+				identity={{ dataSourceName: "fixture", snapshotId: "snap-full-id" }}
+				series={[...SERIES]}
+			/>
+		);
+		const view = render(chart());
+		expect(fitContent).toHaveBeenCalled();
+		fitContent.mockClear();
+		view.rerender(chart());
+		expect(fitContent).toHaveBeenCalled();
+		await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())));
+		const zoomed = { from: -3 as Logical, to: 1 as Logical };
+		timeScaleStub.getVisibleLogicalRange.mockReturnValueOnce(zoomed);
+		view.rerender(chart());
+		expect(setVisibleLogicalRange).toHaveBeenLastCalledWith(zoomed);
+	});
+
 	it("keeps the saved window through a same-frame series refresh, then follows user zoom", async () => {
 		const range = { from: -12.52 as Logical, to: 2.31 as Logical };
 		const initialView = { seriesDatasetKey: "spec-close|close:3:100:300", range, pinnedTime: 100 };
@@ -1560,6 +1582,31 @@ describe("ChartCockpit 导出", () => {
 		// ZERO extra fitContent calls and ZERO series rebuilds!
 		expect(fitContent).toHaveBeenCalledTimes(fitCountBefore);
 		expect(seriesDataCalls.length).toBe(seriesCallsBefore);
+	});
+
+	it("draws by price over empty time on the main pane without inventing a candle", async () => {
+		const user = userEvent.setup();
+		const onPinTimeChange = vi.fn();
+		renderCockpit({ onPinTimeChange });
+		const click = (paneIndex: number, y: number) =>
+			act(() => {
+				for (const handler of clickHandlers) {
+					handler({ paneIndex, point: { x: 135 as Coordinate, y: y as Coordinate }, seriesData: new Map() });
+				}
+			});
+		const clear = () => screen.queryByTestId("chart-draw-clear-spec-close");
+		click(0, 90);
+		await user.click(screen.getByTestId("chart-draw-trendline-spec-close"));
+		click(0, 90);
+		click(0, 80);
+		await user.click(screen.getByTestId("chart-draw-horizontal-spec-close"));
+		click(1, 90);
+		click(0, Number.NaN);
+		expect(clear()).not.toBeInTheDocument();
+		click(0, 90);
+		expect(clear()).toHaveTextContent("清除(1)");
+		expect(screen.getByTestId("chart-draw-horizontal-spec-close")).toHaveAttribute("aria-pressed", "false");
+		expect(onPinTimeChange).not.toHaveBeenCalled();
 	});
 
 	it("exercises scale modes (log/percent/normal), benchmark comparison toggle, and interactive horizontal/trendline/ruler drawing tools", async () => {

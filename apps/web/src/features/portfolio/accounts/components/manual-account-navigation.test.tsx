@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { afterEach, expect, it } from "vitest";
+import { server } from "@/test/setup-msw";
+import { RiskPage } from "../../risk/components/risk-page";
+import { SignalsPage } from "../../signals/components/signals-page";
+import { manualAccountChoice } from "../hooks/use-manual-account-choice";
+import { UnifiedAccountsPage } from "./unified-accounts-page";
+
+afterEach(() => manualAccountChoice.setState(undefined));
+
+function portfolio(ids: readonly string[]) {
+	server.use(
+		http.get("/api/v1/portfolio/accounts", () =>
+			HttpResponse.json({
+				data: {
+					accounts: ids.map((account_id) => ({
+						account_id,
+						account_name: account_id === "manual-a" ? "乙" : "丁",
+						account_kind: "manual",
+						currency: "CNY",
+						opened_at: "2026-04-16",
+						event_count: 3,
+					})),
+				},
+			}),
+		),
+	);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(<UnifiedAccountsPage activeTab="manual" />, {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+}
+
+it("opens risk and signals twice from the manual ledger without switching to the first account", async () => {
+	const page = portfolio(["manual-b", "manual-a"]);
+	fireEvent.click(await screen.findByRole("button", { name: "打开 乙" }));
+	for (let round = 0; round < 2; round++) {
+		page.rerender(<RiskPage />);
+		await waitFor(() => expect(screen.getByLabelText("评估账户")).toHaveValue("manual-a"));
+		page.rerender(<SignalsPage />);
+		await waitFor(() => expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("manual-a"));
+	}
+});
+
+it("pins the original account but never substitutes a surviving manual account after removal", async () => {
+	const ids = ["manual-b", "manual-a"];
+	const page = portfolio(ids);
+	page.rerender(<RiskPage initialAccountId="manual-a" />);
+	await waitFor(() => expect(screen.getByLabelText("评估账户")).toHaveValue("manual-a"));
+	ids.pop();
+	page.rerender(<SignalsPage />);
+	expect(await screen.findByText(/原实盘账户已不可用/)).toBeVisible();
+	expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("");
+	page.rerender(<RiskPage />);
+	expect(await screen.findByText(/原实盘账户已不可用/)).toBeVisible();
+	expect(screen.getByLabelText("评估账户")).toHaveValue("");
+	expect(screen.queryByTestId("risk-account-state-banner")).toBeNull();
+	fireEvent.change(screen.getByLabelText("评估账户"), { target: { value: "manual-b" } });
+	expect(screen.queryByText(/原实盘账户已不可用/)).toBeNull();
+});
+
+it("requires a choice with two accounts, including after Paper, and honors a linked plan owner", async () => {
+	const page = portfolio(["manual-a", "manual-b"]);
+	page.rerender(<SignalsPage />);
+	await screen.findByRole("option", { name: /Manual · 乙/ });
+	expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("");
+	fireEvent.change(screen.getByLabelText("对照 Manual 账户"), { target: { value: "manual-b" } });
+	page.rerender(<RiskPage initialPlanId="prior" initialAccountId="manual-a" />);
+	expect(screen.getByLabelText("评估账户")).toHaveValue("manual-a");
+	page.rerender(<UnifiedAccountsPage activeTab="paper" initialAccountId="paper-1" />);
+	page.rerender(<RiskPage />);
+	expect(screen.getByLabelText("评估账户")).toHaveValue("");
+	expect(await screen.findByText(/请先选择实盘账户/)).toBeVisible();
+});
