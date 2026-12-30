@@ -340,6 +340,8 @@ function InstrumentChartWorkspace({
 		{ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase },
 		effectiveEndDate,
 	);
+	const minuteLabel =
+		minuteClock.clockMode === "live" ? "盘中参考" : minuteClock.phase === "PRE_OPEN" ? "历史盘前" : "历史盘后";
 	const intradayQuery = useQuery(
 		instrumentEntityQueries.intradayBars({
 			keyInstrumentId: validInstrumentId ? numericInstrumentId : 0,
@@ -913,16 +915,17 @@ function InstrumentChartWorkspace({
 			}),
 		[activeObjectMode, dualContext, syncedPlan, pricePrecision.precision, activeTrialEntry, activeTrialStop],
 	);
+	// Use the price visible in this chart. A separately refreshed order book can
+	// belong to a different session or survive a clock switch as placeholder data.
 	const dualObjectBracket = useMemo(
 		() =>
 			buildDualObjectOffsetBracket({
 				activeObjectMode,
 				syncedPlan,
 				dualContext,
-				activeMicroLastPrice: activeMicroItem?.last_price,
-				fallbackClose: effectiveAnswer?.close,
+				measurePrice: effectiveAnswer?.close,
 			}),
-		[activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
+		[activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan],
 	);
 
 	const mergedReferenceLines = useMemo(
@@ -943,7 +946,8 @@ function InstrumentChartWorkspace({
 					intraday: hasValidIntradayBars ? intradayQuery.data : undefined,
 					minutePeriod: intradaySelected ? period : "15m",
 					digits: pricePrecision.precision,
-					plan: activeTodayPlanMeta?.plan_price,
+					plan: activeTodayPlanMeta,
+					minuteLabel,
 					dailyState,
 					staleDaily: query.data?.stale_reason != null,
 					minuteState: intradayFallbackActive ? "error" : intradayQuery.isLoading ? "loading" : "settled",
@@ -1191,7 +1195,7 @@ function InstrumentChartWorkspace({
 								intradayOverlays={mappedIntraday?.overlays}
 								intradaySource={intradayQuery.data?.source}
 								minuteUnavailable={intradayFallbackActive}
-								intradayFreshness={intradayQuery.data?.freshness_semantics}
+								minuteLabel={minuteLabel}
 								intradayFetchedAt={intradayQuery.data?.fetched_at}
 								intradayIsLoading={intradayQuery.isLoading}
 								chartAsOf={chartAsOf}

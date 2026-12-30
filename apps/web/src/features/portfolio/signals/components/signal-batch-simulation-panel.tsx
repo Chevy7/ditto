@@ -16,6 +16,7 @@ import { apiErrorDetail } from "@/lib/api-error-text";
 
 export interface SignalBatchSimulationPanelProps {
 	readonly accountId: string;
+	readonly accountName: string;
 	readonly signalDate: string;
 	readonly selectedCount: number;
 	readonly simulation: BatchSimulateResponse | null;
@@ -70,6 +71,7 @@ function fmtCny(val: number): string {
  */
 export function SignalBatchSimulationPanel({
 	accountId,
+	accountName,
 	signalDate,
 	selectedCount,
 	simulation,
@@ -132,6 +134,7 @@ export function SignalBatchSimulationPanel({
 			},
 		];
 	};
+	const cashOrigin = simulation?.account_id ? accountName : "假设资金";
 	const executionScope = removed.length ? "按当前范围执行后" : "全选执行后";
 	const after = main?.can_remove ? main.cash_after_removing : simulation?.full_batch_cash;
 	const scope = batchItems.map((i) => `${i.name || i.ticker}${i.side === "sell" ? "卖出" : "买入"}`).join("、");
@@ -261,7 +264,7 @@ export function SignalBatchSimulationPanel({
 		<section
 			aria-label="批量现金试算与逐笔留一比较"
 			data-testid="signals-batch-panel"
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-sm space-y-2.5"
+			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-sm space-y-1.5"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-2">
@@ -347,7 +350,10 @@ export function SignalBatchSimulationPanel({
 				<div className="space-y-1.5 text-sm font-tabular">
 					<p className="flex flex-wrap items-baseline gap-x-3 border-t border-(--border-subtle) pt-1.5 font-semibold">
 						<span>
-							账本可用 ¥{fmtCny(simulation.starting_cash)}
+							{cashOrigin} ·{" "}
+							{simulation.as_of_date &&
+								`${simulation.as_of_date} ${simulation.phase === "PRE_OPEN" ? "盘前" : "盘后"} · `}
+							{simulation.account_id ? "账本可用" : "试算起点"} ¥{fmtCny(simulation.starting_cash)}
 							{simulation.cash_basis === "includes_booked" ? "（含已登记）" : ""}
 						</span>
 						{buys > 0 && (
@@ -363,18 +369,15 @@ export function SignalBatchSimulationPanel({
 					<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 						{main && main.fixed_confirmed_shares > 0 ? (
 							<span className="text-(--text-secondary)">
-								保留已确认 {main.fixed_confirmed_shares} 股，假设回笼 ¥{fmtCny(main.fixed_cash_delta)}
+								保留已确认 {main.fixed_confirmed_shares} 股，待登记 · 假设回笼 ¥{fmtCny(main.fixed_cash_delta)}
 							</span>
-						) : (
-							simulation.full_batch_cash > simulation.buys_first_cash && (
-								<span className="text-(--text-secondary)">含假设卖款</span>
-							)
-						)}
+						) : null}
 						{main?.can_remove ? (
 							<>
 								<h2 className="text-base font-semibold leading-tight whitespace-nowrap">
 									当前范围 ¥{fmtCny(simulation.full_batch_cash)}
 								</h2>
+								<span className="text-(--text-secondary)">含假设卖款</span>
 								<span className="text-(--text-secondary)">
 									{main.name || main.ticker} · 预览暂不计入余 {main.removable_shares} 股 （
 									{after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥
@@ -388,10 +391,13 @@ export function SignalBatchSimulationPanel({
 							<>
 								<h2 data-testid="batch-headline" className="text-base font-semibold leading-tight">
 									当前范围 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
+									{sales.length > 0 && (
+										<span className="text-sm font-normal text-(--text-secondary)">
+											{after > simulation.buys_first_cash ? " · 含假设卖款" : " · 不含假设卖款"}
+										</span>
+									)}
 								</h2>
-								<span className="text-(--text-secondary)">
-									当前试算 · 勾选 {selectedCount} 笔 · {executionScope}
-								</span>
+								<span className="text-(--text-secondary)">当前试算 · {executionScope}</span>
 							</>
 						)}
 					</div>
@@ -423,9 +429,14 @@ export function SignalBatchSimulationPanel({
 							},
 							...simulation.leave_one_out_cash_options.map((opt, index) => {
 								const line = batchLines[index];
+								const item = batchItems[index];
+								const name = opt.name || opt.ticker || opt.instrument_id;
+								const version = item?.expected_plan_version ? ` v${item.expected_plan_version}` : "";
+								const strategy = (counts.get(opt.instrument_id) ?? 0) > 1 ? ` · ${line?.strategy}` : "";
+								const booked = item?.booked_shares ? ` · 已登记 ${item.booked_shares} 股` : "";
 								return {
 									id: line?.signalId ?? String(index),
-									label: `${opt.name || opt.ticker || opt.instrument_id} · ${opt.side === "sell" ? "卖出" : "买入"}${(counts.get(opt.instrument_id) ?? 0) > 1 ? ` · ${line?.strategy}` : ""}`,
+									label: `${name}${version} · ${opt.side === "sell" ? "卖出" : "买入"}${strategy}${booked}`,
 									cashAfter: opt.cash_after_removing,
 									canRemove: opt.can_remove,
 									fixedConfirmedShares: opt.fixed_confirmed_shares,

@@ -2008,6 +2008,18 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(execution).toContainText(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
 			await expect(execution).toBeInViewport({ ratio: 1 });
 		}
+		// A visible replay button alone can hide the bottom of the second trade behind the status bar.
+		const density = await page.locator("html").getAttribute("data-density");
+		await page.evaluate(() => document.documentElement.setAttribute("data-density", "relaxed"));
+		try {
+			const trades = page.getByRole("table", { name: "周期逐笔交易复盘表" }).locator("tbody tr");
+			await expect(trades.nth(1)).toBeInViewport({ ratio: 1 });
+		} finally {
+			await page.evaluate((value) => {
+				if (value === null) document.documentElement.removeAttribute("data-density");
+				else document.documentElement.setAttribute("data-density", value);
+			}, density);
+		}
 		await recordDecisionState(page, "linked");
 		const curtain=await page.addStyleTag({content:'body::after{content:"";position:fixed;inset:0;z-index:2147483647;pointer-events:auto}'});
 		expect(await countReachableReplays(page)).toBe(0);

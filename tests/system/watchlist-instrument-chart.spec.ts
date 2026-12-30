@@ -426,6 +426,9 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await page.getByTestId("intraday-retry-button").click();
 		await expect(fallbackBanner).toHaveCount(0);
 		await expect(mainRegion).toContainText("05-15 09:45");
+		const quotes = page.getByTestId("instrument-chart-toolbar-row1");
+		await expect(quotes).toContainText("采集 05-15 09:42");
+		await expect.poll(() => quotes.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0);
 
 		await expectNoSeriousA11yFourWay(page);
 		expect(browserErrors).toEqual([]);

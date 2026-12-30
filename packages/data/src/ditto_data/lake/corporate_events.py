@@ -144,9 +144,15 @@ def _ambiguous_unlock_lots(columns: set[str]) -> pl.Expr:
         positive = pl.col("unlock_shares") > 0
         if "unlock_share_ratio" in columns:
             positive |= pl.col("unlock_share_ratio") > 0
+        # Some releases repeat a lot with only the width of parentheses
+        # changed. Use that collision as a warning, never as a merge key.
+        holder = pl.col("holder_name").cast(pl.String)
+        spelling = holder.str.replace_all("\uff08", "(", literal=True).str.replace_all(
+            "\uff09", ")", literal=True
+        )
+        repeated |= holder.n_unique().over(*lot, spelling) > 1
         incomplete |= (
-            pl.col("share_type").filter(positive).n_unique().over(*day, "holder_name")
-            > 1
+            pl.col("share_type").filter(positive).n_unique().over(*day, spelling) > 1
         )
     return incomplete | ((pl.col("unlock_shares") > 0) & repeated)
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import polars as pl
 import pytest
 from ditto_features.market_context.etf_rotation import (
     compute_etf_rotation_item_metrics,
+    etf_ranking_bars,
     latest_visible_etf_nav,
     resolve_lagged_etf_premium,
 )
@@ -390,3 +392,43 @@ def test_etf_rotation_handles_dateless_and_mixed_nav_rows() -> None:
         clock=clock,
     )
     assert mixed_metrics == baseline
+
+
+@pytest.mark.unit
+def test_etf_ranking_bars_bound_work_without_losing_price_basis_or_quarantine() -> None:
+    # All four histories have the same recent trend. An early jump, or an
+    # adjusted series followed by 21 raw prices, must still suppress it.
+    bars = pl.DataFrame(
+        [
+            {
+                "instrument_id": iid,
+                "trade_date": date(2026, 1, 1) + timedelta(days=k),
+                "close": float(k + 1) if k != 25 else None,
+                "adj_factor": 1.0 if iid == 1 or (iid == 2 and k == 0) else None,
+                "adj_status": "SUSPECT_JUMP" if iid == 3 and k == 0 else "OK",
+            }
+            for k in reversed(range(42))
+            for iid in (1, 2, 3, 4)
+        ],
+        infer_schema_length=None,
+    )
+    ranking = etf_ranking_bars(bars)
+    for iid in (1, 2, 3, 4):
+        part = ranking.filter(pl.col("instrument_id") == iid)
+        assert part.height <= 24
+        metrics = compute_etf_rotation_item_metrics(
+            instrument_id=iid, meta=None, history=part.to_dicts()
+        )
+        assert metrics.trade_date == date(2026, 2, 11)
+        if iid in (1, 4):
+            assert metrics.return_20d == pytest.approx(42 / 21 - 1)
+            assert metrics.slope_r2_20d is not None
+        else:
+            assert metrics.return_20d is metrics.slope_r2_20d is None
+    # A missing latest close cannot quietly promote yesterday's quote.
+    stale = bars.filter(pl.col("instrument_id") == 1).with_columns(
+        pl.when(pl.col("trade_date") != date(2026, 2, 11)).then(pl.col("close"))
+    )
+    quote = etf_ranking_bars(stale).select("trade_date", "close").row(-1)
+    assert quote == (date(2026, 2, 11), None)
+    assert etf_ranking_bars(bars.clear()).equals(bars.clear())

@@ -169,10 +169,9 @@ export function buildDualObjectOffsetBracket(input: {
 	readonly activeObjectMode: ChartObjectMode;
 	readonly syncedPlan: SignalPlanDetailResponse | undefined;
 	readonly dualContext: InstrumentDualContextResponse | null;
-	readonly activeMicroLastPrice: number | null | undefined;
-	readonly fallbackClose: number | null | undefined;
+	readonly measurePrice: number | null | undefined;
 }): OffsetBracketSpec | null {
-	const { activeObjectMode, syncedPlan, dualContext, activeMicroLastPrice, fallbackClose } = input;
+	const { activeObjectMode, syncedPlan, dualContext, measurePrice } = input;
 	const anchorPrice =
 		activeObjectMode === "today_plan"
 			? syncedPlan
@@ -181,13 +180,9 @@ export function buildDualObjectOffsetBracket(input: {
 					? Number(dualContext.today_plan_object.plan_price)
 					: null
 			: (dualContext?.candidate_object?.planned_entry ?? null);
-	const measurePrice =
-		activeMicroLastPrice != null && Number.isFinite(activeMicroLastPrice) && activeMicroLastPrice > 0
-			? activeMicroLastPrice
-			: (fallbackClose ?? null);
 	if (
 		anchorPrice === null ||
-		measurePrice === null ||
+		measurePrice == null ||
 		!Number.isFinite(anchorPrice) ||
 		!Number.isFinite(measurePrice) ||
 		anchorPrice <= 0 ||

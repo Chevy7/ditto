@@ -5,6 +5,7 @@ import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { BootstrapStatus, SystemDataHealth, WaveHealthSummary } from "../api/system";
 import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
+import { schedulerEvidence, WaveEvidence } from "./wave-evidence";
 
 export interface SystemOverviewRightProps {
 	readonly health: SystemDataHealth;
@@ -80,8 +81,7 @@ export function SystemOverviewRight({
 				}
 			: null;
 
-	const schedulerRunning = health.scheduler?.running && health.scheduler.alive;
-	const nextRun = schedulerRunning ? sessionDateTime(selectedWave?.next_run_at ?? "") : null;
+	const scheduler = schedulerEvidence(health.scheduler);
 	const targetData = selectedWave?.expected_business_date
 		? `${selectedWave.expected_business_date} 的数据`
 		: "本批数据";
@@ -116,23 +116,7 @@ export function SystemOverviewRight({
 							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
 						</p>
 					)}
-					{selectedWave.failed_datasets?.length ? (
-						<p className="mt-1 wrap-anywhere text-(--status-warn-fg)">
-							失败表 {selectedWave.failed_datasets.join("、")}
-						</p>
-					) : null}
-					{!nextRun && (
-						<p className="mt-1 text-(--text-secondary)">
-							{!health.scheduler
-								? "调度状态待核"
-								: !health.scheduler.running
-									? "调度已停止"
-									: !health.scheduler.alive
-										? "调度心跳异常"
-										: "调度运行中"}{" "}
-							· 未取得下次运行时间。刷新后核对心跳与任务记录。
-						</p>
-					)}
+					<WaveEvidence health={health} wave={selectedWave} />
 					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
 						<div>
 							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
@@ -154,7 +138,7 @@ export function SystemOverviewRight({
 							</span>
 						</div>
 						<div>
-							下次目标 <span className="text-(--text-primary)">{nextRun ?? "待核"}</span>
+							目标数据日 <span className="text-(--text-primary)">{selectedWave.expected_business_date ?? "待核"}</span>
 						</div>
 						<div>
 							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
@@ -209,11 +193,7 @@ export function SystemOverviewRight({
 					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-1.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
-							<StatusBadge
-								label={!health.scheduler.running ? "已停止" : health.scheduler.alive ? "运行中" : "心跳异常"}
-								variant={schedulerRunning ? "healthy" : "critical"}
-								size="sm"
-							/>
+							<StatusBadge label={scheduler.status} variant={scheduler.verified ? "healthy" : "critical"} size="sm" />
 						</div>
 						<p className="mt-1 font-data tabular-nums text-(--text-secondary)">
 							心跳 {formatIsoShort(health.scheduler.heartbeat_at)} · {health.scheduler.timezone} · 当前{" "}

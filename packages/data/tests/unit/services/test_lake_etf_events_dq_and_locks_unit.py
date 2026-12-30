@@ -2401,8 +2401,10 @@ def test_separate_repurchase_plans_never_merge_on_equal_expiry(
 
 
 @pytest.mark.unit
-def test_same_page_identical_unlock_lots_are_not_evidence_of_a_split(
+@pytest.mark.parametrize("other_ratio", [2.5, 2.6, None])
+def test_same_key_repeated_unlock_quantity_is_not_evidence_of_a_split(
     tmp_path: Path,
+    other_ratio: float | None,
 ) -> None:
     store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
@@ -2417,13 +2419,13 @@ def test_same_page_identical_unlock_lots_are_not_evidence_of_a_split(
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             return pl.DataFrame(
                 {
-                    "ts_code": ["000001.SZ"] * 3,
-                    "ann_date": ["20260501"] * 3,
-                    "float_date": ["20260601"] * 3,
-                    "float_share": [50, 50, 50],
-                    "float_ratio": [2.5] * 3,
-                    "holder_name": ["甲", "甲", "乙"],
-                    "share_type": ["首发"] * 3,
+                    "ts_code": ["000001.SZ"] * 5,
+                    "ann_date": ["20260501"] * 5,
+                    "float_date": ["20260601"] * 5,
+                    "float_share": [50, 50, 50, 0, 0],
+                    "float_ratio": [2.5, other_ratio, 2.5, 0.0, 0.0],
+                    "holder_name": ["甲", "甲", "乙", "丙", "丙"],
+                    "share_type": ["首发"] * 5,
                 }
             )
 
@@ -2436,8 +2438,9 @@ def test_same_page_identical_unlock_lots_are_not_evidence_of_a_split(
     )
     fields = ["unlock_shares", "unlock_share_ratio"]
     assert result.sort("holder_name").select(fields).rows() == [
-        (50.0, 0.025),
-        (None, None),
+        (0.0, 0.0),  # 丙: genuine zero
+        (50.0, 0.025),  # 乙: independent holder of an equal quantity
+        (None, None),  # 甲: both records claim the same quantity
     ]
     assert aggregate_share_float_by_unlock_date(result).select(fields).row(0) == (
         None,
@@ -2523,3 +2526,28 @@ def test_repurchase_terminal_tie_keeps_both_disclosures_in_either_order(
             ("1:repurchase:1", "完成", None, True),
             ("1:repurchase:2", "实施", 20.0, False),
         }
+
+
+@pytest.mark.unit
+def test_unlock_repeated_quantity_with_bracket_variants_keeps_both_names() -> None:
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "unlock_date": [date(2027, 3, 1)] * 2,
+            "ann_date": [date(2024, 2, 29)] * 2,
+            "holder_name": ["甲(有限合伙)", "甲\uff08有限合伙\uff09"],
+            "share_type": ["首发原始股"] * 2,
+            "unlock_shares": [100.0, 100.0],
+            "unlock_share_ratio": [0.024, 0.026],
+        }
+    )
+    for ordered in (rows, rows.reverse()):
+        day = aggregate_share_float_by_unlock_date(ordered).row(0, named=True)
+        assert day["unlock_shares"] is None
+        assert day["unlock_share_ratio"] is None
+        assert set(day["holder_name"].split("、")) == set(rows["holder_name"])
+    independent = rows.with_columns(
+        pl.Series("holder_name", ["甲(一)", "甲\uff08二\uff09"])
+    )
+    day = aggregate_share_float_by_unlock_date(independent)
+    assert day.select("unlock_shares", "unlock_share_ratio").row(0) == (200, 0.05)

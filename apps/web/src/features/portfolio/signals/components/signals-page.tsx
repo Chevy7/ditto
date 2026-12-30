@@ -953,6 +953,7 @@ function SignalsPageSession({
 						reviewError={wb.reviewError}
 						awaitingReceipt={wb.batchAwaitingReceipt}
 						accountId={effectiveManualId}
+						accountName={wb.activeManualAccountName}
 						signalDate={signalDate}
 						selectedCount={wb.selectedBatchItems.length}
 						simulation={wb.batchSimResult}

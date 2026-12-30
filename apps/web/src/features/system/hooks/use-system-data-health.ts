@@ -1,5 +1,6 @@
 import { type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { isRejectedWrite } from "@/api/errors";
 import { useQueryClockStore } from "@/features/shell";
 import {
 	type AlertPreferencesUpdateRequest,
@@ -22,6 +23,7 @@ import {
 } from "../api/system";
 import type { DataHealthSyncState } from "../model/dataset-cache-invalidation";
 import { systemDataHealthKeys, systemQueries } from "../queries/system-queries";
+import { useUnconfirmedWaves } from "../stores/wave-inspection-store";
 
 export { systemDataHealthKeys };
 
@@ -139,14 +141,24 @@ export function useSystemDataHealth(options?: { readonly refetchOnMount: "always
 	return query;
 }
 
+const manualWave = { mutationKey: ["system", "trigger-wave"] as const };
+
 export function useSystemTriggerWaveMutation() {
 	const queryClient = useQueryClient();
-	return useMutation({
+	const isPending = useIsMutating(manualWave) > 0;
+	const { mutate } = useMutation({
+		...manualWave,
 		mutationFn: (request: TriggerWaveActionRequest) => triggerSystemWave(request),
+		onError: (error, { wave }) => {
+			if (!isRejectedWrite(error)) {
+				useUnconfirmedWaves.setState((waves) => [...new Set([...waves, wave])], true);
+			}
+		},
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
 		},
 	});
+	return { mutate, isPending };
 }
 
 export function useSystemRefetchMutation() {

@@ -436,6 +436,21 @@ class PortfolioNettingCoordinator:
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._rebuilder = AccountLedgerRebuilder()
 
+    def _packages_for_netting(
+        self,
+        target_date: date,
+        current: dict[str, EodSignalPackage],
+        *,
+        is_partial_emission: bool,
+    ) -> dict[str, EodSignalPackage]:
+        if not is_partial_emission:
+            return current
+        # Earlier batches may already have published some members for this day.
+        packages = dict(current)
+        for existing in self._signal_store.list_by_date(target_date):
+            packages.setdefault(existing.strategy_id, existing)
+        return packages
+
     def generate_active_portfolio_packages(
         self,
         *,
@@ -451,10 +466,12 @@ class PortfolioNettingCoordinator:
         target_date = clock.as_of_date
         if clock != QueryClock.post_close(target_date):
             raise AppProcessError("组合收盘信号只能使用盘后业务时钟。")
-        hydrated_pkgs = dict(pkg_by_strategy)
-        if is_partial_emission:
-            for existing_pkg in self._signal_store.list_by_date(target_date):
-                hydrated_pkgs.setdefault(existing_pkg.strategy_id, existing_pkg)
+        portfolios = self._portfolio_store.list_all(status="active")
+        if not portfolios:
+            return ()
+        hydrated_pkgs = self._packages_for_netting(
+            target_date, pkg_by_strategy, is_partial_emission=is_partial_emission
+        )
         intended_date = next_session_date(self._reference_store, target_date)
         now = self._clock_fn()
         inst_meta = {
@@ -463,7 +480,7 @@ class PortfolioNettingCoordinator:
         ind_map = load_industry_map(self._lake_query, clock)
         netted_packages: list[EodSignalPackage] = []
         first_block: AppProcessError | None = None
-        for portfolio in self._portfolio_store.list_all(status="active"):
+        for portfolio in portfolios:
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             if is_partial_emission and not all(
                 sid in hydrated_pkgs for sid in enabled_sids

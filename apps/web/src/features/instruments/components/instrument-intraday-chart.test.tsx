@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -19,6 +20,7 @@ vi.mock("@/components/chart", async () => {
 			series,
 			referenceLines,
 			volumeProfile,
+			offsetBracket,
 			identity,
 		}: {
 			readonly chartId: string;
@@ -28,13 +30,21 @@ vi.mock("@/components/chart", async () => {
 			readonly series: readonly { readonly bars: readonly { readonly close: number | null }[] }[];
 			readonly referenceLines?: readonly unknown[];
 			readonly volumeProfile?: unknown;
-			readonly identity: { readonly period?: string | null };
+			readonly offsetBracket?: { readonly label: string } | null;
+			readonly identity: {
+				readonly period?: string | null;
+				readonly dataSourceName: string;
+				readonly asOfIso?: string | null;
+			};
 		}) => (
 			<div
 				data-testid={`mock-cockpit-${chartId}`}
 				data-aria={ariaLabel}
 				data-export={exportName}
+				data-export-source={identity.dataSourceName}
+				data-export-time={identity.asOfIso}
 				data-time-visible={String(Boolean(timeVisible))}
+				data-bracket={offsetBracket?.label}
 				data-period={identity.period ?? ""}
 				data-bar-count={String(series[0]?.bars.length ?? 0)}
 				data-last-close={series[0]?.bars.at(-1)?.close}
@@ -53,6 +63,7 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	server.resetHandlers();
 	useQueryClockStore.getState().reset();
 });
@@ -62,6 +73,69 @@ beforeEach(() => {
 });
 
 describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallback", () => {
+	it("switches a live plan to historical pre-open without borrowing the live order book or the same-day bar", async () => {
+		const day = "2026-12-15";
+		vi.spyOn(Date, "now").mockReturnValue(Date.parse(`${day}T14:55:00+08:00`));
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				HttpResponse.json({
+					data: {
+						snapshot: {
+							account_id: "manual-a",
+							account_kind: "manual",
+							as_of: "2026-12-14",
+							ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+						},
+					},
+				}),
+			),
+		);
+		useQueryClockStore.getState().setLiveBoundary(day, "PRE_OPEN");
+		const plan = await upsertSignalPlan({
+			plan_id: "pm-stock",
+			signal_id: "smic",
+			account_id: "manual-a",
+			signal_date: day,
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: day,
+			instrument_id: 1000001,
+			side: "buy",
+			planned_shares: 1600,
+			plan_price: 94.8,
+			stop_price: 87.4,
+		});
+		renderWithQuery(
+			<InstrumentChartView
+				id="1000001"
+				source="signals"
+				planId={plan.plan_id}
+				planVersion={plan.plan_version}
+				accountId={plan.account_id}
+				initialPeriod="15m"
+				observeDate={day}
+			/>,
+		);
+		const basis = await screen.findByTestId("chart-quote-basis");
+		await waitFor(() => expect(basis).toHaveTextContent("计划用价 94.80"));
+		await waitFor(() => expect(basis).toHaveTextContent("12-15 15:00"));
+		const chart = screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		await screen.findByTestId("order-book-depth-ladder");
+		expect(chart).toHaveAttribute("data-bracket", "偏离 +1.50%");
+		expect(basis).toHaveTextContent("盘中参考 · 15m 12-15 15:00 96.22 · 未完柱");
+		expect(basis).toHaveTextContent("采集 12-15 14:55");
+		expect(chart).toHaveAttribute("data-export-source", expect.stringContaining("盘中参考 · 未完柱"));
+		expect(chart).toHaveAttribute("data-export-time", "2026-12-15T14:55:00+08:00");
+		await act(async () => useQueryClockStore.getState().enterHistorical(day, "PRE_OPEN"));
+		await waitFor(() => expect(basis).toHaveTextContent("历史盘前 · 15m 12-14 15:00"));
+		expect(basis).not.toHaveTextContent("12-15 15:00");
+		await waitFor(() => expect(basis).toHaveTextContent("计划用价 94.80 · 依据 12-14"));
+		expect(screen.queryByTestId("order-book-depth-ladder")).toBeNull();
+		const history = screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		expect(history).toHaveAttribute("data-export-source", expect.stringContaining("历史盘前 · 已完柱"));
+		expect(history).toHaveAttribute("data-export-time", "2026-12-14T07:00:00Z");
+		expect(history).toHaveAttribute("data-bracket", "偏离 +1.50%");
+	});
+
 	it.each([
 		["2026-12-25", "PRE_OPEN", "PRE_OPEN"],
 		["2026-12-25", "POST_CLOSE", "POST_CLOSE"],
@@ -170,6 +244,9 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 		expect(basis).toHaveTextContent("未复权");
 		expect(basis).toHaveTextContent(complete ? "已完柱" : "未完柱");
 		if (layout === "1+2") {
+			const aux = screen.getByTestId("mock-cockpit-instrument-multi-intraday-1000004");
+			expect(aux).toHaveAttribute("data-export-time", "2026-12-25T07:00:00Z");
+			expect(aux).toHaveAttribute("data-export-source", expect.stringContaining("盘中参考 · 已完柱"));
 			await userEvent.setup().click(screen.getByTestId("instrument-bar-replay-toggle"));
 			expect(screen.queryByTestId("chart-quote-basis")).not.toBeInTheDocument();
 			expect(screen.queryByTestId("mock-cockpit-instrument-multi-intraday-1000004")).not.toBeInTheDocument();

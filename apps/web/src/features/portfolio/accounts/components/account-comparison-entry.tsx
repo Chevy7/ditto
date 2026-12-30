@@ -47,7 +47,7 @@ export function AccountComparisonEntry({
 			data-testid={`account-comparison-entry-${kind}`}
 			className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1 text-xs font-medium text-(--color-foreground) hover:bg-(--interaction-hover-subtle-bg)"
 		>
-			进入三账户比较（当前：{label}）
+			进入三账户比较（{label} · 需历史数据版本）
 		</a>
 	);
 }

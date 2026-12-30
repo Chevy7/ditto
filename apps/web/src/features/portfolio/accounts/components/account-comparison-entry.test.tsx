@@ -24,6 +24,7 @@ describe("AccountComparisonEntry（票 777）", () => {
 		);
 		expect(link).toHaveTextContent("进入三账户比较");
 		expect(link).toHaveTextContent("模拟账户");
+		expect(link).toHaveTextContent("需历史数据版本");
 		expect(link.tagName).toBe("A");
 	});
 });

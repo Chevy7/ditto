@@ -57,6 +57,9 @@ from ditto_application.processes.execution.portfolio_netting import (
     carry_forward_signal_package,
     is_strategy_rebalance_due,
 )
+from ditto_application.processes.execution.signal_readiness_gate import (
+    confirmed_next_session,
+)
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
@@ -72,7 +75,6 @@ from ditto_application.processes.strategy._joint_backtest_loader import (
 )
 from ditto_application.processes.strategy.service import (
     StrategyService,
-    confirmed_next_session,
 )
 
 __all__ = [

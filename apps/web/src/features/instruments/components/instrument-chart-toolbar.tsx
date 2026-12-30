@@ -193,12 +193,12 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 			data-info-unit="instrument-chart-toolbar"
 			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-sm"
 		>
-			{/* Row 1 (<= 32px): Live/close prices, sources and the active decision */}
+			{/* Keep each context readable when quotes and their clocks need a second line. */}
 			<div
 				data-testid="instrument-chart-toolbar-row1"
 				className="flex min-h-7 flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap bg-(--surface-strip) px-3 py-0"
 			>
-				<div className="flex shrink-0 flex-nowrap items-center gap-2.5">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
 					{isHalted && (
 						<span
 							data-testid="chart-persistent-halt-indicator"
@@ -209,7 +209,10 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 					)}
 
 					{props.quoteComparison ? (
-						<span data-testid="chart-quote-basis" className="font-data text-sm text-(--text-primary) tabular-nums">
+						<span
+							data-testid="chart-quote-basis"
+							className="font-data text-sm whitespace-normal text-(--text-primary) tabular-nums"
+						>
 							{props.quoteComparison}
 						</span>
 					) : (

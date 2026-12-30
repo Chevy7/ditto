@@ -277,12 +277,18 @@ export const intradayHandlers: RequestHandler[] = [
 		const adjustment = (url.searchParams.get("adjustment") ?? "none") as MockIntradayBarsInput["adjustment"];
 		const clockMode = (url.searchParams.get("clock_mode") ?? "live") as MockIntradayBarsInput["clock_mode"];
 		const overlays = url.searchParams.getAll("overlays");
+		const day = url.searchParams.get("as_of_date");
+		// The backend applies clock_daily_end_bound before reading the minute cache.
+		const cutoff =
+			day && url.searchParams.get("phase") === "PRE_OPEN"
+				? new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10)
+				: day;
 		return HttpResponse.json({
 			data: buildMockIntradayBars({
 				instrument_id: Number(params["instrument_id"]),
 				period,
 				adjustment,
-				as_of_date: url.searchParams.get("as_of_date"),
+				as_of_date: cutoff,
 				clock_mode: clockMode,
 				overlays,
 			}),

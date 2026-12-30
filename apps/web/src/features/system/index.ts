@@ -25,6 +25,7 @@ export {
 	type SystemSettingsPageProps,
 } from "./components/settings-page";
 export { SystemPage } from "./components/system-page";
+export { WaveInspectionSummary } from "./components/wave-evidence";
 export {
 	systemDataHealthKeys,
 	useSystemBackupSqliteMutation,

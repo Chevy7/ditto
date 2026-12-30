@@ -55,10 +55,11 @@ def _seed_lake(state_root: Path) -> list[date]:
     writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     days = _trading_days(date(2025, 2, 10), 45)
-    open_set = set(days)
+    open_set = set(_trading_days(days[0], len(days) + 1))
     cal_rows: list[tuple[date, bool]] = []
     cur = days[0]
-    while cur <= days[-1]:
+    end = max(open_set)
+    while cur <= end:
         cal_rows.append((cur, cur in open_set))
         cur += timedelta(days=1)
     ref_store.upsert_trading_calendar("SSE", cal_rows)

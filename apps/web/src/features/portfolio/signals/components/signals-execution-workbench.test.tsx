@@ -676,6 +676,7 @@ describe("Reopening a dated signal", () => {
 		const props = {
 			reviewError: null,
 			accountId: origin.accountId,
+			accountName: "账户乙",
 			signalDate: origin.signalDate,
 			selectedCount: 1,
 			simulation: null,
@@ -690,13 +691,16 @@ describe("Reopening a dated signal", () => {
 	}
 
 	it.each([
-		[253038, 300, 4, "先买缺口 ¥2,310.00", "当前范围 ¥72,520.00"],
-		[285108, 0, 4, "先买后余 ¥29,760.00", "当前范围 ¥72,520.00"],
-		[285108, 0, 2, "先买后余 ¥130,788.00", "当前范围 ¥173,548.00"],
+		[253038, 300, 4, false, "先买缺口 ¥2,310.00", "当前范围 ¥72,520.00"],
+		[285108, 0, 4, false, "先买后余 ¥29,760.00", "当前范围 ¥72,520.00"],
+		[285108, 0, 2, false, "先买后余 ¥130,788.00", "当前范围 ¥173,548.00"],
+		[253038, 300, 4, true, "先买缺口 ¥2,310.00", "当前范围 · 试算可用 ¥29,760.00"],
+		[285108, 0, 4, true, "先买后余 ¥29,760.00", "当前范围 · 试算可用 ¥29,760.00"],
 	] as const)(
-		"reads %i cash with %i pending and %i rows before hypothetical sale proceeds",
-		async (cash, pending, count, balance, total) => {
+		"reads %i cash with %i pending and %i rows (exclude remaining=%s) before hypothetical sale proceeds",
+		async (cash, pending, count, excluded, balance, total) => {
 			const { props } = draftSnapshot();
+			const account = pending ? "manual-b" : "manual-d";
 			const items = [
 				{
 					instrument_id: 603501,
@@ -704,6 +708,8 @@ describe("Reopening a dated signal", () => {
 					ticker: "603501.SH",
 					side: "sell" as const,
 					plan_price: 106.9,
+					plan_id: "sale",
+					expected_plan_version: pending ? 2 : 3,
 					planned_shares: 700,
 					booked_shares: 300 - pending,
 					confirmed_pending_shares: pending,
@@ -736,7 +742,7 @@ describe("Reopening a dated signal", () => {
 				},
 			]
 				.slice(0, count)
-				.map((item) => ({ ...item, exclude_unconfirmed_remaining: false }));
+				.map((item) => ({ ...item, exclude_unconfirmed_remaining: item.side === "sell" && excluded }));
 			const simulation = await batchSimulateSignals({
 				starting_cash: cash,
 				total_equity: 350000,
@@ -746,7 +752,9 @@ describe("Reopening a dated signal", () => {
 			render(
 				<SignalBatchSimulationPanel
 					{...props}
-					simulation={simulation}
+					accountId={account}
+					accountName={pending ? "账户乙" : "账户丁"}
+					simulation={{ ...simulation, account_id: account, as_of_date: "2026-12-15", phase: "PRE_OPEN" }}
 					selectedCount={count}
 					batchItems={items}
 					batchLines={items.map((item) => ({
@@ -760,9 +768,46 @@ describe("Reopening a dated signal", () => {
 			const panel = screen.getByTestId("signals-batch-panel");
 			expect(panel).toHaveTextContent(balance);
 			expect(panel).toHaveTextContent(total);
-			expect(panel).toHaveTextContent(/账本可用.*先买.*当前范围.*未应用预览/);
+			expect(panel).toHaveTextContent(pending ? /账户乙.*12-15 盘前.*账本可用/ : /账户丁.*12-15 盘前.*账本可用/);
+			expect(panel).toHaveTextContent(pending ? /韦尔股份.*v2.*待登记 300 股/ : /韦尔股份.*v3.*已登记 300 股/);
+			expect(panel).toHaveTextContent(/账本可用.*先买.*当前范围/);
+			if (excluded) {
+				expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+				expect(panel).toHaveTextContent("已暂不计入 400 股");
+				expect(screen.getByTestId("batch-headline")).toHaveTextContent(pending ? / · 含假设卖款$/ : / · 不含假设卖款$/);
+			} else expect(panel).toHaveTextContent("未应用预览");
 		},
 	);
+
+	it("never labels an independent cash assumption as the available ledger balance", async () => {
+		const { props } = draftSnapshot();
+		const items = [
+			{
+				instrument_id: 688981,
+				name: "中芯国际",
+				ticker: "688981.SH",
+				side: "buy" as const,
+				plan_price: 96.45,
+				planned_shares: 1600,
+				exclude_unconfirmed_remaining: false,
+			},
+		];
+		const simulation = await batchSimulateSignals({ starting_cash: 285108, total_equity: 350000, items });
+		render(
+			<SignalBatchSimulationPanel
+				{...props}
+				accountId=""
+				accountName="未选择 Manual 账户"
+				batchItems={items}
+				simulation={simulation}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const panel = screen.getByTestId("signals-batch-panel");
+		expect(panel).toHaveTextContent("假设资金 · 试算起点 ¥285,108.00");
+		expect(panel).not.toHaveTextContent("账本可用");
+		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
+	});
 
 	it("locates a missing fourth price without inventing a 10 yuan fill or permitting a partial basket", async () => {
 		const rows = [12, 24, 30, 0].map((price, index) => ({

@@ -732,6 +732,9 @@ def test_wave2_defensive_etf_requires_a_visible_close_before_saving(
             ),
         )
         before = date(2025, 2, 7)
+        fx.reference_store.upsert_trading_calendar(
+            "SSE", [(before + timedelta(days=i), i == 0) for i in range(3)]
+        )
         with pytest.raises(AppProcessError, match="9001") as err:
             fx.wave2.generate_signal_package(spec, signal_date=before)
         assert err.value.details["signal_date"] == before.isoformat()
@@ -1238,6 +1241,45 @@ def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
 
 
 @pytest.mark.pit
+def test_wave2_requires_a_complete_calendar_before_publishing(tmp_path: Path) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, start=date(2025, 9, 29), num_days=3)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        day = daily.signal_date
+        fx.reference_store.upsert_trading_calendar("SSE", [(fx.days[2], False)])
+        spec = _make_spec(
+            "holiday-cash", regime=RegimeExitBlock(macro_regime_filter="defensive_cash")
+        )
+
+        def net() -> tuple[EodSignalPackage, ...]:
+            return auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(day),
+                pkg_by_strategy={daily.strategy_id: daily},
+            )
+
+        # No following session, then a later open with a hole in the holiday.
+        reopen = date(2025, 10, 9)
+        for next_open in (None, reopen):
+            if next_open:
+                fx.reference_store.upsert_trading_calendar("SSE", [(next_open, True)])
+            with pytest.raises(AppProcessError, match="下一交易日"):
+                net()
+            with pytest.raises(AppProcessError, match="下一交易日"):
+                fx.wave2.generate_signal_package(spec, signal_date=day)
+            assert fx.signal_store.list_by_date(day) == ()
+        fx.reference_store.upsert_trading_calendar(
+            "SSE", [(date(2025, 10, d), False) for d in range(2, 9)]
+        )
+        cash = fx.wave2.generate_signal_package(spec, signal_date=day)
+        assert not cash.items
+        assert cash.intended_trade_date == reopen
+        (netted,) = net()
+        assert netted.intended_trade_date == reopen
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
 def test_netting_never_promotes_pre_open_to_post_close(tmp_path: Path) -> None:
     fx = _seed_cross_asset_lake(tmp_path, num_days=3)
     try:
@@ -1646,5 +1688,22 @@ def test_wave2_on_eod_signal_ready_exercises_kill_switch_and_gates_buys(
         assert saved_pkgs[0].regime_active is False
         assert "kill_switch" in saved_pkgs[0].regime_note
         assert all(item.direction != "buy" for item in saved_pkgs[0].items)
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
+def test_empty_portfolio_run_does_not_require_a_future_session(tmp_path: Path) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, _, _, daily = _netting_example(fx, weekly_first=True)
+        assert SQLiteStrategyPortfolioStore(fx.pools[0]).delete("mixed")
+        assert (
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(fx.days[-1]),
+                pkg_by_strategy={daily.strategy_id: daily},
+            )
+            == ()
+        )
     finally:
         fx.close()

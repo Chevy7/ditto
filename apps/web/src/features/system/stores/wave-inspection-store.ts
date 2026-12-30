@@ -4,3 +4,6 @@ import type { WaveHealthSummary } from "../api/system";
 // Tab-local, independent of server cache eviction. Never an action date.
 type Inspection = Pick<WaveHealthSummary, "wave" | "expected_business_date" | "schedule_time_shanghai">;
 export const useWaveTarget = create<Inspection | null>(() => null);
+
+// A lost manual receipt outlives its banner and the page that sent the request.
+export const useUnconfirmedWaves = create<readonly string[]>(() => []);

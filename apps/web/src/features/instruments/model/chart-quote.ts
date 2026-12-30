@@ -14,7 +14,8 @@ export function chartQuoteComparison(input: {
 	readonly intraday: IntradayBarsResponseModel | undefined;
 	readonly minutePeriod: string;
 	readonly digits: number;
-	readonly plan: number | string | null | undefined;
+	readonly plan: { readonly plan_price: number | string; readonly basis_close_date?: string | null | undefined } | null;
+	readonly minuteLabel: string;
 	readonly dailyState: "loading" | "error" | "settled";
 	readonly staleDaily: boolean;
 	readonly minuteState: "loading" | "error" | "settled";
@@ -30,10 +31,15 @@ export function chartQuoteComparison(input: {
 					: "日线缺失";
 	const last = intraday?.bars?.at(-1);
 	const end = last ? formatBarTimestamp(Date.parse(last.bar_end) / 1000, true) : "";
+	const fetched =
+		intraday && !last?.is_complete ? formatBarTimestamp(Date.parse(intraday.fetched_at) / 1000, true) : "";
 	const minute =
 		last && end && intraday
-			? `${intraday.period} ${end} ${last.close.toFixed(digits)} · ${last.is_complete ? "已完柱" : "未完柱"} · ${intraday.source === "cache" ? "本地缓存" : intraday.source} ${adjustment(intraday.adjustment)}`
+			? `${input.minuteLabel} · ${intraday.period} ${end} ${last.close.toFixed(digits)} · ${last.is_complete ? "已完柱" : "未完柱"}${fetched ? ` · 采集 ${fetched}` : ""} · ${intraday.source === "cache" ? "本地缓存" : intraday.source} ${adjustment(intraday.adjustment)}`
 			: `${input.minutePeriod} ${input.minuteState === "loading" ? "读取中" : input.minuteState === "error" ? "分钟读取失败" : "缺分钟数据"}`;
-	const plan = input.plan != null ? `计划用价 ${formatLevelPrice(Number(input.plan), digits)}` : "无计划用价";
+	const plan =
+		input.plan != null
+			? `计划用价 ${formatLevelPrice(Number(input.plan.plan_price), digits)} · 依据 ${input.plan.basis_close_date?.slice(5) ?? "待核"}`
+			: "无计划用价";
 	return `${day}　${minute}　${plan}`;
 }

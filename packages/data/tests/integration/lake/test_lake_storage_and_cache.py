@@ -469,6 +469,38 @@ def test_unlock_late_revisions_close_all_rows_at_the_next_distinct_open(
 
 
 @pytest.mark.integration
+def test_unlock_rebuild_rejects_a_split_duplicate_even_for_one_large_instrument(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    # A single security spans more than one row group. Its first and last
+    # disclosures have the same nullable PK despite a different visible date.
+    size = 131_073
+    holders = pl.int_range(0, size, eager=True).cast(pl.String)
+    rows = (
+        pl.DataFrame({"holder_name": holders})
+        .join(_unlock(10).drop("holder_name"), how="cross")
+        .with_columns(
+            pl.lit(None, dtype=pl.String).alias("share_type"),
+            pl.col("holder_name").alias("event_key"),
+        )
+    )
+    committed = writer.write_partition(_UNLOCK, rows)
+    assert committed.row_count == size
+    duplicate = rows.head(1).with_columns(
+        pl.lit(date(2026, 12, 18)).alias("available_date")
+    )
+    for batch in (pl.concat([rows, duplicate]), pl.concat([duplicate, rows])):
+        with pytest.raises(ValueError, match="1 duplicates"):
+            writer.write_partition(_UNLOCK, batch)
+    assert store.latest_generation_id() == committed.lake_generation_id
+    assert store.latest_partition_checksums(_UNLOCK) == {
+        "all": committed.checksum_sha256
+    }
+
+
+@pytest.mark.integration
 def test_unlock_drift_counts_whole_instruments_at_unequal_partition_boundaries(
     tmp_path: Path,
 ) -> None:

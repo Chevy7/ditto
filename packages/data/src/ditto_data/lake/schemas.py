@@ -19,7 +19,7 @@ from typing import Final
 import polars as pl
 
 from ditto_data.lake.contracts import LAKE_FIELD_CONTRACTS
-from ditto_data.lake.layout import get_lake_dataset_spec
+from ditto_data.lake.layout import LAKE_PARQUET_ROW_GROUP_SIZE, get_lake_dataset_spec
 
 __all__ = [
     "ENUM_ALLOWED_VALUES",
@@ -212,8 +212,20 @@ def _validate_primary_keys(
                     + f"{col!r} contains null values"
                 )
                 raise ValueError(msg)
-    # Count exact composite keys without materializing every distinct row.
-    unique_count = aligned.select(pl.struct(pk_cols).n_unique()).item()
+    # Unlocks have millions of five-part keys with two variable-width fields.
+    # After sorting, count exact keys one batch at a time. Never split a security,
+    # even if its rows alone span multiple groups or have different visible dates.
+    distinct = pl.struct(pk_cols).n_unique()
+    remaining = aligned
+    unique_count = 0
+    if dataset_key == "corp_share_unlock_events" and not allow_null_pk:
+        block = LAKE_PARQUET_ROW_GROUP_SIZE
+        while remaining.height > block:
+            instruments = remaining["instrument_id"]
+            end = instruments.search_sorted(instruments[block - 1], side="right")
+            unique_count += remaining.head(end).select(distinct).item()
+            remaining = remaining.slice(end)
+    unique_count += remaining.select(distinct).item()
     if unique_count != aligned.height:
         msg = (
             f"L1 DQ reject for {dataset_key!r}: duplicate primary key rows "
@@ -271,12 +283,16 @@ def validate_and_align_frame(
                 pl.col("taxonomy").fill_null("ths").alias("taxonomy")
             )
         _validate_enum_domains(dataset_key, aligned)
+        sort_cols = [col for col in spec.sort_columns if col in aligned.columns]
+        unlocks = dataset_key == "corp_share_unlock_events"
+        # The committed partition is usually already in order. Check both
+        # columns before reusing it, including after an external replacement.
+        if unlocks and not aligned.select(sort_cols).to_struct("ordering").is_sorted():
+            aligned = aligned.sort(sort_cols)
         pk_cols = list(spec.primary_key_columns)
         _validate_primary_keys(
             dataset_key, aligned, pk_cols, allow_null_pk=allow_null_pk
         )
-
-    sort_cols = [col for col in spec.sort_columns if col in aligned.columns]
-    if sort_cols and aligned.height > 0:
-        aligned = aligned.sort(sort_cols)
+        if sort_cols and not unlocks:
+            aligned = aligned.sort(sort_cols)
     return aligned

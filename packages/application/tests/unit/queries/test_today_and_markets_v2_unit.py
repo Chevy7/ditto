@@ -1002,6 +1002,7 @@ def test_industry_overview_keeps_full_denominators_and_ties_at_24(
     assert overview.advancing_formal_count == 1
     assert overview.unclassified_summary is not None
     assert overview.unclassified_summary.stock_count == 1
+    assert overview.unclassified_summary.sample_tickers == ("600028.SH",)
     assert [g.industry_code for g in overview.industries] == [
         f"{801000 + i}.SI" for i in [1, *range(25, 2, -1)]
     ]
@@ -1159,6 +1160,20 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     assert hm.unclassified_summary is not None
     assert hm.unclassified_summary.stock_count == 2
     assert hm.effective_formal_count == len(hm.industries)
+
+    # A warm overview must not pin old names or reuse truncated industry rows.
+    assert c_map[1].name == "活跃股A"
+    store.upsert_instruments(
+        [InstrumentMasterRow(1, "600001.SH", "600001", "已更名", "stock", "SSE")]
+    )
+    refreshed = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
+    renamed = next(
+        item
+        for group in refreshed.industries
+        for item in group.constituents
+        if item.instrument_id == 1
+    )
+    assert (renamed.name, renamed.ticker) == ("已更名", "600001.SH")
 
 
 @pytest.mark.unit
@@ -2303,6 +2318,8 @@ def test_alfred_future_obs_date_and_etf_rotation_dual_phase_pit_sentinels(
     )
     pre_rot = svc.get_etf_rotation(clock=QueryClock.pre_open(date(2026, 6, 3)))
     post_rot = svc.get_etf_rotation(clock=QueryClock.post_close(date(2026, 6, 3)))
+    assert svc.get_etf_rotation(clock=pre_rot.clock, overview=True) == pre_rot
+    assert svc.get_etf_rotation(clock=post_rot.clock, overview=True) == post_rot
     assert pre_rot.trade_date == date(2026, 6, 2)
     assert post_rot.trade_date == date(2026, 6, 3)
     pre_item = next(

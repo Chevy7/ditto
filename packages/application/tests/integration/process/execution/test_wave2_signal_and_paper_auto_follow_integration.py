@@ -86,7 +86,19 @@ def _build_env(
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
     lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
-    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    # Cover weekends and the settlement session following the last execution.
+    next_open = _trading_days(days[-1], 2)[1]
+    open_days = {*days, next_open}
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (day, day in open_days)
+            for day in (
+                days[0] + timedelta(days=i)
+                for i in range((next_open - days[0]).days + 1)
+            )
+        ],
+    )
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
