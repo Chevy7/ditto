@@ -40,6 +40,7 @@ function sameFill(a: TradeReplayMetricsResponse, b: TradeReplayMetricsResponse) 
 	// An open position's exit price is a mark, not a fill.
 	return (
 		a.trade_id === b.trade_id &&
+		a.signal_id === b.signal_id &&
 		a.instrument_id === b.instrument_id &&
 		a.entry_date === b.entry_date &&
 		a.entry_price === b.entry_price &&
@@ -55,9 +56,10 @@ function useReplayVerification(rc: ReturnType<typeof useReviewCockpit>, cutoff: 
 	const { refetch: readCockpit } = rc.cockpitQuery;
 	const { refetch: readTrades } = rc.tradesQuery;
 	const account = rc.effectiveAccountId;
+	const directoryUnavailable = rc.activeDirectory.isError;
 	const hadClock = useRef(false);
 	useEffect(() => {
-		if (!cutoff) {
+		if (!cutoff || directoryUnavailable) {
 			if (hadClock.current) setState("checking");
 			return;
 		}
@@ -76,16 +78,17 @@ function useReplayVerification(rc: ReturnType<typeof useReviewCockpit>, cutoff: 
 		return () => {
 			current = false;
 		};
-	}, [account, cutoff, state, readCockpit, readTrades]);
-	const directoryUnavailable = !account && rc.failedDirectory;
-	const failed = state === "failed" || (state === "ready" && (rc.tradesQuery.isError || rc.cockpitQuery.isError));
+	}, [account, cutoff, directoryUnavailable, state, readCockpit, readTrades]);
+	// A response from another ledger or range cannot establish that the original fill disappeared.
+	const verified = Boolean(rc.cockpit && rc.tradeRecord);
+	const failed = state === "failed" || (state === "ready" && !verified);
 	const retry = () => {
-		if (directoryUnavailable) void directoryUnavailable.query.refetch();
+		if (directoryUnavailable) void rc.activeDirectory.refetch();
 		else setState("checking");
 	};
 	return {
 		verificationFailed: state === "failed",
-		paused: !account || !cutoff || state !== "ready" || !rc.cockpitQuery.isSuccess || !rc.tradesQuery.isSuccess,
+		paused: !account || !cutoff || directoryUnavailable || state !== "ready" || !verified,
 		retry: cutoff && (failed || directoryUnavailable) ? retry : undefined,
 		directoryUnavailable,
 	};

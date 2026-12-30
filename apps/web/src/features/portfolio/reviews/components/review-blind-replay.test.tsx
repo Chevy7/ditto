@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
 import { getStatusHint } from "@/lib/status-hint-bus";
 import { server } from "@/test/setup-msw";
+import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import * as replayApi from "../../api/blind-replay";
 import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { selectReplayTrade } from "../model/review-view-model";
@@ -540,56 +541,95 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			step.mockRestore();
 		}
 	});
-	it.each([{ trade_id: "replacement" }, { entry_price: 1501 }, { quantity: 50 }, { exit_price: 1530 }])(
-		"同钟恢复应重读原成交，撤销或重配 %o 不能继承草稿",
-		async (change) => {
-			const user = userEvent.setup();
-			const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-			const page = (failed: boolean) => (
-				<QueryClientProvider client={qc}>
-					<ReviewCockpitPage
-						clockSyncFailed={failed}
-						initialAccountId="manual-a"
-						initialStartDate="2026-10-01"
-						initialEndDate="2026-10-15"
-					/>
-				</QueryClientProvider>
-			);
-			useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
-			const view = render(page(false));
-			const open = await screen.findByTestId("review-open-blind-replay");
-			await waitFor(() => expect(open).toBeEnabled());
-			await user.click(open);
-			await screen.findByTestId("blind-replay-visible-bars");
-			view.rerender(page(true));
-			await user.click(screen.getByRole("button", { name: /退出盲测并放弃/ }));
-			expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
-			view.rerender(page(false));
-			await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
-			await user.click(screen.getByTestId("review-open-blind-replay"));
-			await screen.findByTestId("blind-replay-visible-bars");
-			view.rerender(page(true));
-			server.use(
-				http.get("/api/v1/portfolio/reviews/trades", () =>
-					HttpResponse.json({
-						data: {
-							account_id: "manual-a",
-							start_date: "2026-10-01",
-							end_date: "2026-10-15",
-							trades: [{ ...replayTrade, is_closed: true, exit_date: "2026-10-14", ...change }],
-							overlays_by_instrument: [],
-						},
-					}),
-				),
-			);
-			view.rerender(page(false));
-			expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
-			expect(await screen.findByText(/原成交或复盘范围已变化/)).toBeVisible();
-			expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
-			expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled();
-		},
-	);
-	it.each(["trades", "cockpit"])("重读 %s 失败保留判断，原笔核实成功才恢复", async (api) => {
+	it.each([
+		{ trade_id: "replacement" },
+		{ entry_price: 1501 },
+		{ quantity: 50 },
+		{ exit_price: 1530 },
+		{ signal_id: "other" },
+	])("同钟恢复应重读原成交，撤销或重配 %o 不能继承草稿", async (change) => {
+		const user = userEvent.setup();
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = (failed: boolean) => (
+			<QueryClientProvider client={qc}>
+				<ReviewCockpitPage
+					clockSyncFailed={failed}
+					initialAccountId="manual-a"
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+				/>
+			</QueryClientProvider>
+		);
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		const view = render(page(false));
+		const open = await screen.findByTestId("review-open-blind-replay");
+		await waitFor(() => expect(open).toBeEnabled());
+		await user.click(open);
+		await screen.findByTestId("blind-replay-visible-bars");
+		view.rerender(page(true));
+		await user.click(screen.getByRole("button", { name: /退出盲测并放弃/ }));
+		expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
+		view.rerender(page(false));
+		await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
+		await user.click(screen.getByTestId("review-open-blind-replay"));
+		await screen.findByTestId("blind-replay-visible-bars");
+		view.rerender(page(true));
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						trades: [
+							{ ...replayTrade, signal_id: "sig-20261015-600519", is_closed: true, exit_date: "2026-10-14", ...change },
+						],
+						overlays_by_instrument: [],
+					},
+				}),
+			),
+		);
+		view.rerender(page(false));
+		expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
+		expect(await screen.findByText(/原成交或复盘范围已变化/)).toBeVisible();
+		expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
+		expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled();
+	});
+	it("仅账户目录失联时，重试后也要重新核对账本中的原成交", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60000 } } });
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		render(
+			<QueryClientProvider client={qc}>
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
+		await user.click(screen.getByTestId("review-open-blind-replay"));
+		await screen.findByTestId("blind-replay-visible-bars");
+		server.use(http.get("/api/v1/portfolio/accounts", () => new HttpResponse(null, { status: 503 }), { once: true }));
+		await act(async () => {
+			await qc.refetchQueries({ queryKey: manualAccountsQueryOptions().queryKey, exact: true });
+		});
+		const retry = await screen.findByRole("button", { name: "重新核对原成交" });
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						trades: [],
+						overlays_by_instrument: [],
+					},
+				}),
+			),
+		);
+		await user.click(retry);
+		expect(await screen.findByText(/原成交或复盘范围已变化/)).toBeVisible();
+		expect(screen.queryByTestId("blind-replay-visible-bars")).toBeNull();
+	});
+	it.each(["trades", "cockpit", "错户", "错期"])("重读 %s 失败保留判断，原笔核实成功才恢复", async (api) => {
 		const user = userEvent.setup();
 		const clock = useQueryClockStore.getState();
 		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
@@ -608,7 +648,22 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			}),
 		);
 		server.use(
-			http.get(`/api/v1/portfolio/reviews/${api}`, () => new HttpResponse(null, { status: 503 }), { once: true }),
+			api === "错户" || api === "错期"
+				? http.get(
+						"/api/v1/portfolio/reviews/trades",
+						() =>
+							HttpResponse.json({
+								data: {
+									account_id: api === "错户" ? "manual-b" : "manual-a",
+									start_date: api === "错期" ? "2026-10-03" : "2026-10-01",
+									end_date: "2026-10-15",
+									trades: [],
+									overlays_by_instrument: [],
+								},
+							}),
+						{ once: true },
+					)
+				: http.get(`/api/v1/portfolio/reviews/${api}`, () => new HttpResponse(null, { status: 503 }), { once: true }),
 		);
 		act(() => clock.setLiveRefreshError(null));
 		const retry = await screen.findByRole("button", { name: "重新核对原成交" });
