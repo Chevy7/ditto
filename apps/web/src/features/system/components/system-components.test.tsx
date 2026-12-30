@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/test/setup-msw";
-import { useUnconfirmedWaves, useWaveTarget } from "../stores/wave-inspection-store";
+import { useUnconfirmedWaveStore, useWaveTargetStore } from "../stores/wave-inspection-store";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
 
@@ -23,8 +23,8 @@ function createWrapper() {
 }
 
 beforeEach(() => {
-	useWaveTarget.setState(null);
-	useUnconfirmedWaves.setState([], true);
+	useWaveTargetStore.setState(null);
+	useUnconfirmedWaveStore.setState([], true);
 	window.localStorage.clear();
 	document.documentElement.removeAttribute("data-theme");
 	document.documentElement.removeAttribute("data-density");
@@ -275,6 +275,80 @@ describe("SystemPage v2", () => {
 		fireEvent.click(screen.getByTestId("system-tab-drift"));
 		expect(await screen.findByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
+
+	it("shows the failing wave directly from settings without a prior system visit", async () => {
+		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+		const summary = await screen.findByRole("region", { name: "波次核对" });
+		expect(summary).toHaveTextContent("资金与情绪");
+		expect(summary).toHaveTextContent("ETF 净值");
+		expect(summary).toHaveTextContent("末次心跳");
+	});
+
+	it.each(["2026-10-16", null])(
+		"never clears an unknown receipt using a new or unknown target (original %s)",
+		async (original) => {
+			let day = original;
+			let writes = 0;
+			server.use(
+				http.get("/api/v1/system/data-health", () =>
+					HttpResponse.json({
+						data: {
+							overall_status: "degraded",
+							service_alive: true,
+							lake_initialized: true,
+							current_clock: { as_of_date: "2026-10-19", phase: "PRE_OPEN" },
+							scheduler: {
+								running: true,
+								alive: true,
+								heartbeat_at: "2026-10-19T00:47:00Z",
+								active_wave: null,
+								timezone: "Asia/Shanghai",
+							},
+							waves: [
+								{
+									wave: "wave4",
+									label: "盘前参考",
+									schedule_time_shanghai: "08:45",
+									expected_business_date: day,
+									latest_status: "success",
+									failed_datasets: [],
+									ready_datasets: 1,
+									total_datasets: 1,
+								},
+							],
+							datasets: [],
+							use_readiness: [],
+							upstream_sources: [],
+							anomalies: [],
+							drift_logs: [],
+							affected_uses: [],
+							sqlite_size_bytes: 1,
+							sqlite_budget_bytes: 2,
+							sqlite_within_budget: true,
+						},
+					}),
+				),
+				http.post("/api/v1/system/actions/trigger-wave", async ({ request }) => {
+					writes++;
+					expect(await request.json()).toEqual({ wave: "wave4" });
+					return HttpResponse.json({ detail: "lost" }, { status: 503 });
+				}),
+			);
+			const initial = render(<SystemPage />, { wrapper: createWrapper() });
+			fireEvent.click(await screen.findByTestId("system-trigger-wave-wave4"));
+			await screen.findByTestId("system-action-receipt");
+			initial.unmount();
+			if (original) day = "2026-10-19";
+			render(<SystemPage />, { wrapper: createWrapper() });
+			const start = await screen.findByTestId("system-trigger-wave-wave4");
+			fireEvent.click(screen.getByRole("button", { name: "核对 wave4 进度" }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "核对 wave4 进度" })).toBeEnabled());
+			expect(screen.queryByRole("button", { name: "已核实 wave4 未在执行" })).toBeNull();
+			expect(screen.getByText(/回执待核，原目标数据日/)).toHaveTextContent(original ?? "待核");
+			expect(start).toBeDisabled();
+			expect(writes).toBe(1);
+		},
+	);
 
 	it.each([
 		[403, "无权执行", "确认工作站入口与权限后再试"],

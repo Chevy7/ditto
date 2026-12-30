@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { systemDataHealthKeys, useSystemDataHealth } from "@/features/system";
 import { todaySummaryHandler } from "@/mocks/handlers/home";
+import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/test/setup-msw";
 import { HomePage } from "./home-dashboard";
 
@@ -254,4 +255,13 @@ describe("Home dashboard workflow", () => {
 		expect(await screen.findByTestId("today-accounts-degraded")).toBeInTheDocument();
 		expect(screen.getByTestId("today-breadth-primary")).toHaveTextContent("60.0%");
 	});
+});
+
+it("finds the failing wave from today before visiting system", async () => {
+	server.use(...systemHandlers);
+	render(<HomePage />, { wrapper: wrapper() });
+	fireEvent.click(await screen.findByText(/数据用途 · .*20:15 · 目标数据日/));
+	const summary = await screen.findByRole("region", { name: "波次核对" });
+	expect(summary).toHaveTextContent("ETF 净值");
+	expect(summary).toHaveTextContent("末次心跳");
 });

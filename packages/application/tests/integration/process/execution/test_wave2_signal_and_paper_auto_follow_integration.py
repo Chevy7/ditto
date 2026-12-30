@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -403,6 +404,49 @@ def test_wave2_signal_generation_and_paper_auto_follow_next_open_vs_vwap_idempot
         )
         assert snap_after.ledger_hash == snap_before.ledger_hash
         assert len(journal.list_events("paper-open")) == 3  # opening + 2 buys only
+    finally:
+        for pool in pools:
+            pool.close_all()
+
+
+@pytest.mark.integration
+def test_paper_waits_for_settlement_calendar_before_starting_session(
+    tmp_path: Path,
+) -> None:
+    days = _trading_days(date(2026, 2, 2), 35)
+    friday = days[-1]
+    tuesday = friday + timedelta(days=4)
+    automation, strategies, _, journal, paper, pools = _build_env(tmp_path, days=days)
+    try:
+        strategy = _active_strategy()
+        strategies.save(strategy)
+        account = "paper-holiday"
+        _create_funded_paper_account(journal, account_id=account, trade_date=days[0])
+        automation.configure_paper_auto_follow(
+            account_id=account, strategy_id=strategy.strategy_id, auto_follow=True
+        )
+        automation.generate_signal_package(strategy, signal_date=days[-2])
+        opening = journal.list_events(account)
+        # Friday has a due package. Monday is closed and Tuesday is not known yet.
+        calendar = ReferenceStore(tmp_path / "state")
+        calendar.upsert_trading_calendar("SSE", [(friday + timedelta(days=3), False)])
+        with pytest.raises(AppProcessError, match="交易日历"):
+            automation.run_paper_auto_follow(account_id=account, trade_date=friday)
+        assert journal.list_events(account) == opening
+        assert paper.list_sessions(account) == ()
+
+        calendar.upsert_trading_calendar("SSE", [(tuesday, True)])
+        filled = automation.run_paper_auto_follow(account_id=account, trade_date=friday)
+        assert filled.filled_count == 2
+        settled = journal.list_events(account)
+        assert [
+            e.settlement_date for e in settled if e.event_type is AccountEventType.BUY
+        ] == [tuesday.isoformat()] * 2
+        replay = automation.run_paper_auto_follow(account_id=account, trade_date=friday)
+        assert replay.skipped_reason == "already_executed"
+        assert len(paper.list_sessions(account)) == 1
+        assert len(paper.list_executions(filled.session_id)) == 2
+        assert journal.list_events(account) == settled
     finally:
         for pool in pools:
             pool.close_all()

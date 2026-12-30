@@ -212,12 +212,6 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
                 _operate_paper=OperatePaperSession(
                     store=store, account_journal=journal
                 ),
-                _reference_store=SimpleNamespace(
-                    is_trading_day=lambda day: (
-                        day in {date(2026, 8, 31), date(2026, 9, 1)}
-                    ),
-                    next_trading_day=lambda day: date(2026, 9, 1),
-                ),
             ),
         )
         counts = PaperAutoFollowExecutor._execute_planned_orders(
@@ -225,6 +219,7 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
             session_id="paper-session-1",
             binding=binding,
             pkg_signal_date=date(2026, 8, 28),
+            settlement_date=date(2026, 9, 1),
             clock=QueryClock.post_close(date(2026, 8, 31)),
             order_batches=(("buy", [(600519, 100)]),),
             bars=bars,

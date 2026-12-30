@@ -13,6 +13,7 @@ import {
 	signalPlanQueries,
 } from "@/entities/account";
 import { apiErrorDetail } from "@/lib/api-error-text";
+import { type BatchLine, batchCashView } from "../model/batch-cash";
 
 export interface SignalBatchSimulationPanelProps {
 	readonly accountId: string;
@@ -25,11 +26,7 @@ export interface SignalBatchSimulationPanelProps {
 	readonly reviewError: string | null;
 	readonly isHistoricalReadOnly: boolean;
 	readonly batchItems: readonly BatchSignalItemRequest[];
-	readonly batchLines: readonly {
-		readonly signalId: string;
-		readonly strategy: string;
-		readonly availableShares: number;
-	}[];
+	readonly batchLines: readonly BatchLine[];
 	readonly onRunCompare: () => void;
 	readonly onExcludeFromBatch?: ((signalId: string) => void) | undefined;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
@@ -101,43 +98,20 @@ export function SignalBatchSimulationPanel({
 		}
 	}
 
-	const sales = simulation?.leave_one_out_cash_options.filter((o) => o.side === "sell") ?? [];
-	const main = sales.length === 1 ? sales[0] : undefined;
-	const buys =
-		simulation?.leave_one_out_cash_options.filter(
-			(o) => o.side === "buy" && (o.fixed_confirmed_shares > 0 || o.removable_shares > 0),
-		).length ?? 0;
-	const removed = batchLines.flatMap((line, i) => {
-		const item = batchItems[i];
-		return item?.exclude_unconfirmed_remaining ? [{ line, item }] : [];
-	});
-	const comparison = simulation?.same_origin_comparison;
-	const options = simulation?.leave_one_out_cash_options ?? [];
-	const counts = new Map<number, number>();
-	for (const opt of options) counts.set(opt.instrument_id, (counts.get(opt.instrument_id) ?? 0) + 1);
-	const focus = options.find((o) =>
-		comparison?.plan_id ? o.plan_id === comparison.plan_id : o.instrument_id === comparison?.instrument_id,
-	);
-	const focusRows = () => {
-		if (!comparison || !focus) return [];
-		const leg = comparison.this_leg_scenario;
-		const whole = comparison.whole_plan_scenario;
-		const name = `${focus.name || focus.ticker}${(counts.get(focus.instrument_id) ?? 0) > 1 ? ` · ${batchLines[options.indexOf(focus)]?.strategy}` : ""} · ${focus.side === "sell" ? "卖出" : "买入"}`;
-		return [
-			...(leg.shares !== whole.shares
-				? [{ id: "focus-leg", label: `${name} · 仅本笔 ${leg.shares} 股`, cashAfter: leg.ending_cash }]
-				: []),
-			{
-				id: "focus-whole",
-				label: `${name} · ${whole.shares > 0 ? `仅此计划 ${whole.shares} 股` : "本次不再执行 · 0 股"}`,
-				cashAfter: whole.ending_cash,
-			},
-		];
-	};
-	const cashOrigin = simulation?.account_id ? accountName : "假设资金";
-	const executionScope = removed.length ? "按当前范围执行后" : "全选执行后";
-	const after = main?.can_remove ? main.cash_after_removing : simulation?.full_batch_cash;
-	const scope = batchItems.map((i) => `${i.name || i.ticker}${i.side === "sell" ? "卖出" : "买入"}`).join("、");
+	const {
+		main,
+		buys,
+		hasSales,
+		removed,
+		focusRows,
+		cashOrigin,
+		executionScope,
+		after,
+		scope,
+		rows,
+		currentProceeds,
+		previewProceeds,
+	} = batchCashView({ accountName, simulation, batchItems, batchLines });
 
 	const savedBatchesQuery = useQuery(
 		signalPlanQueries.batches(
@@ -350,10 +324,7 @@ export function SignalBatchSimulationPanel({
 				<div className="space-y-1.5 text-sm font-tabular">
 					<p className="flex flex-wrap items-baseline gap-x-3 border-t border-(--border-subtle) pt-1.5 font-semibold">
 						<span>
-							{cashOrigin} ·{" "}
-							{simulation.as_of_date &&
-								`${simulation.as_of_date} ${simulation.phase === "PRE_OPEN" ? "盘前" : "盘后"} · `}
-							{simulation.account_id ? "账本可用" : "试算起点"} ¥{fmtCny(simulation.starting_cash)}
+							{cashOrigin} ¥{fmtCny(simulation.starting_cash)}
 							{simulation.cash_basis === "includes_booked" ? "（含已登记）" : ""}
 						</span>
 						{buys > 0 && (
@@ -363,7 +334,7 @@ export function SignalBatchSimulationPanel({
 							</strong>
 						)}
 						<span className="font-normal text-(--text-secondary)">
-							{buys > 0 && sales.length > 0 && "不计未登卖款 · "}未计费
+							{buys > 0 && hasSales && "不计未登卖款 · "}未计费
 						</span>
 					</p>
 					<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -377,23 +348,24 @@ export function SignalBatchSimulationPanel({
 								<h2 className="text-base font-semibold leading-tight whitespace-nowrap">
 									当前范围 ¥{fmtCny(simulation.full_batch_cash)}
 								</h2>
-								<span className="text-(--text-secondary)">含假设卖款</span>
+								<span className="text-(--text-secondary)">{currentProceeds}</span>
 								<span className="text-(--text-secondary)">
 									{main.name || main.ticker} · 预览暂不计入余 {main.removable_shares} 股 （
 									{after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥
 									{fmtCny(Math.abs(simulation.full_batch_cash - after))}）
 								</span>
 								<span data-testid="batch-headline" className="font-medium text-(--text-secondary)">
-									未应用预览 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
+									未应用预览 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))} · {previewProceeds}
 								</span>
 							</>
 						) : (
 							<>
 								<h2 data-testid="batch-headline" className="text-base font-semibold leading-tight">
 									当前范围 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))}
-									{sales.length > 0 && (
+									{hasSales && (
 										<span className="text-sm font-normal text-(--text-secondary)">
-											{after > simulation.buys_first_cash ? " · 含假设卖款" : " · 不含假设卖款"}
+											{" · "}
+											{currentProceeds}
 										</span>
 									)}
 								</h2>
@@ -403,7 +375,7 @@ export function SignalBatchSimulationPanel({
 					</div>
 					<SharedZeroCashAxis
 						rows={[
-							...focusRows(),
+							...focusRows,
 							...(simulation.leave_one_out_cash_options.some((o) => o.fixed_confirmed_shares > 0)
 								? [
 										{
@@ -413,7 +385,7 @@ export function SignalBatchSimulationPanel({
 										},
 									]
 								: []),
-							...(buys > 0 && sales.length > 0
+							...(buys > 0 && hasSales
 								? [
 										{
 											id: "buys-first",
@@ -427,28 +399,12 @@ export function SignalBatchSimulationPanel({
 								label: `${executionScope} · ${selectedCount} 笔`,
 								cashAfter: simulation.full_batch_cash,
 							},
-							...simulation.leave_one_out_cash_options.map((opt, index) => {
-								const line = batchLines[index];
-								const item = batchItems[index];
-								const name = opt.name || opt.ticker || opt.instrument_id;
-								const version = item?.expected_plan_version ? ` v${item.expected_plan_version}` : "";
-								const strategy = (counts.get(opt.instrument_id) ?? 0) > 1 ? ` · ${line?.strategy}` : "";
-								const booked = item?.booked_shares ? ` · 已登记 ${item.booked_shares} 股` : "";
-								return {
-									id: line?.signalId ?? String(index),
-									label: `${name}${version} · ${opt.side === "sell" ? "卖出" : "买入"}${strategy}${booked}`,
-									cashAfter: opt.cash_after_removing,
-									canRemove: opt.can_remove,
-									fixedConfirmedShares: opt.fixed_confirmed_shares,
-									removableShares: opt.removable_shares,
-									actionLabel: opt.can_remove && onExcludeFromBatch ? "暂不执行余量" : undefined,
-									actionRef: line
-										? (button: HTMLButtonElement | null) => focusAction(line.signalId, button)
-										: undefined,
-									onAction:
-										opt.can_remove && onExcludeFromBatch && line ? () => toggleRemaining(line.signalId) : undefined,
-								};
-							}),
+							...rows.map(({ signalId, ...row }) => ({
+								...row,
+								actionLabel: row.canRemove && onExcludeFromBatch ? "暂不执行余量" : undefined,
+								actionRef: signalId ? (button: HTMLButtonElement | null) => focusAction(signalId, button) : undefined,
+								onAction: row.canRemove && onExcludeFromBatch && signalId ? () => toggleRemaining(signalId) : undefined,
+							})),
 						]}
 					/>
 					<p className="text-(--text-secondary)">

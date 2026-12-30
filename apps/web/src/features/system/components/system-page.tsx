@@ -20,12 +20,12 @@ import {
 import { useWaveInspection } from "../hooks/use-wave-inspection";
 import type { ParsedRecoveryAction } from "../lib/recovery-action";
 import { formatMiB, type SystemTab, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
-import { useUnconfirmedWaves } from "../stores/wave-inspection-store";
+import { useUnconfirmedWaveStore } from "../stores/wave-inspection-store";
 import { SystemOverviewLeft } from "./system-overview-left";
 import { SystemOverviewRight } from "./system-overview-right";
 import { type ActionReceipt, actionFailure, SystemReceiptBanner } from "./system-receipt-banner";
 import { SystemDqAnomaliesTab, SystemDriftLogTab, SystemWatermarksTab } from "./system-secondary-tabs";
-import { schedulerEvidence } from "./wave-evidence";
+import { UnconfirmedWaves } from "./unconfirmed-waves";
 
 export interface SystemPageProps {
 	readonly activeTab?: SystemTab | undefined;
@@ -117,10 +117,11 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		[health],
 	);
 
-	const unconfirmed = useUnconfirmedWaves();
-	const [checkedWave, setCheckedWave] = useState<{ wave: string; day: string | null } | null>(null);
+	const unconfirmed = useUnconfirmedWaveStore();
 	const waveBlocked = (wave: string) =>
-		triggerWaveMutation.isPending || unconfirmed.includes(wave) || health?.scheduler?.active_wave === wave;
+		triggerWaveMutation.isPending ||
+		unconfirmed.some((entry) => entry.wave === wave) ||
+		health?.scheduler?.active_wave === wave;
 	const handleTriggerWave = (wave: string) => {
 		if (waveBlocked(wave)) return;
 		const validWave: TriggerWaveActionRequest["wave"] | null =
@@ -135,7 +136,10 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 		if (!validWave) return;
 		setTriggeringWave(validWave);
 		triggerWaveMutation.mutate(
-			{ wave: validWave },
+			{
+				wave: validWave,
+				expectedBusinessDate: health?.waves.find((entry) => entry.wave === validWave)?.expected_business_date ?? null,
+			},
 			{
 				onSuccess: (data) => setReceipt({ kind: "wave", data }),
 				onError: (err) => setReceipt(actionFailure(`触发波次（${validWave}）`, "表水位矩阵与波次记录", err)),
@@ -334,52 +338,18 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 					</div>
 				</div>
 			)}
-			{unconfirmed.map((wave) => {
-				const current = health?.waves?.find((entry) => entry.wave === wave);
-				const canRelease =
-					checkedWave?.wave === wave &&
-					selectedWave?.wave === wave &&
-					checkedWave.day === (selectedWave.expected_business_date ?? null) &&
-					selectedWave.latest_status !== "running" &&
-					schedulerEvidence(health?.scheduler).verified &&
-					health?.scheduler?.active_wave === null;
-				return (
-					<div key={wave} className="flex flex-wrap items-center gap-2 px-4 py-1 text-sm text-(--status-warn-fg)">
-						<span>{current?.label ?? wave} 回执待核，暂停重复执行。请核对运行记录和表水位，待调度空闲后确认。</span>
-						<Button
-							type="button"
-							size="xs"
-							variant="outline"
-							disabled={healthQuery.isFetching}
-							onClick={async () => {
-								setCheckedWave(null);
-								selectWave(wave);
-								handleTabChange("overview");
-								const result = await healthQuery.refetch();
-								if (result.isSuccess && !result.isPaused && current) {
-									setCheckedWave({ wave, day: current.expected_business_date ?? null });
-								}
-							}}
-						>
-							核对 {wave} 进度
-						</Button>
-						{canRelease && (
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								disabled={healthQuery.isFetching}
-								onClick={() => {
-									setCheckedWave(null);
-									useUnconfirmedWaves.setState((waves) => waves.filter((key) => key !== wave), true);
-								}}
-							>
-								已核实 {wave} 未在执行
-							</Button>
-						)}
-					</div>
-				);
-			})}
+			<UnconfirmedWaves
+				pending={unconfirmed}
+				health={health}
+				selected={selectedWave?.wave}
+				refreshing={healthQuery.isFetching}
+				onInspect={async (wave) => {
+					selectWave(wave);
+					handleTabChange("overview");
+					const result = await healthQuery.refetch();
+					return result.isSuccess && !result.isPaused ? result.data : undefined;
+				}}
+			/>
 			{receipt && <SystemReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />}
 		</div>
 	);

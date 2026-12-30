@@ -475,11 +475,17 @@ def _leading_etf_ids(
     return {item.instrument_id for item in ordered[:6]}
 
 
-def _by_instrument(frame: pl.DataFrame) -> dict[int, pl.DataFrame]:
-    """Keep histories columnar until the single-instrument calculation."""
+def _by_instrument(
+    frame: pl.DataFrame, *, ranking_only: bool = False
+) -> dict[int, pl.DataFrame]:
+    """Keep histories columnar and sort once, including in the ranking pass."""
     if frame.is_empty():
         return {}
-    ordered = frame.sort(["instrument_id", "trade_date"], maintain_order=True)
+    ordered = (
+        etf_ranking_bars(frame)
+        if ranking_only
+        else frame.sort(["instrument_id", "trade_date"], maintain_order=True)
+    )
     return {
         int(part.item(0, "instrument_id")): part
         for part in ordered.partition_by("instrument_id")
@@ -1538,7 +1544,7 @@ class MarketsQueryFacade:
             ),
         )
         latest_trade_date = latest_visible_date(etf_df, "trade_date")
-        bars = _by_instrument(etf_ranking_bars(etf_df) if overview else etf_df)
+        bars = _by_instrument(etf_df, ranking_only=overview)
         navs = {} if overview else self._etf_nav_history(resolved_clock, history_start)
         all_etf_ids = sorted(set(meta_by_id) | set(bars))
 

@@ -775,11 +775,18 @@ describe("Reopening a dated signal", () => {
 				expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 				expect(panel).toHaveTextContent("已暂不计入 400 股");
 				expect(screen.getByTestId("batch-headline")).toHaveTextContent(pending ? / · 含假设卖款$/ : / · 不含假设卖款$/);
-			} else expect(panel).toHaveTextContent("未应用预览");
+			} else {
+				expect(panel).toHaveTextContent("未应用预览");
+				expect(screen.getByTestId("batch-headline")).toHaveTextContent(pending ? / · 含假设卖款$/ : / · 不含假设卖款$/);
+			}
 		},
 	);
 
-	it("never labels an independent cash assumption as the available ledger balance", async () => {
+	it.each([
+		[285108, "285,108.00", "试算可用 ¥130,788.00"],
+		[154320, "154,320.00", "试算可用 ¥0.00"],
+		[0, "0.00", "试算缺口 ¥154,320.00"],
+	] as const)("never labels independent cash %i as a ledger balance or assumed sales", async (cash, amount, result) => {
 		const { props } = draftSnapshot();
 		const items = [
 			{
@@ -792,7 +799,7 @@ describe("Reopening a dated signal", () => {
 				exclude_unconfirmed_remaining: false,
 			},
 		];
-		const simulation = await batchSimulateSignals({ starting_cash: 285108, total_equity: 350000, items });
+		const simulation = await batchSimulateSignals({ starting_cash: cash, total_equity: 350000, items });
 		render(
 			<SignalBatchSimulationPanel
 				{...props}
@@ -804,7 +811,9 @@ describe("Reopening a dated signal", () => {
 			{ wrapper: createWrapper() },
 		);
 		const panel = screen.getByTestId("signals-batch-panel");
-		expect(panel).toHaveTextContent("假设资金 · 试算起点 ¥285,108.00");
+		expect(panel).toHaveTextContent(`假设资金 · 试算起点 ¥${amount}`);
+		expect(screen.getByTestId("batch-headline")).toHaveTextContent(result);
+		expect(panel).not.toHaveTextContent("假设卖款");
 		expect(panel).not.toHaveTextContent("账本可用");
 		expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 	});

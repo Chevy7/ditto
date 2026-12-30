@@ -95,7 +95,7 @@ export function SystemSettingsPage({
 	const { runtime } = useSystemSettings();
 
 	const health = healthQuery.isError || healthQuery.isPaused ? undefined : healthQuery.data;
-	const { context, selected } = useWaveInspection(health);
+	const { context, evidence } = useWaveInspection(health);
 	const upstreamSources = health?.upstream_sources ?? [];
 	const connections = useRef<HTMLElement>(null);
 	const faults = upstreamSources.filter((s) => s.status !== "ready" && s.status !== "standby");
@@ -130,11 +130,10 @@ export function SystemSettingsPage({
 					data-reading-container="settings"
 					className="flex max-w-6xl flex-col divide-y divide-(--border-subtle) text-sm"
 				>
-					{context && selected && health && (
+					{evidence && (
 						<div className="px-4">
 							<WaveInspectionSummary
-								health={health}
-								wave={selected}
+								evidence={evidence}
 								refreshing={healthQuery.isFetching}
 								onRefresh={() => void healthQuery.refetch()}
 							/>

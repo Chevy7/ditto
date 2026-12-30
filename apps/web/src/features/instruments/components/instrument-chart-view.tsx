@@ -906,6 +906,12 @@ function InstrumentChartWorkspace({
 	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
 	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
 
+	// Plan, candidate and trial levels are quoted in original prices. The main
+	// axis follows the actual pane, including daily fallback and the 1+2 layout.
+	const rawDaily = effectiveAdjustment === "none" && query.data?.adjustment === "none";
+	const rawAxis = usingIntraday ? intradayAdj === "none" && intradayQuery.data?.adjustment === "none" : rawDaily;
+	const allowTrialLevels = rawAxis && !replayActive;
+	const drawPlanLines = allowTrialLevels && showPlanLines;
 	const dualObjectLines = useMemo(
 		() =>
 			buildDualObjectChartOverlays(activeObjectMode, syncedPlan, dualContext, {
@@ -929,12 +935,12 @@ function InstrumentChartWorkspace({
 	);
 
 	const mergedReferenceLines = useMemo(
-		() => [...barReplay.visibleReferenceLines, ...(showPlanLines ? dualObjectLines.referenceLines : [])],
-		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, showPlanLines],
+		() => [...barReplay.visibleReferenceLines, ...(drawPlanLines ? dualObjectLines.referenceLines : [])],
+		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, drawPlanLines],
 	);
 	const mergedPriceLabels = useMemo(
-		() => [...(usingIntraday ? activePriceLabels : []), ...(showPlanLines ? dualObjectLines.priceLabels : [])],
-		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
+		() => [...(usingIntraday ? activePriceLabels : []), ...(drawPlanLines ? dualObjectLines.priceLabels : [])],
+		[activePriceLabels, dualObjectLines.priceLabels, drawPlanLines, usingIntraday],
 	);
 
 	const quoteComparison =
@@ -1056,7 +1062,8 @@ function InstrumentChartWorkspace({
 					onLayoutModeChange={handleLayoutModeChange}
 					focusMode={focusMode}
 					onToggleFocusMode={() => setFocusMode((prev) => !prev)}
-					showPlanLines={showPlanLines}
+					showPlanLines={drawPlanLines}
+					planLinesDisabled={!allowTrialLevels}
 					onTogglePlanLines={() => setShowPlanLines((prev) => !prev)}
 					hasDualContext={Boolean(dualContext)}
 					candidateLabel={
@@ -1121,6 +1128,14 @@ function InstrumentChartWorkspace({
 					className={showRightRail ? "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px]" : "grid grid-cols-1"}
 				>
 					<div className="min-w-0">
+						{!rawAxis &&
+							!replayActive &&
+							dualObjectLines.referenceLines.length > 0 &&
+							(usingIntraday || dailyState === "settled") && (
+								<p role="status" className="px-3 text-sm text-(--status-warn-fg)">
+									原价未换算，主图已隐藏计划、候选、试算价位及偏离。切回原始价查看。
+								</p>
+							)}
 						<InstrumentChartStatusBanners
 							id={id}
 							period={period}
@@ -1174,10 +1189,10 @@ function InstrumentChartWorkspace({
 								}
 								multiPinnedTime={multiPinnedTime}
 								onPinTimeChange={setMultiPinnedTime}
-								limitBand={replayActive ? null : limitBand}
+								limitBand={allowTrialLevels && rawDaily ? limitBand : null}
 								trialEntryLabel={`试算${tradeLevelAction(activeTodayPlanMeta?.side)}`}
-								activeTrialEntry={replayActive ? null : activeTrialEntry}
-								activeTrialStop={replayActive ? null : activeTrialStop}
+								activeTrialEntry={allowTrialLevels ? activeTrialEntry : null}
+								activeTrialStop={allowTrialLevels ? activeTrialStop : null}
 								onTrialLevelChange={(kind, price) => setTrialOverride((prev) => ({ ...prev, [kind]: price }))}
 								visibleBars={barReplay.visibleBars}
 								visibleOverlays={barReplay.visibleOverlays}
@@ -1187,7 +1202,7 @@ function InstrumentChartWorkspace({
 								visibleVolumeProfile={barReplay.visibleVolumeProfile}
 								mergedReferenceLines={replayActive ? [] : mergedReferenceLines}
 								mergedPriceLabels={replayActive ? [] : mergedPriceLabels}
-								dualObjectBracket={replayActive ? null : dualObjectBracket}
+								dualObjectBracket={allowTrialLevels ? dualObjectBracket : null}
 								drillTime={drillTime}
 								drillAsOf={drillAsOf}
 								queryData={query.data}
@@ -1238,8 +1253,8 @@ function InstrumentChartWorkspace({
 							watchlistItems={watchlistItems}
 							activeMicroItem={activeMicroItem ?? undefined}
 							liveMicroActive={liveMicrostructure.isActive}
-							trialEntry={activeTrialEntry}
-							trialStop={activeTrialStop}
+							trialEntry={allowTrialLevels ? activeTrialEntry : null}
+							trialStop={allowTrialLevels ? activeTrialStop : null}
 							onResetTrialLevels={trialOverride ? () => setTrialOverride(null) : undefined}
 						/>
 					)}

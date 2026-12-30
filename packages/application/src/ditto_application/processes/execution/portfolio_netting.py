@@ -303,6 +303,10 @@ def _load_missing_quotes(
             )
 
 
+def _portfolio_signal_id(portfolio: StrategyPortfolio) -> str:
+    return f"portfolio:{portfolio.portfolio_id}"
+
+
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
     *,
@@ -321,7 +325,7 @@ def build_netted_portfolio_package(
         total_capital_cny=req.total_capital_cny,
     )
 
-    synthetic_sid = f"portfolio:{req.portfolio.portfolio_id}"
+    synthetic_sid = _portfolio_signal_id(req.portfolio)
     ranked_iids = sorted(
         (d.instrument_id for d in netting.symbol_details if d.target_net_weight > _EPS),
         key=lambda iid: (-netting.net_target_weights.get(iid, 0.0), iid),
@@ -436,6 +440,19 @@ class PortfolioNettingCoordinator:
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._rebuilder = AccountLedgerRebuilder()
 
+    def pending_portfolio_ids(
+        self, emitted: frozenset[str], ready: frozenset[str]
+    ) -> frozenset[str]:
+        """Only schedule missing portfolios whose enabled members pass today's gate."""
+        if self._portfolio_store is None:
+            return frozenset()
+        return frozenset(
+            portfolio.portfolio_id
+            for portfolio in self._portfolio_store.list_all(status="active")
+            if _portfolio_signal_id(portfolio) not in emitted
+            and all(m.strategy_id in ready for m in portfolio.enabled_members)
+        )
+
     def _packages_for_netting(
         self,
         target_date: date,
@@ -459,9 +476,10 @@ class PortfolioNettingCoordinator:
         degraded_datasets: tuple[str, ...] = (),
         data_provenance: tuple[tuple[str, str], ...] = (),
         is_partial_emission: bool = False,
+        only_portfolio_ids: frozenset[str] | None = None,
     ) -> tuple[EodSignalPackage, ...]:
         """Generate & persist netted packages for all Active strategy portfolios."""
-        if self._portfolio_store is None:
+        if self._portfolio_store is None or only_portfolio_ids == frozenset():
             return ()
         target_date = clock.as_of_date
         if clock != QueryClock.post_close(target_date):
@@ -481,6 +499,11 @@ class PortfolioNettingCoordinator:
         netted_packages: list[EodSignalPackage] = []
         first_block: AppProcessError | None = None
         for portfolio in portfolios:
+            if (
+                only_portfolio_ids is not None
+                and portfolio.portfolio_id not in only_portfolio_ids
+            ):
+                continue
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             if is_partial_emission and not all(
                 sid in hydrated_pkgs for sid in enabled_sids

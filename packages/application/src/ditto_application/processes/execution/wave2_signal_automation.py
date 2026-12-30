@@ -35,6 +35,9 @@ from ditto_application.processes.execution.paper_auto_follow import (
     PaperAutoFollowExecutor,
     PaperAutoFollowRunReceipt,
 )
+from ditto_application.processes.execution.portfolio_netting import (
+    PortfolioNettingCoordinator,
+)
 from ditto_application.processes.execution.signal_readiness_gate import (
     SignalPrecheckResult,
     SignalReadinessGate,
@@ -92,8 +95,15 @@ class Wave2EodSignalAutomation:
             catalog_store=stores.catalog_store,
             kill_switch_policy=kill_switch_policy,
         )
+        self.portfolio_netter = PortfolioNettingCoordinator(
+            stores=stores,
+            panel_builder=panel_builder,
+            lake_query=lake_query,
+            clock_fn=resolved_clock_fn,
+        )
         self.signal_generator = EodSignalGenerator(
             stores=stores,
+            portfolio_netter=self.portfolio_netter,
             readiness_gate=self.readiness_gate,
             panel_builder=panel_builder,
             lake_query=lake_query,
@@ -116,6 +126,7 @@ class Wave2EodSignalAutomation:
         *,
         degraded_datasets: Sequence[str] = (),
         only_strategy_ids: Sequence[str] | None = None,
+        only_portfolio_ids: frozenset[str] | None = None,
         data_provenance: Mapping[str, str] | None = None,
     ) -> Wave2SignalRunReceipt:
         """Wave 2/3 post-close hook: settle Paper orders and emit tomorrow's signals."""
@@ -139,6 +150,7 @@ class Wave2EodSignalAutomation:
                 target_date,
                 degraded_datasets=normalized_degraded,
                 only_strategy_ids=allowed_ids,
+                only_portfolio_ids=only_portfolio_ids,
                 data_provenance=normalized_provenance,
             )
         )

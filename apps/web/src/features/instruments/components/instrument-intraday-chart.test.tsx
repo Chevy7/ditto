@@ -19,6 +19,8 @@ vi.mock("@/components/chart", async () => {
 			timeVisible,
 			series,
 			referenceLines,
+			priceLabels,
+			trialLevels,
 			volumeProfile,
 			offsetBracket,
 			identity,
@@ -28,7 +30,9 @@ vi.mock("@/components/chart", async () => {
 			readonly exportName: string;
 			readonly timeVisible?: boolean;
 			readonly series: readonly { readonly bars: readonly { readonly close: number | null }[] }[];
-			readonly referenceLines?: readonly unknown[];
+			readonly referenceLines?: readonly { readonly id: string }[];
+			readonly priceLabels?: readonly { readonly id: string }[];
+			readonly trialLevels?: { readonly entry?: number | null } | null;
 			readonly volumeProfile?: unknown;
 			readonly offsetBracket?: { readonly label: string } | null;
 			readonly identity: {
@@ -45,6 +49,8 @@ vi.mock("@/components/chart", async () => {
 				data-export-time={identity.asOfIso}
 				data-time-visible={String(Boolean(timeVisible))}
 				data-bracket={offsetBracket?.label}
+				data-trial={trialLevels?.entry}
+				data-levels={[...(referenceLines ?? []), ...(priceLabels ?? [])].map((x) => x.id).join(",")}
 				data-period={identity.period ?? ""}
 				data-bar-count={String(series[0]?.bars.length ?? 0)}
 				data-last-close={series[0]?.bars.at(-1)?.close}
@@ -318,6 +324,118 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 			"instrument-1-5m",
 		);
 	});
+	it.each([
+		["daily", "single", false],
+		["weekly", "single", false],
+		["15m", "single", true],
+		["15m", "1+2", false],
+		["15m", "single", false],
+	] as const)("keeps raw plan levels off adjusted %s charts in %s (fallback %s)", async (period, layout, fallback) => {
+		const user = userEvent.setup();
+		const date = "2026-12-15";
+		const plan = await upsertSignalPlan({
+			plan_id: "adjusted",
+			signal_id: "pm",
+			account_id: "manual-a",
+			signal_date: date,
+			basis_close_date: "2026-12-14",
+			earliest_executable_date: date,
+			instrument_id: 1000001,
+			side: "buy",
+			planned_shares: 1600,
+			plan_price: 94.8,
+			stop_price: 87.4,
+			target_price: 115,
+		});
+		if (fallback)
+			server.use(http.get("/api/v1/instruments/:id/intraday/bars", () => HttpResponse.json({}, { status: 503 })));
+		server.use(
+			http.get("/api/v1/instruments/:id/chart", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				const adjustment = query.get("adjustment");
+				const close = adjustment === "hfq" ? 189.6 : 96.45;
+				const timestamp = `${date}T17:45:00+08:00`;
+				return HttpResponse.json({
+					data: {
+						instrument_id: 1000001,
+						period: query.get("period"),
+						adjustment,
+						bars: [
+							{
+								trade_date: date,
+								first_trade_date: date,
+								last_trade_date: date,
+								partial: false,
+								open: close,
+								high: close,
+								low: close,
+								close,
+								volume: 1020,
+								amount: 95000,
+								published_at: timestamp,
+								available_at: timestamp,
+								source_snapshot_ids: ["bar"],
+							},
+						],
+						latest_price_date: date,
+						sources: ["tushare"],
+						timezone: "Asia/Shanghai",
+						as_of: timestamp,
+						publication_cutoff: timestamp,
+						knowledge_cutoff: timestamp,
+						source_snapshot_ids: ["bar"],
+						calendar_snapshot_ids: ["cal"],
+						missing_sessions: [],
+						missing_adjustment_sessions: [],
+						provisional_adjustment: false,
+						stale_reason: null,
+					},
+				});
+			}),
+		);
+		renderWithQuery(
+			<InstrumentChartView
+				id="1000001"
+				source="signals"
+				planId={plan.plan_id}
+				planVersion={plan.plan_version}
+				accountId={plan.account_id}
+				initialPeriod={period}
+				initialLayout={layout}
+				observeDate={date}
+			/>,
+		);
+		const chart = () => screen.getByTestId("mock-cockpit-instrument-candles-1000001");
+		const rawMinute = period === "15m" && layout === "single" && !fallback;
+		async function select(label: string) {
+			await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
+			await user.click(screen.getByText(label));
+			await user.keyboard("{Escape}");
+		}
+		const checkRaw = () => {
+			expect(chart()).toHaveAttribute("data-bracket", rawMinute ? "偏离 +1.50%" : "偏离 +1.74%");
+			expect(chart()).toHaveAttribute("data-trial", "94.8");
+			expect(chart().dataset["levels"]).toContain("dual-plan-entry");
+			expect(chart().dataset["levels"]).toContain("dual-lbl-stop");
+			expect(screen.queryByText(/原价未换算/)).toBeNull();
+		};
+		await waitFor(checkRaw);
+		await select("后复权");
+		if (rawMinute) {
+			await waitFor(checkRaw);
+			await select("前复权");
+			await waitFor(() => expect(chart().dataset["aria"]).toContain("前复权"));
+		} else {
+			await waitFor(() => expect(chart()).toHaveAttribute("data-last-close", "189.6"));
+		}
+		expect(chart()).not.toHaveAttribute("data-bracket");
+		expect(chart()).not.toHaveAttribute("data-trial");
+		expect(chart().dataset["levels"]).not.toContain("dual-");
+		expect(screen.getByText(/原价未换算/)).toBeVisible();
+		await select("原始");
+		await waitFor(checkRaw);
+	});
+
 	it("retains the daily adjustment but announces unadjusted minutes", async () => {
 		const user = userEvent.setup();
 		renderWithQuery(<InstrumentChartView id="1" initialPeriod="15m" />);

@@ -66,6 +66,7 @@ export interface InstrumentChartToolbarProps {
 	readonly focusMode: boolean;
 	readonly onToggleFocusMode: () => void;
 	readonly showPlanLines: boolean;
+	readonly planLinesDisabled: boolean;
 	readonly onTogglePlanLines: () => void;
 	readonly hasDualContext: boolean;
 	readonly candidateLabel: string;
@@ -325,6 +326,7 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						variant={showPlanLines ? "default" : "outline"}
 						aria-pressed={showPlanLines}
 						data-testid="chart-toggle-plan-lines"
+						disabled={props.planLinesDisabled}
 						onClick={onTogglePlanLines}
 					>
 						计划线

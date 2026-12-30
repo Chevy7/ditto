@@ -298,24 +298,6 @@ class PaperAutoFollowExecutor:
                 rejected_count=0,
                 skipped_reason="already_executed",
             )
-        if existing_session is None:
-            session = PaperSession(
-                session_id=session_id,
-                account_id=account_id,
-                strategy_id=f"auto:{binding.strategy_id}",
-                trade_date=trade_date.isoformat(),
-                status=PaperSessionStatus.RUNNING,
-                revision=1,
-                created_at=now,
-                updated_at=now,
-            )
-            session = self._paper_store.create_session(session)
-        else:
-            session = existing_session
-
-        prior_keys = {
-            rec.idempotency_key for rec in self._paper_store.list_executions(session_id)
-        }
         events = tuple(self._account_journal.list_events(account_id))
         snapshot = self._rebuilder.rebuild(
             account=account,
@@ -334,7 +316,27 @@ class PaperAutoFollowExecutor:
             if item.target_weight > 0.0
         }
         all_iids = sorted(set(current_qty) | set(target_weights))
-        if not all_iids:
+        # An empty book needs no settlement. For a rebalance, pin the date
+        # before persisting RUNNING so a calendar gap leaves no phantom session.
+        settlement_date = (
+            next_session_date(self._reference_store, trade_date) if all_iids else None
+        )
+        if existing_session is None:
+            session = PaperSession(
+                session_id=session_id,
+                account_id=account_id,
+                strategy_id=f"auto:{binding.strategy_id}",
+                trade_date=trade_date.isoformat(),
+                status=PaperSessionStatus.RUNNING,
+                revision=1,
+                created_at=now,
+                updated_at=now,
+            )
+            session = self._paper_store.create_session(session)
+        else:
+            session = existing_session
+
+        if settlement_date is None:
             self._mark_session_completed(session)
             return PaperAutoFollowRunReceipt(
                 account_id=account_id,
@@ -370,6 +372,9 @@ class PaperAutoFollowExecutor:
             ),
             trade_date=trade_date,
         )
+        prior_keys = {
+            rec.idempotency_key for rec in self._paper_store.list_executions(session_id)
+        }
         sells = [
             (iid, qty)
             for iid, qty in sells
@@ -386,6 +391,7 @@ class PaperAutoFollowExecutor:
             session_id=session_id,
             binding=binding,
             pkg_signal_date=pkg.signal_date,
+            settlement_date=settlement_date,
             clock=clock,
             order_batches=(("sell", sells), ("buy", buys)),
             bars=bars,
@@ -534,6 +540,7 @@ class PaperAutoFollowExecutor:
         session_id: str,
         binding: PaperAutoFollowBinding,
         pkg_signal_date: date,
+        settlement_date: date,
         clock: QueryClock,
         order_batches: tuple[tuple[str, list[tuple[int, int]]], ...],
         bars: dict[int, _ExecBar],
@@ -542,9 +549,6 @@ class PaperAutoFollowExecutor:
         trade_date = clock.as_of_date
         journal = self._account_journal
         account = journal.get_account(binding.account_id)
-        settlement_date = next_session_date(
-            self._reference_store, trade_date
-        ).isoformat()
         ref_field = "vwap" if binding.price_mode == "next_vwap" else "open"
         decision_at = datetime(
             pkg_signal_date.year,
@@ -591,7 +595,7 @@ class PaperAutoFollowExecutor:
                     quantity=qty,
                     price=None,
                     trade_date=trade_date.isoformat(),
-                    settlement_date=settlement_date,
+                    settlement_date=settlement_date.isoformat(),
                     decision_at=decision_at,
                     execution_at=execution_at,
                     market=PaperMarketSnapshotInput(

@@ -5,7 +5,8 @@ import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { BootstrapStatus, SystemDataHealth, WaveHealthSummary } from "../api/system";
 import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
-import { schedulerEvidence, WaveEvidence } from "./wave-evidence";
+import { schedulerEvidence, waveEvidence } from "../model/wave-evidence";
+import { WaveEvidence } from "./wave-evidence";
 
 export interface SystemOverviewRightProps {
 	readonly health: SystemDataHealth;
@@ -116,7 +117,7 @@ export function SystemOverviewRight({
 							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
 						</p>
 					)}
-					<WaveEvidence health={health} wave={selectedWave} />
+					<WaveEvidence evidence={waveEvidence(health, selectedWave)} />
 					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
 						<div>
 							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>

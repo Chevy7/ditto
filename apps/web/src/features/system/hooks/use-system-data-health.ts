@@ -15,15 +15,15 @@ import {
 	sendTestAlert,
 	startSystemBootstrap,
 	type TestAlertRequest,
-	type TriggerWaveActionRequest,
 	toggleFallbackSource,
 	triggerSystemRefetch,
 	triggerSystemWave,
 	updateAlertPreferences,
 } from "../api/system";
 import type { DataHealthSyncState } from "../model/dataset-cache-invalidation";
+import type { WaveAttempt } from "../model/wave-evidence";
 import { systemDataHealthKeys, systemQueries } from "../queries/system-queries";
-import { useUnconfirmedWaves } from "../stores/wave-inspection-store";
+import { useUnconfirmedWaveStore } from "../stores/wave-inspection-store";
 
 export { systemDataHealthKeys };
 
@@ -148,10 +148,11 @@ export function useSystemTriggerWaveMutation() {
 	const isPending = useIsMutating(manualWave) > 0;
 	const { mutate } = useMutation({
 		...manualWave,
-		mutationFn: (request: TriggerWaveActionRequest) => triggerSystemWave(request),
-		onError: (error, { wave }) => {
+		// An inspection data date (e.g. yesterday for wave4) is never an execution date.
+		mutationFn: ({ wave }: WaveAttempt) => triggerSystemWave({ wave }),
+		onError: (error, attempt) => {
 			if (!isRejectedWrite(error)) {
-				useUnconfirmedWaves.setState((waves) => [...new Set([...waves, wave])], true);
+				useUnconfirmedWaveStore.setState((pending) => [...pending, attempt], true);
 			}
 		},
 		onSuccess: () => {
