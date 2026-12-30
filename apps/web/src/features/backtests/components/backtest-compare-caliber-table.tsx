@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { IdentityText } from "@/components/ui/identity-text";
 import {
 	CALIBER_AXES,
 	CALIBER_AXIS_LABELS,
@@ -35,7 +36,24 @@ export function CaliberTable({
 				id: "runId",
 				header: "运行",
 				alwaysVisible: true,
-				render: (fact) => <span className="font-data text-(--text-primary)">{fact.runId}</span>,
+				render: (fact) => (
+					<span className="block max-w-48 break-all whitespace-normal font-data text-(--text-primary)">
+						<IdentityText value={fact.runId} />
+					</span>
+				),
+			},
+			{
+				id: "conclusion",
+				header: "结论",
+				alwaysVisible: true,
+				render: (fact) => {
+					const reasons = conclusionByRun.get(fact.runId);
+					return (
+						<span className="block max-w-64 break-words whitespace-normal">
+							{reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加"}
+						</span>
+					);
+				},
 			},
 			...CALIBER_AXES.map<DittoTableColumn<CaliberFacts>>((axis) => ({
 				id: axis,
@@ -49,15 +67,6 @@ export function CaliberTable({
 					</span>
 				),
 			})),
-			{
-				id: "conclusion",
-				header: "结论",
-				alwaysVisible: true,
-				render: (fact) => {
-					const reasons = conclusionByRun.get(fact.runId);
-					return <span>{reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加"}</span>;
-				},
-			},
 			{
 				id: "windowEvidence",
 				header: "窗口证据",
@@ -261,8 +270,8 @@ export function BacktestCompareCommonWindow({
 					</p>
 					<ul className="flex flex-wrap gap-x-4 gap-y-1 font-data">
 						{commonWindow.rows.map((row) => (
-							<li key={row.runId}>
-								{row.runId} · {row.returnLabel} · 期初净值 {row.openingNav}
+							<li key={row.runId} className="min-w-0">
+								<IdentityText value={row.runId} /> · {row.returnLabel} · 期初净值 {row.openingNav}
 							</li>
 						))}
 					</ul>

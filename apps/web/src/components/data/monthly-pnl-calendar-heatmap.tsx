@@ -16,6 +16,7 @@ export interface MonthlyPnlCalendarHeatmapProps {
 	readonly year: number;
 	readonly month: number;
 	readonly days: readonly CalendarDayItem[];
+	readonly through?: string | null;
 	readonly selectedDate?: string | null | undefined;
 	readonly onSelectDate?: ((tradeDate: string) => void) | undefined;
 	readonly onChangeMonth?: ((year: number, month: number) => void) | undefined;
@@ -118,6 +119,7 @@ export function MonthlyPnlCalendarHeatmap({
 	year,
 	month,
 	days,
+	through,
 	selectedDate = null,
 	onSelectDate,
 	onChangeMonth,
@@ -267,6 +269,7 @@ export function MonthlyPnlCalendarHeatmap({
 							<button
 								type="button"
 								aria-label="下个月"
+								disabled={!!through && isoDateFor(year, month, 1).slice(0, 7) >= through.slice(0, 7)}
 								onClick={handleNextMonth}
 								className="inline-flex min-h-6 min-w-6 items-center justify-center border-l border-(--color-border-subtle) px-2 py-1 text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							>
@@ -299,6 +302,7 @@ export function MonthlyPnlCalendarHeatmap({
 								);
 							}
 							const { dayNum, iso } = slot;
+							const beyond = !!through && iso > through;
 							const cell = dayMap.get(iso);
 							const isSelected = selectedDate === iso;
 							const hasActivity = Boolean(
@@ -315,7 +319,8 @@ export function MonthlyPnlCalendarHeatmap({
 									data-testid={`${testId}-day-${iso}`}
 									data-hm-step={step}
 									aria-pressed={isSelected}
-									aria-label={`${iso}${cell ? ` 损益 ${formatSignedMoney(cell.totalPnl)} 元 成交 ${cell.fillCount} 笔` : " 无记录"}`}
+									disabled={beyond}
+									aria-label={`${iso}${beyond ? " 超出复盘截止日" : cell ? ` 损益 ${formatSignedMoney(cell.totalPnl)} 元 成交 ${cell.fillCount} 笔` : " 无记录"}`}
 									onClick={() => onSelectDate?.(iso)}
 									className={`flex h-16 flex-col justify-between rounded-(--radius-sm) border p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 										hasActivity

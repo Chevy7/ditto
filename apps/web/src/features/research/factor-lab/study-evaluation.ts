@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type ResearchStudyDraftResponse, studyContext } from "@/entities/query-clock";
+import { type ResearchStudyDraftResponse, studyContext, studyQuestion } from "@/entities/query-clock";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { FactorMaskConfig, FactorPreprocessConfig, MacroRegimeDimensionParam } from "../api/factor-lab";
 
@@ -58,7 +58,7 @@ function validPreprocess(value: unknown): value is FactorPreprocessConfig {
 export function originalStudyLabel(draft: ResearchStudyDraftResponse) {
 	const pin = draft.origin_snapshot["pinned_month"];
 	const pressure = draft.ablated_months.length ? `置零 ${draft.ablated_months.join("、")}` : "未启用";
-	return `保存时 · ${studyContext(draft)} · ${draft.start_date} 至 ${draft.end_date} · 原固定 ${typeof pin === "string" ? pin : "未固定"} · 原压力${pressure}`;
+	return `保存时 · ${studyQuestion(draft)} · ${studyContext(draft)} · ${draft.start_date} 至 ${draft.end_date} · 原固定 ${typeof pin === "string" ? pin : "未固定"} · 原压力${pressure}`;
 }
 
 export function studyInputs(draft: ResearchStudyDraftResponse) {

@@ -6,6 +6,8 @@ import { instrumentDisplayLabel } from "@/lib/instrument-label";
 import { useBacktestAudit } from "../hooks";
 import type { BacktestAuditRecord } from "../types";
 
+import { BacktestEvidence } from "./backtest-evidence";
+
 const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 	{
 		id: "id",
@@ -50,20 +52,9 @@ const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 				<p className="font-data text-(--color-foreground-secondary)">{row.createdAt || "—"}</p>
 				<details className="mt-1">
 					<summary className="cursor-pointer text-(--color-foreground-secondary)">查看明细</summary>
-					<dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-(--radius-sm) bg-(--color-surface-strip) p-2 text-xs">
-						{row.payload && typeof row.payload === "object" ? (
-							Object.entries(row.payload).map(([key, val]) => (
-								<div key={key} className="contents">
-									<dt className="text-(--color-foreground-tertiary)">{key}</dt>
-									<dd className="break-all font-data text-(--color-foreground)">
-										{val == null ? "—" : typeof val === "object" ? Object.keys(val).join(", ") : String(val)}
-									</dd>
-								</div>
-							))
-						) : (
-							<dd className="col-span-2 text-(--color-foreground-tertiary)">—</dd>
-						)}
-					</dl>
+					<div className="mt-2 rounded-(--radius-sm) bg-(--color-surface-strip) p-2 text-xs">
+						<BacktestEvidence key={row.runId} fields={row.payload} />
+					</div>
 				</details>
 			</div>
 		),

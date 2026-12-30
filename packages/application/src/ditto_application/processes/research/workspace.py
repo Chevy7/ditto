@@ -1370,6 +1370,14 @@ class ResearchWorkspaceService:
         ts_code = inst_meta.vendor_code if inst_meta is not None else ""
         is_etf = inst_meta is not None and str(inst_meta.asset_class).lower() == "etf"
 
+        # With automatic positioning, start_date is the trade's entry day.
+        # Warm-up bars and later cache hits cannot replace that observation.
+        def covers_entry(bars: Sequence[BlindReplayBar]) -> bool:
+            if command.start_date is None or command.entry_bar_index != 0:
+                return True
+            target = command.start_date.isoformat()
+            return any(bar.timestamp[:10] == target for bar in bars)
+
         # 1. Prefer locally cached 5-minute intraday bars when available.
         if self._intraday_bar_loader is not None and ts_code:
             warmup_start = (
@@ -1384,7 +1392,7 @@ class ResearchWorkspaceService:
                 end_date=command.end_date,
                 as_of_date=cutoff_date,
             )
-            if intraday_bars:
+            if intraday_bars and covers_entry(intraday_bars):
                 return intraday_bars
 
         # 2. Fallback to Lake daily bars (etf_bar_daily & eq_bar_daily).
@@ -1413,7 +1421,7 @@ class ResearchWorkspaceService:
             if df.is_empty():
                 continue
             rows = df.sort("trade_date").to_dicts()
-            return tuple(
+            daily_bars = tuple(
                 BlindReplayBar(
                     bar_index=idx,
                     timestamp=str(row["trade_date"]),
@@ -1425,6 +1433,7 @@ class ResearchWorkspaceService:
                 )
                 for idx, row in enumerate(rows)
             )
+            return daily_bars if covers_entry(daily_bars) else ()
         return ()
 
     @staticmethod

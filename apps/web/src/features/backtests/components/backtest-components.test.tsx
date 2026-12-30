@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -20,6 +20,9 @@ vi.mock("@/components/chart", () => ({
 	},
 }));
 
+import { mapBacktestReport } from "../api/backtests";
+import { BacktestAuditView } from "./backtest-audit-view";
+import { BacktestCompareCommonWindow, CaliberTable } from "./backtest-compare-caliber-table";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestOverview } from "./backtest-overview";
@@ -46,6 +49,193 @@ beforeEach(() => {
 });
 
 describe("Backtest route page contract handoffs", () => {
+	it("比较口径和共同区间可按键核对同前后缀的完整运行编号", async () => {
+		const user = userEvent.setup();
+		const ids = ["a".repeat(64), `aaaaaaaaaaaa${"b".repeat(44)}aaaaaaaa`];
+		const values = {
+			assetPool: null,
+			currency: "CNY",
+			period: "2026-04-13 → 2026-06-05",
+			returnDefinition: null,
+			feePolicy: null,
+			engineVersion: null,
+		};
+		render(
+			<>
+				<CaliberTable
+					facts={ids.map((runId) => ({ runId, values }))}
+					members={ids}
+					excluded={[]}
+					unverifiedAxes={["assetPool", "returnDefinition", "feePolicy", "engineVersion"]}
+					reports={new Map()}
+				/>
+				<BacktestCompareCommonWindow
+					commonStart="2026-05-11"
+					commonEnd="2026-05-12"
+					onCommonStartChange={vi.fn()}
+					onCommonEndChange={vi.fn()}
+					commonRequested
+					exportPending={false}
+					commonWindow={{
+						start: "2026-05-11",
+						end: "2026-05-12",
+						sessions: 2,
+						rows: ids.map((runId) => ({ runId, returnLabel: "+1.00%", openingNav: 100 })),
+					}}
+					commonWindowUnavailable={null}
+				/>
+			</>,
+		);
+		const table = screen.getByTestId("multi-run-caliber");
+		for (const element of [table, screen.getByRole("region", { name: "共同区间收益" })]) {
+			const area = within(element);
+			const toggles = area.getAllByRole("button", { name: "aaaaaaaaaaaa…aaaaaaaa" });
+			expect(toggles).toHaveLength(2);
+			for (const [index, toggle] of toggles.entries()) {
+				if (element === table) expect(toggle.closest("tr")).toHaveAttribute("data-run-id", ids[index]);
+				toggle.focus();
+				await user.keyboard("{Enter}");
+				await user.tab();
+				expect(area.getByRole("button", { name: "复制完整标识" })).toHaveFocus();
+				await user.keyboard("{Enter}");
+				expect(await navigator.clipboard.readText()).toBe(ids[index]);
+				await user.click(toggle);
+			}
+			expect(element.querySelector("button button, a button")).toBeNull();
+		}
+	});
+
+	it("长来源和研究快照保留命名空间，键盘展开和复制取回各自完整原串", async () => {
+		const user = userEvent.setup();
+		const digest = "6599e3c1069fac0c1b75849dc44b3635d8867cc84e2e064b72bacbfc3b806ba0";
+		render(
+			<BacktestUsage
+				report={mapBacktestReport({
+					...mockBacktestReport,
+					strategy_promotion: {
+						data_catalog_identities: [
+							`catalog:${digest}`,
+							{ instrument_id: 100001, source_snapshot_id: `snapshot:${digest}`, data_hash: `sha256:${digest}` },
+						],
+						research_snapshot_id: `research:${digest}`,
+					},
+				})}
+			/>,
+		);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const panel = screen.getByRole("complementary", { name: "回测使用边界" });
+		expect(panel).not.toHaveTextContent(digest);
+		for (const namespace of ["catalog", "snapshot", "sha256", "research"]) {
+			const value = `${namespace}:${digest}`;
+			const toggle = screen.getByRole("button", { name: `${namespace}:6599e3c1069f…3b806ba0` });
+			await user.tab();
+			expect(toggle).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.getByText(value)).toBeVisible();
+			await user.tab();
+			expect(screen.getByRole("button", { name: "复制完整标识" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(await navigator.clipboard.readText()).toBe(value);
+			await user.tab({ shift: true });
+			await user.keyboard("{Enter}");
+			expect(panel).not.toHaveTextContent(digest);
+		}
+		expect(panel.querySelector("button button, a button")).toBeNull();
+	});
+
+	it("逐标的核对同一快照的不同数据摘要，同时读到费用、时间守卫及空值", async () => {
+		const user = userEvent.setup();
+		const source = {
+			source_snapshot_id: "lake:eq_bar_daily:gen-2",
+			source: "backtest:data_feed",
+			date_range: ["2026-04-13", "2026-06-05"],
+		};
+		render(
+			<BacktestUsage
+				report={mapBacktestReport({
+					...mockBacktestReport,
+					strategy_promotion: {
+						data_catalog_identities: [
+							{ ...source, instrument_id: 100001, data_hash: "sha256:fb4f984a703bd41c" },
+							{ ...source, instrument_id: 100012, data_hash: "sha256:e3da9f7ee50e51d1" },
+						],
+						cost_model: { total_fees: 384.0851457, cost_drag: 0 },
+						research_snapshot_id: null,
+						effective_parameters: [],
+					},
+					pit_policy: { guard: { allow_future: false, missing: null }, unsafe_time_policy: "" },
+				})}
+			/>,
+		);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const panel = screen.getByRole("complementary", { name: "回测使用边界" });
+		expect(panel).not.toHaveTextContent("[object Object]");
+		expect(screen.getAllByText("lake:eq_bar_daily:gen-2")).toHaveLength(2);
+		expect(screen.getAllByText("2026-04-13 至 2026-06-05")).toHaveLength(2);
+		expect(screen.getByText("sha256:fb4f984a703bd41c").closest("li")).toHaveTextContent("100001");
+		expect(screen.getByText("sha256:e3da9f7ee50e51d1").closest("li")).toHaveTextContent("100012");
+		for (const text of ["2026-04-13", "2026-06-05", "384.0851457", "cost_drag", "allow_future", "false", "[]", '""']) {
+			expect(panel).toHaveTextContent(text);
+		}
+		expect(screen.getByText("0")).toBeVisible();
+	});
+	it("审计载荷展开后可核嵌套值，不能只显示字段名或数组下标", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001/audit", () =>
+				HttpResponse.json({
+					data: [
+						{
+							id: 3,
+							run_id: "bt-001",
+							record_type: "backtest.completed",
+							trade_date: "2026-06-05",
+							created_at: "2026-06-05T10:10:00Z",
+							instrument_id: null,
+							payload: {
+								policy: { code: "not_certified", enabled: false },
+								items: [{ quantity: 300 }, {}, null, "skipped"],
+							},
+						},
+					],
+				}),
+			),
+		);
+		render(<BacktestAuditView jobId="bt-001" />, { wrapper: createWrapper() });
+		await user.click(await screen.findByText("查看明细"));
+		const evidence = screen.getByText("查看明细").parentElement;
+		for (const text of ["not_certified", "false", "300", "{}", "—", "skipped"]) {
+			expect(evidence).toHaveTextContent(text);
+		}
+	});
+
+	it("长来源清单分段可查，切报告从第一条开始且不显示原报告数据", async () => {
+		const user = userEvent.setup();
+		function report(id: string) {
+			return mapBacktestReport({
+				...mockBacktestReport,
+				run_id: id,
+				strategy_promotion: {
+					data_catalog_identities: Array.from({ length: 13 }, (_, i) => ({ source_snapshot_id: `${id}-source-${i}` })),
+				},
+				pit_policy: {},
+			});
+		}
+		const { rerender } = render(<BacktestUsage report={report("one")} />);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const next = screen.getByRole("button", { name: "下一页" });
+		expect(screen.queryByText("one-source-12")).not.toBeInTheDocument();
+		await user.click(next);
+		expect(screen.getByText("one-source-12")).toBeVisible();
+		expect(next).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "上一页" }));
+		expect(screen.getByText("one-source-0")).toBeVisible();
+		await user.click(next);
+		rerender(<BacktestUsage report={report("two")} />);
+		expect(screen.getByText("two-source-0")).toBeVisible();
+		expect(screen.queryByText("one-source-12")).not.toBeInTheDocument();
+	});
+
 	it("covers BacktestListPage route composition", async () => {
 		render(<BacktestListPage />, { wrapper: createWrapper() });
 

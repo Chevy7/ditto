@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { systemDataHealthKeys, useSystemDataHealth } from "@/features/system";
 import { server } from "@/test/setup-msw";
 import { PortfolioReviewWorkflow } from "./portfolio-review-workflow";
 
@@ -175,3 +177,40 @@ it.each(["empty", "known", "tail", "missing", "dates"] as const)(
 		expect(calls).toEqual(mode === "empty" || mode === "known" ? [] : [["1200003"]]);
 	},
 );
+
+it("健康接口刷新失败时保留独立账本，撤下旧时钟的盲测权限，恢复后可再次启动", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	function ClockObserver() {
+		useSystemDataHealth();
+		return null;
+	}
+	useQueryClockStore.getState().reset();
+	const { unmount } = render(
+		<QueryClientProvider client={client}>
+			<ClockObserver />
+			<PortfolioReviewWorkflow initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
+		</QueryClientProvider>,
+	);
+	try {
+		const open = await screen.findByTestId("review-open-blind-replay");
+		await waitFor(() => expect(open).toBeEnabled());
+		const prior = useQueryClockStore.getState().liveDate;
+		expect(prior).toBe("2026-10-16");
+		server.use(
+			http.get("/api/v1/system/data-health", () => HttpResponse.json({ detail: "同步中断" }, { status: 503 }), {
+				once: true,
+			}),
+		);
+		const refresh = () => client.refetchQueries({ queryKey: systemDataHealthKeys.all });
+		await act(refresh);
+		expect(useQueryClockStore.getState().liveDate).toBe(prior);
+		await waitFor(() => expect(open).toBeDisabled());
+		expect(screen.getByTestId("review-cash-identity")).toBeVisible();
+		await act(refresh);
+		await waitFor(() => expect(open).toBeEnabled());
+	} finally {
+		unmount();
+		client.clear();
+		useQueryClockStore.getState().reset();
+	}
+});

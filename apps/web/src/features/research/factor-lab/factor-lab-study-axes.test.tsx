@@ -447,6 +447,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 				HttpResponse.json({
 					data: {
 						study_id: "unknown-period",
+						question_type: "concentration",
 						preset_key: "custom-factor",
 						universe_scope: "all_stock",
 						formula: "eq.close",
@@ -474,7 +475,9 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		fireEvent.click(screen.getByRole("button", { name: "改用当前参数独立试算" }));
 		fireEvent.click(screen.getByTestId("factor-eval-run"));
 		await screen.findByTestId("factor-collapsed-summary-bar");
-		const source = screen.getByText(/独立试算，未应用到原策略/);
+		const source = screen.getByText(/独立试算，未修改原研究或策略/);
+		expect(source).toHaveTextContent("收益是否依赖少数月份？");
+		expect(source).toHaveTextContent("未绑定策略版本");
 		expect(source).toHaveTextContent("持有期待核");
 		expect(source).toHaveTextContent("原固定 2026-05");
 		expect(source).toHaveTextContent("原压力置零 2026-01、2026-02");

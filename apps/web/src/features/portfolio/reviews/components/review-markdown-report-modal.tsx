@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { triggerBlobDownload } from "../../accounts/lib/download";
+import type { ReviewMarkdownExportResponse } from "../../api/review-cockpit";
+import { matchesReview } from "../model/review-view-model";
 import { reviewsQueries } from "../queries/reviews-queries";
 
 const SECTION_LABELS: Readonly<Record<string, string>> = {
@@ -29,7 +31,7 @@ export interface ReviewMarkdownReportModalProps {
 
 /**
  * Lazy-loaded Structured Markdown Periodic Review Report Preview Modal:
- * Calls GET /api/v1/portfolio/review/report-markdown, displays formatted preview,
+ * Calls GET /api/v1/portfolio/reviews/report-markdown, displays formatted preview,
  * supports copy-to-clipboard and .md file download.
  */
 export function ReviewMarkdownReportModal({
@@ -41,18 +43,17 @@ export function ReviewMarkdownReportModal({
 	benchmarkIndexCode,
 	onClose,
 }: ReviewMarkdownReportModalProps) {
-	const [copied, setCopied] = useState(false);
-
-	const reportQuery = useQuery(
-		reviewsQueries.markdownReport({
-			accountId,
-			startDate,
-			endDate,
-			paperAccountId,
-			strategyId,
-			benchmarkIndexCode,
-		}),
-	);
+	const scope = { accountId, startDate, endDate, paperAccountId, strategyId, benchmarkIndexCode };
+	const reportQuery = useQuery(reviewsQueries.markdownReport(scope));
+	const report =
+		reportQuery.isSuccess && !reportQuery.isFetching && matchesReview(reportQuery.data, scope)
+			? reportQuery.data
+			: undefined;
+	const [copy, setCopy] = useState<{
+		report: ReviewMarkdownExportResponse;
+		status: "pending" | "copied" | "failed";
+	}>();
+	const copyStatus = copy?.report === report ? copy?.status : undefined;
 
 	// Modal priority: Escape closes this dialog first, and nothing behind it unwinds with it.
 	useEffect(() => {
@@ -66,18 +67,18 @@ export function ReviewMarkdownReportModal({
 	}, [onClose]);
 
 	async function handleCopy(): Promise<void> {
-		const text = reportQuery.data?.markdown;
-		if (!text) return;
+		if (!report) return;
+		const attempt = { report, status: "pending" } as const;
+		setCopy(attempt);
 		try {
-			await navigator.clipboard?.writeText(text);
-			setCopied(true);
+			await navigator.clipboard.writeText(report.markdown);
+			setCopy((current) => (current === attempt ? { report, status: "copied" } : current));
 		} catch {
-			setCopied(false);
+			setCopy((current) => (current === attempt ? { report, status: "failed" } : current));
 		}
 	}
 
 	function handleDownload(): void {
-		const report = reportQuery.data;
 		if (!report) return;
 		triggerBlobDownload(report.filename, new Blob([report.markdown], { type: "text/markdown;charset=utf-8" }));
 	}
@@ -95,7 +96,7 @@ export function ReviewMarkdownReportModal({
 					<div>
 						<h2 className="text-sm font-semibold text-(--color-foreground)">结构化周期复盘报告（Markdown 归档）</h2>
 						<p className="mt-0.5 font-data text-xs text-(--color-foreground-secondary)">
-							{reportQuery.data?.filename ?? `ditto-periodic-review-${accountId}-${startDate}-${endDate}.md`}
+							{report?.filename ?? `${accountId} · ${startDate} 至 ${endDate}`}
 						</p>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
@@ -104,17 +105,21 @@ export function ReviewMarkdownReportModal({
 							size="sm"
 							variant="secondary"
 							data-testid="review-markdown-copy-btn"
-							disabled={!reportQuery.data}
+							disabled={!report || copyStatus === "pending"}
 							onClick={() => void handleCopy()}
 						>
-							{copied ? "已复制到剪贴板" : "复制 Markdown"}
+							{copyStatus === "copied"
+								? "已复制到剪贴板"
+								: copyStatus === "failed"
+									? "复制失败，重试复制"
+									: "复制 Markdown"}
 						</Button>
 						<Button
 							type="button"
 							size="sm"
 							variant="default"
 							data-testid="review-markdown-download-btn"
-							disabled={!reportQuery.data}
+							disabled={!report}
 							onClick={handleDownload}
 						>
 							下载 .md 文件
@@ -126,21 +131,26 @@ export function ReviewMarkdownReportModal({
 				</header>
 
 				<div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-					{reportQuery.isLoading ? (
+					{reportQuery.isPending || reportQuery.isFetching ? (
 						<p className="py-8 text-center text-(--color-foreground-secondary)">正在生成完整周期复盘 Markdown 报告…</p>
-					) : reportQuery.isError || !reportQuery.data ? (
-						<p
+					) : !report ? (
+						<div
 							role="alert"
-							className="rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) p-3 text-(--risk-critical-fg)"
+							className="flex flex-wrap items-center gap-2 rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) p-3 text-(--risk-critical-fg)"
 						>
-							Markdown 复盘报告生成失败：{describeApiError(reportQuery.error)}
-						</p>
+							{reportQuery.isError
+								? `Markdown 复盘报告生成失败：${describeApiError(reportQuery.error)}`
+								: "Markdown 复盘报告与所选账户或区间不符"}
+							<Button type="button" size="xs" variant="outline" onClick={() => void reportQuery.refetch()}>
+								重试生成报告
+							</Button>
+						</div>
 					) : (
 						<>
-							{reportQuery.data.sections_included.length > 0 && (
+							{report.sections_included.length > 0 && (
 								<div className="flex flex-wrap items-center gap-1.5">
 									<span className="text-(--color-foreground-secondary)">包含章节：</span>
-									{reportQuery.data.sections_included.map((sec) => (
+									{report.sections_included.map((sec) => (
 										<span
 											key={sec}
 											className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 text-(--color-foreground)"
@@ -154,7 +164,7 @@ export function ReviewMarkdownReportModal({
 								data-testid="review-markdown-report-content"
 								className="max-h-[58vh] overflow-auto whitespace-pre-wrap rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3 font-data text-xs leading-relaxed text-(--color-foreground)"
 							>
-								{reportQuery.data.markdown}
+								{report.markdown}
 							</pre>
 						</>
 					)}

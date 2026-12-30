@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
 import { getStatusHint } from "@/lib/status-hint-bus";
 import { server } from "@/test/setup-msw";
+import * as replayApi from "../../api/blind-replay";
 import type { TradeIntradayTcaResponse, TradeReplayMetricsResponse } from "../../api/review-cockpit";
 import { selectReplayTrade } from "../model/review-view-model";
 import { ReviewCockpitPage } from "./review-cockpit-page";
@@ -31,6 +32,35 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
+const replayTrade: TradeReplayMetricsResponse = {
+	trade_id: "trd-1",
+	instrument_id: 1000001,
+	ticker: "600519.SH",
+	name: "贵州茅台",
+	entry_date: "2026-10-08",
+	entry_price: 1500,
+	quantity: 100,
+	return_rate: 0,
+	net_pnl: 0,
+	signal_id: null,
+	realized_r: null,
+	mae_price: null,
+	mfe_price: null,
+	planned_stop: null,
+	planned_target: null,
+	risk_1r: null,
+	mae_r: null,
+	mfe_r: null,
+	mae_rate: null,
+	mfe_rate: null,
+	exit_price: 1532,
+	is_closed: false,
+	exit_date: null,
+	tags: [],
+	attachment_refs: [],
+	note: "",
+};
+
 function renderWithQuery(ui: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
@@ -44,11 +74,11 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 	it("navigates 8-step waterfall via single-stop slider synced with right evidence rail and restores focus on Esc from trade replay", async () => {
 		const user = userEvent.setup();
-		useQueryClockStore.getState().setLiveBoundary("2026-09-20", "POST_CLOSE");
-		useQueryClockStore.getState().enterHistorical("2026-09-18", "POST_CLOSE");
+		useQueryClockStore.getState().setLiveBoundary("2026-10-20", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-15", "POST_CLOSE");
 
 		renderWithQuery(
-			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 		);
 
 		// Historical independent banner appears in historical mode
@@ -61,6 +91,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		act(() => slider.focus());
 		expect(getStatusHint()).toContain("步进");
 		const blind = screen.getByRole("button", { name: "独立样本盲测" });
+		await waitFor(() => expect(blind).toBeEnabled());
 		act(() => blind.focus());
 		expect(blind).toHaveFocus();
 		expect(getStatusHint()).toBeNull();
@@ -98,54 +129,27 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.keyboard("{Escape}");
 		expect(slider).toHaveFocus();
 		expect(slider).toHaveAttribute("aria-valuenow", "4");
+		expect(screen.queryByLabelText("逐笔否决测算")).toBeNull();
+		expect(evidenceRail).not.toHaveTextContent("sig-1");
 		await user.keyboard("{ArrowLeft}");
-		const caseLink = evidenceRail.querySelector<HTMLButtonElement>('[data-testid^="waterfall-evidence-case-"]');
-		expect(caseLink).not.toBeNull();
-		if (caseLink) {
-			caseLink.focus();
-			await user.click(caseLink);
-			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
-
-			// Press Escape -> closes trade replay drawer and restores focus directly to exact case link
-			fireEvent.keyDown(window, { key: "Escape" });
-			await waitFor(() => {
-				expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument();
-				expect(document.activeElement).toBe(caseLink);
-			});
-		}
+		await user.tab();
+		const caseLink = screen.getByTestId("waterfall-evidence-case-trd-1");
+		expect(caseLink).toHaveFocus();
+		await user.keyboard("{Enter}");
+		const drawer = await screen.findByTestId("review-trade-replay-drawer");
+		await waitFor(() => expect(drawer).toHaveFocus());
+		await user.keyboard("{Escape}");
+		expect(drawer).not.toBeInTheDocument();
+		expect(caseLink).toHaveFocus();
+		await user.keyboard("{Escape}");
+		expect(slider).toHaveFocus();
+		expect(slider).toHaveAttribute("aria-valuenow", "3");
 	});
 
 	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(
 		"keeps only verified buy evidence from the daily entry (%s)",
 		async (scenario) => {
-			const trade: TradeReplayMetricsResponse = {
-				trade_id: "trd-1",
-				instrument_id: 1000001,
-				ticker: "600519.SH",
-				name: "贵州茅台",
-				entry_date: "2026-10-08",
-				entry_price: 1500,
-				quantity: 100,
-				return_rate: 0,
-				net_pnl: 0,
-				signal_id: null,
-				realized_r: null,
-				mae_price: null,
-				mfe_price: null,
-				planned_stop: null,
-				planned_target: null,
-				risk_1r: null,
-				mae_r: null,
-				mfe_r: null,
-				mae_rate: null,
-				mfe_rate: null,
-				exit_price: 1532,
-				is_closed: scenario === "closed",
-				exit_date: scenario === "closed" ? "2026-10-12" : null,
-				tags: [],
-				attachment_refs: [],
-				note: "",
-			};
+			const trade = scenario === "closed" ? { ...replayTrade, is_closed: true, exit_date: "2026-10-12" } : replayTrade;
 			const fill: TradeIntradayTcaResponse = {
 				trade_id: scenario === "other" ? "sibling" : trade.trade_id,
 				trade_date: scenario === "day" ? "2026-10-09" : trade.entry_date,
@@ -182,7 +186,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 					HttpResponse.json({
 						data: {
 							...range,
-							as_of_date: "2026-10-15",
+							as_of_date: historical ? "2026-10-15" : null,
 							total_trades: 1,
 							with_executed_at_count: 1,
 							missing_executed_at_count: 0,
@@ -330,7 +334,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 	it("links Discipline Tags <-> Intraday TCA bidirectionally while remembering last-read row", async () => {
 		const user = userEvent.setup();
 		renderWithQuery(
-			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 		);
 
 		// Switch to V15 纪律标签 Tab, then jump to 日内成本 TCA Tab and back
@@ -354,18 +358,168 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(await screen.findByTestId(`review-tag-jump-tca-${tagName}`)).toHaveFocus();
 	});
 
+	it.each(["empty", "error", "other", "other-period"])("不为缺失或错户成交创建盲测会话 (%s)", async (scenario) => {
+		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+		const started = vi.fn();
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				scenario === "error"
+					? new HttpResponse(null, { status: 503 })
+					: HttpResponse.json({
+							data: {
+								account_id: scenario === "other" ? "manual-b" : "manual-a",
+								start_date: "2026-10-01",
+								end_date: scenario === "other-period" ? "2026-10-14" : "2026-10-15",
+								trades: scenario === "empty" ? [] : [replayTrade],
+								overlays_by_instrument: [],
+							},
+						}),
+			),
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions", () => {
+				started();
+				return new HttpResponse(null, { status: 400 });
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+		);
+		await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+		const open = screen.getByTestId("review-open-blind-replay");
+		expect(open).toBeDisabled();
+		expect(screen.getByRole("button", { name: "独立样本盲测" })).toBeDisabled();
+		if (scenario === "empty") {
+			expect(await screen.findByText("逐笔交易复盘（0 笔）")).toBeVisible();
+		} else {
+			expect(await screen.findByRole("button", { name: "重试成交明细" })).toBeEnabled();
+			expect(screen.queryByText("逐笔交易复盘（0 笔）")).not.toBeInTheDocument();
+		}
+		await user.click(screen.getByTestId("review-export-menu-trigger"));
+		await screen.findByTestId("review-export-md");
+		expect(Boolean(screen.queryByTestId("review-export-csv"))).toBe(scenario === "empty");
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByTestId("review-tab-blind"));
+		const tabAction = await screen.findByRole("button", { name: "启动全画布反偷看盲测" });
+		expect(tabAction).toBeDisabled();
+		await user.click(tabAction);
+		if (scenario !== "empty") {
+			server.use(
+				http.get("/api/v1/portfolio/reviews/trades", () =>
+					HttpResponse.json({
+						data: {
+							account_id: "manual-a",
+							start_date: "2026-10-01",
+							end_date: "2026-10-15",
+							trades: [replayTrade],
+							overlays_by_instrument: [],
+						},
+					}),
+				),
+			);
+			await user.click(screen.getByRole("button", { name: "重试成交明细" }));
+			await waitFor(() => expect(tabAction).toBeEnabled());
+			expect(screen.getByText(/当前周期可抽样成交 1 笔/)).toBeVisible();
+		}
+		expect(started).not.toHaveBeenCalled();
+	});
+
+	it.each(["2026-10-01", "2026-10-17"])("首开及回退历史时所有复盘读取都遵守截止日，链接起日 %s", async (from) => {
+		const seen: string[] = [];
+		useQueryClockStore.getState().setLiveBoundary("2026-10-31", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-15", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				const end_date = params.get("end_date");
+				const start_date = params.get("start_date");
+				seen.push([start_date, end_date].join("/"));
+				return HttpResponse.json({
+					data: { account_id: "manual-a", start_date, end_date, trades: [], overlays_by_instrument: [] },
+				});
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate={from} initialEndDate="2026-10-30" />,
+		);
+		await screen.findByText("逐笔交易复盘（0 笔）");
+		expect(seen).toEqual([`${from === "2026-10-01" ? from : "2026-10-08"}/2026-10-15`]);
+		act(() => useQueryClockStore.getState().enterHistorical("2026-10-06", "POST_CLOSE"));
+		await waitFor(() => expect(seen.at(-1)).toMatch(/2026-10-06$/));
+		expect(seen.slice(1).every((pair) => pair.endsWith("/2026-10-06"))).toBe(true);
+	});
+	it("不把盘前当日的成交送入盲测", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-10-31", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-10-08", "PRE_OPEN");
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-08" />,
+		);
+		await screen.findByTestId("review-replay-btn-trd-1");
+		expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
+		fireEvent.click(screen.getByTestId("review-tab-blind"));
+		expect(await screen.findByText(/当前周期可抽样成交 0 笔/)).toBeVisible();
+	});
+	it("等到业务钟确认后才发起盲测，盘前只用前一天及以前的行情", async () => {
+		const user = userEvent.setup();
+		const create = vi.spyOn(replayApi, "createBlindReplaySession");
+		try {
+			renderWithQuery(
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+			);
+			await screen.findByTestId("review-replay-btn-trd-1");
+			const open = screen.getByTestId("review-open-blind-replay");
+			expect(open).toBeDisabled();
+			expect(screen.getByText(/盲测行情截止待核/)).toBeVisible();
+			await user.click(open);
+			await user.click(screen.getByTestId("review-tab-blind"));
+			expect(screen.queryByText(/当前周期可抽样成交 0 笔/)).toBeNull();
+			expect(create).not.toHaveBeenCalled();
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-10-15", "PRE_OPEN"));
+			await user.click(open);
+			await waitFor(() =>
+				expect(create).toHaveBeenCalledWith(
+					expect.objectContaining({ end_date: "2026-10-14", as_of_date: "2026-10-14" }),
+				),
+			);
+			await screen.findByTestId("blind-replay-visible-bars");
+			act(() => useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE"));
+			expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
+			await user.click(screen.getByTestId("review-open-blind-replay"));
+			await waitFor(() =>
+				expect(create).toHaveBeenLastCalledWith(
+					expect.objectContaining({ end_date: "2026-10-15", as_of_date: "2026-10-15" }),
+				),
+			);
+		} finally {
+			create.mockRestore();
+		}
+	});
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
 		const user = userEvent.setup();
+		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
 
 		renderWithQuery(
 			<WorkspaceShell statusSlot={<div data-testid="shell-clock-pill">CLOCK</div>}>
-				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
 			</WorkspaceShell>,
 		);
 
 		expect(screen.getByTestId("shell-clock-pill")).toBeInTheDocument();
+		const create = vi.spyOn(replayApi, "createBlindReplaySession");
 		const openBtn = await screen.findByTestId("review-open-blind-replay");
+		await waitFor(() => expect(openBtn).toBeEnabled());
 		await user.click(openBtn);
+		await waitFor(() =>
+			expect(create).toHaveBeenCalledWith({
+				account_id: "manual-a",
+				trade_ref: "trd-1",
+				instrument_id: 1000001,
+				start_date: "2026-10-08",
+				end_date: "2026-10-15",
+				as_of_date: "2026-10-15",
+				entry_bar_index: 0,
+			}),
+		);
+		create.mockRestore();
 
 		// Full-canvas mode hides global QueryClock pill, shell header, and review future calendar!
 		expect(await screen.findByTestId("blind-replay-workspace")).toBeInTheDocument();

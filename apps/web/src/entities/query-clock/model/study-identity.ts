@@ -1,6 +1,6 @@
 import { sessionDateTime } from "@/lib/iso-calendar-date";
 import type { ResearchStudyDraftResponse, StudyValidationScopeLiteral } from "../api/research-workspace";
-import { toDisplayRegime } from "./study-regime";
+import { toDisplayRegime, UNDETERMINED_REGIME_LABEL } from "./study-regime";
 
 export const STUDY_SCOPE_LABELS: Readonly<Record<StudyValidationScopeLiteral, string>> = {
 	all_target_regime: "全部目标环境月",
@@ -28,8 +28,15 @@ export function studyTopic(key: string) {
 
 export function studyQuestion(draft: ResearchStudyDraftResponse) {
 	switch (draft.question_type) {
-		case "crash_breadth":
-			return `${toDisplayRegime(draft.scope_evaluation?.target_regime ?? draft.regime_highlight)}月过滤后，IC 是否改善？`;
+		case "crash_breadth": {
+			if (draft.validation_scope === "full") return "全样本过滤后，IC 是否改善？";
+			if (draft.validation_scope === "inversion_pair") return "Q4 与 Q5 倒挂时，过滤是否有效？";
+			const target = draft.scope_evaluation?.target_regime ?? draft.origin_snapshot?.["target_regime"];
+			const regime = toDisplayRegime(typeof target === "string" ? target : null);
+			if (regime !== UNDETERMINED_REGIME_LABEL) return `${regime}月过滤后，IC 是否改善？`;
+			const highlight = draft.regime_highlight ? ` · 高亮${toDisplayRegime(draft.regime_highlight)}` : "";
+			return `过滤后，IC 是否改善？ · 目标环境待核${highlight}`;
+		}
 		case "concentration":
 			return "收益是否依赖少数月份？";
 		case "holding_inversion":
@@ -39,25 +46,38 @@ export function studyQuestion(draft: ResearchStudyDraftResponse) {
 	}
 }
 
+export function studyStrategy(draft: ResearchStudyDraftResponse) {
+	const origin = draft.origin_snapshot;
+	const id = origin?.["strategy_id"];
+	const version = origin?.["strategy_version"];
+	if (id == null && version == null && origin?.["strategy_spec_hash"] == null && origin?.["strategy_unsaved"] == null)
+		return { kind: "unbound", label: "未绑定策略版本" } as const;
+	if (
+		typeof id !== "string" ||
+		!id.trim() ||
+		typeof version !== "number" ||
+		!Number.isSafeInteger(version) ||
+		version <= 0
+	)
+		return { kind: "incomplete", label: "原策略版本待核" } as const;
+	return {
+		kind: "bound",
+		id,
+		version,
+		label: `原策略 ${id} v${version}${origin["strategy_unsaved"] === true ? "（含未保存编辑）" : ""}`,
+	} as const;
+}
+
 export function studyContext(draft: ResearchStudyDraftResponse, month = draft.active_month) {
 	const pool = universes.get(draft.universe_scope) ?? `范围待解析 · ${draft.universe_scope}`;
-	const origin = draft.origin_snapshot;
-	const period = origin?.["holding_period"];
-	const strategy = origin?.["strategy_id"];
-	const version = origin?.["strategy_version"];
+	const period = draft.origin_snapshot?.["holding_period"];
 	return [
 		pool,
 		month ? `观察 ${month}` : "观察月未选",
 		typeof period === "number" && Number.isSafeInteger(period) && period > 0 && period <= 244
 			? `持有 ${period} 日`
 			: "持有期待核",
-		typeof strategy === "string" &&
-		strategy.trim() &&
-		typeof version === "number" &&
-		Number.isSafeInteger(version) &&
-		version > 0
-			? `原策略 ${strategy} v${version}${origin?.["strategy_unsaved"] === true ? "（含未保存编辑）" : ""}`
-			: "未绑定策略版本",
+		studyStrategy(draft).label,
 		`保存 ${sessionDateTime(draft.updated_at) ?? "时间待核"}`,
 	].join(" · ");
 }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -292,6 +292,62 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 			expect(screen.getByTestId("study-draft-select")).toHaveValue("copy-1");
 			expect(screen.getByTestId("study-draft-save-new")).not.toBeDisabled();
 		});
+		const options = within(screen.getByTestId("study-draft-select"));
+		expect(options.getByRole("option", { name: /study-small-cap-3of3/ })).toHaveValue("study-small-cap-3of3");
+		expect(options.getByRole("option", { name: /copy-1/ })).toHaveValue("copy-1");
+	});
+
+	it("reopens the pressure question independently of the validation scope and current strategy", async () => {
+		const pressureDraft = {
+			study_id: "study:cf60909191f94e42",
+			preset_key: "custom-factor",
+			formula: "ts_pct_change(eq.close,5)",
+			universe_scope: "csi800",
+			start_date: "2025-11-03",
+			end_date: "2026-06-05",
+			question_type: "concentration",
+			regime_highlight: "上行",
+			validation_scope: "all_target_regime",
+			ablated_months: ["2026-01", "2026-04"],
+			observation_months: ["2026-04"],
+			active_month: "2026-04",
+			origin_snapshot: { target_regime: "急跌", holding_period: 5 },
+			updated_at: "2026-12-30T09:08:00Z",
+			scope_evaluation: {
+				validation_scope: "all_target_regime",
+				target_regime: "crash",
+				rows: [{ month: "2026-05", regime: "crash", included: true, raw_ic: 0.254, post_filter_ic: null }],
+				paired_post_filter_month_count: 0,
+				paired_ratio_label: "0 / 1",
+				included_count: 1,
+				mean_ic_delta: null,
+			},
+		};
+		const incomplete = {
+			...pressureDraft,
+			study_id: "incomplete",
+			origin_snapshot: { ...pressureDraft.origin_snapshot, strategy_id: "strat-n3c" },
+		};
+		server.use(
+			http.get("/api/v1/research/study-drafts", () =>
+				HttpResponse.json({ data: { drafts: [incomplete, pressureDraft] } }),
+			),
+		);
+		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" initialStudyId={pressureDraft.study_id} />);
+		await screen.findByTestId("study-scope-row-2026-05");
+		const panel = within(screen.getByTestId("strategy-study-draft-panel"));
+		expect(panel.getByRole("heading")).toHaveTextContent("收益是否依赖少数月份？");
+		expect(panel.getByText(/收益置零/)).toHaveTextContent("2026-01、2026-04");
+		expect(panel.getByRole("status")).toHaveTextContent("未绑定策略版本");
+		expect(panel.getByRole("status")).toHaveTextContent("未应用到当前策略");
+		expect(panel.getByRole("link", { name: "2026-04" })).toHaveAttribute(
+			"href",
+			"/research/factors?month=2026-04&studyId=study%3Acf60909191f94e42",
+		);
+		expect(panel.getByTestId("study-scope-paired-badge")).toHaveTextContent("0 / 1");
+		fireEvent.change(panel.getByRole("combobox"), { target: { value: "incomplete" } });
+		expect(panel.getByRole("status")).toHaveTextContent("原策略版本待核");
+		expect(panel.getByRole("status")).not.toHaveTextContent("与保存时不同");
 	});
 
 	it("keeps the 18 original months, bookmarks and unknown change after removing the only control", async () => {

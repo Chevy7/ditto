@@ -68,9 +68,12 @@ export interface ReviewAttributionTabProps {
 	readonly driftBoundStrategyId: string | undefined;
 	readonly driftBoundStrategyName: string | undefined;
 	readonly liveBacktestDrift: LiveBacktestDriftResponse | undefined;
+	readonly onRetryDrift: (() => void) | undefined;
 	readonly calendarYm: { readonly year: number; readonly month: number };
 	readonly onChangeCalendarYm: (ym: { readonly year: number; readonly month: number }) => void;
-	readonly calendarDays: readonly CalendarDayCellResponse[];
+	readonly calendarDays: readonly CalendarDayCellResponse[] | undefined;
+	readonly calendarThrough: string | null;
+	readonly onRetryCalendar: (() => void) | undefined;
 	readonly selectedCalendarDate: string | null;
 	readonly onSelectCalendarDate: (d: string | null) => void;
 	readonly selectedDayCell: CalendarDayCellResponse | null;
@@ -79,9 +82,9 @@ export interface ReviewAttributionTabProps {
 	readonly expandedPlanId: string | null;
 	readonly onToggleExpandedPlan: (planId: string) => void;
 	readonly instrumentLabelMap: ReadonlyMap<number, ReviewInstrumentLabel>;
-	readonly filteredTrades: readonly TradeReplayMetricsResponse[];
+	readonly filteredTrades: readonly TradeReplayMetricsResponse[] | undefined;
 	readonly tradeColumns: readonly DittoTableColumn<TradeReplayMetricsResponse>[];
-	readonly onOpenBlindReplay: () => void;
+	readonly onOpenBlindReplay: (() => void) | undefined;
 }
 
 /**
@@ -110,9 +113,12 @@ export function ReviewAttributionTab({
 	driftBoundStrategyId,
 	driftBoundStrategyName,
 	liveBacktestDrift,
+	onRetryDrift,
 	calendarYm,
 	onChangeCalendarYm,
 	calendarDays,
+	calendarThrough,
+	onRetryCalendar,
 	selectedCalendarDate,
 	onSelectCalendarDate,
 	selectedDayCell,
@@ -134,6 +140,7 @@ export function ReviewAttributionTab({
 			return;
 		if (!trackRef.current) return;
 		event.preventDefault();
+		if (event.key === "Escape") setExpandedVeto(null);
 		trackRef.current.focus();
 	};
 	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
@@ -271,6 +278,14 @@ export function ReviewAttributionTab({
 									在「三轨对照」中选择对照策略后，才会对账 Paper 与同窗回测的逐日漂移。
 								</p>
 							)}
+							{driftStrategyId && !liveBacktestDrift && onRetryDrift && (
+								<div role="alert" className="flex items-center gap-2 text-xs">
+									未能核实当前 Paper 账户、策略与区间的逐日漂移。
+									<Button size="xs" variant="outline" onClick={onRetryDrift}>
+										重试漂移对账
+									</Button>
+								</div>
+							)}
 							{liveBacktestDrift && (
 								<Suspense
 									fallback={<div className="p-3 text-xs text-(--text-tertiary)">正在加载实盘与回测逐日漂移对账…</div>}
@@ -283,25 +298,37 @@ export function ReviewAttributionTab({
 
 					{/* Monthly PnL Calendar Heatmap */}
 					<div className="space-y-2 p-4">
-						<MonthlyPnlCalendarHeatmap
-							year={calendarYm.year}
-							month={calendarYm.month}
-							days={calendarDays.map((d) => ({
-								tradeDate: d.trade_date,
-								realizedPnl: d.realized_pnl,
-								totalPnl: d.total_pnl,
-								fillCount: d.fill_count,
-								structureTagCount: d.structure_tag_count,
-								disciplineViolationCount: d.discipline_violation_count,
-								planCount: d.plan_count,
-								hasReviewNote: d.has_review_note,
-								tags: d.tags,
-							}))}
-							selectedDate={selectedCalendarDate}
-							onSelectDate={onSelectCalendarDate}
-							onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
-						/>
-						{selectedCalendarDate && (
+						{calendarDays ? (
+							<MonthlyPnlCalendarHeatmap
+								through={calendarThrough}
+								year={calendarYm.year}
+								month={calendarYm.month}
+								days={calendarDays.map((d) => ({
+									tradeDate: d.trade_date,
+									realizedPnl: d.realized_pnl,
+									totalPnl: d.total_pnl,
+									fillCount: d.fill_count,
+									structureTagCount: d.structure_tag_count,
+									disciplineViolationCount: d.discipline_violation_count,
+									planCount: d.plan_count,
+									hasReviewNote: d.has_review_note,
+									tags: d.tags,
+								}))}
+								selectedDate={selectedCalendarDate}
+								onSelectDate={onSelectCalendarDate}
+								onChangeMonth={(year, month) => onChangeCalendarYm({ year, month })}
+							/>
+						) : onRetryCalendar ? (
+							<div role="alert" className="flex items-center gap-2 text-xs">
+								未能核实当前账户的月度盈亏日历。
+								<Button size="xs" variant="outline" onClick={onRetryCalendar}>
+									重试盈亏日历
+								</Button>
+							</div>
+						) : (
+							<p role="status">正在读取月度盈亏日历…</p>
+						)}
+						{calendarDays && selectedCalendarDate && (
 							<div
 								data-testid="review-calendar-day-detail"
 								className="space-y-1 border-t border-(--border-subtle) pt-2 text-sm"
@@ -466,6 +493,7 @@ export function ReviewAttributionTab({
 					)}
 					<button
 						type="button"
+						disabled={!onOpenBlindReplay}
 						onClick={onOpenBlindReplay}
 						className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
 					>
@@ -478,7 +506,9 @@ export function ReviewAttributionTab({
 			{/* Per-trade MAE/MFE & 1R Table */}
 			<section aria-label="周期逐笔交易复盘表" className="space-y-1.5 px-4 py-2 text-sm">
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
+					<h2 className="ditto-sec-title text-(--text-primary)">
+						逐笔交易复盘（{filteredTrades ? `${filteredTrades.length} 笔` : "待核"}）
+					</h2>
 					{selectedLegId && (
 						<button
 							type="button"
@@ -494,11 +524,11 @@ export function ReviewAttributionTab({
 					className="[--density-cell-padding-x:4px]"
 					caption="周期逐笔交易复盘表"
 					tableAriaLabel="周期逐笔交易复盘表"
-					rows={filteredTrades}
+					rows={filteredTrades ?? []}
 					columns={tradeColumns}
 					getRowKey={(t) => t.trade_id}
 					showPresetBar={false}
-					emptyMessage="当前筛选条件下暂无已闭环或持仓交易明细。"
+					emptyMessage={filteredTrades ? "当前筛选条件下暂无已闭环或持仓交易明细。" : "当前账户成交明细尚未核实。"}
 				/>
 			</section>
 			{/* Top-10 Contributors */}

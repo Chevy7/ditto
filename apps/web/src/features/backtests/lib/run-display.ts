@@ -11,6 +11,10 @@ const KNOWN_STRATEGY_NAMES: Readonly<Record<string, string>> = {
 	etf_trend_ma20: "ETF 均线趋势追踪",
 };
 
+export function strategyRevision(run: BacktestRun): string {
+	return `${run.strategyId || run.runId}@${run.strategyVersion || "修订未记录"}`;
+}
+
 export function backtestStatusLabel(status: string): string {
 	switch (status.toLowerCase()) {
 		case "completed":

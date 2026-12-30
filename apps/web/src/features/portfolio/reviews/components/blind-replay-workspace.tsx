@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useBlindReplayCanvasStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	BLIND_REPLAY_ACTION_LABELS,
 	BLIND_REPLAY_CALIBER_LABELS,
@@ -22,7 +23,8 @@ export interface BlindReplayWorkspaceProps {
 	readonly tradeRef: string;
 	readonly instrumentId: number;
 	readonly instrumentLabel?: string | undefined;
-	readonly entryBarIndex?: number | undefined;
+	readonly entryDate: string;
+	readonly cutoff: string;
 	readonly onExit: () => void;
 }
 
@@ -79,7 +81,8 @@ export function BlindReplayWorkspace({
 	tradeRef,
 	instrumentId,
 	instrumentLabel,
-	entryBarIndex = 2,
+	entryDate,
+	cutoff,
 	onExit,
 }: BlindReplayWorkspaceProps) {
 	const queryClient = useQueryClient();
@@ -97,17 +100,46 @@ export function BlindReplayWorkspace({
 		};
 	}, [setCanvasActive]);
 
+	// The server can return warm-up bars or daily data when minute coverage is missing.
+	// A trade reference alone does not identify a replay window.
+	function acceptSession(detail: BlindReplaySessionDetailResponse) {
+		const view = detail.step_view;
+		const entry = view.visible_bars.find((bar) => bar.bar_index === detail.entry_bar_index);
+		function withinCutoff(bar: BlindReplayBarResponse) {
+			const day = bar.timestamp.slice(0, 10);
+			return isValidIsoCalendarDate(day) && day <= cutoff;
+		}
+		if (
+			detail.account_id !== accountId ||
+			detail.trade_ref !== tradeRef ||
+			detail.instrument_id !== instrumentId ||
+			(session && (detail.session_id !== session.session_id || detail.entry_bar_index !== session.entry_bar_index)) ||
+			(!session && view.current_step !== detail.entry_bar_index) ||
+			(view.current_step >= detail.entry_bar_index && entry?.timestamp.slice(0, 10) !== entryDate) ||
+			!view.visible_bars.every(withinCutoff) ||
+			!(view.revealed_outcome?.future_bars ?? []).every(withinCutoff)
+		) {
+			setSession(null);
+			setErrorMsg("未核实原成交、入场日或行情截止，已停止盲测。请退出后重新选择。");
+			return;
+		}
+		setSession(detail);
+		setErrorMsg(null);
+	}
+
 	const createMutation = useMutation({
 		mutationFn: () =>
 			createBlindReplaySession({
 				account_id: accountId,
 				trade_ref: tradeRef,
 				instrument_id: instrumentId,
-				entry_bar_index: entryBarIndex,
+				entry_bar_index: 0,
+				start_date: entryDate,
+				end_date: cutoff,
+				as_of_date: cutoff,
 			}),
 		onSuccess: (detail) => {
-			setSession(detail);
-			setErrorMsg(null);
+			acceptSession(detail);
 			void queryClient.invalidateQueries({ queryKey: blindReplayKeys.all });
 		},
 		onError: (err) => {
@@ -140,8 +172,7 @@ export function BlindReplayWorkspace({
 				draft_note: draft.note,
 			}),
 		onSuccess: (detail) => {
-			setSession(detail);
-			setErrorMsg(null);
+			acceptSession(detail);
 		},
 		onError: (err) => {
 			setErrorMsg(describeApiError(err));
@@ -164,8 +195,7 @@ export function BlindReplayWorkspace({
 				rationale: draft.note,
 			}),
 		onSuccess: (detail) => {
-			setSession(detail);
-			setErrorMsg(null);
+			acceptSession(detail);
 			void queryClient.invalidateQueries({ queryKey: blindReplayKeys.all });
 		},
 		onError: (err) => {
@@ -177,15 +207,14 @@ export function BlindReplayWorkspace({
 		mutationFn: (sessionId: string) => retryBlindReplaySession(sessionId),
 		onSuccess: (detail) => {
 			setLocalDrafts({});
-			setSession(detail);
-			setErrorMsg(null);
+			acceptSession(detail);
 		},
 		onError: (err) => {
 			setErrorMsg(describeApiError(err));
 		},
 	});
 
-	const currentStep = session?.step_view.current_step ?? entryBarIndex;
+	const currentStep = session?.step_view.current_step ?? 0;
 	const currentDraft = useMemo(
 		() => readStepDraft(currentStep, localDrafts, session?.step_drafts ?? {}),
 		[currentStep, localDrafts, session?.step_drafts],
@@ -286,7 +315,7 @@ export function BlindReplayWorkspace({
 			{/* Minimal distraction-free top bar (NO QueryClock, NO notification bell, NO future PnL) */}
 			<header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-(--border-subtle) bg-(--surface-panel-base) px-4">
 				<div className="flex items-center gap-3">
-					<span className="text-sm font-semibold text-(--text-primary)">独立盲测训练营 · 反偷看 5m 逐柱推演</span>
+					<span className="text-sm font-semibold text-(--text-primary)">独立盲测训练营 · 从成交日首柱逐柱推演</span>
 					<span className="font-data text-xs text-(--text-secondary)">
 						{instrumentLabel ?? `标的 #${instrumentId}`} · 成交 {tradeRef}
 					</span>
@@ -324,7 +353,7 @@ export function BlindReplayWorkspace({
 
 			{!session || !stepView ? (
 				<div className="flex flex-1 items-center justify-center p-8 text-xs text-(--text-secondary)">
-					正在初始化反偷看盲测片段（仅加载当前入场柱及之前 5m 行情）…
+					{errorMsg ? "盲测已暂停" : "正在读取成交日首柱及此前行情…"}
 				</div>
 			) : (
 				<div className="grid flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(340px,1fr)]">
@@ -332,8 +361,8 @@ export function BlindReplayWorkspace({
 					<div className="flex flex-col gap-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-4">
 						<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 							<span className="font-medium text-(--text-primary)">
-								5 分钟 K 线盲测画布（按 <kbd className="font-data">[</kbd> 回看 / <kbd className="font-data">]</kbd>{" "}
-								揭示下一根）
+								{safeVisibleBars[0]?.timestamp.length === 10 ? "日线" : "5 分钟 K 线"}盲测画布（按{" "}
+								<kbd className="font-data">[</kbd> 回看 / <kbd className="font-data">]</kbd> 揭示下一根）
 							</span>
 							<div className="flex items-center gap-1.5">
 								<Button
@@ -373,7 +402,7 @@ export function BlindReplayWorkspace({
 							data-watermark={String(stepView.replay_seen_watermark)}
 							className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2"
 						>
-							<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} role="img" aria-label="盲测 5 分钟 K 线图" className="h-64 w-full">
+							<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} role="img" aria-label="盲测 K 线图" className="h-64 w-full">
 								{/* Masked Future Curtain (pre-lock strictly hides future bars) */}
 								{!stepView.is_locked && futureMaskW > 0 && (
 									<g>

@@ -5,9 +5,11 @@ import { useInstrumentLabels } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { manualAccountChoice } from "../../accounts/hooks/use-manual-account-choice";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import {
 	isoDateOffset,
+	matchesReview,
 	type ReviewPeriodPreset,
 	type ReviewTabId,
 	selectReplayTrade,
@@ -72,7 +74,6 @@ export function useReviewCockpit({
 		[onTabChange],
 	);
 
-	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [comparePaperAccountId, setComparePaperAccountId] = useState("");
 	const [compareStrategyId, setCompareStrategyId] = useState("");
 	const comparatorSelectable =
@@ -80,8 +81,19 @@ export function useReviewCockpit({
 		(!strategyCatalogReady || selectableStrategyOptions.some((opt) => opt.strategyId === compareStrategyId));
 	const [benchmarkIndexCode, setBenchmarkIndexCode] = useState("");
 	const [periodPreset, setPeriodPreset] = useState<ReviewPeriodPreset>(initialStartDate ? "custom" : "week");
-	const [startDate, setStartDate] = useState(initialStartDate ?? isoDateOffset(anchorDate, -7));
-	const [endDate, setEndDate] = useState(initialEndDate ?? anchorDate);
+	const [requestedStart, setStartDate] = useState(initialStartDate ?? isoDateOffset(anchorDate, -7));
+	const [requestedEnd, setEndDate] = useState(initialEndDate ?? anchorDate);
+	// Apply the historical ceiling before queries subscribe, including the first URL load
+	// and the render before the clock-change effect synchronizes the date controls.
+	const ceiling = isHistoricalReadOnly ? clockAsOfDate : null;
+	const endDate = ceiling && requestedEnd > ceiling ? ceiling : requestedEnd;
+	const startDate = ceiling && requestedStart > ceiling ? isoDateOffset(endDate || ceiling, -7) : requestedStart;
+	const quotePhase = useQueryClockStore((s) => (s.mode === "historical" ? s.phase : s.livePhase));
+	// The default ledger range may use the local date. A persisted replay needs a confirmed market clock.
+	const clockReady = useQueryClockStore((s) => s.liveDate !== null && s.liveRefreshError === null);
+	const quoteDate = isHistoricalReadOnly ? clockAsOfDate : clockLiveDate;
+	const lastClose = quoteDate && quotePhase === "PRE_OPEN" ? isoDateOffset(quoteDate, -1) : quoteDate;
+	const replayCutoff = clockReady && lastClose ? (endDate < lastClose ? endDate : lastClose) : null;
 	const [selectedLegId, setSelectedLegId] = useState<ExecutionAlphaLegId | null>(null);
 	const [activeWaterfallStepId, setActiveWaterfallStepId] = useState<ExecutionAlphaStepId>("model");
 	const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
@@ -91,11 +103,10 @@ export function useReviewCockpit({
 	const [activeDisciplineTag, setActiveDisciplineTag] = useState<string | null>(null);
 	const [lastReadTag, setLastReadTag] = useState<string | null>(null);
 	const [lastReadTcaTradeId, setLastReadTcaTradeId] = useState<string | null>(null);
-	const [blindReplayOpen, setBlindReplayOpen] = useState(false);
 	const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
 	const tradeReplayReturnFocusRef = useRef<HTMLElement | SVGCircleElement | null>(null);
 	const [calendarYm, setCalendarYm] = useState(() => {
-		const [y, m] = (initialEndDate ?? anchorDate).split("-");
+		const [y, m] = endDate.split("-");
 		return { year: Number(y) || 2026, month: Number(m) || 12 };
 	});
 
@@ -172,14 +183,41 @@ export function useReviewCockpit({
 		[accountsQuery.data, paperAccountsQuery.data],
 	);
 
+	// Read the working account once. Reviewing another book must not retarget orders.
+	const [account, setAccount] = useState(() => ({
+		id: initialAccountId ?? (initialAccountKind === "paper" ? undefined : manualAccountChoice.getState()),
+		kind: initialAccountKind ?? (initialAccountId ? undefined : ("manual" as const)),
+	}));
+	const directory = account.kind === "paper" ? paperAccountsQuery : accountsQuery;
+	const sole = account.id === undefined && directory.data?.length === 1 ? directory.data[0]?.account_id : undefined;
+	useEffect(() => {
+		if (sole) setAccount((current) => ({ ...current, id: sole }));
+	}, [sole]);
+	const requestedId = account.id ?? sole;
+	const selected = allAccountOptions.find(
+		(item) => item.accountId === requestedId && (!account.kind || item.kind === account.kind),
+	);
+	const activeAccountKind = selected?.kind ?? account.kind ?? "manual";
+	// An explicit Paper review is independent of the strategy binding directory.
+	const explicitPaper = account.kind === "paper" && !paperAccountsQuery.isSuccess ? requestedId : undefined;
 	const effectiveAccountId =
-		accountId ||
-		(initialAccountKind === "paper" ? paperAccountsQuery.data?.[0]?.account_id : accountsQuery.data?.[0]?.account_id) ||
-		allAccountOptions[0]?.accountId ||
-		"";
-
-	const activeAccountKind: "manual" | "paper" =
-		allAccountOptions.find((item) => item.accountId === effectiveAccountId)?.kind ?? initialAccountKind ?? "manual";
+		activeAccountKind === "manual" && accountsQuery.isError ? "" : (selected?.accountId ?? explicitPaper ?? "");
+	const failedDirectory = accountsQuery.isError
+		? { name: "实盘", query: accountsQuery }
+		: paperAccountsQuery.isError
+			? { name: "模拟", query: paperAccountsQuery }
+			: null;
+	const accountPrompt =
+		accountsQuery.isPending || paperAccountsQuery.isPending
+			? "正在读取复盘账户…"
+			: requestedId
+				? "原复盘账户已不可用，请重新选择账户。"
+				: allAccountOptions.length
+					? "请选择复盘账户。"
+					: null;
+	const setAccountId = (id: string) => {
+		setAccount({ id, kind: allAccountOptions.find((item) => item.accountId === id)?.kind });
+	};
 
 	const applyPreset = (preset: ReviewPeriodPreset) => {
 		setPeriodPreset(preset);
@@ -270,7 +308,25 @@ export function useReviewCockpit({
 		}),
 	);
 
-	const planDeviations = cockpitQuery.data?.plan_deviations ?? [];
+	const scope = { accountId: effectiveAccountId, startDate, endDate };
+	const liveBacktestDrift =
+		liveBacktestDriftQuery.isSuccess &&
+		liveBacktestDriftQuery.data.paper_account_id === driftPaperAccountId &&
+		liveBacktestDriftQuery.data.strategy_id === driftStrategyId &&
+		liveBacktestDriftQuery.data.start_date === startDate &&
+		liveBacktestDriftQuery.data.end_date === endDate
+			? liveBacktestDriftQuery.data
+			: undefined;
+	const cockpit =
+		cockpitQuery.isSuccess &&
+		matchesReview(cockpitQuery.data, scope) &&
+		cockpitQuery.data.account_kind === activeAccountKind
+			? cockpitQuery.data
+			: undefined;
+	useEffect(() => {
+		if (!cockpit) setMarkdownModalOpen(false);
+	}, [cockpit]);
+	const planDeviations = cockpit?.plan_deviations ?? [];
 	useEffect(() => {
 		if (planDeviations.length === 0) return;
 		const firstDeviation = planDeviations.find((p) => p.status === "confirmed_deviation") ?? planDeviations[0];
@@ -281,7 +337,10 @@ export function useReviewCockpit({
 		}
 	}, [planDeviations]);
 
-	const allTrades = tradesQuery.data?.trades ?? [];
+	const tradeRecord = tradesQuery.isSuccess && matchesReview(tradesQuery.data, scope) ? tradesQuery.data : undefined;
+	const tagRows =
+		tagStatsQuery.isSuccess && matchesReview(tagStatsQuery.data, scope) ? tagStatsQuery.data.rows : undefined;
+	const allTrades = tradeRecord?.trades ?? [];
 	const tradeTagsById = useMemo<Readonly<Record<string, readonly string[]>>>(() => {
 		const map: Record<string, readonly string[]> = {};
 		for (const tr of allTrades) map[tr.trade_id] = tr.tags;
@@ -289,27 +348,40 @@ export function useReviewCockpit({
 	}, [allTrades]);
 
 	const filteredTrades = useMemo(() => {
-		if (!selectedLegId || !cockpitQuery.data) return allTrades;
-		const leg = cockpitQuery.data.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
+		if (!selectedLegId || !cockpit) return allTrades;
+		const leg = cockpit.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
 		if (!leg) return allTrades;
 		if (leg.linked_trade_ids.length === 0) return [];
 		const idSet = new Set(leg.linked_trade_ids);
 		return allTrades.filter((t) => idSet.has(t.trade_id));
-	}, [allTrades, cockpitQuery.data, selectedLegId]);
+	}, [allTrades, cockpit, selectedLegId]);
 
-	const tcaRows = intradayTcaQuery.isSuccess ? intradayTcaQuery.data.trades : undefined;
+	// The server echoes the requested period, and separately the daily cutoff (D−1 before open).
+	const intradayTca =
+		intradayTcaQuery.isSuccess &&
+		matchesReview(intradayTcaQuery.data, scope) &&
+		(intradayTcaQuery.data.as_of_date ?? null) === (isHistoricalReadOnly ? lastClose : null) &&
+		(intradayTcaQuery.data.trades?.every(
+			(row) =>
+				row.trade_date >= startDate &&
+				row.trade_date <= endDate &&
+				(!isHistoricalReadOnly || (lastClose !== null && row.trade_date <= lastClose)),
+		) ??
+			intradayTcaQuery.data.total_trades === 0)
+			? intradayTcaQuery.data
+			: undefined;
 	const { activeTrade, activeTradeTca } = selectReplayTrade({
 		id: selectedTradeId,
 		period: selectedTradeInitialPeriod,
 		trades: allTrades,
-		fills: tcaRows,
+		fills: intradayTca?.trades,
 		historical: isHistoricalReadOnly,
 	});
 
 	const activeOverlayBundle = useMemo(() => {
-		if (!activeTrade || !tradesQuery.data || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;
-		return tradesQuery.data.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
-	}, [activeTrade, tradesQuery.data, isHistoricalReadOnly, selectedTradeInitialPeriod]);
+		if (!activeTrade || !tradeRecord || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;
+		return tradeRecord.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
+	}, [activeTrade, tradeRecord, isHistoricalReadOnly, selectedTradeInitialPeriod]);
 
 	const localLabels = useMemo(() => {
 		const map = new Map<number, ReviewInstrumentLabel>();
@@ -317,7 +389,7 @@ export function useReviewCockpit({
 			const id = Number(idStr);
 			if (Number.isFinite(id)) map.set(id, info);
 		}
-		for (const item of cockpitQuery.data?.top_contributors ?? []) {
+		for (const item of cockpit?.top_contributors ?? []) {
 			if (item.ticker?.trim() && item.name?.trim())
 				map.set(item.instrument_id, { tsCode: item.ticker, name: item.name });
 		}
@@ -326,7 +398,7 @@ export function useReviewCockpit({
 				map.set(trade.instrument_id, { tsCode: trade.ticker, name: trade.name });
 		}
 		return map;
-	}, [allTrades, cockpitQuery.data?.top_contributors, instrumentLabelsById]);
+	}, [allTrades, cockpit?.top_contributors, instrumentLabelsById]);
 
 	// Only the plan list needs a lookup. Dates/account ids do not change the master label.
 	const catalogLabels = useInstrumentLabels(
@@ -341,13 +413,16 @@ export function useReviewCockpit({
 		return labels;
 	}, [localLabels, catalogLabels]);
 
-	const selectedDayCell = useMemo(
-		() =>
-			selectedCalendarDate
-				? (calendarQuery.data?.days.find((d) => d.trade_date === selectedCalendarDate) ?? null)
-				: null,
-		[calendarQuery.data?.days, selectedCalendarDate],
-	);
+	const monthKey = `${calendarYm.year}-${String(calendarYm.month).padStart(2, "0")}`;
+	const calendarDays =
+		calendarQuery.isSuccess &&
+		calendarQuery.data.account_id === effectiveAccountId &&
+		calendarQuery.data.year === calendarYm.year &&
+		calendarQuery.data.month === calendarYm.month &&
+		calendarQuery.data.days.every((day) => day.trade_date.startsWith(`${monthKey}-`))
+			? calendarQuery.data.days.filter((day) => !ceiling || day.trade_date <= ceiling)
+			: undefined;
+	const selectedDayCell = calendarDays?.find((day) => day.trade_date === selectedCalendarDate) ?? null;
 	const selectedDayTrades = useMemo(
 		() =>
 			selectedCalendarDate
@@ -357,6 +432,7 @@ export function useReviewCockpit({
 	);
 
 	return {
+		replayCutoff,
 		strategyCatalogReady,
 		selectableStrategyOptions,
 		isHistoricalReadOnly,
@@ -364,6 +440,8 @@ export function useReviewCockpit({
 		activeTab,
 		setActiveTab,
 		allAccountOptions,
+		failedDirectory,
+		accountPrompt,
 		paperAccountOptions: paperAccountsQuery.data ?? [],
 		paperAccountsQuery,
 		effectiveAccountId,
@@ -388,12 +466,18 @@ export function useReviewCockpit({
 			setPeriodPreset("custom");
 			setEndDate(isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw);
 		},
+		cockpit,
 		cockpitQuery,
 		tradesQuery,
+		tradeRecord,
 		tagStatsQuery,
+		tagRows,
 		calendarQuery,
+		calendarDays,
 		intradayTcaQuery,
+		intradayTca,
 		liveBacktestDriftQuery,
+		liveBacktestDrift,
 		driftPaperAccountId,
 		driftAccount,
 		driftBoundStrategyId,
@@ -418,7 +502,10 @@ export function useReviewCockpit({
 		tradeReplayReturnFocusRef,
 		calendarYm,
 		setCalendarYm,
-		selectedCalendarDate,
+		selectedCalendarDate:
+			selectedCalendarDate?.startsWith(`${monthKey}-`) && (!ceiling || selectedCalendarDate <= ceiling)
+				? selectedCalendarDate
+				: null,
 		setSelectedCalendarDate,
 		selectedDayCell,
 		selectedDayTrades,
@@ -430,8 +517,6 @@ export function useReviewCockpit({
 		setLastReadTag,
 		lastReadTcaTradeId,
 		setLastReadTcaTradeId,
-		blindReplayOpen,
-		setBlindReplayOpen,
 		markdownModalOpen,
 		setMarkdownModalOpen,
 		instrumentLabelMap,

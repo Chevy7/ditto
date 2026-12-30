@@ -796,7 +796,7 @@ export function FactorLabPage({
 			{study && !evalResult && <StudyMonthTable draft={study} month={observationMonth} onMonth={setObservationMonth} />}
 			{study && (
 				<div className="px-4 py-1 text-xs text-(--text-secondary)">
-					{evalResult && <p>独立试算，未应用到原策略 · {originalStudyLabel(study)}</p>}
+					{evalResult && <p>独立试算，未修改原研究或策略 · {originalStudyLabel(study)}</p>}
 					{studyIssue && !poolReadIssue && (
 						<p role="status">
 							{studyIssue}，保留原判断。重算前请核对当前参数与样本。{" "}
