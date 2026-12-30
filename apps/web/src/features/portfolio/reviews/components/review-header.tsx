@@ -62,10 +62,10 @@ export interface ReviewHeaderProps {
 	readonly onTabChange: (tab: ReviewTabId) => void;
 	readonly selectedLegId: string | null;
 	readonly expandedPlanId: string | null;
-	readonly allTrades: readonly TradeReplayMetricsResponse[];
+	readonly allTrades: readonly TradeReplayMetricsResponse[] | undefined;
 	readonly tagRows: readonly TagExpectancyRowResponse[];
 	readonly onOpenMarkdownModal: () => void;
-	readonly onOpenBlindReplay: () => void;
+	readonly onOpenBlindReplay: (() => void) | undefined;
 }
 
 /**
@@ -201,19 +201,21 @@ export function ReviewHeader({
 								>
 									导出 Markdown (.md)
 								</MenuItem>
-								<MenuItem
-									data-testid="review-export-csv"
-									onClick={() =>
-										triggerBlobDownload(
-											`ditto-review-trades-${effectiveAccountId}-${startDate}-${endDate}.csv`,
-											new Blob([buildTradesCsv(effectiveAccountId, startDate, endDate, allTrades)], {
-												type: "text/csv;charset=utf-8",
-											}),
-										)
-									}
-								>
-									导出交易明细 (.csv)
-								</MenuItem>
+								{allTrades && (
+									<MenuItem
+										data-testid="review-export-csv"
+										onClick={() =>
+											triggerBlobDownload(
+												`ditto-review-trades-${effectiveAccountId}-${startDate}-${endDate}.csv`,
+												new Blob([buildTradesCsv(effectiveAccountId, startDate, endDate, allTrades)], {
+													type: "text/csv;charset=utf-8",
+												}),
+											)
+										}
+									>
+										导出交易明细 (.csv)
+									</MenuItem>
+								)}
 								<MenuItem
 									data-testid="review-export-png"
 									onClick={() => exportReviewSummaryPng({ accountId: effectiveAccountId, startDate, endDate, cockpit })}
@@ -224,7 +226,13 @@ export function ReviewHeader({
 						</Menu>
 					)}
 
-					<Button size="xs" variant="default" data-testid="review-open-blind-replay" onClick={onOpenBlindReplay}>
+					<Button
+						size="xs"
+						variant="default"
+						data-testid="review-open-blind-replay"
+						disabled={!onOpenBlindReplay}
+						onClick={onOpenBlindReplay}
+					>
 						进入独立盲测训练营
 					</Button>
 				</div>

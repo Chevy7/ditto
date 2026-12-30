@@ -35,7 +35,24 @@ export function CaliberTable({
 				id: "runId",
 				header: "运行",
 				alwaysVisible: true,
-				render: (fact) => <span className="font-data text-(--text-primary)">{fact.runId}</span>,
+				render: (fact) => (
+					<span className="block max-w-48 break-all whitespace-normal font-data text-(--text-primary)">
+						{fact.runId}
+					</span>
+				),
+			},
+			{
+				id: "conclusion",
+				header: "结论",
+				alwaysVisible: true,
+				render: (fact) => {
+					const reasons = conclusionByRun.get(fact.runId);
+					return (
+						<span className="block max-w-64 break-words whitespace-normal">
+							{reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加"}
+						</span>
+					);
+				},
 			},
 			...CALIBER_AXES.map<DittoTableColumn<CaliberFacts>>((axis) => ({
 				id: axis,
@@ -49,15 +66,6 @@ export function CaliberTable({
 					</span>
 				),
 			})),
-			{
-				id: "conclusion",
-				header: "结论",
-				alwaysVisible: true,
-				render: (fact) => {
-					const reasons = conclusionByRun.get(fact.runId);
-					return <span>{reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加"}</span>;
-				},
-			},
 			{
 				id: "windowEvidence",
 				header: "窗口证据",

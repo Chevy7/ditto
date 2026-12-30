@@ -205,6 +205,15 @@ const consolidatedManualLedger: ManualAccountLedger = {
 	},
 };
 
+function reviewScope(request: Request) {
+	const params = new URL(request.url).searchParams;
+	return {
+		account_id: params.get("account_id") ?? "",
+		start_date: params.get("start_date") ?? "",
+		end_date: params.get("end_date") ?? "",
+	};
+}
+
 export const portfolioHandlers: RequestHandler[] = [
 	http.get("/api/v1/portfolio/paper/accounts", () => {
 		return HttpResponse.json({ data: { accounts: [] } });
@@ -726,13 +735,12 @@ export const portfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { vetoes: [] } });
 	}),
 
-	http.get("/api/v1/portfolio/reviews/cockpit", () => {
+	http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
+		const scope = reviewScope(request);
 		return HttpResponse.json({
 			data: {
-				account_id: "manual-a",
-				account_kind: "manual",
-				start_date: "2026-10-01",
-				end_date: "2026-10-15",
+				...scope,
+				account_kind: scope.account_id.startsWith("paper") ? "paper" : "manual",
 				cash_identity: {
 					opening_equity: 240_000,
 					net_external_inflow: 10_000,
@@ -960,7 +968,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						plan_id: "plan-1",
 						observation_date: "2026-10-14",
 						instrument_id: 1000001,
-						account_id: "manual-a",
+						account_id: scope.account_id,
 						plan_text: "放量突破 1520 回踩确认买入",
 						matched_event_ids: ["evt-1"],
 						status: "confirmed_deviation",
@@ -996,12 +1004,11 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/reviews/trades", () => {
+	http.get("/api/v1/portfolio/reviews/trades", ({ request }) => {
+		const scope = reviewScope(request);
 		return HttpResponse.json({
 			data: {
-				account_id: "manual-a",
-				start_date: "2026-10-01",
-				end_date: "2026-10-15",
+				...scope,
 				trades: [
 					{
 						trade_id: "trd-1",

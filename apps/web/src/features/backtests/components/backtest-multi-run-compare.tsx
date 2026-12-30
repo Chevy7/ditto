@@ -36,6 +36,7 @@ import {
 } from "../lib/multi-run-mapping";
 import { alignedBenchmarkPoints, drawdownPoints, formatSignedPercent } from "../lib/nav-chart-mapping";
 import { benchmarkPath, isMissingReport, requiredReportReason, validNav } from "../lib/report-evidence";
+import { strategyRevision } from "../lib/run-display";
 import {
 	backtestBenchmarkQueryOptions,
 	backtestCompareDivergenceQueryOptions,
@@ -183,6 +184,7 @@ export function BacktestMultiRunCompare({
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const firstDayTrigger = useRef<HTMLButtonElement | null>(null);
 	const tradesResult = useRef<HTMLElement>(null);
+	const retryNav = useRef<HTMLButtonElement>(null);
 
 	useEffect(() => setBaselineId(initialBaselineId), [initialBaselineId]);
 	useEffect(() => setVariantId(initialVariantId), [initialVariantId]);
@@ -284,9 +286,10 @@ export function BacktestMultiRunCompare({
 	}, [commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, onContextChange, pinnedDate, selectionBlocked]);
 
 	useEffect(() => {
-		if (suppressContinuePersist || !effectiveBaselineId || !effectiveVariantId || memberResources.length < 2) return;
-		const baseNav = baselineResource?.nav ?? [];
-		const varNav = variantResource?.nav ?? [];
+		if (suppressContinuePersist || !baselineResource || !variantResource || !effectiveBaselineId || !effectiveVariantId)
+			return;
+		const baseNav = baselineResource.nav;
+		const varNav = variantResource.nav;
 		const anchorBase = baseNav[0]?.nav ?? 0;
 		const anchorVar = varNav[0]?.nav ?? 0;
 		if (
@@ -311,7 +314,7 @@ export function BacktestMultiRunCompare({
 		const bMap = new Map(baseNav.map((p) => [p.tradeDate, (p.nav / anchorBase) * 100]));
 		const vMap = new Map(varNav.map((p) => [p.tradeDate, (p.nav / anchorVar) * 100]));
 		saveRecentResearchSnapshot({
-			title: `${variantResource?.run.strategyId ?? effectiveVariantId} vs ${baselineResource?.run.strategyId ?? effectiveBaselineId}`,
+			title: `基线 ${strategyRevision(baselineResource.run)} → 变体 ${strategyRevision(variantResource.run)}`,
 			kind: "backtest",
 			href,
 			dateRange: `${effectiveFromDate || "—"} → ${effectiveToDate || "—"}`,
@@ -330,7 +333,6 @@ export function BacktestMultiRunCompare({
 		effectiveFromDate,
 		effectiveToDate,
 		effectiveVariantId,
-		memberResources.length,
 		pinnedDate,
 		runs,
 		suppressContinuePersist,
@@ -503,8 +505,11 @@ export function BacktestMultiRunCompare({
 	const tradesDrawerOpen = tradeSource !== null && pinnedDayCovered;
 	// A late recovery cannot reopen a hidden drawer and steal focus.
 	useEffect(() => {
-		if (!pinnedDayCovered) setTradeSource(null);
-	}, [pinnedDayCovered]);
+		if (pinnedDayCovered || !tradeSource) return;
+		// A removed focused panel falls back to body. Leave any other active control alone.
+		if (pairNavError && document.activeElement === document.body) retryNav.current?.focus();
+		setTradeSource(null);
+	}, [pinnedDayCovered, tradeSource, pairNavError]);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -602,9 +607,7 @@ export function BacktestMultiRunCompare({
 					(item, index) =>
 						index < MAX_COMPARE_RUNS && partition.members.includes(item.run.runId) && !hiddenRuns.has(item.run.runId),
 				)
-				.map((item) =>
-					backtestExportContext(item.run.runId, `${item.run.strategyId}@${item.run.strategyVersion}`, item.report),
-				)
+				.map((item) => backtestExportContext(item.run.runId, strategyRevision(item.run), item.report))
 				.join("；")}；口径核对：${
 				!comparison
 					? "配对待核"
@@ -786,6 +789,7 @@ export function BacktestMultiRunCompare({
 							downloadTextBlob(
 								toComparisonCsv(rows, partition, {
 									reports: publishedReports,
+									pinnedDate,
 									commonWindow,
 									commonWindowUnavailable,
 									comparison,
@@ -863,7 +867,7 @@ export function BacktestMultiRunCompare({
 										{describeApiError(navFetchError.cause)}
 									</p>
 									<p className="text-(--text-secondary)">已发布的报告指标仍可核对。请重试读取这份报告的净值。</p>
-									<Button type="button" size="sm" variant="outline" onClick={navFetchError.retry}>
+									<Button ref={retryNav} type="button" size="sm" variant="outline" onClick={navFetchError.retry}>
 										重试读取所选 run 证据
 									</Button>
 								</div>

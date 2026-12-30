@@ -430,7 +430,9 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 				mask: { excludeSt: false },
 				preprocess: { winsorizeMad: false },
 			});
-			expect(screen.getByText(/独立试算，未应用到原策略/)).toHaveTextContent("持有 5 日");
+			const source = screen.getByText(/独立试算，未修改原研究或策略/);
+			expect(source).toHaveTextContent("持有 5 日");
+			expect(source).toHaveTextContent("未绑定策略版本");
 			reopened.unmount();
 			mockUniverseMembersData = [...members.slice(0, -1), { instrumentId: size + 1 }];
 			renderWithQuery(<FactorLabPage initialStudyId="saved-pool" />);

@@ -1,4 +1,5 @@
 import { type BacktestReport, legacyBacktestUsage } from "../types";
+import { BacktestEvidence } from "./backtest-evidence";
 
 export function BacktestUsage({ report }: { readonly report: BacktestReport | undefined }) {
 	const scope = report?.usageContext ?? legacyBacktestUsage;
@@ -16,11 +17,11 @@ export function BacktestUsage({ report }: { readonly report: BacktestReport | un
 			</p>
 			<details className="mt-1">
 				<summary className="cursor-pointer text-(--color-foreground-secondary)">样本范围、来源与已知限制</summary>
-				<div className="mt-2 max-h-48 space-y-2 overflow-auto text-(--color-foreground-secondary)">
+				<div key={report?.runId} className="mt-2 max-h-48 space-y-2 overflow-auto text-(--color-foreground-secondary)">
 					<p>
 						实际区间：{report?.periodStart || "未记录"} → {report?.periodEnd || "未记录"}
 					</p>
-					<p>
+					<p className="break-all">
 						{scope.samplePool === "recorded_input_union"
 							? `运行期间的输入标的并集：${scope.inputInstrumentIds.join("、") || "未记录"}。`
 							: "样本池语义未记录；不能推定为历史全市场。"}
@@ -30,32 +31,10 @@ export function BacktestUsage({ report }: { readonly report: BacktestReport | un
 							<li key={limitation}>{limitation}</li>
 						))}
 					</ul>
-					<p>原报告策略版本、来源与成本记录：</p>
-					<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-(--color-foreground)">
-						{report?.strategyPromotion && typeof report.strategyPromotion === "object" ? (
-							Object.entries(report.strategyPromotion).map(([key, val]) => (
-								<div key={key} className="contents">
-									<dt className="text-(--color-foreground-tertiary)">{key}</dt>
-									<dd className="break-all font-data">{val == null ? "—" : String(val)}</dd>
-								</div>
-							))
-						) : (
-							<dd className="col-span-2 text-(--color-foreground-tertiary)">未记录</dd>
-						)}
-					</dl>
-					<p>原报告时间守卫（不代表来源认证）：</p>
-					<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-(--color-foreground)">
-						{report?.pitPolicy && typeof report.pitPolicy === "object" ? (
-							Object.entries(report.pitPolicy).map(([key, val]) => (
-								<div key={key} className="contents">
-									<dt className="text-(--color-foreground-tertiary)">{key}</dt>
-									<dd className="break-all font-data">{val == null ? "—" : String(val)}</dd>
-								</div>
-							))
-						) : (
-							<dd className="col-span-2 text-(--color-foreground-tertiary)">未记录</dd>
-						)}
-					</dl>
+					<p>原报告策略版本、来源与成本记录</p>
+					<BacktestEvidence fields={report?.strategyPromotion} />
+					<p>原报告时间守卫（不代表来源认证）</p>
+					<BacktestEvidence fields={report?.pitPolicy} />
 				</div>
 			</details>
 		</aside>

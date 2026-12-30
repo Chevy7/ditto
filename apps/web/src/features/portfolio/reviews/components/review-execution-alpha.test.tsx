@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
+import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import { type ReviewCockpitResponse, reviewCockpitKeys } from "../../api/review-cockpit";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
@@ -43,6 +44,31 @@ afterEach(() => {
 });
 
 describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Live-vs-Backtest Drift & Markdown Report Modal", () => {
+	it.each([{ account_id: "manual-b" }, { account_kind: "paper" }, { end_date: "2026-10-14" }])(
+		"拒绝将其他账户或区间的回执挂到当前复盘 %j",
+		async (mismatch) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
+				</QueryClientProvider>,
+			);
+			await screen.findByTestId("review-cash-identity");
+			act(() => {
+				client.setQueriesData<ReviewCockpitResponse>(
+					{ queryKey: [...reviewCockpitKeys.all, "cockpit"] },
+					(old) => old && { ...old, ...mismatch },
+				);
+			});
+			await screen.findByText(/复盘回执与所选账户或区间不符/);
+			expect(screen.queryByTestId("review-cash-identity")).toBeNull();
+			expect(screen.queryByTestId("review-export-menu-trigger")).toBeNull();
+			expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: "重试复盘" }));
+			await screen.findByTestId("review-cash-identity");
+		},
+	);
+
 	it("withdraws seven terms and export on a failed refresh and retries the same review", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const queryKey = [...reviewCockpitKeys.all, "cockpit"];
@@ -449,6 +475,32 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 				},
 			}),
 		);
+
+	it("keeps review unselected when the manual directory fails and retries it without opening Paper", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		server.use(unboundPaperAccounts());
+		render(
+			<QueryClientProvider client={client}>
+				<ReviewCockpitPage initialAccountId="manual-a" initialAccountKind="manual" />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("review-cash-identity");
+		const account = screen.getByLabelText("复盘账户");
+		await within(account).findByRole("option", { name: /自动跟跑模拟盘/ });
+		server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({}, { status: 503 }), { once: true }));
+		await act(() => client.invalidateQueries({ queryKey: manualAccountsQueryOptions().queryKey }));
+		const retry = await screen.findByRole("button", { name: "重试读取实盘目录" });
+		expect(account).toHaveValue("");
+		expect(screen.queryByTestId("review-cash-identity")).toBeNull();
+		fireEvent.click(retry);
+		await screen.findByTestId("review-cash-identity");
+		expect(account).toHaveValue("manual-a");
+		fireEvent.change(account, { target: { value: "paper-1" } });
+		expect(account).toHaveValue("paper-1");
+		fireEvent.change(account, { target: { value: "" } });
+		expect(account).toHaveValue("");
+		expect(screen.queryByTestId("review-cash-identity")).toBeNull();
+	});
 
 	it("drops a comparator that was archived while the page stayed open", async () => {
 		server.use(unboundPaperAccounts());

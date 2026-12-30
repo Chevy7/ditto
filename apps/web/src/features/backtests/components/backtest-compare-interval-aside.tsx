@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatNavPointDiff, formatSignedPct4, formatSignedPp } from "../lib/multi-run-mapping";
+import { strategyRevision } from "../lib/run-display";
 import type { BacktestRun } from "../types";
 
 export interface BacktestCompareIntervalAsideProps {
@@ -72,7 +73,7 @@ export function BacktestCompareIntervalAside({
 						)}
 						{memberRuns.map((run) => (
 							<option key={run.runId} value={run.runId}>
-								{run.runId}
+								{run.runId} · {strategyRevision(run)}
 							</option>
 						))}
 					</select>
@@ -95,7 +96,7 @@ export function BacktestCompareIntervalAside({
 							.filter((run) => run.runId !== effectiveBaselineId)
 							.map((run) => (
 								<option key={run.runId} value={run.runId}>
-									{run.runId}
+									{run.runId} · {strategyRevision(run)}
 								</option>
 							))}
 					</select>

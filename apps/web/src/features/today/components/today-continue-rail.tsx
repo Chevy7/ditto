@@ -1,7 +1,7 @@
 import { defaultParseSearch, Link } from "@tanstack/react-router";
-import { type KeyboardEvent, type ReactNode, useMemo } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { type ResearchStudyDraftResponse, studyQuestion } from "@/entities/query-clock";
+import { type ResearchStudyDraftResponse, studyContext, studyQuestion } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import {
 	type BacktestRouteSearch,
@@ -125,6 +125,14 @@ export function TodayContinueRail({
 		});
 	};
 
+	const continueId = useId();
+	const continueLinkProps = {
+		"aria-describedby": `${continueId}-title ${continueId}-dates`,
+		"data-trail-selection-key": "today-continue-cta",
+		onClick: () => pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]'),
+		className: "inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline",
+	};
+
 	return (
 		<aside
 			aria-label="右侧上下文检视栏"
@@ -146,6 +154,7 @@ export function TodayContinueRail({
 							<Link
 								to="/research/factors"
 								search={{ month: counterexampleMonth, studyId: featuredStudy.study_id }}
+								aria-describedby={`${continueId}-study`}
 								data-testid="today-counterexample-jump-link"
 								data-trail-selection-key={featuredStudy.study_id}
 								onClick={() => pushTodayTrail(featuredStudy.study_id, '[data-testid="today-counterexample-jump-link"]')}
@@ -162,19 +171,22 @@ export function TodayContinueRail({
 					</div>
 
 					{featuredStudy && counterexampleMonth && (
-						<div data-testid="today-counterexample-research-card" className="space-y-1">
+						<div id={`${continueId}-study`} data-testid="today-counterexample-research-card" className="space-y-1">
 							<p className="font-medium text-(--text-primary)">{studyQuestion(featuredStudy)}</p>
-							<p className="truncate font-data text-xs text-(--text-tertiary)">
-								{featuredStudy.formula} · {counterexampleMonth}
+							<p className="font-tabular wrap-anywhere text-(--text-secondary)">
+								{studyContext(featuredStudy, counterexampleMonth)}
 							</p>
+							<p className="truncate font-data text-xs text-(--text-tertiary)">{featuredStudy.formula}</p>
 						</div>
 					)}
 
 					{resolved && continueTarget ? (
 						<div className="space-y-1.5 pt-1">
 							<p className="text-(--text-tertiary)">继续上次研究</p>
-							<p className="truncate font-medium text-(--text-primary)">{resolved.title}</p>
-							<p className="font-tabular text-xs text-(--text-tertiary)">
+							<p id={`${continueId}-title`} className="font-medium wrap-anywhere text-(--text-primary)">
+								{resolved.title}
+							</p>
+							<p id={`${continueId}-dates`} className="font-tabular text-xs text-(--text-tertiary)">
 								{resolved.kind === "factor" ? "因子研究" : "回测对比"} · 区间 {resolved.dateRange}
 								{resolved.pinnedDate ? ` · 钉住 ${resolved.pinnedDate}` : ""}
 							</p>
@@ -183,50 +195,23 @@ export function TodayContinueRail({
 									to="/research/backtests/$id"
 									params={continueTarget.params}
 									search={continueTarget.search}
-									data-trail-selection-key="today-continue-cta"
-									onClick={() =>
-										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
-									}
-									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
+									{...continueLinkProps}
 								>
 									<span>一键续研</span>
 									<DittoIcon name="arrow-right" size={12} />
 								</Link>
 							) : continueTarget.to === "/research/backtests" ? (
-								<Link
-									to="/research/backtests"
-									search={continueTarget.search}
-									data-trail-selection-key="today-continue-cta"
-									onClick={() =>
-										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
-									}
-									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-								>
+								<Link to="/research/backtests" search={continueTarget.search} {...continueLinkProps}>
 									<span>一键续研</span>
 									<DittoIcon name="arrow-right" size={12} />
 								</Link>
 							) : continueTarget.to === "/research/factors" ? (
-								<Link
-									to="/research/factors"
-									search={continueTarget.search}
-									data-trail-selection-key="today-continue-cta"
-									onClick={() =>
-										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
-									}
-									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-								>
+								<Link to="/research/factors" search={continueTarget.search} {...continueLinkProps}>
 									<span>一键续研</span>
 									<DittoIcon name="arrow-right" size={12} />
 								</Link>
 							) : (
-								<Link
-									to="/markets"
-									data-trail-selection-key="today-continue-cta"
-									onClick={() =>
-										pushTodayTrail("today-continue-cta", '[data-trail-selection-key="today-continue-cta"]')
-									}
-									className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
-								>
+								<Link to="/markets" {...continueLinkProps}>
 									<span>一键续研</span>
 									<DittoIcon name="arrow-right" size={12} />
 								</Link>

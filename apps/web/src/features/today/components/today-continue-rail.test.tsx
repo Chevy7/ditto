@@ -67,7 +67,7 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 		render(
 			<TodayContinueRail
 				snapshot={{
-					title: "动量轮动对比",
+					title: "基线 核心质量动量@33 → 变体 核心质量动量@34",
 					kind: "backtest",
 					href,
 					dateRange: "2024-10-08 → 2024-11-15",
@@ -81,6 +81,7 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 			/>,
 		);
 		const link = screen.getByRole("link", { name: /一键续研/ });
+		expect(link).toHaveAccessibleDescription(/基线 核心质量动量@33 → 变体 核心质量动量@34.*钉住 2024-11-09/);
 		expect(link.getAttribute("href")).toContain("tab=compare");
 		expect(link.getAttribute("href")).toContain("pinnedDate=2024-11-09");
 		expect(link.getAttribute("href")).toContain("from=2024-10-08");
@@ -167,14 +168,14 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 							end_date: "2026-09-30",
 							cost_bps: 15,
 							question_type: question,
-							regime_highlight: "急跌",
+							regime_highlight: "上行",
 							validation_scope: "all_target_regime",
 							ablated_months: [],
 							observation_months: ["2026-03", "2026-06", "2026-09"],
 							active_month: "2026-09",
 							trial_max_weight: 0.08,
 							checked_at: "2026-09-30",
-							origin_snapshot: {},
+							origin_snapshot: { target_regime: "crash", strategy_id: "momentum", strategy_version: 33 },
 							updated_at: "2026-09-30T15:30:00Z",
 							requires_reevaluation: false,
 							scope_evaluation: null,
@@ -185,7 +186,10 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 
 			const card = screen.getByTestId("today-counterexample-research-card");
 			expect(card).toHaveTextContent("2026-09");
-			expect(card).toHaveTextContent(question === "concentration" ? "收益是否依赖少数月份" : "IC 是否改善");
+			expect(card).toHaveTextContent(
+				question === "concentration" ? "收益是否依赖少数月份" : "急跌月过滤后，IC 是否改善",
+			);
+			expect(card).toHaveTextContent("原策略 momentum v33");
 			const jumpLink = screen.getByTestId("today-counterexample-jump-link");
 			expect(jumpLink.getAttribute("href")).toContain("/research/factors");
 			expect(jumpLink.getAttribute("href")).toContain("month=2026-09");

@@ -20,6 +20,8 @@ vi.mock("@/components/chart", () => ({
 	},
 }));
 
+import { mapBacktestReport } from "../api/backtests";
+import { BacktestAuditView } from "./backtest-audit-view";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
 import { BacktestListPage } from "./backtest-list-page";
 import { BacktestOverview } from "./backtest-overview";
@@ -46,6 +48,99 @@ beforeEach(() => {
 });
 
 describe("Backtest route page contract handoffs", () => {
+	it("逐标的核对同一快照的不同数据摘要，同时读到费用、时间守卫及空值", async () => {
+		const user = userEvent.setup();
+		const source = {
+			source_snapshot_id: "lake:eq_bar_daily:gen-2",
+			source: "backtest:data_feed",
+			date_range: ["2026-04-13", "2026-06-05"],
+		};
+		render(
+			<BacktestUsage
+				report={mapBacktestReport({
+					...mockBacktestReport,
+					strategy_promotion: {
+						data_catalog_identities: [
+							{ ...source, instrument_id: 100001, data_hash: "sha256:fb4f984a703bd41c" },
+							{ ...source, instrument_id: 100012, data_hash: "sha256:e3da9f7ee50e51d1" },
+						],
+						cost_model: { total_fees: 384.0851457, cost_drag: 0 },
+						research_snapshot_id: null,
+						effective_parameters: [],
+					},
+					pit_policy: { guard: { allow_future: false, missing: null }, unsafe_time_policy: "" },
+				})}
+			/>,
+		);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const panel = screen.getByRole("complementary", { name: "回测使用边界" });
+		expect(panel).not.toHaveTextContent("[object Object]");
+		expect(screen.getAllByText("lake:eq_bar_daily:gen-2")).toHaveLength(2);
+		expect(screen.getAllByText("2026-04-13 至 2026-06-05")).toHaveLength(2);
+		expect(screen.getByText("sha256:fb4f984a703bd41c").closest("li")).toHaveTextContent("100001");
+		expect(screen.getByText("sha256:e3da9f7ee50e51d1").closest("li")).toHaveTextContent("100012");
+		for (const text of ["2026-04-13", "2026-06-05", "384.0851457", "cost_drag", "allow_future", "false", "[]", '""']) {
+			expect(panel).toHaveTextContent(text);
+		}
+		expect(screen.getByText("0")).toBeVisible();
+	});
+	it("审计载荷展开后可核嵌套值，不能只显示字段名或数组下标", async () => {
+		const user = userEvent.setup();
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001/audit", () =>
+				HttpResponse.json({
+					data: [
+						{
+							id: 3,
+							run_id: "bt-001",
+							record_type: "backtest.completed",
+							trade_date: "2026-06-05",
+							created_at: "2026-06-05T10:10:00Z",
+							instrument_id: null,
+							payload: {
+								policy: { code: "not_certified", enabled: false },
+								items: [{ quantity: 300 }, {}, null, "skipped"],
+							},
+						},
+					],
+				}),
+			),
+		);
+		render(<BacktestAuditView jobId="bt-001" />, { wrapper: createWrapper() });
+		await user.click(await screen.findByText("查看明细"));
+		const evidence = screen.getByText("查看明细").parentElement;
+		for (const text of ["not_certified", "false", "300", "{}", "—", "skipped"]) {
+			expect(evidence).toHaveTextContent(text);
+		}
+	});
+
+	it("长来源清单分段可查，切报告从第一条开始且不显示原报告数据", async () => {
+		const user = userEvent.setup();
+		function report(id: string) {
+			return mapBacktestReport({
+				...mockBacktestReport,
+				run_id: id,
+				strategy_promotion: {
+					data_catalog_identities: Array.from({ length: 13 }, (_, i) => ({ source_snapshot_id: `${id}-source-${i}` })),
+				},
+				pit_policy: {},
+			});
+		}
+		const { rerender } = render(<BacktestUsage report={report("one")} />);
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		const next = screen.getByRole("button", { name: "下一页" });
+		expect(screen.queryByText("one-source-12")).not.toBeInTheDocument();
+		await user.click(next);
+		expect(screen.getByText("one-source-12")).toBeVisible();
+		expect(next).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "上一页" }));
+		expect(screen.getByText("one-source-0")).toBeVisible();
+		await user.click(next);
+		rerender(<BacktestUsage report={report("two")} />);
+		expect(screen.getByText("two-source-0")).toBeVisible();
+		expect(screen.queryByText("one-source-12")).not.toBeInTheDocument();
+	});
+
 	it("covers BacktestListPage route composition", async () => {
 		render(<BacktestListPage />, { wrapper: createWrapper() });
 

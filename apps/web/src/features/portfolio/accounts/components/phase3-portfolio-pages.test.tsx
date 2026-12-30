@@ -320,13 +320,13 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
 		server.use(
-			http.get("/api/v1/portfolio/reviews/cockpit", () =>
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
 						account_kind: "manual",
-						start_date: "2026-10-01",
-						end_date: "2026-10-15",
+						start_date: new URL(request.url).searchParams.get("start_date"),
+						end_date: new URL(request.url).searchParams.get("end_date"),
 						cash_identity: {
 							opening_equity: 240_000,
 							net_external_inflow: 10_000,
@@ -471,12 +471,12 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.get("/api/v1/portfolio/reviews/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", ({ request }) =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
-						start_date: "2026-10-01",
-						end_date: "2026-10-15",
+						start_date: new URL(request.url).searchParams.get("start_date"),
+						end_date: new URL(request.url).searchParams.get("end_date"),
 						trades: [
 							{
 								trade_id: "trd-1",
@@ -1083,7 +1083,10 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 				}),
 			),
 		);
-		render(<ReviewCockpitPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
+		render(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+			{ wrapper: createWrapper() },
+		);
 		const replay = await screen.findByTestId("review-replay-btn-trd-scale-1");
 		expect(replay.closest("tr")).toHaveTextContent("MAE −5.00%");
 		expect(replay.closest("tr")).toHaveTextContent("MFE +20.00%");

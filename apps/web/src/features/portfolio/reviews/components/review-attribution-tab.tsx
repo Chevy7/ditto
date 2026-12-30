@@ -79,9 +79,9 @@ export interface ReviewAttributionTabProps {
 	readonly expandedPlanId: string | null;
 	readonly onToggleExpandedPlan: (planId: string) => void;
 	readonly instrumentLabelMap: ReadonlyMap<number, ReviewInstrumentLabel>;
-	readonly filteredTrades: readonly TradeReplayMetricsResponse[];
+	readonly filteredTrades: readonly TradeReplayMetricsResponse[] | undefined;
 	readonly tradeColumns: readonly DittoTableColumn<TradeReplayMetricsResponse>[];
-	readonly onOpenBlindReplay: () => void;
+	readonly onOpenBlindReplay: (() => void) | undefined;
 }
 
 /**
@@ -134,6 +134,7 @@ export function ReviewAttributionTab({
 			return;
 		if (!trackRef.current) return;
 		event.preventDefault();
+		if (event.key === "Escape") setExpandedVeto(null);
 		trackRef.current.focus();
 	};
 	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
@@ -466,6 +467,7 @@ export function ReviewAttributionTab({
 					)}
 					<button
 						type="button"
+						disabled={!onOpenBlindReplay}
 						onClick={onOpenBlindReplay}
 						className="inline-flex items-center gap-1 font-medium text-(--text-link) hover:underline"
 					>
@@ -478,7 +480,9 @@ export function ReviewAttributionTab({
 			{/* Per-trade MAE/MFE & 1R Table */}
 			<section aria-label="周期逐笔交易复盘表" className="space-y-1.5 px-4 py-2 text-sm">
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="ditto-sec-title text-(--text-primary)">逐笔交易复盘（{filteredTrades.length} 笔）</h2>
+					<h2 className="ditto-sec-title text-(--text-primary)">
+						逐笔交易复盘（{filteredTrades ? `${filteredTrades.length} 笔` : "待核"}）
+					</h2>
 					{selectedLegId && (
 						<button
 							type="button"
@@ -494,11 +498,11 @@ export function ReviewAttributionTab({
 					className="[--density-cell-padding-x:4px]"
 					caption="周期逐笔交易复盘表"
 					tableAriaLabel="周期逐笔交易复盘表"
-					rows={filteredTrades}
+					rows={filteredTrades ?? []}
 					columns={tradeColumns}
 					getRowKey={(t) => t.trade_id}
 					showPresetBar={false}
-					emptyMessage="当前筛选条件下暂无已闭环或持仓交易明细。"
+					emptyMessage={filteredTrades ? "当前筛选条件下暂无已闭环或持仓交易明细。" : "当前账户成交明细尚未核实。"}
 				/>
 			</section>
 			{/* Top-10 Contributors */}

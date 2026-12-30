@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
-import { RECENT_RESEARCH_STORAGE_KEY } from "@/lib/recent-research";
+import { RECENT_RESEARCH_STORAGE_KEY, readRecentResearchSnapshot } from "@/lib/recent-research";
 import { server } from "@/test/setup-msw";
 import { backtestKeys } from "../queries/backtest-queries";
 import type { BacktestRun } from "../types";
@@ -171,6 +171,7 @@ describe("BacktestMultiRunCompare", () => {
 			await act(async () => client.invalidateQueries({ queryKey: backtestKeys.nav("run-b") }));
 			await waitFor(() => expect(pinned).toHaveAccessibleDescription(/净值读取失败.*重试/));
 			expect(screen.queryByTestId("pinned-day-trades-panel")).toBeNull();
+			expect(screen.getByRole("button", { name: "重试读取所选 run 证据" })).toHaveFocus();
 			fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));
 			date.focus();
 			await waitFor(() => expect(pinned).toBeEnabled());
@@ -580,6 +581,49 @@ describe("BacktestMultiRunCompare", () => {
 		expect(await screen.findByTestId("divergence-reading")).toBeInTheDocument();
 	});
 
+	it("同名策略换向后，今日续研保留基线、变体修订和固定日", async () => {
+		const days = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 110 },
+		];
+		server.use(
+			navHandler("run-a", days),
+			navHandler("run-b", days),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+		);
+		const runs = [
+			{ ...run("run-a"), strategyId: "alpha", strategyVersion: "33" },
+			{ ...run("run-b"), strategyId: "alpha", strategyVersion: "34" },
+		];
+		const view = render(<BacktestMultiRunCompare runs={runs} initialPinnedDate="2026-01-05" />, {
+			wrapper: createWrapper(),
+		});
+		try {
+			await waitFor(() =>
+				expect(readRecentResearchSnapshot()).toMatchObject({
+					title: "基线 alpha@33 → 变体 alpha@34",
+					baselineLabel: "run-a",
+					variantLabel: "run-b",
+				}),
+			);
+			expect(screen.getByRole("option", { name: "run-a · alpha@33" })).toBeInTheDocument();
+			fireEvent.change(screen.getByTestId("compare-baseline-select"), { target: { value: "run-b" } });
+			await waitFor(() =>
+				expect(readRecentResearchSnapshot()).toMatchObject({
+					title: "基线 alpha@34 → 变体 alpha@33",
+					baselineLabel: "run-b",
+					variantLabel: "run-a",
+					pinnedDate: "2026-01-05",
+				}),
+			);
+		} finally {
+			view.unmount();
+			window.localStorage.removeItem(RECENT_RESEARCH_STORAGE_KEY);
+		}
+	});
+
 	it("an independent historical drawer preserves the live Today comparison", async () => {
 		const days = [
 			{ trade_date: "2026-01-05", nav: 100 },
@@ -646,6 +690,7 @@ describe("BacktestMultiRunCompare", () => {
 		expect(caliber.querySelector("tr[data-run-id='run-a']")).toHaveTextContent("并入叠加");
 		expect(caliber.querySelector("tr[data-run-id='run-b']")).toHaveTextContent("并入叠加");
 		expect(caliber.querySelectorAll("th").length).toBe(9);
+		expect(caliber.querySelectorAll("th")[1]).toHaveTextContent("结论");
 		expect(caliber).toHaveTextContent("窗口证据");
 		// 对称未记录轴如实披露为未核对
 		expect(screen.getByTestId("multi-run-caliber-disclosure")).toHaveTextContent(/未核对轴/);
@@ -923,15 +968,21 @@ describe("BacktestMultiRunCompare", () => {
 			server.use(
 				navHandler("run-a", [{ trade_date: "2026-01-05", nav: 1_000_000 }]),
 				navHandler("run-b", [{ trade_date: "2026-01-05", nav: 900_000 }]),
-				http.get("/api/v1/backtests/runs/run-a/report", () => HttpResponse.json({ data: reportDto("run-a") })),
+				http.get("/api/v1/backtests/runs/run-a/report", () =>
+					HttpResponse.json({
+						data: { ...reportDto("run-a"), alpha_stats: { ...reportDto("run-a").alpha_stats, total_fees: 29.382 } },
+					}),
+				),
 				http.get("/api/v1/backtests/runs/run-b/report", async () => {
 					await reportReady;
 					return HttpResponse.json({
-						data: { ...reportDto("run-b"), period: { start: "2025-01-05", end: "2025-03-31" } },
+						data: { ...reportDto("run-b"), alpha_stats: null, period: { start: "2025-01-05", end: "2025-03-31" } },
 					});
 				}),
 			);
-			render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+			render(<BacktestMultiRunCompare initialPinnedDate="2026-01-05" runs={[run("run-a"), run("run-b")]} />, {
+				wrapper: createWrapper(),
+			});
 			const exportButton = screen.getByRole("button", { name: "导出对比 CSV" });
 			const window = within(screen.getByRole("region", { name: "共同区间收益" }));
 			fireEvent.change(window.getByLabelText("开始"), { target: { value: "2026-01-05" } });
@@ -953,6 +1004,10 @@ describe("BacktestMultiRunCompare", () => {
 			if (!blob) throw new Error("comparison export did not produce a Blob");
 			const csv = await blob.text();
 			expect(csv).toContain("# comparison=run-a,run-b");
+			expect(csv).toContain("# pinned_date=2026-01-05");
+			expect(csv).toContain("report_total_fees");
+			expect(csv.split("\r\n").find((line) => line.startsWith("run-a,"))).toMatch(/,29\.382$/);
+			expect(csv.split("\r\n").find((line) => line.startsWith("run-b,"))).toMatch(/,$/);
 			// 指标列与差异表展示串同值（含千分位引号转义）
 			expect(csv).toContain('"1,000,000"');
 			expect(csv).toContain("18.20%");

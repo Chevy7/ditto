@@ -5,7 +5,9 @@ import { useInstrumentLabels } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { manualAccountChoice } from "../../accounts/hooks/use-manual-account-choice";
 import { manualAccountsQueryOptions, paperAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
+import type { ReviewCockpitResponse } from "../../api/review-cockpit";
 import {
 	isoDateOffset,
 	type ReviewPeriodPreset,
@@ -72,7 +74,6 @@ export function useReviewCockpit({
 		[onTabChange],
 	);
 
-	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [comparePaperAccountId, setComparePaperAccountId] = useState("");
 	const [compareStrategyId, setCompareStrategyId] = useState("");
 	const comparatorSelectable =
@@ -91,7 +92,6 @@ export function useReviewCockpit({
 	const [activeDisciplineTag, setActiveDisciplineTag] = useState<string | null>(null);
 	const [lastReadTag, setLastReadTag] = useState<string | null>(null);
 	const [lastReadTcaTradeId, setLastReadTcaTradeId] = useState<string | null>(null);
-	const [blindReplayOpen, setBlindReplayOpen] = useState(false);
 	const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
 	const tradeReplayReturnFocusRef = useRef<HTMLElement | SVGCircleElement | null>(null);
 	const [calendarYm, setCalendarYm] = useState(() => {
@@ -172,14 +172,41 @@ export function useReviewCockpit({
 		[accountsQuery.data, paperAccountsQuery.data],
 	);
 
+	// Read the working account once. Reviewing another book must not retarget orders.
+	const [account, setAccount] = useState(() => ({
+		id: initialAccountId ?? (initialAccountKind === "paper" ? undefined : manualAccountChoice.getState()),
+		kind: initialAccountKind ?? (initialAccountId ? undefined : ("manual" as const)),
+	}));
+	const directory = account.kind === "paper" ? paperAccountsQuery : accountsQuery;
+	const sole = account.id === undefined && directory.data?.length === 1 ? directory.data[0]?.account_id : undefined;
+	useEffect(() => {
+		if (sole) setAccount((current) => ({ ...current, id: sole }));
+	}, [sole]);
+	const requestedId = account.id ?? sole;
+	const selected = allAccountOptions.find(
+		(item) => item.accountId === requestedId && (!account.kind || item.kind === account.kind),
+	);
+	const activeAccountKind = selected?.kind ?? account.kind ?? "manual";
+	// An explicit Paper review is independent of the strategy binding directory.
+	const explicitPaper = account.kind === "paper" && !paperAccountsQuery.isSuccess ? requestedId : undefined;
 	const effectiveAccountId =
-		accountId ||
-		(initialAccountKind === "paper" ? paperAccountsQuery.data?.[0]?.account_id : accountsQuery.data?.[0]?.account_id) ||
-		allAccountOptions[0]?.accountId ||
-		"";
-
-	const activeAccountKind: "manual" | "paper" =
-		allAccountOptions.find((item) => item.accountId === effectiveAccountId)?.kind ?? initialAccountKind ?? "manual";
+		activeAccountKind === "manual" && accountsQuery.isError ? "" : (selected?.accountId ?? explicitPaper ?? "");
+	const failedDirectory = accountsQuery.isError
+		? { name: "实盘", query: accountsQuery }
+		: paperAccountsQuery.isError
+			? { name: "模拟", query: paperAccountsQuery }
+			: null;
+	const accountPrompt =
+		accountsQuery.isPending || paperAccountsQuery.isPending
+			? "正在读取复盘账户…"
+			: requestedId
+				? "原复盘账户已不可用，请重新选择账户。"
+				: allAccountOptions.length
+					? "请选择复盘账户。"
+					: null;
+	const setAccountId = (id: string) => {
+		setAccount({ id, kind: allAccountOptions.find((item) => item.accountId === id)?.kind });
+	};
 
 	const applyPreset = (preset: ReviewPeriodPreset) => {
 		setPeriodPreset(preset);
@@ -270,7 +297,14 @@ export function useReviewCockpit({
 		}),
 	);
 
-	const planDeviations = cockpitQuery.data?.plan_deviations ?? [];
+	function matchesReview(record: Pick<ReviewCockpitResponse, "account_id" | "start_date" | "end_date">) {
+		return record.account_id === effectiveAccountId && record.start_date === startDate && record.end_date === endDate;
+	}
+	const cockpit =
+		cockpitQuery.isSuccess && matchesReview(cockpitQuery.data) && cockpitQuery.data.account_kind === activeAccountKind
+			? cockpitQuery.data
+			: undefined;
+	const planDeviations = cockpit?.plan_deviations ?? [];
 	useEffect(() => {
 		if (planDeviations.length === 0) return;
 		const firstDeviation = planDeviations.find((p) => p.status === "confirmed_deviation") ?? planDeviations[0];
@@ -281,7 +315,8 @@ export function useReviewCockpit({
 		}
 	}, [planDeviations]);
 
-	const allTrades = tradesQuery.data?.trades ?? [];
+	const tradeRecord = tradesQuery.isSuccess && matchesReview(tradesQuery.data) ? tradesQuery.data : undefined;
+	const allTrades = tradeRecord?.trades ?? [];
 	const tradeTagsById = useMemo<Readonly<Record<string, readonly string[]>>>(() => {
 		const map: Record<string, readonly string[]> = {};
 		for (const tr of allTrades) map[tr.trade_id] = tr.tags;
@@ -289,13 +324,13 @@ export function useReviewCockpit({
 	}, [allTrades]);
 
 	const filteredTrades = useMemo(() => {
-		if (!selectedLegId || !cockpitQuery.data) return allTrades;
-		const leg = cockpitQuery.data.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
+		if (!selectedLegId || !cockpit) return allTrades;
+		const leg = cockpit.alpha_waterfall?.legs.find((l) => l.leg_id === selectedLegId);
 		if (!leg) return allTrades;
 		if (leg.linked_trade_ids.length === 0) return [];
 		const idSet = new Set(leg.linked_trade_ids);
 		return allTrades.filter((t) => idSet.has(t.trade_id));
-	}, [allTrades, cockpitQuery.data, selectedLegId]);
+	}, [allTrades, cockpit, selectedLegId]);
 
 	const tcaRows = intradayTcaQuery.isSuccess ? intradayTcaQuery.data.trades : undefined;
 	const { activeTrade, activeTradeTca } = selectReplayTrade({
@@ -307,9 +342,9 @@ export function useReviewCockpit({
 	});
 
 	const activeOverlayBundle = useMemo(() => {
-		if (!activeTrade || !tradesQuery.data || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;
-		return tradesQuery.data.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
-	}, [activeTrade, tradesQuery.data, isHistoricalReadOnly, selectedTradeInitialPeriod]);
+		if (!activeTrade || !tradeRecord || (isHistoricalReadOnly && selectedTradeInitialPeriod === "5m")) return null;
+		return tradeRecord.overlays_by_instrument.find((b) => b.instrument_id === activeTrade.instrument_id) ?? null;
+	}, [activeTrade, tradeRecord, isHistoricalReadOnly, selectedTradeInitialPeriod]);
 
 	const localLabels = useMemo(() => {
 		const map = new Map<number, ReviewInstrumentLabel>();
@@ -317,7 +352,7 @@ export function useReviewCockpit({
 			const id = Number(idStr);
 			if (Number.isFinite(id)) map.set(id, info);
 		}
-		for (const item of cockpitQuery.data?.top_contributors ?? []) {
+		for (const item of cockpit?.top_contributors ?? []) {
 			if (item.ticker?.trim() && item.name?.trim())
 				map.set(item.instrument_id, { tsCode: item.ticker, name: item.name });
 		}
@@ -326,7 +361,7 @@ export function useReviewCockpit({
 				map.set(trade.instrument_id, { tsCode: trade.ticker, name: trade.name });
 		}
 		return map;
-	}, [allTrades, cockpitQuery.data?.top_contributors, instrumentLabelsById]);
+	}, [allTrades, cockpit?.top_contributors, instrumentLabelsById]);
 
 	// Only the plan list needs a lookup. Dates/account ids do not change the master label.
 	const catalogLabels = useInstrumentLabels(
@@ -364,6 +399,8 @@ export function useReviewCockpit({
 		activeTab,
 		setActiveTab,
 		allAccountOptions,
+		failedDirectory,
+		accountPrompt,
 		paperAccountOptions: paperAccountsQuery.data ?? [],
 		paperAccountsQuery,
 		effectiveAccountId,
@@ -388,8 +425,10 @@ export function useReviewCockpit({
 			setPeriodPreset("custom");
 			setEndDate(isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw);
 		},
+		cockpit,
 		cockpitQuery,
 		tradesQuery,
+		tradeRecord,
 		tagStatsQuery,
 		calendarQuery,
 		intradayTcaQuery,
@@ -430,8 +469,6 @@ export function useReviewCockpit({
 		setLastReadTag,
 		lastReadTcaTradeId,
 		setLastReadTcaTradeId,
-		blindReplayOpen,
-		setBlindReplayOpen,
 		markdownModalOpen,
 		setMarkdownModalOpen,
 		instrumentLabelMap,

@@ -10,6 +10,8 @@ import {
 	type StudyValidationScopeLiteral,
 	soleStudyPair,
 	studyContext,
+	studyQuestion,
+	studyStrategy,
 	studyTopic,
 	toDisplayRegime,
 	updateStudyDraft,
@@ -53,6 +55,23 @@ export function StrategyStudyDraftPanel({
 	const draftsQuery = useQuery(studyDraftsQueryOptions());
 
 	const drafts = draftsQuery.data?.drafts ?? [];
+	const draftOptions = useMemo(() => {
+		const counts = new Map<string, number>();
+		const choices = drafts.map((draft) => {
+			const label = [
+				studyTopic(draft.preset_key),
+				studyQuestion(draft),
+				STUDY_SCOPE_LABELS[draft.validation_scope],
+				studyContext(draft),
+			].join(" · ");
+			counts.set(label, (counts.get(label) ?? 0) + 1);
+			return { id: draft.study_id, label };
+		});
+		return choices.map(({ id, label }) => ({
+			id,
+			label: counts.get(label) === 1 ? label : `${id} · ${label}`,
+		}));
+	}, [drafts]);
 
 	useEffect(() => {
 		if (initialStudyId) {
@@ -129,25 +148,20 @@ export function StrategyStudyDraftPanel({
 	const savedMonth = activeDraft?.active_month;
 	const source = activeDraft?.origin_snapshot;
 	const originalPin = source?.["pinned_month"];
+	const binding = activeDraft && studyStrategy(activeDraft);
 	const differentStrategy =
-		source?.["strategy_id"] != null &&
-		(source["strategy_id"] !== strategy.strategy_id ||
-			source["strategy_version"] !== strategy.version ||
-			(source["strategy_spec_hash"] != null && source["strategy_spec_hash"] !== strategy.spec_hash) ||
-			source["strategy_unsaved"] === true ||
+		binding?.kind === "bound" &&
+		(binding.id !== strategy.strategy_id ||
+			binding.version !== strategy.version ||
+			(source?.["strategy_spec_hash"] != null && source["strategy_spec_hash"] !== strategy.spec_hash) ||
+			source?.["strategy_unsaved"] === true ||
 			edited);
 	const targeted = target ? months.filter((row) => toDisplayRegime(row.regime) === target) : [];
 	const byTarget = targeted.length > 0 && targeted.length < months.length;
 	const monthRows = byTarget
 		? [...targeted, ...months.filter((row) => toDisplayRegime(row.regime) !== target)]
 		: months;
-	const question = !scopeEval
-		? "研究草稿"
-		: scopeEval.validation_scope === "inversion_pair"
-			? "Q4 与 Q5 倒挂时，过滤是否有效？"
-			: scopeEval.validation_scope === "full"
-				? "全样本过滤后，IC 是否改善？"
-				: `${toDisplayRegime(scopeEval.target_regime)}月过滤后，IC 是否改善？`;
+	const question = activeDraft ? studyQuestion(activeDraft) : "研究草稿";
 
 	return (
 		<section
@@ -202,9 +216,19 @@ export function StrategyStudyDraftPanel({
 							</span>
 						)}
 					</div>
+					{binding && binding.kind !== "bound" && (
+						<p role="status" className="text-(--text-secondary)">
+							{binding.label}，原研究未应用到当前策略。
+						</p>
+					)}
 					{differentStrategy && (
 						<p role="status" className="text-(--text-warning)">
 							工作室版本与保存时不同，原研究未应用到当前策略。
+						</p>
+					)}
+					{activeDraft && activeDraft.ablated_months.length > 0 && (
+						<p className="text-(--text-secondary)">
+							原压力试算 · 收益置零 {activeDraft.ablated_months.join("、")} · 验证范围不变
 						</p>
 					)}
 					{scopeEval && (
@@ -250,9 +274,9 @@ export function StrategyStudyDraftPanel({
 									重新选择草稿
 								</option>
 							)}
-							{drafts.map((d) => (
-								<option key={d.study_id} value={d.study_id}>
-									{studyTopic(d.preset_key)} · {STUDY_SCOPE_LABELS[d.validation_scope]} · {studyContext(d)}
+							{draftOptions.map(({ id, label }) => (
+								<option key={id} value={id}>
+									{label}
 								</option>
 							))}
 						</select>

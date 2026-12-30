@@ -31,6 +31,35 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
+const replayTrade: TradeReplayMetricsResponse = {
+	trade_id: "trd-1",
+	instrument_id: 1000001,
+	ticker: "600519.SH",
+	name: "贵州茅台",
+	entry_date: "2026-10-08",
+	entry_price: 1500,
+	quantity: 100,
+	return_rate: 0,
+	net_pnl: 0,
+	signal_id: null,
+	realized_r: null,
+	mae_price: null,
+	mfe_price: null,
+	planned_stop: null,
+	planned_target: null,
+	risk_1r: null,
+	mae_r: null,
+	mfe_r: null,
+	mae_rate: null,
+	mfe_rate: null,
+	exit_price: 1532,
+	is_closed: false,
+	exit_date: null,
+	tags: [],
+	attachment_refs: [],
+	note: "",
+};
+
 function renderWithQuery(ui: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
@@ -61,6 +90,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		act(() => slider.focus());
 		expect(getStatusHint()).toContain("步进");
 		const blind = screen.getByRole("button", { name: "独立样本盲测" });
+		await waitFor(() => expect(blind).toBeEnabled());
 		act(() => blind.focus());
 		expect(blind).toHaveFocus();
 		expect(getStatusHint()).toBeNull();
@@ -98,54 +128,27 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.keyboard("{Escape}");
 		expect(slider).toHaveFocus();
 		expect(slider).toHaveAttribute("aria-valuenow", "4");
+		expect(screen.queryByLabelText("逐笔否决测算")).toBeNull();
+		expect(evidenceRail).not.toHaveTextContent("sig-1");
 		await user.keyboard("{ArrowLeft}");
-		const caseLink = evidenceRail.querySelector<HTMLButtonElement>('[data-testid^="waterfall-evidence-case-"]');
-		expect(caseLink).not.toBeNull();
-		if (caseLink) {
-			caseLink.focus();
-			await user.click(caseLink);
-			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
-
-			// Press Escape -> closes trade replay drawer and restores focus directly to exact case link
-			fireEvent.keyDown(window, { key: "Escape" });
-			await waitFor(() => {
-				expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument();
-				expect(document.activeElement).toBe(caseLink);
-			});
-		}
+		await user.tab();
+		const caseLink = screen.getByTestId("waterfall-evidence-case-trd-1");
+		expect(caseLink).toHaveFocus();
+		await user.keyboard("{Enter}");
+		const drawer = await screen.findByTestId("review-trade-replay-drawer");
+		await waitFor(() => expect(drawer).toHaveFocus());
+		await user.keyboard("{Escape}");
+		expect(drawer).not.toBeInTheDocument();
+		expect(caseLink).toHaveFocus();
+		await user.keyboard("{Escape}");
+		expect(slider).toHaveFocus();
+		expect(slider).toHaveAttribute("aria-valuenow", "3");
 	});
 
 	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(
 		"keeps only verified buy evidence from the daily entry (%s)",
 		async (scenario) => {
-			const trade: TradeReplayMetricsResponse = {
-				trade_id: "trd-1",
-				instrument_id: 1000001,
-				ticker: "600519.SH",
-				name: "贵州茅台",
-				entry_date: "2026-10-08",
-				entry_price: 1500,
-				quantity: 100,
-				return_rate: 0,
-				net_pnl: 0,
-				signal_id: null,
-				realized_r: null,
-				mae_price: null,
-				mfe_price: null,
-				planned_stop: null,
-				planned_target: null,
-				risk_1r: null,
-				mae_r: null,
-				mfe_r: null,
-				mae_rate: null,
-				mfe_rate: null,
-				exit_price: 1532,
-				is_closed: scenario === "closed",
-				exit_date: scenario === "closed" ? "2026-10-12" : null,
-				tags: [],
-				attachment_refs: [],
-				note: "",
-			};
+			const trade = scenario === "closed" ? { ...replayTrade, is_closed: true, exit_date: "2026-10-12" } : replayTrade;
 			const fill: TradeIntradayTcaResponse = {
 				trade_id: scenario === "other" ? "sibling" : trade.trade_id,
 				trade_date: scenario === "day" ? "2026-10-09" : trade.entry_date,
@@ -354,6 +357,70 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(await screen.findByTestId(`review-tag-jump-tca-${tagName}`)).toHaveFocus();
 	});
 
+	it.each(["empty", "error", "other", "other-period"])("不为缺失或错户成交创建盲测会话 (%s)", async (scenario) => {
+		const user = userEvent.setup();
+		const started = vi.fn();
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				scenario === "error"
+					? new HttpResponse(null, { status: 503 })
+					: HttpResponse.json({
+							data: {
+								account_id: scenario === "other" ? "manual-b" : "manual-a",
+								start_date: "2026-10-01",
+								end_date: scenario === "other-period" ? "2026-10-14" : "2026-10-15",
+								trades: scenario === "empty" ? [] : [replayTrade],
+								overlays_by_instrument: [],
+							},
+						}),
+			),
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions", () => {
+				started();
+				return new HttpResponse(null, { status: 400 });
+			}),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+		);
+		await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+		const open = screen.getByTestId("review-open-blind-replay");
+		expect(open).toBeDisabled();
+		expect(screen.getByRole("button", { name: "独立样本盲测" })).toBeDisabled();
+		if (scenario === "empty") {
+			expect(await screen.findByText("逐笔交易复盘（0 笔）")).toBeVisible();
+		} else {
+			expect(await screen.findByRole("button", { name: "重试成交明细" })).toBeEnabled();
+			expect(screen.queryByText("逐笔交易复盘（0 笔）")).not.toBeInTheDocument();
+		}
+		await user.click(screen.getByTestId("review-export-menu-trigger"));
+		await screen.findByTestId("review-export-md");
+		expect(Boolean(screen.queryByTestId("review-export-csv"))).toBe(scenario === "empty");
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByTestId("review-tab-blind"));
+		const tabAction = await screen.findByRole("button", { name: "启动全画布反偷看盲测" });
+		expect(tabAction).toBeDisabled();
+		await user.click(tabAction);
+		if (scenario !== "empty") {
+			server.use(
+				http.get("/api/v1/portfolio/reviews/trades", () =>
+					HttpResponse.json({
+						data: {
+							account_id: "manual-a",
+							start_date: "2026-10-01",
+							end_date: "2026-10-15",
+							trades: [replayTrade],
+							overlays_by_instrument: [],
+						},
+					}),
+				),
+			);
+			await user.click(screen.getByRole("button", { name: "重试成交明细" }));
+			await waitFor(() => expect(tabAction).toBeEnabled());
+			expect(screen.getByText(/当前周期可抽样成交 1 笔/)).toBeVisible();
+		}
+		expect(started).not.toHaveBeenCalled();
+	});
+
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
 		const user = userEvent.setup();
 
@@ -365,6 +432,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 
 		expect(screen.getByTestId("shell-clock-pill")).toBeInTheDocument();
 		const openBtn = await screen.findByTestId("review-open-blind-replay");
+		await waitFor(() => expect(openBtn).toBeEnabled());
 		await user.click(openBtn);
 
 		// Full-canvas mode hides global QueryClock pill, shell header, and review future calendar!

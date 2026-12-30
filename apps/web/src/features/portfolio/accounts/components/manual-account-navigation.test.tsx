@@ -1,13 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { afterEach, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { server } from "@/test/setup-msw";
 import { fetchManualAccountLedger } from "../../api/manual-accounts";
+import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
 import { manualAccountChoice } from "../hooks/use-manual-account-choice";
 import { UnifiedAccountsPage } from "./unified-accounts-page";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-router")>()),
+	Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+}));
 
 afterEach(() => manualAccountChoice.setState(undefined));
 
@@ -34,7 +41,7 @@ function portfolio(ids: readonly string[]) {
 	});
 }
 
-it("opens risk and signals twice from the manual ledger without switching to the first account", async () => {
+it("opens risk, signals and review twice from the manual ledger without switching to the first account", async () => {
 	const page = portfolio(["manual-b", "manual-a"]);
 	fireEvent.click(await screen.findByRole("button", { name: "打开 乙" }));
 	for (let round = 0; round < 2; round++) {
@@ -42,7 +49,20 @@ it("opens risk and signals twice from the manual ledger without switching to the
 		await waitFor(() => expect(screen.getByLabelText("评估账户")).toHaveValue("manual-a"));
 		page.rerender(<SignalsPage />);
 		await waitFor(() => expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("manual-a"));
+		page.rerender(<ReviewCockpitPage />);
+		expect(screen.getByLabelText("复盘账户")).toHaveValue("manual-a");
+		await screen.findByTestId("review-cash-identity");
 	}
+});
+
+it("reviews an explicit account without retargeting the working ledger", async () => {
+	const page = portfolio(["manual-b", "manual-a"]);
+	fireEvent.click(await screen.findByRole("button", { name: "打开 丁" }));
+	page.rerender(<ReviewCockpitPage initialAccountId="manual-a" initialAccountKind="manual" />);
+	expect(screen.getByLabelText("复盘账户")).toHaveValue("manual-a");
+	await screen.findByTestId("review-cash-identity");
+	page.rerender(<SignalsPage />);
+	expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("manual-b");
 });
 
 it("pins the original account but never substitutes a surviving manual account after removal", async () => {
@@ -54,6 +74,11 @@ it("pins the original account but never substitutes a surviving manual account a
 	page.rerender(<SignalsPage />);
 	expect(await screen.findByText(/原实盘账户已不可用/)).toBeVisible();
 	expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("");
+	page.rerender(<ReviewCockpitPage />);
+	expect(await screen.findByText(/原复盘账户已不可用/)).toBeVisible();
+	expect(screen.getByLabelText("复盘账户")).toHaveValue("");
+	expect(screen.queryByTestId("review-cash-identity")).toBeNull();
+	expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
 	page.rerender(<RiskPage />);
 	expect(await screen.findByText(/原实盘账户已不可用/)).toBeVisible();
 	expect(screen.getByLabelText("评估账户")).toHaveValue("");
@@ -64,6 +89,10 @@ it("pins the original account but never substitutes a surviving manual account a
 
 it("requires a choice with two accounts, including after Paper, and honors a linked plan owner", async () => {
 	const page = portfolio(["manual-a", "manual-b"]);
+	page.rerender(<ReviewCockpitPage />);
+	await screen.findByRole("option", { name: /Manual · 乙/ });
+	expect(screen.getByLabelText("复盘账户")).toHaveValue("");
+	expect(screen.getByText(/请选择复盘账户/)).toBeVisible();
 	page.rerender(<SignalsPage />);
 	await screen.findByRole("option", { name: /Manual · 乙/ });
 	expect(screen.getByLabelText("对照 Manual 账户")).toHaveValue("");

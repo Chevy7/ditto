@@ -24,6 +24,7 @@ export function toComparisonCsv(
 	partition: ComparabilityPartition,
 	evidence?: {
 		readonly comparison?: ComparisonReadings | null;
+		readonly pinnedDate?: string | null;
 		readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
 		readonly commonWindow: CommonWindowComparison | null;
 		readonly commonWindowUnavailable: string | null;
@@ -53,12 +54,20 @@ export function toComparisonCsv(
 		"engine_version",
 		"comparison_conclusion",
 		...(evidence
-			? ["actual_coverage", "shared_window_return", "shared_window_opening_nav", "strategy_version", "strategy_name"]
+			? [
+					"actual_coverage",
+					"shared_window_return",
+					"shared_window_opening_nav",
+					"strategy_version",
+					"strategy_name",
+					"report_total_fees",
+				]
 			: []),
 	];
 	const common = evidence?.commonWindow;
 	const dataRows = rows.map((row) => {
 		const fact = factByRun.get(row.runId);
+		const report = evidence?.reports.get(row.runId);
 		const reasons = reasonByRun.get(row.runId);
 		const conclusion = reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加";
 		const windowRow = common?.rows.find((item) => item.runId === row.runId);
@@ -81,13 +90,14 @@ export function toComparisonCsv(
 			conclusion,
 			...(evidence
 				? [
-						coverageFacts(evidence.reports.get(row.runId))
+						coverageFacts(report)
 							.map(([label, value]) => `${label} ${value}`)
 							.join(" · "),
 						windowRow?.returnLabel ?? "",
 						windowRow ? String(windowRow.openingNav) : "",
 						row.strategyVersion ?? "",
 						row.strategyName ?? "",
+						String(report?.alphaStats?.totalFees ?? ""),
 					]
 				: []),
 		]
@@ -103,6 +113,7 @@ export function toComparisonCsv(
 			: []),
 		...(evidence?.commonWindowUnavailable ? [`# shared_window_unavailable=${evidence.commonWindowUnavailable}`] : []),
 		...(evidence?.comparison ? [`# ${divergenceRecord(evidence.comparison)}`] : []),
+		...(evidence?.pinnedDate ? [`# pinned_date=${evidence.pinnedDate}`] : []),
 		header.join(","),
 		...dataRows,
 	].join("\r\n");
