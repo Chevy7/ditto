@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { type RefObject, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
@@ -12,6 +12,7 @@ export interface BacktestCompareIntervalAsideProps {
 	readonly effectiveFromDate: string;
 	readonly effectiveToDate: string;
 	readonly pinnedDate: string | null;
+	readonly pinnedNotice: string | null;
 	readonly tradesDrawerOpen: boolean;
 	readonly tradesTriggerRef: RefObject<HTMLButtonElement | null>;
 	readonly intervalComparison: {
@@ -36,6 +37,7 @@ export function BacktestCompareIntervalAside({
 	effectiveFromDate,
 	effectiveToDate,
 	pinnedDate,
+	pinnedNotice,
 	tradesDrawerOpen,
 	tradesTriggerRef,
 	intervalComparison,
@@ -46,6 +48,7 @@ export function BacktestCompareIntervalAside({
 	onToggleTradesDrawer,
 	onCloseTradesDrawer,
 }: BacktestCompareIntervalAsideProps) {
+	const noticeId = useId();
 	return (
 		<aside
 			aria-label="区间差值与固定日检查"
@@ -195,12 +198,18 @@ export function BacktestCompareIntervalAside({
 						<DittoIcon name="caret-right" size={12} />
 					</Button>
 				</div>
+				{pinnedNotice && (
+					<p role="status" id={noticeId} className="text-(--status-warn-fg)">
+						{pinnedNotice}
+					</p>
+				)}
 				<Button
 					ref={tradesTriggerRef}
 					type="button"
 					size="xs"
 					variant={tradesDrawerOpen ? "default" : "outline"}
-					disabled={!pinnedDate || !effectiveBaselineId || !effectiveVariantId}
+					disabled={!pinnedDate || pinnedNotice !== null}
+					aria-describedby={pinnedNotice ? noticeId : undefined}
 					data-testid="toggle-pinned-day-trades"
 					className="w-full"
 					onClick={onToggleTradesDrawer}

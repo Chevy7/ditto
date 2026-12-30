@@ -64,7 +64,6 @@ export interface MarketCatalogSummary {
 export type WatchlistSearchFn = (term: string, offset: number, signal?: AbortSignal) => Promise<MarketCatalog>;
 export type WatchlistEntryFn = (instrumentId: number) => Promise<MarketCatalogInstrument>;
 
-export type MarketCatalogQuery = MarketQueryResult<MarketCatalog>;
 export type MarketCatalogSummaryQuery = MarketQueryResult<MarketCatalogSummary>;
 export type MarketObservationDatesQuery = MarketQueryResult<MarketAssetLatestDates>;
 export type MarketContextQuery = MarketQueryResult<MarketContext>;

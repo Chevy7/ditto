@@ -26,7 +26,7 @@ import {
 	backtestRunDetailQueryOptions,
 	backtestRunStatusCountsQueryOptions,
 } from "../queries/backtest-queries";
-import { comparisonLifetime } from "../stores/backtest-comparison-store";
+import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
 import { type BacktestRun, isBacktestInProgress } from "../types";
 import { BacktestFastScreenResult } from "./backtest-fast-screen-result";
 import { BacktestInlineCompare } from "./backtest-inline-compare";
@@ -118,7 +118,6 @@ function BacktestDirectory({
 	useEffect(() => {
 		writeScopedSessionDraft(backtestListScope, { search, selectedRunId, status, pageOffset }, "回测列表筛选与选中项");
 	}, [backtestListScope, search, selectedRunId, status, pageOffset]);
-	const [pinnedDate, setPinnedDate] = useState<string | null>(clock ? null : initialPinnedDate);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 	const [trackMode, setTrackMode] = useState<"track1" | "track2">("track1");
@@ -138,7 +137,7 @@ function BacktestDirectory({
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const fastAbortRef = useRef<AbortController | null>(null);
 
-	const { runIds: compareIds, pair, error: compareError, setIncluded } = useReportComparison();
+	const { runIds: compareIds, pair, pinnedDate, selectPair, error: compareError, setIncluded } = useReportComparison();
 	const missingPair = pair?.some((id) => !compareIds.includes(id));
 	const comparisonOrder =
 		pair && !missingPair ? [...pair, ...compareIds.filter((id) => !pair.includes(id))] : compareIds;
@@ -148,9 +147,12 @@ function BacktestDirectory({
 		if (clock || hydratedUrlRunsRef.current || !initialCompareRuns || initialCompareRuns.length === 0) return;
 		hydratedUrlRunsRef.current = true;
 		for (const id of initialCompareRuns.slice(0, MAX_COMPARE_RUNS)) {
-			setIncluded(id, true);
+			if (!setIncluded(id, true)) return;
 		}
-	}, [clock, initialCompareRuns, setIncluded]);
+		const [baseline, variant] = initialCompareRuns;
+		if (!compareIds.length && baseline && variant && initialPinnedDate)
+			selectPair(baseline, variant, initialPinnedDate);
+	}, [clock, compareIds.length, initialCompareRuns, initialPinnedDate, selectPair, setIncluded]);
 
 	useEffect(() => {
 		if (!effectiveAsOf) return;
@@ -269,25 +271,24 @@ function BacktestDirectory({
 	);
 	const compareAtCapacity = compareIds.length >= MAX_COMPARE_RUNS;
 
+	const [firstCompareId, secondCompareId] = comparisonOrder;
+	const syncLiveSearch = useCallback(() => {
+		if (clock || !onCompareSearchChange) return;
+		const { runIds, pinnedDate } = useBacktestComparison.getState();
+		onCompareSearchChange({ runs: runIds, pinnedDate });
+	}, [clock, onCompareSearchChange]);
 	const handleToggleCompare = useCallback(
 		(runId: string, checked: boolean) => {
-			if (!setIncluded(runId, checked)) return;
-			const nextRuns = checked
-				? compareIds.includes(runId)
-					? compareIds
-					: [...compareIds, runId].slice(0, MAX_COMPARE_RUNS)
-				: compareIds.filter((id) => id !== runId);
-			if (!clock) onCompareSearchChange?.({ runs: nextRuns, pinnedDate });
+			if (setIncluded(runId, checked)) syncLiveSearch();
 		},
-		[clock, compareIds, onCompareSearchChange, pinnedDate, setIncluded],
+		[setIncluded, syncLiveSearch],
 	);
 
 	const handlePinnedDateChange = useCallback(
 		(nextDate: string | null) => {
-			setPinnedDate(nextDate);
-			if (!clock) onCompareSearchChange?.({ runs: compareIds, pinnedDate: nextDate });
+			if (firstCompareId && secondCompareId && selectPair(firstCompareId, secondCompareId, nextDate)) syncLiveSearch();
 		},
-		[clock, compareIds, onCompareSearchChange],
+		[firstCompareId, secondCompareId, selectPair, syncLiveSearch],
 	);
 
 	const handleDeleteRun = useCallback(
@@ -304,7 +305,6 @@ function BacktestDirectory({
 		[queryClient],
 	);
 
-	const [firstCompareId, secondCompareId] = comparisonOrder;
 	const compareSearch = {
 		tab: "compare" as const,
 		...(!clock && firstCompareId && secondCompareId

@@ -3,9 +3,11 @@ import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { splitCurrencyParts } from "@/lib/format-market";
+import { ConservationDetail } from "../../accounts/components/account-performance-strip";
 import { triggerBlobDownload } from "../../accounts/lib/download";
 import type {
 	ReviewCockpitResponse,
@@ -415,20 +417,32 @@ export function ReviewHeader({
 											</strong>
 										</span>
 									)}
-									{performanceMetrics.conservation && (
-										<span
-											data-testid="review-seven-term-conservation"
-											className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-												performanceMetrics.conservation.isReconciled
-													? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
-													: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-											}`}
-										>
-											{performanceMetrics.conservation.isReconciled
-												? "7项守恒 0.00"
-												: `7项残差 ${performanceMetrics.conservation.residual.toFixed(2)}`}
+									{performanceMetrics.conservation ? (
+										<Popover key={JSON.stringify([cockpit.account_id, cockpit.start_date, cockpit.end_date])}>
+											<PopoverTrigger
+												data-testid="review-seven-term-conservation"
+												className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+													performanceMetrics.conservation.isReconciled
+														? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+														: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+												}`}
+											>
+												{performanceMetrics.conservation.isReconciled ? "7项守恒" : "7项残差"}{" "}
+												{performanceMetrics.conservation.residual.toFixed(2)} · 明细
+											</PopoverTrigger>
+											<PopoverContent
+												aria-label="七项净值核账"
+												align="center"
+												className="max-h-[45vh] w-80 overflow-y-auto text-sm"
+											>
+												<ConservationDetail conservation={performanceMetrics.conservation} />
+											</PopoverContent>
+										</Popover>
+									) : cockpit.equity_conservation ? (
+										<span role="alert" className="text-(--risk-critical-fg)">
+											7 项数据异常，无法核账
 										</span>
-									)}
+									) : null}
 									<span data-testid="review-cash-equation">
 										期初 {fmtReviewMoney(cash.opening_equity)} + 净入金 {fmtReviewSignedMoney(cash.net_external_inflow)}{" "}
 										+ 损益 {fmtReviewSignedMoney(cash.net_pnl_after_fees)} = 期末 {fmtReviewMoney(cash.ending_equity)}

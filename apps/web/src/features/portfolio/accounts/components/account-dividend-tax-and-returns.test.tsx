@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -105,8 +106,33 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		const perf = mapAccountPerformanceDtoToViewModel(perfDto);
 		expect(perf.twrRate).toBeCloseTo(0.0842);
 		expect(perf.mwrXirrRate).toBeCloseTo(0.1925);
-		expect(perf.conservation.isReconciled).toBe(true);
-		expect(perf.conservation.residual).toBe(0);
+		expect(perf.conservation?.isReconciled).toBe(true);
+		expect(perf.conservation?.residual).toBe(0);
+
+		for (const invalid of ["", " ", "NaN", "0x10", "0.001", "100000000000000.01"]) {
+			const incomplete = mapAccountPerformanceDtoToViewModel({
+				...perfDto,
+				conservation: { ...perfDto.conservation, net_external_inflow: invalid },
+			});
+			expect(incomplete.conservation).toBeNull();
+		}
+		const inflated = mapAccountPerformanceDtoToViewModel({
+			...perfDto,
+			conservation: {
+				...perfDto.conservation,
+				opening_equity: "100000000000000.09",
+				expected_ending_equity: "100000000008420.09",
+				ending_equity: "100000000008420.09",
+			},
+		});
+		expect(inflated.conservation).toBeNull();
+		const contradictory = mapAccountPerformanceDtoToViewModel({
+			...perfDto,
+			conservation: { ...perfDto.conservation, residual: "-0.01" },
+		});
+		render(<AccountPerformanceStrip summary={contradictory} />);
+		expect(screen.getByText("7 项数据异常，无法核账")).toBeVisible();
+		expect(screen.queryByTestId("account-perf-conservation-badge")).toBeNull();
 
 		const pendingDto = await fetchPendingCorporateActions({
 			accountId: "manual-1",
@@ -390,8 +416,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		});
 	});
 
-	it("surfaces dual TWR/XIRR and 7-term conservation pill in ReviewHeader cash identity strip", () => {
-		render(
+	it("opens the seven terms for the review period in place and returns focus on Escape", async () => {
+		const user = userEvent.setup();
+		const header = (residual: string, fee = "200.00") => (
 			<ReviewHeader
 				cockpit={
 					{
@@ -410,11 +437,11 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 							unrealized_pnl_delta: "3620.00",
 							pretax_cash_dividends: "1000.00",
 							dividend_and_withholding_taxes: "200.00",
-							trading_fees_and_charges: "200.00",
-							ending_equity: "108420.00",
+							trading_fees_and_charges: fee,
+							ending_equity: residual === "0.00" ? "108420.00" : "108419.99",
 							expected_ending_equity: "108420.00",
-							residual: "0.00",
-							is_reconciled: true,
+							residual,
+							is_reconciled: residual === "0.00",
 						},
 						cash_identity: {
 							opening_equity: 100000,
@@ -482,11 +509,40 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 				tagRows={[]}
 				onOpenMarkdownModal={vi.fn()}
 				onOpenBlindReplay={vi.fn()}
-			/>,
+			/>
 		);
+		const { rerender } = render(header("0.00"));
 
 		expect(screen.getByTestId("review-twr-rate")).toHaveTextContent("+8.42%");
 		expect(screen.getByTestId("review-xirr-rate")).toHaveTextContent("+21.50%");
-		expect(screen.getByTestId("review-seven-term-conservation")).toHaveTextContent("7项守恒 0.00");
+		const trigger = screen.getByRole("button", { name: /7项守恒 0.00.*明细/ });
+		trigger.focus();
+		await user.keyboard("{Enter}");
+		const detail = await screen.findByRole("dialog", { name: "七项净值核账" });
+		for (const value of [
+			"2026-04-30",
+			"2026-05-15",
+			"期初 ¥100,000.00",
+			"净入金 ¥0.00",
+			"已实现价差 ¥4,200.00",
+			"浮盈变化 ¥3,620.00",
+			"税前分红 ¥1,000.00",
+			"− 红利税 ¥200.00",
+			"− 佣金规费 ¥200.00",
+			"期末 ¥108,420.00",
+		])
+			expect(detail).toHaveTextContent(value);
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(trigger).toHaveFocus());
+		rerender(header("-0.01"));
+		await user.click(screen.getByRole("button", { name: /7项残差 -0.01/ }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("预期期末 ¥108,420.00 · 实得 ¥108,419.99 · 残差 -0.01");
+		rerender(header("0.00", "200.01"));
+		expect(screen.getByText("7 项数据异常，无法核账")).toBeVisible();
+		rerender(header("0.01"));
+		expect(screen.getByText("7 项数据异常，无法核账")).toBeVisible();
+		rerender(header("0.00", ""));
+		expect(screen.getByText("7 项数据异常，无法核账")).toBeVisible();
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

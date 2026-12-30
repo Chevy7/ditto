@@ -19,7 +19,6 @@ export type {
 	MarketAssetLatestDates,
 	MarketCatalog,
 	MarketCatalogInstrument,
-	MarketCatalogQuery,
 	MarketCatalogSummary,
 	MarketCatalogSummaryQuery,
 	MarketContextQuery,

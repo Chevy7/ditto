@@ -588,10 +588,12 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("run-c · run-var"),
 				);
 				if (scenario === "reopen") {
+					await user.click(screen.getByRole("button", { name: "下一交易日" }));
 					await remove("run-base");
 					await user.keyboard("{Escape}");
 					expect(await open()).toHaveValue("run-c");
 					expect(screen.getByTestId("compare-variant-select")).toHaveValue("run-var");
+					expect(screen.getByTestId("toggle-pinned-day-trades")).toHaveTextContent("2024-10-08");
 					const links = screen.getAllByRole("link", { name: "run-c" });
 					expect(links).toHaveLength(2);
 					for (const row of links) {
@@ -610,8 +612,12 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 						expect(url.searchParams.get("comparison")).toBe("session");
 						expect(url.searchParams.get("baseline")).toBe("run-c");
 						expect(url.searchParams.get("variant")).toBe("run-var");
+						expect(url.searchParams.get("pinnedDate")).toBe("2024-10-08");
 						expect(url.searchParams.get("runs")).not.toContain("run-base");
 					}
+					await user.click(screen.getByRole("button", { name: "清除锚点" }));
+					await open();
+					expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
 					return;
 				}
 				await user.type(screen.getByTestId("judgment-text"), "原配对的判断");
@@ -727,6 +733,69 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 			expect(metricsRoute()).toMatchObject({ baseline, variant, [side]: "run-c" });
 		},
 	);
+
+	it("keeps a bystander-only date visible without claiming zero trades and steps to the nearest shared observation", async () => {
+		const reads: string[] = [];
+		server.use(
+			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
+				HttpResponse.json({
+					data: [
+						{ trade_date: "2026-05-08", nav: 1 },
+						{ trade_date: "2026-05-11", nav: 1.01 },
+						...(params["runId"] === "run-c" ? [{ trade_date: "2026-05-12", nav: 1.01 }] : []),
+
+						{ trade_date: "2026-05-13", nav: 1.05 },
+					],
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						...baseReport(String(params["runId"])),
+						period: { start: "2026-05-08", end: "2026-05-13" },
+						skipped_sessions: params["runId"] === "run-c" ? [] : ["2026-05-12"],
+						fee_statement: SAVED_BILL,
+					},
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/trades", ({ request }) => {
+				reads.push(new URL(request.url).searchParams.get("trade_date") ?? "");
+				return HttpResponse.json({ data: [] });
+			}),
+		);
+		const pair = [RUN_BASE, RUN_VAR];
+		const compare = (runs: readonly BacktestRun[]) => (
+			<BacktestMultiRunCompare
+				runs={runs}
+				initialBaselineId="run-base"
+				initialVariantId="run-var"
+				initialPinnedDate="2026-05-12"
+			/>
+		);
+		const view = render(compare([...pair, { ...RUN_VAR, runId: "run-c" }]), { wrapper: createWrapper() });
+		await screen.findByTestId("compare-interval-diff-pp");
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
+		view.unmount();
+		render(compare(pair), { wrapper: createWrapper() });
+		await screen.findByTestId("compare-interval-diff-pp");
+		expect(screen.getByTestId("pinned-date-input")).toHaveValue("2026-05-12");
+		expect(screen.getByTestId("pinned-date-inspector")).toHaveTextContent("缺少双方同日");
+		fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2026-05-10" } });
+		fireEvent.click(screen.getByTestId("pinned-date-next"));
+		expect(screen.getByTestId("pinned-date-input")).toHaveValue("2026-05-11");
+		fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2026-05-12" } });
+		fireEvent.click(screen.getByTestId("pinned-date-prev"));
+		expect(screen.getByTestId("pinned-date-input")).toHaveValue("2026-05-11");
+		fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2026-05-12" } });
+		fireEvent.click(screen.getByTestId("pinned-date-next"));
+		expect(screen.getByTestId("pinned-date-input")).toHaveValue("2026-05-13");
+		fireEvent.click(screen.getByTestId("toggle-pinned-day-trades"));
+		expect(await screen.findByTestId("pinned-day-trades-zero")).toHaveTextContent("真实零成交");
+		fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2026-05-14" } });
+		expect(screen.queryByTestId("pinned-day-fee-summary")).toBeNull();
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
+		expect(reads).toEqual(["2026-05-13", "2026-05-13"]);
+	});
 
 	it.each([true, false])("retries pinned fills without inventing zero costs (saved bill: %s)", async (saved) => {
 		let failOnce = true;

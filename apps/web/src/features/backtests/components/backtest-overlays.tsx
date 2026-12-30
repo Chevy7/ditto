@@ -106,7 +106,7 @@ export function BacktestCompareOverlay({
 	readonly onClose: () => void;
 	readonly open: boolean;
 }) {
-	const { runIds, pair, selectPair, error, setIncluded } = useReportComparison();
+	const { runIds, pair, pinnedDate, selectPair, error, setIncluded } = useReportComparison();
 	const historicalDate = useQueryClockStore((state) => (state.mode === "historical" ? state.asOfDate : null));
 	const [ctx, setCtx] = useState<BacktestCompareContextState>({
 		selectionBlocked: true,
@@ -200,6 +200,7 @@ export function BacktestCompareOverlay({
 						runs={runs}
 						initialBaselineId={pair?.[0] ?? null}
 						initialVariantId={pair?.[1] ?? null}
+						initialPinnedDate={pinnedDate}
 						onSelectPair={selectPair}
 						startWithFirstPair
 						onContextChange={setCtx}

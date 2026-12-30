@@ -1384,6 +1384,74 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     assert len({v.realtime_start for v in vintages}) == 30
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("invalid_price", "invalid_amount"),
+    [(math.inf, math.nan), (0.0, -20.0), (-1.0, -10.0)],
+)
+def test_heatmap_ranks_visible_turnover_and_keeps_missing_values(
+    tmp_path: Path,
+    invalid_price: float,
+    invalid_amount: float,
+) -> None:
+    fx = build_lake_fixture(tmp_path, name="industry_rank")
+    prior, day = date(2026, 6, 1), date(2026, 6, 2)
+    ids = [1_000_000 + i for i in range(1, 7)]
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [*ids, ids[0]],
+                "trade_date": [prior] * len(ids) + [day],
+                "close": [11.0, 10.0, 9.0, 12.0, invalid_price, 10.0, 15.0],
+                "pre_close": [10.0] * 7,
+                "amount": [10.0, 30.0, 20.0, 40.0, invalid_amount, 0.0, 900.0],
+                "volume": [100.0] * 5 + [0.0, 100.0],
+            }
+        ),
+    )
+    fx.writer.write_partition(
+        "ref_industry_intervals",
+        pl.DataFrame(
+            {
+                "taxonomy": ["sw_pit"] * 6,
+                "instrument_id": ids,
+                "l1_code": ["801010.SI"] * 6,
+                "raw_effective_from": [prior] * 6,
+                "effective_from": [prior] * 6,
+                "effective_to": [date.max] * 6,
+                "available_date": [prior] * 6,
+            }
+        ),
+    )
+    svc = MarketsQueryFacade(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+    )
+    result = svc.get_industry_heatmap(clock=QueryClock.pre_open(day))
+    (group,) = result.industries
+    assert result.trade_date == prior
+    assert group.industry_name == "801010.SI"
+    assert group.total_amount == 100.0
+    assert group.leader_concentration == pytest.approx(0.9)
+    assert [c.instrument_id for c in group.constituents] == [
+        ids[i] for i in (3, 1, 2, 0, 5, 4)
+    ]
+    suspended, missing = group.constituents[-2:]
+    assert (suspended.status, suspended.amount) == ("suspended", 0.0)
+    assert (missing.status, missing.close, missing.amount) == (
+        "missing_quote",
+        None,
+        None,
+    )
+    assert missing.ticker == str(ids[4])
+    close = svc.get_industry_heatmap(clock=QueryClock.post_close(day))
+    assert close.lake_generation_id == result.lake_generation_id
+    assert close.total_amount == 900.0
+    assert close.industries[0].missing_quote_count == 5
+
+
 @pytest.mark.unit
 def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_hm_etf")

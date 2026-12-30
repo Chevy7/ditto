@@ -6,8 +6,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { MarketContext } from "../api/market-evidence";
 import { assessedRegime, regimeLabel } from "../model/market-observations";
 import type {
-	MarketCatalogInstrument,
-	MarketCatalogQuery,
 	MarketCatalogSummaryQuery,
 	MarketContextQuery,
 	MarketObservationDatesQuery,
@@ -36,12 +34,6 @@ const VIEW_OPTIONS: ReadonlyArray<{ readonly value: MarketsViewMode; readonly la
 	{ value: "etf", label: "ETF 轮动" },
 ];
 
-function countBy(items: readonly MarketCatalogInstrument[], field: "exchange") {
-	const counts = new Map<string, number>();
-	for (const item of items) counts.set(item[field], (counts.get(item[field]) ?? 0) + 1);
-	return [...counts.entries()].sort(([left], [right]) => left.localeCompare(right));
-}
-
 function statusLabel(status?: MarketContext["status"]): string {
 	if (status === "ready") return "就绪";
 	if (status === "degraded") return "降级";
@@ -63,7 +55,6 @@ function contextSummary(context?: MarketContext): string {
 }
 
 export function MarketsPage({
-	catalogQuery,
 	summaryQuery,
 	contextQuery,
 	observationQuery,
@@ -73,8 +64,7 @@ export function MarketsPage({
 	historicalClockLabel = null,
 	renderQuickChartSplit,
 }: {
-	readonly catalogQuery: MarketCatalogQuery;
-	readonly summaryQuery?: MarketCatalogSummaryQuery;
+	readonly summaryQuery: MarketCatalogSummaryQuery;
 	readonly contextQuery: MarketContextQuery;
 	readonly observationQuery: MarketObservationDatesQuery;
 	readonly etfCandidates?: ReactNode;
@@ -116,11 +106,10 @@ export function MarketsPage({
 		[quickChartOpen],
 	);
 
-	const items = catalogQuery.data?.items ?? [];
-	const exchangeCounts: Array<[string, number]> = summaryQuery?.data
-		? Object.entries(summaryQuery.data.exchangeCounts).sort(([left], [right]) => left.localeCompare(right))
-		: countBy(items, "exchange");
-	const totalInstruments = summaryQuery?.data?.total ?? catalogQuery.data?.total;
+	const coverage = summaryQuery.isError ? undefined : summaryQuery.data;
+	const exchangeCounts = Object.entries(coverage?.exchangeCounts ?? {}).sort(([left], [right]) =>
+		left.localeCompare(right),
+	);
 	const context = contextQuery.isError ? undefined : contextQuery.data;
 
 	const workspaceContent = (
@@ -173,15 +162,14 @@ export function MarketsPage({
 					/>
 					<ContextBarSep />
 					<ContextBarItem
-						label="标的覆盖"
-						value={
-							summaryQuery?.isError && catalogQuery.isError
-								? "加载失败"
-								: totalInstruments !== undefined
-									? `${totalInstruments} 个标的`
-									: "加载中"
-						}
+						label={historicalClockLabel ? "最新目录覆盖" : "标的覆盖"}
+						value={summaryQuery.isError ? "加载失败" : coverage ? `${coverage.total} 个标的` : "加载中"}
 					/>
+					{summaryQuery.isError && (
+						<Button variant="outline" size="xs" onClick={() => void summaryQuery.refetch()}>
+							重试标的覆盖
+						</Button>
+					)}
 					{exchangeCounts.length > 0 && (
 						<>
 							<ContextBarSep />

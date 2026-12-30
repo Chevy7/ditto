@@ -1793,7 +1793,12 @@ def test_calendar_retains_source_disclosures_and_reads_only_selected_long_detail
             "disclosure",
         }
         assert sum(e.disclosure_status == "unresolved" for e in rows) == 2
-        assert len({e.summary for e in rows if e.category == "repurchase"}) == 4
+        assert {e.summary for e in rows if e.category == "repurchase"} == {
+            "来源标注“完成” · 办结待核 · 进度截至 2026-11-30",
+            "来源标注“完成” · 办结待核 · 进度截至 2026-12-12",
+            "预案",
+            "预案 · 期限至 2027-11-30",
+        }
         for key, frame in frames.items():
             frames[key] = frame.reverse()
         assert {e.summary: e.event_id for e in events(ann)} == {
@@ -1803,6 +1808,30 @@ def test_calendar_retains_source_disclosures_and_reads_only_selected_long_detail
             pl.lit("译文").alias("summary")
         )
         assert {e.event_id for e in events(ann)} == {e.event_id for e in rows}
+        # Change only the later stage of the same plan, on the same announcement day.
+        progress = {**buyback, "event_key": "same", "stage": "实施", "amount": 1500.0}
+        for stage, label, competing in (
+            ("实施", "实施", True),
+            ("完成", "来源标注“完成” · 办结待核", True),
+            (" 完成 ", "来源标注“ 完成 ” · 办结待核", True),
+            ("", "股份回购公告", False),
+            ("  ", "股份回购公告 · 来源阶段“  ”待核", False),
+        ):
+            frames["corp_repurchase_events"] = pl.DataFrame(
+                [
+                    {**progress, "cutoff_date": date(2026, 11, 30)},
+                    {**progress, "cutoff_date": date(2026, 12, 12), "stage": stage},
+                ]
+            )
+            pair = [e for e in events(ann) if e.category == "repurchase"]
+            assert len({e.event_id for e in pair}) == len(pair) == 2
+            assert {e.summary for e in pair} == {
+                "实施 · 进度截至 2026-11-30",
+                f"{label} · 进度截至 2026-12-12",
+            }
+            assert {e.disclosure_status for e in pair} == {
+                "unresolved" if competing else "disclosure"
+            }
         [item] = events(unlock)
         assert len(item.summary) <= 96
         assert len(item.event_id) <= 56

@@ -47,7 +47,7 @@ export interface ReviewCockpitPageProps {
  */
 export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const rc = useReviewCockpit(props);
-	const cockpit = rc.cockpitQuery.data;
+	const cockpit = rc.cockpitQuery.isSuccess ? rc.cockpitQuery.data : undefined;
 	const cash = cockpit?.cash_identity;
 	const linkedTradeId =
 		rc.lastReadTcaTradeId && rc.lastReadTag && rc.tradeTagsById[rc.lastReadTcaTradeId]?.includes(rc.lastReadTag)
@@ -331,7 +331,15 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					</div>
 				) : rc.cockpitQuery.isError || !cockpit || !cash ? (
 					<div role="alert" className="p-6 text-sm text-(--risk-critical-fg)">
-						复盘数据加载失败：{describeApiError(rc.cockpitQuery.error)}
+						复盘数据加载失败 · {describeApiError(rc.cockpitQuery.error)}
+						<Button
+							size="xs"
+							variant="outline"
+							disabled={rc.cockpitQuery.isFetching}
+							onClick={() => void rc.cockpitQuery.refetch()}
+						>
+							重试复盘
+						</Button>
 					</div>
 				) : rc.activeTab === "attribution" ? (
 					<ReviewAttributionTab

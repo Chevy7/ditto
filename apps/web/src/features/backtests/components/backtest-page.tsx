@@ -191,7 +191,14 @@ function ReportWorkspace({
 		runQuery.data?.reportState === "no_trades" ||
 		(runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing");
 	const reportQuery = useBacktestReport(hasReport ? runId : "");
-	const { runIds: sessionCompareIds, pair, selectPair, error: compareError, setIncluded } = useReportComparison();
+	const {
+		runIds: sessionCompareIds,
+		pair,
+		pinnedDate: sessionDate,
+		selectPair,
+		error: compareError,
+		setIncluded,
+	} = useReportComparison();
 
 	const urlCompareIds = useMemo(() => {
 		const raw = routeSearch.runs;
@@ -218,6 +225,7 @@ function ReportWorkspace({
 
 	const baselineId = (sessionComparison ? pair?.[0] : routeSearch.baseline) ?? null;
 	const variantId = (sessionComparison ? pair?.[1] : routeSearch.variant) ?? null;
+	const comparisonDate = sessionComparison ? sessionDate : (routeSearch.pinnedDate ?? null);
 	const [compareNotice, setCompareNotice] = useState("");
 	const [localTab, setLocalTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
 	const tab = onTabChange ? (routeSearch.tab ?? "overview") : localTab;
@@ -233,8 +241,12 @@ function ReportWorkspace({
 		variantRunId: variantId,
 		fromDate: routeSearch.from ?? "",
 		toDate: routeSearch.to ?? "",
-		pinnedDate: routeSearch.pinnedDate ?? null,
+		pinnedDate: comparisonDate,
 	});
+	// A standalone report can have its own cursor. A stale catalog link cannot
+	// attach the current pair's cursor to a report outside that pair.
+	const reportCursor = routeSearch.comparison ? (pair?.includes(runId) ? sessionDate : null) : routeSearch.pinnedDate;
+	const cursorDate = sessionComparison ? (tab === "compare" ? sessionDate : reportCursor) : compareCtx.pinnedDate;
 
 	// Keep active tab synced when navigating via Today 一键续研 or Judgment reopen
 	useEffect(() => {
@@ -512,7 +524,8 @@ function ReportWorkspace({
 									</strong>
 								</span>
 								<span>
-									游标读数日：<strong className="text-(--text-primary)">{compareCtx.pinnedDate ?? "未固定"}</strong>
+									游标读数日：
+									<strong className="text-(--text-primary)">{cursorDate ?? "未固定"}</strong>
 								</span>
 								{isHistoricalMode && (
 									<span
@@ -733,7 +746,7 @@ function ReportWorkspace({
 													onSelectPair={sessionComparison ? selectPair : undefined}
 													initialFromDate={routeSearch.from ?? null}
 													initialToDate={routeSearch.to ?? null}
-													initialPinnedDate={routeSearch.pinnedDate ?? null}
+													initialPinnedDate={comparisonDate}
 													activeSubTab={tab === "robustness" ? "compare" : tab}
 													suppressContinuePersist={isIndependentTab || isHistoricalMode}
 													onContextChange={setCompareCtx}

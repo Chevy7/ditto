@@ -41,8 +41,7 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-function wrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function wrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -323,6 +322,62 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		await expect(screen.findByText("就绪")).resolves.toBeInTheDocument();
 	});
 
+	it("does not substitute a catalog page for missing exchange totals and retries only the summary", async () => {
+		const requests: string[] = [];
+		const record = ({ request }: { request: Request }) => {
+			const path = new URL(request.url).pathname;
+			if (path.startsWith("/api/v1/instruments")) requests.push(path);
+		};
+		const summary = "/api/v1/instruments/summary";
+		server.use(http.get(summary, () => HttpResponse.json({ detail: "unavailable" }, { status: 503 }), { once: true }));
+		server.events.on("request:start", record);
+		try {
+			const user = userEvent.setup();
+			render(<MarketsPage />, { wrapper: wrapper() });
+			const retry = await screen.findByRole("button", { name: "重试标的覆盖" });
+			expect(requests).toEqual([summary]);
+			expect(screen.queryByTestId("markets-exchange-coverage-capsule")).not.toBeInTheDocument();
+			expect(screen.queryByText(/个标的$/)).not.toBeInTheDocument();
+			await user.click(retry);
+			await screen.findByText("5 个标的");
+			expect(screen.getByTestId("markets-exchange-coverage-capsule")).toBeInTheDocument();
+			expect(requests).toEqual([summary, summary]);
+		} finally {
+			server.events.removeListener("request:start", record);
+		}
+	});
+
+	it("withdraws cached coverage after a failed refresh until the summary is reloaded", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const user = userEvent.setup();
+		render(<MarketsPage />, { wrapper: wrapper(client) });
+		await screen.findByText("5 个标的");
+		server.use(
+			http.get("/api/v1/instruments/summary", () => HttpResponse.json({ detail: "unavailable" }, { status: 503 }), {
+				once: true,
+			}),
+		);
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: ["market-page-catalog", "summary"] });
+		});
+		const retry = await screen.findByRole("button", { name: "重试标的覆盖" });
+		expect(screen.queryByText("5 个标的")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("markets-exchange-coverage-capsule")).not.toBeInTheDocument();
+		await user.click(retry);
+		await screen.findByText("5 个标的");
+	});
+
+	it("shows an explicitly empty summary as zero without inventing an exchange breakdown", async () => {
+		server.use(
+			http.get("/api/v1/instruments/summary", () => HttpResponse.json({ data: { total: 0, exchange_counts: {} } })),
+		);
+		render(<MarketsPage />, { wrapper: wrapper() });
+
+		await screen.findByText("0 个标的");
+		expect(screen.queryByTestId("markets-exchange-coverage-capsule")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "重试标的覆盖" })).not.toBeInTheDocument();
+	});
+
 	it("uses server-side exchange summary counts so exchange totals match total catalog denominator", async () => {
 		server.use(
 			http.get("/api/v1/instruments/summary", () =>
@@ -499,6 +554,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		render(<MarketsPage />, { wrapper: wrapper() });
 
 		const item = await screen.findByText("历史观测时点");
+		expect(screen.getByText("最新目录覆盖")).toBeVisible();
 		const unit = item.closest('[data-info-unit="market-observation-anchor"]');
 		expect(unit).toHaveTextContent("2026-05-20 POST_CLOSE");
 		expect(unit?.textContent).not.toContain("2026-10-14");

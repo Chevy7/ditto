@@ -199,7 +199,7 @@ describe("BacktestPage governed workspace", () => {
 	beforeEach(() => {
 		registerHandlers();
 		sessionStorage.clear();
-		useBacktestComparison.setState({ runIds: [], pair: null, error: null });
+		useBacktestComparison.setState({ runIds: [], pair: null, pinnedDate: null, error: null });
 	});
 
 	it.each([
@@ -270,6 +270,52 @@ describe("BacktestPage governed workspace", () => {
 			expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("bt-a · bt-b");
 			reopened.unmount();
 		}
+	});
+
+	it("restores the pin for the same reports after swapping and ignores a stale catalog cursor after clearing", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers();
+		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		await screen.findByTestId("full-period-decision");
+		await user.click(screen.getByRole("button", { name: "下一交易日" }));
+		await user.selectOptions(screen.getByTestId("compare-baseline-select"), "bt-b");
+		expect(screen.getByTestId("full-period-decision")).toHaveTextContent("bt-a − bt-b");
+		await user.click(screen.getByRole("button", { name: "移出对比" }));
+		view.unmount();
+
+		const removed = render(
+			<BacktestPage routeSearch={{ ...catalogRoute, tab: "overview", pinnedDate: "2025-01-02" }} />,
+			{ wrapper },
+		);
+		expect(await screen.findByTestId("backtest-temporal-layers-strip")).toHaveTextContent("未固定");
+		removed.unmount();
+
+		const reopened = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-a − bt-b");
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-01-02");
+		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("固定日：2025-01-02");
+		await user.click(screen.getByRole("button", { name: "清除" }));
+		reopened.unmount();
+
+		render(<BacktestPage routeSearch={{ ...catalogRoute, pinnedDate: "2025-01-02" }} />, { wrapper });
+		await screen.findByTestId("full-period-decision");
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
+		expect(screen.getByTestId("backtest-temporal-layers-strip")).toHaveTextContent("未固定");
+	});
+
+	it("does not borrow a pin from another pair or an independently reopened judgment", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
+		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		await screen.findByTestId("full-period-decision");
+		await user.click(screen.getByRole("button", { name: "下一交易日" }));
+		view.rerender(<BacktestPage routeSearch={{ ...catalogRoute, judgmentId: "j", pinnedDate: "2025-12-31" }} />);
+		expect(await screen.findByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-12-31");
+		await user.click(screen.getByRole("button", { name: "清除" }));
+		view.rerender(<BacktestPage routeSearch={catalogRoute} />);
+		expect(await screen.findByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-01-02");
+		await user.selectOptions(screen.getByTestId("compare-baseline-select"), "bt-a");
+		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
 	});
 
 	it("keeps an incompatible catalog second member but allows an unspecified ordinary comparison to default", async () => {

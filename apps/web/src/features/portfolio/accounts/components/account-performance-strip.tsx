@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import type { AccountPerformanceSummaryViewModel } from "../model/account-trust-view-model";
+import type {
+	AccountPerformanceSummaryViewModel,
+	SevenTermConservationViewModel,
+} from "../model/account-trust-view-model";
 
 function formatSignedRate(rate: number | null): string {
 	if (rate === null || !Number.isFinite(rate)) return "—";
@@ -14,11 +17,42 @@ function rateToneClass(rate: number | null): string {
 	return rate > 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)";
 }
 
-function formatCny(val: number): string {
-	return new Intl.NumberFormat("zh-CN", {
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2,
-	}).format(val);
+const formatCny = new Intl.NumberFormat("zh-CN", {
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 2,
+}).format;
+
+export function ConservationDetail({ conservation: c }: { readonly conservation: SevenTermConservationViewModel }) {
+	return (
+		<div data-testid="account-perf-conservation-detail" className="space-y-1 font-tabular text-(--text-secondary)">
+			<p>
+				期初截至 {c.openingAsOf} · 期末截至 {c.endingAsOf}
+			</p>
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<span>期初 ¥{formatCny(c.openingEquity)}</span>
+				<span>+ 净入金 ¥{formatCny(c.netExternalInflow)}</span>
+				<span>+ 已实现价差 ¥{formatCny(c.realizedPricePnl)}</span>
+				<span>+ 浮盈变化 ¥{formatCny(c.unrealizedPnlDelta)}</span>
+				<span>+ 税前分红 ¥{formatCny(c.pretaxCashDividends)}</span>
+				<span>− 红利税 ¥{formatCny(c.dividendAndWithholdingTaxes)}</span>
+				<span>− 佣金规费 ¥{formatCny(c.tradingFeesAndCharges)}</span>
+				<span className="font-semibold text-(--text-primary)">
+					= {c.isReconciled ? "期末" : "预期期末"} ¥{formatCny(c.expectedEndingEquity)}
+				</span>
+			</div>
+			{!c.isReconciled && (
+				<div
+					role="alert"
+					data-testid="account-perf-discrepancy-sources"
+					className="text-xs font-medium text-(--risk-critical-fg)"
+				>
+					预期期末 ¥{formatCny(c.expectedEndingEquity)} · 实得 ¥{formatCny(c.endingEquity)} · 残差{" "}
+					{formatCny(c.residual)}
+					{c.discrepancySources.length > 0 ? ` · 可能来源为${c.discrepancySources.join("、")}` : ""}
+				</div>
+			)}
+		</div>
+	);
 }
 
 /**
@@ -30,7 +64,7 @@ export function AccountPerformanceStrip({
 }: {
 	readonly summary: AccountPerformanceSummaryViewModel | undefined;
 }) {
-	const isReconciled = summary?.conservation.isReconciled ?? true;
+	const isReconciled = summary?.conservation?.isReconciled ?? true;
 	const [expanded, setExpanded] = useState(() => !isReconciled);
 	useEffect(() => {
 		if (!isReconciled) {
@@ -71,55 +105,38 @@ export function AccountPerformanceStrip({
 					</span>
 				</div>
 
-				<div className="flex items-center gap-2 whitespace-nowrap font-tabular">
-					<span
-						data-testid="account-perf-conservation-badge"
-						className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-							c.isReconciled
-								? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
-								: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-						}`}
-					>
-						{c.isReconciled ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
+				{c ? (
+					<div className="flex items-center gap-2 whitespace-nowrap font-tabular">
+						<span
+							data-testid="account-perf-conservation-badge"
+							className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
+								c.isReconciled
+									? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+									: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+							}`}
+						>
+							{c.isReconciled ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
+						</span>
+						<button
+							type="button"
+							data-testid="account-perf-conservation-toggle"
+							aria-expanded={expanded}
+							onClick={() => setExpanded((prev) => !prev)}
+							className="text-(--text-secondary) underline underline-offset-2 hover:text-(--text-primary)"
+						>
+							{expanded ? "收起 7 项明细" : "展开 7 项明细"}
+						</button>
+					</div>
+				) : (
+					<span role="alert" className="text-(--risk-critical-fg)">
+						7 项数据异常，无法核账
 					</span>
-					<button
-						type="button"
-						data-testid="account-perf-conservation-toggle"
-						aria-expanded={expanded}
-						onClick={() => setExpanded((prev) => !prev)}
-						className="text-(--text-secondary) underline underline-offset-2 hover:text-(--text-primary)"
-					>
-						{expanded ? "收起 7 项明细" : "展开 7 项明细"}
-					</button>
-				</div>
+				)}
 			</div>
 
-			{expanded && (
-				<div
-					data-testid="account-perf-conservation-detail"
-					className="mt-1.5 space-y-1 border-t border-(--border-subtle) pt-1.5 font-tabular text-(--text-secondary)"
-				>
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<span>期初 ¥{formatCny(c.openingEquity)}</span>
-						<span>+ 净入金 ¥{formatCny(c.netExternalInflow)}</span>
-						<span>+ 已实现价差 ¥{formatCny(c.realizedPricePnl)}</span>
-						<span>+ Δ浮盈 ¥{formatCny(c.unrealizedPnlDelta)}</span>
-						<span>+ 税前分红 ¥{formatCny(c.pretaxCashDividends)}</span>
-						<span>− 红利税 ¥{formatCny(c.dividendAndWithholdingTaxes)}</span>
-						<span>− 佣金规费 ¥{formatCny(c.tradingFeesAndCharges)}</span>
-						<span className="font-semibold text-(--text-primary)">= 期末 ¥{formatCny(c.endingEquity)}</span>
-					</div>
-					{!c.isReconciled && (
-						<div
-							role="alert"
-							data-testid="account-perf-discrepancy-sources"
-							className="text-xs font-medium text-(--risk-critical-fg)"
-						>
-							差异诊断（零容差，不抹平）：预期期末 ¥{formatCny(c.expectedEndingEquity)} · 实得 ¥
-							{formatCny(c.endingEquity)} · 残差 {formatCny(c.residual)}
-							{c.discrepancySources.length > 0 ? ` · 可能来源：${c.discrepancySources.join("；")}` : ""}
-						</div>
-					)}
+			{expanded && c && (
+				<div className="mt-1.5 border-t border-(--border-subtle) pt-1.5">
+					<ConservationDetail conservation={c} />
 				</div>
 			)}
 		</section>

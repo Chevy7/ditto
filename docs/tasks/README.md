@@ -25,7 +25,7 @@
 | 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
 | [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
-| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | [13 项验收表](tickets/local-240.md#十三项验收表)覆盖解禁与重放 4 项、实机与辨识 4 项、市场与来源 3 项、独立操作与评分 2 项。 |
+| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | [#194 后十三项复核](../runbooks/local-240/recheck.md)按[原验收表](tickets/local-240.md#十三项验收表)分列。正式更正键为零，解禁维持止写，暂无本人签收项。 |
 | [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
 | [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | D7 同版交错及复读已验，两段共用单次登记结果。240 的 41–42 随计时复核试验次数。 |
 | [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | [D7 差异复验](../runbooks/local-236/README.md)未达线，原题继续适用。240 的 15–39 补缺口，47–52 做同版独立复评。 |

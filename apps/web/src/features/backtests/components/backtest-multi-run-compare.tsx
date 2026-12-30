@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
@@ -29,6 +29,7 @@ import {
 	hasPinnedFeeEvidence,
 	metricsRows,
 	multiRunSeries,
+	observedDates,
 	runColor,
 	runLineStyle,
 	variantMinusBaselinePointSeries,
@@ -78,7 +79,7 @@ export interface BacktestCompareContextState {
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
 	readonly startWithFirstPair?: boolean;
-	readonly onSelectPair?: ((baseline: string, variant: string) => boolean) | undefined;
+	readonly onSelectPair?: ((baseline: string, variant: string, pinnedDate: string | null) => boolean) | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -175,7 +176,8 @@ export function BacktestMultiRunCompare({
 	const initialVariantId = routeVariantId ?? openingIds[1] ?? null;
 	const [baselineId, setBaselineId] = useState<string | null>(initialBaselineId);
 	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
-	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
+	const [snapshotDate, setSnapshotDate] = useState<string | null>(initialPinnedDate);
+	const pinnedDate = onSelectPair ? initialPinnedDate : snapshotDate;
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
 	const [tradeSource, setTradeSource] = useState<"first" | "pinned" | null>(null);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -186,7 +188,9 @@ export function BacktestMultiRunCompare({
 	useEffect(() => setVariantId(initialVariantId), [initialVariantId]);
 	useEffect(() => setCommonStart(initialFromDate ?? ""), [initialFromDate]);
 	useEffect(() => setCommonEnd(initialToDate ?? ""), [initialToDate]);
-	useEffect(() => setPinnedDate(initialPinnedDate), [initialPinnedDate]);
+	useEffect(() => {
+		if (!onSelectPair) setSnapshotDate(initialPinnedDate);
+	}, [initialPinnedDate, onSelectPair]);
 
 	const partition = useMemo(
 		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
@@ -220,12 +224,21 @@ export function BacktestMultiRunCompare({
 	// Returning from a report must restore the selection, even if it cannot be compared yet.
 	const selectedBaselineId = baselineId ?? effectiveBaselineId;
 	const selectedVariantId = variantId ?? effectiveVariantId;
-	function choosePair(baseline: string | null, variant: string | null) {
-		if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant)) return false;
-		setBaselineId(baseline);
-		setVariantId(variant);
-		return true;
-	}
+	const choosePair = useCallback(
+		(baseline: string | null, variant: string | null, date: string | null) => {
+			if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant, date)) return false;
+			if (!onSelectPair) setSnapshotDate(date);
+			if (!date) setTradeSource(null);
+			setBaselineId(baseline);
+			setVariantId(variant);
+			return true;
+		},
+		[onSelectPair],
+	);
+	const setPinnedDate = useCallback(
+		(date: string | null) => choosePair(selectedBaselineId, selectedVariantId, date),
+		[choosePair, selectedBaselineId, selectedVariantId],
+	);
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -468,7 +481,30 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
-	const tradesDrawerOpen = tradeSource !== null && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
+	const tradeDates = useMemo(() => {
+		const baseline = observedDates(baselineResource?.nav, baselineResource?.report);
+		const variant = new Set(observedDates(variantResource?.nav, variantResource?.report));
+		return baseline.filter((day) => variant.has(day));
+	}, [baselineResource?.nav, baselineResource?.report, variantResource?.nav, variantResource?.report]);
+	const pairNavError = [baselineResource, variantResource].find((item) => item?.fetchError?.kind === "nav")?.fetchError;
+	function tradeNotice(day: string | null) {
+		if (!day) return null;
+		if (!baselineResource || !variantResource) return "请先核对所选的两份报告。";
+		if (baselineResource.navLoading || variantResource.navLoading) return "正在读取两份报告的净值…";
+		if (pairNavError) return "所选报告净值读取失败，请在净值图处重试。";
+		return tradeDates.includes(day)
+			? null
+			: `${day} 缺少双方同日有效净值，无法核对成交与费用。可用方向键选共同交易日。`;
+	}
+	const firstNoticeId = useId();
+	const firstNotice = tradeNotice(firstDay);
+	const pinnedNotice = tradeNotice(pinnedDate);
+	const pinnedDayCovered = pinnedDate !== null && !pinnedNotice;
+	const tradesDrawerOpen = tradeSource !== null && pinnedDayCovered;
+	// A late recovery cannot reopen a hidden drawer and steal focus.
+	useEffect(() => {
+		if (!pinnedDayCovered) setTradeSource(null);
+	}, [pinnedDayCovered]);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -506,17 +542,13 @@ export function BacktestMultiRunCompare({
 
 	const stepPinnedDate = useCallback(
 		(delta: -1 | 1) => {
-			if (unionDates.length === 0) return;
-			if (!pinnedDate) {
-				const boundaryDate = delta > 0 ? unionDates[0] : unionDates.at(-1);
-				if (boundaryDate !== undefined) setPinnedDate(boundaryDate);
-				return;
-			}
-			const idx = unionDates.indexOf(pinnedDate);
-			const nextIdx = idx < 0 ? unionDates.length - 1 : Math.max(0, Math.min(unionDates.length - 1, idx + delta));
-			setPinnedDate(unionDates[nextIdx] ?? pinnedDate);
+			const next =
+				delta > 0
+					? tradeDates.find((day) => !pinnedDate || day > pinnedDate)
+					: tradeDates.findLast((day) => !pinnedDate || day < pinnedDate);
+			if (next) setPinnedDate(next);
 		},
-		[pinnedDate, unionDates],
+		[pinnedDate, setPinnedDate, tradeDates],
 	);
 
 	const closeTradesDrawer = useCallback(() => {
@@ -547,7 +579,8 @@ export function BacktestMultiRunCompare({
 	);
 
 	const navLoading = memberResources.some((item) => item.navLoading);
-	const navFetchError = memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
+	const navFetchError =
+		pairNavError ?? memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
 	const reportFetchError = resources.find((item) => item.fetchError?.kind === "report")?.fetchError ?? null;
 
 	const visibleRunLabels = useMemo(
@@ -710,17 +743,24 @@ export function BacktestMultiRunCompare({
 					{firstDay && (
 						<Button
 							ref={firstDayTrigger}
+							disabled={firstNotice !== null}
+							aria-describedby={firstNotice ? firstNoticeId : undefined}
 							type="button"
 							size="xs"
 							variant="outline"
 							onClick={() => {
+								if (!setPinnedDate(firstDay)) return;
 								setTradeSource("first");
-								setPinnedDate(firstDay);
 								tradesResult.current?.focus();
 							}}
 						>
 							核对首分歧日逐笔与费用
 						</Button>
+					)}
+					{firstNotice && (
+						<span role="status" id={firstNoticeId} className="text-(--status-warn-fg)">
+							{firstNotice}
+						</span>
 					)}
 					{compareTabHref && (
 						<a
@@ -913,13 +953,16 @@ export function BacktestMultiRunCompare({
 							effectiveFromDate={effectiveFromDate}
 							effectiveToDate={effectiveToDate}
 							pinnedDate={pinnedDate}
+							pinnedNotice={pinnedNotice}
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
 							onBaselineChange={(next) =>
-								choosePair(next, next === effectiveVariantId ? selectedBaselineId : selectedVariantId)
+								next === effectiveVariantId
+									? choosePair(next, selectedBaselineId, pinnedDate)
+									: choosePair(next, selectedVariantId, null)
 							}
-							onVariantChange={(next) => choosePair(selectedBaselineId, next)}
+							onVariantChange={(next) => choosePair(selectedBaselineId, next, null)}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}
 							onToggleTradesDrawer={() => {
@@ -974,8 +1017,7 @@ export function BacktestMultiRunCompare({
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}
 								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
-									if (!choosePair(ev.baseline_run_id, ev.variant_run_id)) return;
-									setPinnedDate(ev.cursor_date ?? null);
+									if (!choosePair(ev.baseline_run_id, ev.variant_run_id, ev.cursor_date ?? null)) return;
 									setCommonStart(ev.zoom_start ?? "");
 									setCommonEnd(ev.zoom_end ?? "");
 									if (ev.active_tab && onRestoreEvidenceTab) onRestoreEvidenceTab(ev.active_tab);
