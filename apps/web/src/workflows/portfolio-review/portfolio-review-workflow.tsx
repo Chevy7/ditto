@@ -2,10 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { ReviewCockpitPage, type ReviewCockpitPageProps, type ReviewStrategyOption } from "@/features/portfolio";
 import { strategiesListQueryOptions } from "@/features/strategies";
+import { useSystemDataHealth } from "@/features/system";
 
-export type PortfolioReviewWorkflowProps = Omit<ReviewCockpitPageProps, "strategyOptions" | "instrumentLabelsById">;
+export type PortfolioReviewWorkflowProps = Omit<
+	ReviewCockpitPageProps,
+	"strategyOptions" | "instrumentLabelsById" | "clockSyncFailed"
+>;
 
 export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
+	const health = useSystemDataHealth();
 	const strategiesQuery = useQuery(strategiesListQueryOptions(undefined, { staleTime: 60_000 }));
 
 	const strategyOptions = useMemo<readonly ReviewStrategyOption[]>(
@@ -19,5 +24,5 @@ export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
 	);
 
 	const readyOptions = strategiesQuery.isSuccess ? strategyOptions : undefined;
-	return <ReviewCockpitPage {...props} strategyOptions={readyOptions} />;
+	return <ReviewCockpitPage {...props} strategyOptions={readyOptions} clockSyncFailed={health.isError} />;
 }

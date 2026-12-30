@@ -29,6 +29,7 @@ const LazyMarkdownReportModal = lazy(() =>
 export type { ReviewInstrumentLabel, ReviewStrategyOption };
 
 export interface ReviewCockpitPageProps {
+	readonly clockSyncFailed?: boolean;
 	readonly initialAccountId?: string | undefined;
 	readonly initialAccountKind?: "manual" | "paper" | undefined;
 	readonly initialStartDate?: string | undefined;
@@ -52,7 +53,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
 	const [sample, setSample] = useState<Omit<BlindReplayWorkspaceProps, "onExit"> | null>(null);
-	const { replayCutoff } = rc;
+	const replayCutoff = props.clockSyncFailed ? null : rc.replayCutoff;
 	const eligibleTrades = useMemo(
 		() =>
 			!replayCutoff
