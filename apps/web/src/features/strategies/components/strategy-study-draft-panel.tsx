@@ -10,6 +10,7 @@ import {
 	type StudyValidationScopeLiteral,
 	soleStudyPair,
 	studyContext,
+	studyMemberSnapshot,
 	studyQuestion,
 	studyStrategy,
 	studyTopic,
@@ -41,12 +42,9 @@ function StudyWindow({
 	anchorDate,
 	onApplyDates,
 }: StrategyStudyDraftPanelProps & { readonly draft: ResearchStudyDraftResponse }) {
-	const original = draft.origin_snapshot;
-	const count = original["member_count"];
-	const digest = original["member_digest"];
+	const saved = studyMemberSnapshot(draft.origin_snapshot);
 	const ids = strategy.universe.instrument_ids;
-	const { digest: current } = useStudyMembers(ids);
-	const hasCount = typeof count === "number" && Number.isSafeInteger(count) && count > 0;
+	const { comparison } = useStudyMembers(ids, saved);
 	const sameDates = startDate === draft.start_date && endDate === draft.end_date;
 	const withinClock =
 		isValidIsoCalendarDate(draft.start_date) &&
@@ -55,18 +53,19 @@ function StudyWindow({
 		draft.end_date <= anchorDate;
 	function membership() {
 		if (ids == null) return "策略未限定成员名单，终验按策略独立取样";
-		if (!ids.length || typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest) || current === null) {
-			return "缺少可核对的成员摘要";
-		}
-		if (current === undefined) return "正在核对指定名单";
-		if (current !== digest) return "指定名单与原池截止日成员不同";
-		if (count != null && (!hasCount || count !== ids.length)) return "原池成员数与摘要不符，请核对原研究";
-		return "指定名单与原池截止日成员一致，仍需核对逐日样本";
+		return {
+			missing: "缺少可核对的成员摘要",
+			unavailable: "缺少可核对的成员摘要",
+			pending: "正在核对指定名单",
+			different: "指定名单与原池截止日成员不同",
+			countMismatch: "原池成员数与摘要不符，请核对原研究",
+			matched: "指定名单与原池截止日成员一致，仍需核对逐日样本",
+		}[comparison];
 	}
 	return (
 		<div className="space-y-1 text-(--text-secondary)">
 			<p className="break-words">
-				原池 {draft.universe_scope} · 截止日 {hasCount ? `${count} 只` : "数量待核"} · {membership()}
+				原池 {draft.universe_scope} · 截止日 {saved?.count != null ? `${saved.count} 只` : "数量待核"} · {membership()}
 			</p>
 			<div className="flex flex-wrap items-center gap-1">
 				研究 {draft.start_date} 至 {draft.end_date} · {sameDates ? "回测日期一致" : "回测日期不同"}

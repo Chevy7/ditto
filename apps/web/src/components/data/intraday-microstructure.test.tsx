@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AuctionPrecheckBadge, IntradayTcaCard, LiveMarketPulseBar, OrderBookDepthLadder } from "./index";
@@ -300,9 +300,9 @@ describe("IntradayTcaCard", () => {
 		);
 		expect(screen.queryByTestId("intraday-tca-sample-warning")).not.toBeInTheDocument();
 		expect(screen.getByText(/000001\.SZ/)).toBeInTheDocument();
-		expect(screen.getByText(/缺失/)).toBeInTheDocument();
 		expect(screen.getByTestId("intraday-tca-card")).toHaveTextContent("VWAP 样本 24/25");
 		const missing = screen.getByTestId("tca-trade-row-trade-2");
+		expect(missing).toHaveTextContent("2026-10-15 缺失");
 		expect(missing).toHaveTextContent("11.20 / — 无可用基准");
 		expect(missing).toHaveTextContent("无法估算");
 		expect(screen.getByRole("region", { name: "日内执行 TCA 分析" })).toBeInTheDocument();
@@ -327,6 +327,16 @@ describe("IntradayTcaCard", () => {
 					total_fees_cny: 0,
 					total_net_excess_cny: 0,
 					orthogonality_note: "仅供比较",
+					time_buckets: [
+						{
+							bucket_key: "morning_1000_1130",
+							label: "10:00-11:30 上午盘",
+							trade_count: 20,
+							value_weighted_vs_vwap_bps: null,
+							equal_weighted_vs_vwap_bps: null,
+							insufficient_sample_warning: false,
+						},
+					],
 				}}
 			/>,
 		);
@@ -335,6 +345,81 @@ describe("IntradayTcaCard", () => {
 		expect(card).toHaveTextContent("无法汇总费后超额");
 		expect(card).not.toHaveTextContent("¥0.00");
 		expect(screen.getByTestId("intraday-tca-sample-warning")).toHaveTextContent("N=0");
+		const row = screen.getByRole("row", { name: /上午盘/ });
+		expect(row.querySelector("rect")).toBeNull();
+		expect(within(row).getByRole("cell", { name: "20" })).toBeVisible();
+		expect(within(row).getByRole("cell", { name: "无可用基准" })).toBeVisible();
+		expect(screen.getByRole("table")).toHaveTextContent("按成交时刻分组，无 VWAP 基准的成交也计入笔数");
+		expect(screen.getByRole("columnheader", { name: "等权 Bootstrap 95% CI" })).toBeVisible();
+	});
+
+	it("keeps zero VWAP differences neutral and draws each signed difference on its own side of the axis", () => {
+		const bucket = { trade_count: 2, insufficient_sample_warning: true };
+		render(
+			<IntradayTcaCard
+				tca={{
+					account_id: "manual-a",
+					start_date: "2026-10-01",
+					end_date: "2026-10-16",
+					total_trades: 8,
+					with_executed_at_count: 8,
+					missing_executed_at_count: 0,
+					executed_at_coverage_ratio: 1,
+					vwap_sample_count: 8,
+					insufficient_sample_warning: true,
+					t0_lockin_sample_count: 0,
+					total_price_diff_cny: 0,
+					total_fees_cny: 8,
+					total_net_excess_cny: -8,
+					orthogonality_note: "仅供比较",
+					time_buckets: [
+						{ ...bucket, bucket_key: "auction_0925", label: "集合竞价", trade_count: 0 },
+						{
+							...bucket,
+							bucket_key: "open_0930_1000",
+							label: "开盘",
+							value_weighted_vs_vwap_bps: 0,
+							equal_weighted_vs_vwap_bps: 5,
+						},
+						{
+							...bucket,
+							bucket_key: "morning_1000_1130",
+							label: "上午盘",
+							value_weighted_vs_vwap_bps: 10,
+							equal_weighted_vs_vwap_bps: -4,
+						},
+						{
+							...bucket,
+							bucket_key: "afternoon_1300_1430",
+							label: "午盘",
+							value_weighted_vs_vwap_bps: -0.1,
+							equal_weighted_vs_vwap_bps: 3,
+						},
+						{
+							...bucket,
+							bucket_key: "close_1430_1500",
+							label: "尾盘",
+							value_weighted_vs_vwap_bps: null,
+							equal_weighted_vs_vwap_bps: -5,
+						},
+					],
+				}}
+			/>,
+		);
+		const row = (name: RegExp) => screen.getByRole("row", { name });
+		expect(row(/集合竞价/).querySelector("rect")).toBeNull();
+		const flat = row(/开盘/);
+		expect(flat.querySelector("rect")).toBeNull();
+		expect(flat).toHaveTextContent("0.0 bps");
+		expect(flat).toHaveTextContent("+5.0 bps");
+		expect(flat).toHaveTextContent("持平");
+		const positive = row(/上午盘/).querySelector("rect");
+		expect(positive).toHaveAttribute("x", "50");
+		expect(positive).toHaveAttribute("width", "48");
+		const negative = row(/^午盘/).querySelector("rect");
+		expect(negative).toHaveAttribute("x", "48.5");
+		expect(negative).toHaveAttribute("width", "1.5");
+		expect(row(/尾盘/).querySelector("rect")).toHaveAttribute("x", "26");
 	});
 });
 

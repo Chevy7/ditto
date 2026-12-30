@@ -511,7 +511,9 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			await waitFor(() => expect(open).toBeEnabled());
 			await user.click(open);
 			await screen.findByTestId("blind-replay-visible-bars");
-			await user.type(screen.getByTestId("blind-replay-draft-note"), "未发出的判断");
+			const editor = screen.getByTestId<HTMLTextAreaElement>("blind-replay-draft-note");
+			await user.type(editor, "未发出的判断");
+			editor.setSelectionRange(1, 3, "backward");
 			const failure = { targetDate: "2026-10-15", targetPhase: "POST_CLOSE", failedCount: 1, message: "离线" } as const;
 			act(() => clock.setLiveRefreshError(failure));
 			expect(screen.getByText(/盲测已暂停/)).toBeVisible();
@@ -519,7 +521,12 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
 			fireEvent.keyDown(window, { key: "]" });
 			act(() => clock.setLiveRefreshError(null));
-			expect(screen.getByTestId("blind-replay-draft-note")).toHaveValue("未发出的判断");
+			const resumed = await screen.findByTestId<HTMLTextAreaElement>("blind-replay-draft-note");
+			expect(resumed).toHaveValue("未发出的判断");
+			expect(resumed).toHaveFocus();
+			expect([resumed.selectionStart, resumed.selectionEnd, resumed.selectionDirection]).toEqual([1, 3, "backward"]);
+			await user.keyboard("]");
+			expect(resumed).toHaveValue("未]的判断");
 			expect(screen.getByTestId("blind-replay-visible-bars")).toHaveAttribute("data-visible-count", "3");
 			expect(create).toHaveBeenCalledTimes(1);
 			expect(step).not.toHaveBeenCalled();
@@ -527,58 +534,87 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			act(() => clock.setLiveBoundary("2026-10-15", "PRE_OPEN"));
 			act(() => clock.setLiveRefreshError(null));
 			expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
-			expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled();
+			await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
 		} finally {
 			create.mockRestore();
 			step.mockRestore();
 		}
 	});
-	it("健康接口失联时可以退出，原成交已撤销时不能恢复草稿或自动换笔", async () => {
+	it.each([{ trade_id: "replacement" }, { entry_price: 1501 }, { quantity: 50 }, { exit_price: 1530 }])(
+		"同钟恢复应重读原成交，撤销或重配 %o 不能继承草稿",
+		async (change) => {
+			const user = userEvent.setup();
+			const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const page = (failed: boolean) => (
+				<QueryClientProvider client={qc}>
+					<ReviewCockpitPage
+						clockSyncFailed={failed}
+						initialAccountId="manual-a"
+						initialStartDate="2026-10-01"
+						initialEndDate="2026-10-15"
+					/>
+				</QueryClientProvider>
+			);
+			useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
+			const view = render(page(false));
+			const open = await screen.findByTestId("review-open-blind-replay");
+			await waitFor(() => expect(open).toBeEnabled());
+			await user.click(open);
+			await screen.findByTestId("blind-replay-visible-bars");
+			view.rerender(page(true));
+			await user.click(screen.getByRole("button", { name: /退出盲测并放弃/ }));
+			expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
+			view.rerender(page(false));
+			await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
+			await user.click(screen.getByTestId("review-open-blind-replay"));
+			await screen.findByTestId("blind-replay-visible-bars");
+			view.rerender(page(true));
+			server.use(
+				http.get("/api/v1/portfolio/reviews/trades", () =>
+					HttpResponse.json({
+						data: {
+							account_id: "manual-a",
+							start_date: "2026-10-01",
+							end_date: "2026-10-15",
+							trades: [{ ...replayTrade, is_closed: true, exit_date: "2026-10-14", ...change }],
+							overlays_by_instrument: [],
+						},
+					}),
+				),
+			);
+			view.rerender(page(false));
+			expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
+			expect(await screen.findByText(/原成交或复盘范围已变化/)).toBeVisible();
+			expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
+			expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled();
+		},
+	);
+	it.each(["trades", "cockpit"])("重读 %s 失败保留判断，原笔核实成功才恢复", async (api) => {
 		const user = userEvent.setup();
-		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const page = (failed: boolean) => (
-			<QueryClientProvider client={qc}>
-				<ReviewCockpitPage
-					clockSyncFailed={failed}
-					initialAccountId="manual-a"
-					initialStartDate="2026-10-01"
-					initialEndDate="2026-10-15"
-				/>
-			</QueryClientProvider>
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-10-15", "POST_CLOSE");
+		renderWithQuery(
+			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
 		);
-		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
-		const view = render(page(false));
-		const open = await screen.findByTestId("review-open-blind-replay");
-		await waitFor(() => expect(open).toBeEnabled());
-		await user.click(open);
-		await screen.findByTestId("blind-replay-visible-bars");
-		view.rerender(page(true));
-		await user.click(screen.getByRole("button", { name: /退出盲测并放弃/ }));
-		expect(screen.getByTestId("review-open-blind-replay")).toBeDisabled();
-		view.rerender(page(false));
+		await waitFor(() => expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled());
 		await user.click(screen.getByTestId("review-open-blind-replay"));
-		await screen.findByTestId("blind-replay-visible-bars");
-		view.rerender(page(true));
-		server.use(
-			http.get("/api/v1/portfolio/reviews/trades", () =>
-				HttpResponse.json({
-					data: {
-						account_id: "manual-a",
-						start_date: "2026-10-01",
-						end_date: "2026-10-15",
-						trades: [{ ...replayTrade, trade_id: "replacement" }],
-						overlays_by_instrument: [],
-					},
-				}),
-			),
+		await user.type(await screen.findByTestId("blind-replay-draft-note"), "保留这笔");
+		act(() =>
+			clock.setLiveRefreshError({
+				targetDate: "2026-10-15",
+				targetPhase: "POST_CLOSE",
+				failedCount: 1,
+				message: "离线",
+			}),
 		);
-		await act(async () => {
-			await qc.invalidateQueries();
-		});
-		await screen.findByTestId("review-replay-btn-replacement");
-		view.rerender(page(false));
-		expect(screen.queryByTestId("blind-replay-workspace")).toBeNull();
-		expect(screen.getByTestId("review-open-blind-replay")).toBeEnabled();
+		server.use(
+			http.get(`/api/v1/portfolio/reviews/${api}`, () => new HttpResponse(null, { status: 503 }), { once: true }),
+		);
+		act(() => clock.setLiveRefreshError(null));
+		const retry = await screen.findByRole("button", { name: "重新核对原成交" });
+		expect(screen.queryByTestId("blind-replay-lock-btn")).toBeNull();
+		await user.click(retry);
+		expect(await screen.findByTestId("blind-replay-draft-note")).toHaveValue("保留这笔");
 	});
 	it("opens full-canvas anti-peeking Blind Replay hiding shell clock/chrome & future calendar, supports [/] stepping with per-step drafts, rewind badge, lock & retry", async () => {
 		const user = userEvent.setup();

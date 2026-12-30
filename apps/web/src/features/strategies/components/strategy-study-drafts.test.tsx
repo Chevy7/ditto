@@ -298,10 +298,13 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 	});
 
 	it.each([
-		[null, "策略未限定成员名单"],
-		[[2, 1], "指定名单与原池截止日成员一致"],
-		[[1, 3], "指定名单与原池截止日成员不同"],
-	] as const)("核对研究范围与策略名单 %j，手动套用日期不替换名单", async (ids, expected) => {
+		[null, 2, "截止日 2 只 · 策略未限定成员名单"],
+		[[2, 1], 2, "截止日 2 只 · 指定名单与原池截止日成员一致"],
+		[[1, 3], 2, "截止日 2 只 · 指定名单与原池截止日成员不同"],
+		[[2, 1], undefined, "截止日 数量待核 · 指定名单与原池截止日成员一致"],
+		[[2, 1], 3, "截止日 3 只 · 原池成员数与摘要不符"],
+		[[2, 1], "2", "截止日 数量待核 · 原池成员数与摘要不符"],
+	] as const)("核对策略名单 %j 与保存数量 %j，手动套用日期不替换名单", async (ids, count, expected) => {
 		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 		vi.mocked(strategyV3Api.getStrategy).mockResolvedValue({
 			...DEMO_STRATEGY,
@@ -321,15 +324,14 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 			active_month: null,
 			updated_at: "2026-06-05T09:08:00Z",
 			origin_snapshot: {
-				member_count: 2,
+				member_count: count,
 				member_digest: "17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0",
 			},
 		};
 		server.use(http.get("/api/v1/research/study-drafts", () => HttpResponse.json({ data: { drafts: [draft] } })));
 		renderWithQuery(<StrategyStudioPage strategyId="strat-n3c" initialStudyId={draft.study_id} />);
 		const panel = await screen.findByTestId("strategy-study-draft-panel");
-		await waitFor(() => expect(panel).toHaveTextContent(expected));
-		expect(panel).toHaveTextContent("原池 custom_core · 截止日 2 只");
+		await waitFor(() => expect(panel).toHaveTextContent(`原池 custom_core · ${expected}`));
 		const apply = within(panel).getByRole("button", { name: "仅套用研究日期" });
 		act(() => useQueryClockStore.getState().enterHistorical("2026-06-04", "POST_CLOSE"));
 		expect(apply).toBeDisabled();

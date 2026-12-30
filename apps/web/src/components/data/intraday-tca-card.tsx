@@ -113,6 +113,31 @@ function fmtCi(ci: BootstrapCi95ViewModel | null | undefined): string {
 	return `95% CI [${ci.lower.toFixed(1)}, ${ci.upper.toFixed(1)}]`;
 }
 
+function renderBucketDirection(bps: number | null, maxAbsBps: number, tradeCount: number) {
+	if (bps == null) return tradeCount > 0 ? "无可用基准" : "—";
+	if (bps === 0) return "持平";
+	const width = Math.max(1.5, (Math.abs(bps) / maxAbsBps) * 48);
+	return (
+		<svg
+			width={88}
+			height={12}
+			viewBox="0 0 100 12"
+			aria-hidden="true"
+			className="block rounded-(--radius-2) bg-(--surface-canvas)"
+		>
+			<line x1={50} y1={0} x2={50} y2={12} stroke="var(--border-strong)" strokeWidth={1} />
+			<rect
+				x={bps > 0 ? 50 : 50 - width}
+				y={2}
+				width={width}
+				height={8}
+				rx={1.5}
+				fill={bps > 0 ? "var(--brand-accent)" : "var(--status-warn-fg)"}
+			/>
+		</svg>
+	);
+}
+
 const VA_LABEL: Readonly<Record<TradeIntradayTcaViewModel["fill_va_position"], string>> = {
 	below_val: "低于 VAL",
 	inside_va: "价值区内",
@@ -141,7 +166,10 @@ export function IntradayTcaCard({
 	onClearTagFilter,
 	onReturnToTag,
 }: IntradayTcaCardProps) {
-	const buckets = tca.time_buckets ?? [];
+	const buckets = (tca.time_buckets ?? []).map((bucket) => {
+		const bps = bucket.value_weighted_vs_vwap_bps ?? bucket.equal_weighted_vs_vwap_bps;
+		return { bucket, bps: bucket.trade_count > 0 && bps != null && Number.isFinite(bps) ? bps : null };
+	});
 	const allTcaTrades = tca.trades ?? [];
 	const trades = activeTagFilter
 		? allTcaTrades.filter((tr) => {
@@ -149,10 +177,7 @@ export function IntradayTcaCard({
 				return tags?.includes(activeTagFilter) === true;
 			})
 		: allTcaTrades;
-	const maxBucketAbsBps = Math.max(
-		10,
-		...buckets.map((b) => Math.abs(b.value_weighted_vs_vwap_bps ?? b.equal_weighted_vs_vwap_bps ?? 0)),
-	);
+	const maxBucketAbsBps = Math.max(10, ...buckets.flatMap(({ bps }) => (bps == null ? [] : [Math.abs(bps)])));
 
 	return (
 		<section
@@ -298,60 +323,41 @@ export function IntradayTcaCard({
 					<h4 className="text-xs font-medium text-(--text-secondary)">5 个 A 股交易时段归因矩阵</h4>
 					<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
 						<table className="w-full border-collapse text-xs">
+							<caption className="px-2.5 py-1.5 text-left text-(--text-secondary)">
+								按成交时刻分组，无 VWAP 基准的成交也计入笔数。价差仅统计有基准的成交。
+								方向条优先按金额加权，缺失时用等权。
+							</caption>
 							<thead>
 								<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
-									<th className="px-2.5 py-1.5 text-left font-medium">时段桶</th>
-									<th className="px-2 py-1.5 text-right font-medium">N</th>
-									<th className="px-2 py-1.5 text-right font-medium">金额加权 VWAP</th>
-									<th className="px-2 py-1.5 text-right font-medium">等权 VWAP</th>
+									<th className="px-2.5 py-1.5 text-left font-medium">时段</th>
+									<th className="px-2 py-1.5 text-right font-medium">成交笔数</th>
+									<th className="px-2 py-1.5 text-right font-medium">金额加权价差</th>
+									<th className="px-2 py-1.5 text-right font-medium">等权价差</th>
 									<th className="px-2 py-1.5 text-left font-medium">方向条</th>
-									<th className="px-2 py-1.5 text-right font-medium">Bootstrap 95% CI</th>
+									<th className="px-2 py-1.5 text-right font-medium">等权 Bootstrap 95% CI</th>
 									<th className="px-2 py-1.5 text-right font-medium">T+0 MAE(R)</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
-								{buckets.map((bucket) => {
-									const val = bucket.value_weighted_vs_vwap_bps ?? bucket.equal_weighted_vs_vwap_bps ?? 0;
-									const barHalf = Math.min(48, (Math.abs(val) / maxBucketAbsBps) * 48);
-									const barX = val >= 0 ? 50 : 50 - barHalf;
-									return (
-										<tr key={bucket.bucket_key}>
-											<td className="px-2.5 py-1.5 font-sans text-(--text-primary)">{bucket.label}</td>
-											<td className="px-2 py-1.5 text-right text-(--text-secondary)">{bucket.trade_count}</td>
-											<td className="px-2 py-1.5 text-right text-(--text-primary)">
-												{fmtSignedBps(bucket.value_weighted_vs_vwap_bps)}
-											</td>
-											<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-												{fmtSignedBps(bucket.equal_weighted_vs_vwap_bps)}
-											</td>
-											<td className="px-2 py-1.5">
-												<svg
-													width={88}
-													height={12}
-													viewBox="0 0 100 12"
-													aria-hidden="true"
-													className="block rounded-(--radius-2) bg-(--surface-canvas)"
-												>
-													<line x1={50} y1={0} x2={50} y2={12} stroke="var(--border-strong)" strokeWidth={1} />
-													{bucket.trade_count > 0 && (
-														<rect
-															x={barX}
-															y={2}
-															width={Math.max(1.5, barHalf)}
-															height={8}
-															rx={1.5}
-															fill={val >= 0 ? "var(--brand-accent)" : "var(--status-warn-fg)"}
-														/>
-													)}
-												</svg>
-											</td>
-											<td className="px-2 py-1.5 text-right text-(--text-tertiary)">{fmtCi(bucket.vs_vwap_ci95)}</td>
-											<td className="px-2 py-1.5 text-right text-(--text-secondary)">
-												{fmtSignedR(bucket.avg_t0_lockin_mae_r)}
-											</td>
-										</tr>
-									);
-								})}
+								{buckets.map(({ bucket, bps }) => (
+									<tr key={bucket.bucket_key}>
+										<td className="px-2.5 py-1.5 font-sans text-(--text-primary)">{bucket.label}</td>
+										<td className="px-2 py-1.5 text-right text-(--text-secondary)">{bucket.trade_count}</td>
+										<td className="px-2 py-1.5 text-right text-(--text-primary)">
+											{fmtSignedBps(bucket.value_weighted_vs_vwap_bps)}
+										</td>
+										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
+											{fmtSignedBps(bucket.equal_weighted_vs_vwap_bps)}
+										</td>
+										<td className="px-2 py-1.5 text-(--text-secondary)">
+											{renderBucketDirection(bps, maxBucketAbsBps, bucket.trade_count)}
+										</td>
+										<td className="px-2 py-1.5 text-right text-(--text-tertiary)">{fmtCi(bucket.vs_vwap_ci95)}</td>
+										<td className="px-2 py-1.5 text-right text-(--text-secondary)">
+											{fmtSignedR(bucket.avg_t0_lockin_mae_r)}
+										</td>
+									</tr>
+								))}
 							</tbody>
 						</table>
 					</div>

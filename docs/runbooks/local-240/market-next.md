@@ -68,6 +68,8 @@
 
 本机复算见 `.cache/240-finish/market-source/` 下的 `compare.py`、`compare-ticks.py`、`all-bars.py`。上述接口有滚动窗口，本批原响应 SHA-256 前 16 位分别为日 K `bbc2c14b88e908a3`、日线分列 `7227e39f2dc250a6`、一分钟 `fceee17c70a375f5`、五分钟 `92723419242afeba`、新浪 `9336745879a649cf`、大宗 `e2e8290e39d01852`。本地五分钟输入为 `.cache/local-240/market/fresh.parquet`，摘要前 16 位 `37ac73662bb53d2c`。
 
+时段分组的成交笔数包括有时间而无基准的成交，价差只取有基准的样本。无基准和持平分开显示，均无方向色条。
+
 ## G44　回购价格、现金和股份不能混用
 
 沿用[两份分区 28 行](recheck-repurchase.md)的键。以下只增加对照，保留原始披露和原分区差异。

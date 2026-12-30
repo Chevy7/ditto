@@ -1,4 +1,9 @@
-import { type ResearchStudyDraftResponse, studyContext, studyQuestion } from "@/entities/query-clock";
+import {
+	type ResearchStudyDraftResponse,
+	studyContext,
+	studyMemberSnapshot,
+	studyQuestion,
+} from "@/entities/query-clock";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { FactorMaskConfig, FactorPreprocessConfig, MacroRegimeDimensionParam } from "../api/factor-lab";
 
@@ -77,14 +82,14 @@ export function studyInputs(draft: ResearchStudyDraftResponse) {
 		(dimension === "erp" || dimension === "net_liquidity" || dimension === "breadth" || dimension === "volatility")
 			? ({ mask, preprocess, dimension } as const)
 			: null;
-	const market =
-		origin["member_digest"] != null
-			? null
-			: draft.universe_scope === "all_stock"
-				? "stock"
-				: draft.universe_scope === "all_etf"
-					? "etf"
-					: null;
+	const members = studyMemberSnapshot(origin);
+	const market = members
+		? null
+		: draft.universe_scope === "all_stock"
+			? "stock"
+			: draft.universe_scope === "all_etf"
+				? "etf"
+				: null;
 	const asset = origin["asset_class"] ?? market;
 	const issue = !holdingPeriod
 		? "缺少有效的原持有期"
@@ -97,5 +102,5 @@ export function studyInputs(draft: ResearchStudyDraftResponse) {
 				: !processing
 					? "原掩码、预处理或环境维度未完整记录"
 					: null;
-	return { holdingPeriod, processing, issue, market, memberDigest: origin["member_digest"] } as const;
+	return { holdingPeriod, processing, issue, market, members } as const;
 }

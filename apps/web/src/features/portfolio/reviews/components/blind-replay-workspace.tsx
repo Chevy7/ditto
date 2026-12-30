@@ -18,6 +18,38 @@ import {
 	stepBlindReplaySession,
 } from "../../api/blind-replay";
 
+// The pause screen removes the editor. Restore its selection before the next
+// keystroke can reach the global bar controls, but never on another step.
+function useResumeNote(session: string | undefined, step: number | undefined) {
+	const saved = useRef<{
+		session: string;
+		step: number;
+		range: [number, number, "forward" | "backward" | "none"];
+	} | null>(null);
+	return useCallback(
+		(node: HTMLTextAreaElement | null) => {
+			if (!node || !session || step === undefined) return;
+			const prior = saved.current;
+			saved.current = null;
+			if (
+				prior?.session === session &&
+				prior.step === step &&
+				!node.disabled &&
+				document.activeElement === document.body
+			) {
+				node.focus({ preventScroll: true });
+				node.setSelectionRange(...prior.range);
+			}
+			return () => {
+				if (document.activeElement === node) {
+					saved.current = { session, step, range: [node.selectionStart, node.selectionEnd, node.selectionDirection] };
+				}
+			};
+		},
+		[session, step],
+	);
+}
+
 export interface BlindReplayWorkspaceProps {
 	readonly accountId: string;
 	readonly tradeRef: string;
@@ -26,6 +58,7 @@ export interface BlindReplayWorkspaceProps {
 	readonly entryDate: string;
 	readonly cutoff: string;
 	readonly paused: boolean;
+	readonly onRetry?: (() => void) | undefined;
 	readonly onExit: () => void;
 }
 
@@ -85,6 +118,7 @@ export function BlindReplayWorkspace({
 	entryDate,
 	cutoff,
 	paused,
+	onRetry,
 	onExit,
 }: BlindReplayWorkspaceProps) {
 	const queryClient = useQueryClient();
@@ -272,6 +306,7 @@ export function BlindReplayWorkspace({
 	}, [handleStepDelta, paused]);
 
 	const stepView = session?.step_view ?? null;
+	const noteRef = useResumeNote(session?.session_id, stepView?.current_step);
 	// Defense-in-depth anti-peeking filter on client: strictly never render bars > current_step before lock
 	const safeVisibleBars: readonly BlindReplayBarResponse[] = useMemo(() => {
 		if (!stepView) return [];
@@ -312,7 +347,10 @@ export function BlindReplayWorkspace({
 	if (paused) {
 		return (
 			<section className="flex min-h-screen flex-col items-center justify-center gap-3 bg-(--surface-canvas) text-sm text-(--text-primary)">
-				<p role="alert">业务时钟暂不可用，盲测已暂停。恢复后将核对原成交和行情截止日。</p>
+				<p role="alert">
+					盲测已暂停。{onRetry ? "原成交核对失败，草稿仍保留。" : "等待业务时钟、原成交和行情截止日核对完成。"}
+				</p>
+				{onRetry && <Button onClick={onRetry}>重新核对原成交</Button>}
 				<Button onClick={onExit}>退出盲测并放弃未提交的草稿</Button>
 			</section>
 		);
@@ -529,11 +567,12 @@ export function BlindReplayWorkspace({
 							<span className="text-(--text-secondary)">本柱独立推演草稿（切柱互不覆盖）</span>
 							<textarea
 								rows={3}
+								ref={noteRef}
 								data-testid="blind-replay-draft-note"
 								disabled={stepView.is_locked}
 								value={currentDraft.note}
 								onChange={(e) => updateCurrentDraft({ note: e.currentTarget.value })}
-								placeholder="记录第当前柱的盘口结构、量价依据与风控触发条件…"
+								placeholder="记录当前柱的盘口结构、量价依据与风控触发条件…"
 								className="w-full resize-none rounded-(--radius-3) border border-(--border-default) bg-(--surface-canvas) p-2.5 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 							/>
 						</label>
