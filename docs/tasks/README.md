@@ -10,7 +10,7 @@
 
 ## 一、当前活跃主线
 
-**Frontier**　[local-240 续验](../runbooks/local-240/follow-up.md)固定本地候选 `4061949d60`，56 项中 45 项通过、3 项失败、8 项待证。按 [11 项修复计划](tickets/local-240.md#剩余问题修复计划) 推进，正式权限只在 [227](tickets/local-227.md#统一签收) 决定。继续暂缓正式更正、改旧报告、切版、跟跑和发布。
+**Frontier**　[local-240](tickets/local-240.md) 软件 `0b7bc615e2`，[56 项复核](../runbooks/local-240/repair.md)中43 项通过、3 项失败、10 项待证。B13、B14 保留旧版通过记录，本候选待复验。解禁存量不可信，正式更正、改旧报告、切版、跟跑和发布继续暂缓。仅在 [227](tickets/local-227.md#统一签收) 决定。
 
 **已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
 
@@ -25,7 +25,7 @@
 | 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
 | [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
-| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` · 前批已合入，续验本地候选 `4061949d60` | 56 项中 45 项通过、3 项失败、8 项待证。按[修复计划](tickets/local-240.md#剩余问题修复计划)逐项回填。 |
+| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | 软件 `0b7bc615e2`，[56 项复核](../runbooks/local-240/repair.md)中43 项通过、3 项失败、10 项待证。B13、B14 保留旧版通过记录，本候选待复验。 |
 | [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
 | [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | D7 同版交错及复读已验，两段共用单次登记结果。240 的 41–42 随计时复核试验次数。 |
 | [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | [D7 差异复验](../runbooks/local-236/README.md)未达线，原题继续适用。240 的 15–39 补缺口，47–52 做同版独立复评。 |
