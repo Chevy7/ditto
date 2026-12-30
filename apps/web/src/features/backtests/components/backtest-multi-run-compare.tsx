@@ -78,7 +78,7 @@ export interface BacktestCompareContextState {
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
 	readonly startWithFirstPair?: boolean;
-	readonly onSelectPair?: ((baseline: string, variant: string) => boolean) | undefined;
+	readonly onSelectPair?: ((baseline: string, variant: string, pinnedDate: string | null) => boolean) | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -110,6 +110,20 @@ function reportOutcome(item: RunResources): ReportReadOutcome {
 	if (item.reportPending) return { state: "pending" };
 	if (item.reportFailed) return { state: "failed" };
 	return { state: "unpublished" };
+}
+
+// A saved bill proves zero fills only on a day that the report actually observed.
+function observedDates(nav: readonly BacktestNavPoint[] | undefined, report: BacktestReport | undefined) {
+	if (!report || !nav || !validNav(nav)) return [];
+	const { coverage } = report;
+	const start = coverage ? coverage.actualStart : report.periodStart;
+	const end = coverage ? coverage.actualEnd : report.periodEnd;
+	if (!start || !end || !isValidIsoCalendarDate(start) || !isValidIsoCalendarDate(end)) return [];
+	const planned = coverage?.plannedSessions ? new Set(coverage.plannedSessions) : null;
+	const excluded = new Set([...(coverage?.discardedSessions ?? []), ...(report.skippedSessions ?? [])]);
+	return nav
+		.map((point) => point.tradeDate)
+		.filter((day) => day >= start && day <= end && (!planned || planned.has(day)) && !excluded.has(day));
 }
 
 function useRunResources(runs: readonly BacktestRun[]) {
@@ -175,7 +189,8 @@ export function BacktestMultiRunCompare({
 	const initialVariantId = routeVariantId ?? openingIds[1] ?? null;
 	const [baselineId, setBaselineId] = useState<string | null>(initialBaselineId);
 	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
-	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
+	const [snapshotDate, setSnapshotDate] = useState<string | null>(initialPinnedDate);
+	const pinnedDate = onSelectPair ? initialPinnedDate : snapshotDate;
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
 	const [tradeSource, setTradeSource] = useState<"first" | "pinned" | null>(null);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -186,7 +201,9 @@ export function BacktestMultiRunCompare({
 	useEffect(() => setVariantId(initialVariantId), [initialVariantId]);
 	useEffect(() => setCommonStart(initialFromDate ?? ""), [initialFromDate]);
 	useEffect(() => setCommonEnd(initialToDate ?? ""), [initialToDate]);
-	useEffect(() => setPinnedDate(initialPinnedDate), [initialPinnedDate]);
+	useEffect(() => {
+		if (!onSelectPair) setSnapshotDate(initialPinnedDate);
+	}, [initialPinnedDate, onSelectPair]);
 
 	const partition = useMemo(
 		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
@@ -220,12 +237,21 @@ export function BacktestMultiRunCompare({
 	// Returning from a report must restore the selection, even if it cannot be compared yet.
 	const selectedBaselineId = baselineId ?? effectiveBaselineId;
 	const selectedVariantId = variantId ?? effectiveVariantId;
-	function choosePair(baseline: string | null, variant: string | null) {
-		if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant)) return false;
-		setBaselineId(baseline);
-		setVariantId(variant);
-		return true;
-	}
+	const choosePair = useCallback(
+		(baseline: string | null, variant: string | null, date: string | null) => {
+			if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant, date)) return false;
+			if (!onSelectPair) setSnapshotDate(date);
+			if (!date) setTradeSource(null);
+			setBaselineId(baseline);
+			setVariantId(variant);
+			return true;
+		},
+		[onSelectPair],
+	);
+	const setPinnedDate = useCallback(
+		(date: string | null) => choosePair(selectedBaselineId, selectedVariantId, date),
+		[choosePair, selectedBaselineId, selectedVariantId],
+	);
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -468,7 +494,13 @@ export function BacktestMultiRunCompare({
 			});
 	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
 
-	const tradesDrawerOpen = tradeSource !== null && Boolean(effectiveBaselineId && effectiveVariantId && pinnedDate);
+	const tradeDates = useMemo(() => {
+		const baseline = observedDates(baselineResource?.nav, baselineResource?.report);
+		const variant = new Set(observedDates(variantResource?.nav, variantResource?.report));
+		return baseline.filter((day) => variant.has(day));
+	}, [baselineResource?.nav, baselineResource?.report, variantResource?.nav, variantResource?.report]);
+	const pinnedDayCovered = pinnedDate !== null && tradeDates.includes(pinnedDate);
+	const tradesDrawerOpen = tradeSource !== null && pinnedDayCovered;
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -506,17 +538,13 @@ export function BacktestMultiRunCompare({
 
 	const stepPinnedDate = useCallback(
 		(delta: -1 | 1) => {
-			if (unionDates.length === 0) return;
-			if (!pinnedDate) {
-				const boundaryDate = delta > 0 ? unionDates[0] : unionDates.at(-1);
-				if (boundaryDate !== undefined) setPinnedDate(boundaryDate);
-				return;
-			}
-			const idx = unionDates.indexOf(pinnedDate);
-			const nextIdx = idx < 0 ? unionDates.length - 1 : Math.max(0, Math.min(unionDates.length - 1, idx + delta));
-			setPinnedDate(unionDates[nextIdx] ?? pinnedDate);
+			const next =
+				delta > 0
+					? tradeDates.find((day) => !pinnedDate || day > pinnedDate)
+					: tradeDates.findLast((day) => !pinnedDate || day < pinnedDate);
+			if (next) setPinnedDate(next);
 		},
-		[pinnedDate, unionDates],
+		[pinnedDate, setPinnedDate, tradeDates],
 	);
 
 	const closeTradesDrawer = useCallback(() => {
@@ -714,8 +742,8 @@ export function BacktestMultiRunCompare({
 							size="xs"
 							variant="outline"
 							onClick={() => {
-								setTradeSource("first");
-								setPinnedDate(firstDay);
+								if (!setPinnedDate(firstDay)) return;
+								setTradeSource(tradeDates.includes(firstDay) ? "first" : null);
 								tradesResult.current?.focus();
 							}}
 						>
@@ -913,13 +941,16 @@ export function BacktestMultiRunCompare({
 							effectiveFromDate={effectiveFromDate}
 							effectiveToDate={effectiveToDate}
 							pinnedDate={pinnedDate}
+							pinnedDayCovered={pinnedDayCovered}
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}
 							onBaselineChange={(next) =>
-								choosePair(next, next === effectiveVariantId ? selectedBaselineId : selectedVariantId)
+								next === effectiveVariantId
+									? choosePair(next, selectedBaselineId, pinnedDate)
+									: choosePair(next, selectedVariantId, null)
 							}
-							onVariantChange={(next) => choosePair(selectedBaselineId, next)}
+							onVariantChange={(next) => choosePair(selectedBaselineId, next, null)}
 							onPinnedDateChange={setPinnedDate}
 							onStepPinnedDate={stepPinnedDate}
 							onToggleTradesDrawer={() => {
@@ -974,8 +1005,7 @@ export function BacktestMultiRunCompare({
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}
 								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
-									if (!choosePair(ev.baseline_run_id, ev.variant_run_id)) return;
-									setPinnedDate(ev.cursor_date ?? null);
+									if (!choosePair(ev.baseline_run_id, ev.variant_run_id, ev.cursor_date ?? null)) return;
 									setCommonStart(ev.zoom_start ?? "");
 									setCommonEnd(ev.zoom_end ?? "");
 									if (ev.active_tab && onRestoreEvidenceTab) onRestoreEvidenceTab(ev.active_tab);

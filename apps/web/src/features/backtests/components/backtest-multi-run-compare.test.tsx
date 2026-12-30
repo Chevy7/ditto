@@ -98,7 +98,9 @@ describe("BacktestMultiRunCompare", () => {
 			navHandler("run-a", days),
 			navHandler("run-b", days),
 			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
-				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+				HttpResponse.json({
+					data: { ...reportDto(String(params["runId"])), period: { start: "2026-06-11", end: "2026-06-12" } },
+				}),
 			),
 			http.get("/api/v1/backtests/runs/:runId/trades", ({ request }) => {
 				reads.push(new URL(request.url).searchParams.get("trade_date") ?? "");

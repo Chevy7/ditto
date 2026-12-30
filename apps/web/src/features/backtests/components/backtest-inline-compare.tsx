@@ -93,7 +93,7 @@ export function BacktestInlineCompare({
 		return { dates, series, members };
 	}, [navQueries, runs, caliber]);
 
-	const activeDate = pinnedDate && aligned.dates.includes(pinnedDate) ? pinnedDate : (aligned.dates.at(-1) ?? null);
+	const activeDate = pinnedDate ?? aligned.dates.at(-1) ?? null;
 	const anchorDelta = useMemo(() => {
 		if (!verified || !activeDate || aligned.series.length < 2) return null;
 		if (aligned.series[0]?.values[0] == null || aligned.series[1]?.values[0] == null) return null;

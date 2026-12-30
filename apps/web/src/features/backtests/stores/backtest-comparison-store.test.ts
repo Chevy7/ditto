@@ -48,6 +48,30 @@ describe("backtest comparison session", () => {
 		expect(store.getState().error).toBeNull();
 		expect(JSON.parse(sessionStorage.getItem(key) ?? "null")).toEqual(["valid-run"]);
 	});
+
+	it("scopes a pin to its report pair and clock and drops it when either report is removed", async () => {
+		const { comparisonStoreFor } = await import("./backtest-comparison-store");
+		const live = comparisonStoreFor(null);
+		for (const id of ["A", "B", "C"]) live.getState().setIncluded(id, true);
+		expect(live.getState().selectPair("C", "B", "2026-05-11")).toBe(true);
+		live.getState().setIncluded("A", false);
+		expect(comparisonStoreFor("2026-05-11:PRE_OPEN").getState().pinnedDate).toBeNull();
+		vi.resetModules();
+		const { useBacktestComparison: restored } = await import("./backtest-comparison-store");
+		expect(restored.getState()).toMatchObject({ pair: ["C", "B"], pinnedDate: "2026-05-11" });
+		restored.getState().setIncluded("B", false);
+		restored.getState().setIncluded("B", true);
+		expect(restored.getState()).toMatchObject({ pair: ["C", "B"], pinnedDate: null });
+	});
+
+	it.each(["2026-02-30", 0, ["2026-01-01"]])(
+		"drops an invalid stored pin %j without losing direction",
+		async (pinnedDate) => {
+			sessionStorage.setItem(key, JSON.stringify({ runIds: ["A", "B"], pair: ["B", "A"], pinnedDate }));
+			const { useBacktestComparison: store } = await import("./backtest-comparison-store");
+			expect(store.getState()).toMatchObject({ pair: ["B", "A"], pinnedDate: null });
+		},
+	);
 });
 
 it("keeps the independent report comparison apart from live and other snapshot samples", async () => {

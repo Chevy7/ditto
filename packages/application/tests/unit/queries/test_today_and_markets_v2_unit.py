@@ -2711,8 +2711,21 @@ def test_macro_overview_chooses_symbols_inside_three_years(tmp_path: Path) -> No
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize(
+    ("stage", "earlier_label", "label"),
+    [
+        ("实施", "实施 · 披露关系待核", "实施 · 披露关系待核"),
+        ("完成", "实施 · 披露关系待核", "来源标注“完成” · 办结待核 · 披露关系待核"),
+        (" 完成 ", "实施 · 披露关系待核", "来源标注“ 完成 ” · 办结待核 · 披露关系待核"),
+        ("", "实施", "股份回购公告"),
+        ("  ", "实施", "股份回购公告 · 来源阶段“  ”待核"),
+    ],
+)
 def test_buyback_disclosures_retain_competing_cutoffs_and_relationships(
     tmp_path: Path,
+    stage: str,
+    earlier_label: str,
+    label: str,
 ) -> None:
     store, catalog, writer, lake = _build_lake(tmp_path)
     _seed_weekdays_calendar(store, date(2026, 5, 1), date(2026, 7, 15))
@@ -2742,7 +2755,7 @@ def test_buyback_disclosures_retain_competing_cutoffs_and_relationships(
             "superseded_date": [date.max] * 5,
             "cutoff_date": [None, None, earlier, day, None],
             "expiration_date": [date(2026, 12, 31), None, None, None, None],
-            "stage": ["预案", "预案", "实施", "实施", "终止"],
+            "stage": ["预案", "预案", "实施", stage, "终止"],
             "repurchased_shares": [None, 0.0, 100.0, 100.0, None],
             "amount": [None, 0.0, 1500.0, 1500.0, None],
         }
@@ -2757,6 +2770,6 @@ def test_buyback_disclosures_retain_competing_cutoffs_and_relationships(
     assert {(e.proc, e.end_date, e.exp_date, e.amount) for e in events} == {
         ("预案 · 披露关系待核", None, date(2026, 12, 31), None),
         ("预案 · 披露关系待核", None, None, 0),
-        ("实施 · 披露关系待核", earlier, None, 1500),
-        ("实施 · 披露关系待核", day, None, 1500),
+        (earlier_label, earlier, None, 1500),
+        (label, day, None, 1500),
     }

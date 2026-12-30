@@ -1,10 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-	fetchInstrumentCatalog,
-	fetchInstrumentIdentity,
-	type InstrumentCatalogFilter,
-	instrumentQueries,
-} from "@/features/instruments";
+import { fetchInstrumentCatalog, fetchInstrumentIdentity, instrumentQueries } from "@/features/instruments";
 import {
 	type MarketCatalog,
 	type MarketCatalogInstrument,
@@ -17,14 +12,6 @@ import { useQueryClockStore } from "@/features/shell";
 import { todayQueries } from "@/features/today";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { ETFCandidates } from "./etf-candidates";
-
-function useMarketCatalog(filter: InstrumentCatalogFilter = {}) {
-	return useQuery(instrumentQueries.catalog(filter));
-}
-
-function useMarketCatalogSummary(filter: InstrumentCatalogFilter = {}) {
-	return useQuery(instrumentQueries.catalogSummary(filter));
-}
 
 /**
  * Independent A-share and ETF latest publishable dates (closes local-129).
@@ -43,8 +30,7 @@ export function MarketsPage({
 	readonly view?: MarketsViewMode;
 	readonly onViewChange?: (next: MarketsViewMode) => void;
 } = {}) {
-	const catalogQuery = useMarketCatalog({ limit: 100 });
-	const summaryQuery = useMarketCatalogSummary();
+	const summaryQuery = useQuery(instrumentQueries.catalogSummary());
 	const contextQuery = useCurrentMarketContext();
 	const observationQuery = useMarketObservationDates();
 	const clockMode = useQueryClockStore((state) => state.mode);
@@ -53,7 +39,6 @@ export function MarketsPage({
 	const historicalClockLabel = clockMode === "historical" && clockAsOfDate ? `${clockAsOfDate} ${clockPhase}` : null;
 	return (
 		<MarketsView
-			catalogQuery={catalogQuery}
 			summaryQuery={summaryQuery}
 			contextQuery={contextQuery}
 			etfCandidates={<ETFCandidates />}

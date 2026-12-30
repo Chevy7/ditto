@@ -30,7 +30,10 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.scalars import finite_float as safe_float
 
-from ditto_application.contracts.markets_calendar import is_large_unlock
+from ditto_application.contracts.markets_calendar import (
+    format_repurchase_stage,
+    is_large_unlock,
+)
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import (
     get_instrument_master,
@@ -782,7 +785,7 @@ class InstrumentRiskProfileQueryService:
                 continue
             end_d = row.get("cutoff_date")
             exp_d = row.get("expiration_date")
-            stage = str(row.get("stage") or "股份回购公告")
+            stage = format_repurchase_stage(row.get("stage"))
             if row["_ambiguous"]:
                 stage += " · 披露关系待核"
             elif row["superseded_date"] and row["superseded_date"] <= clock.as_of_date:

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
+import { type ReviewCockpitResponse, reviewCockpitKeys } from "../../api/review-cockpit";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
 vi.mock("@/components/chart", async () => {
@@ -42,6 +43,55 @@ afterEach(() => {
 });
 
 describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Live-vs-Backtest Drift & Markdown Report Modal", () => {
+	it("withdraws seven terms and export on a failed refresh and retries the same review", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const queryKey = [...reviewCockpitKeys.all, "cockpit"];
+		render(
+			<QueryClientProvider client={client}>
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("review-cash-identity");
+		act(() => {
+			client.setQueriesData<ReviewCockpitResponse>(
+				{ queryKey },
+				(old) =>
+					old && {
+						...old,
+						equity_conservation: {
+							opening_as_of: "2026-09-30",
+							ending_as_of: "2026-10-15",
+							opening_equity: "240000.00",
+							net_external_inflow: "10000.00",
+							realized_price_pnl: "-2000.00",
+							unrealized_pnl_delta: "0.00",
+							pretax_cash_dividends: "0.00",
+							dividend_and_withholding_taxes: "0.00",
+							trading_fees_and_charges: "0.00",
+							ending_equity: "248000.00",
+							expected_ending_equity: "248000.00",
+							residual: "0.00",
+							is_reconciled: true,
+							discrepancy_sources: [],
+						},
+					},
+			);
+		});
+		fireEvent.click(await screen.findByTestId("review-seven-term-conservation"));
+		expect(await screen.findByRole("dialog", { name: "七项净值核账" })).toHaveTextContent("248,000.00");
+		server.use(
+			http.get("/api/v1/portfolio/reviews/cockpit", () => HttpResponse.json({}, { status: 503 }), { once: true }),
+		);
+		await act(() => client.invalidateQueries({ queryKey }));
+		await screen.findByText(/复盘数据加载失败/);
+		expect(screen.queryByTestId("review-cash-identity")).toBeNull();
+		expect(screen.queryByRole("dialog", { name: "七项净值核账" })).toBeNull();
+		expect(screen.queryByTestId("review-export-menu-trigger")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "重试复盘" }));
+		expect(await screen.findByTestId("review-cash-identity")).toHaveTextContent("248,000");
+		expect(screen.queryByTestId("review-seven-term-conservation")).toBeNull();
+	});
+
 	it("renders lazy-loaded CNE6-Lite 6-Style Attribution panel with Industry, 6 styles, and Specific Stock-Selection Carino breakdown", async () => {
 		render(
 			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,

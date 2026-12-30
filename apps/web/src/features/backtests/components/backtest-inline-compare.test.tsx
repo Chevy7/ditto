@@ -337,6 +337,17 @@ describe("BacktestInlineCompare", () => {
 		);
 		fireEvent.click(screen.getByRole("button", { name: "清除锚点" }));
 		expect(onPinnedDateChange).toHaveBeenCalledWith(null);
+
+		rerender(
+			<BacktestInlineCompare
+				runs={[RUN_A, RUN_B]}
+				pinnedDate="2026-01-04"
+				onPinnedDateChange={onPinnedDateChange}
+				directCompareHref={null}
+			/>,
+		);
+		expect(screen.queryByTestId("backtest-inline-anchor-delta")).toBeNull();
+		expect(screen.getByRole("button", { name: "清除锚点" })).toBeEnabled();
 	});
 
 	it("keeps short direct labels, a missing end and the full identities of same-name runs", async () => {

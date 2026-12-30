@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Final, Literal
+from typing import Final, Literal, NamedTuple
 
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -312,6 +312,15 @@ class MacroQuadrantsView:
 # ----------------------------------------------------------------------
 # Industry Heatmap Read Models (View 2)
 # ----------------------------------------------------------------------
+
+
+class _HeatmapQuote(NamedTuple):
+    close: float | None
+    pre_close: float | None
+    amount: float | None
+    volume: float | None
+    is_suspended: bool | None
+    adj_status: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1107,10 +1116,10 @@ class MarketsQueryFacade:
 
         day_eq = eq_df.filter(pl.col("trade_date") == trade_date).select(
             "instrument_id",
-            "close",
-            "pre_close",
-            "amount",
-            "volume",
+            *(
+                pl.when(pl.col(field).is_finite()).then(pl.col(field))
+                for field in ("close", "pre_close", "amount", "volume")
+            ),
             "is_suspended",
             "adj_status",
         )
@@ -1121,7 +1130,11 @@ class MarketsQueryFacade:
             end_date=trade_date,
             columns=("instrument_id", "float_market_cap"),
         )
-        ind_df = self._lake.query("ref_industry_intervals", clock=resolved_clock)
+        ind_df = self._lake.query(
+            "ref_industry_intervals",
+            clock=resolved_clock,
+            columns=("taxonomy", "instrument_id", "l1_code", "effective_from"),
+        )
         flow_df = self._lake.query(
             "idx_sector_moneyflow_daily",
             clock=resolved_clock,
@@ -1129,7 +1142,10 @@ class MarketsQueryFacade:
             end_date=trade_date,
         )
 
-        quote_by_id = {int(r["instrument_id"]): r for r in day_eq.to_dicts()}
+        quote_by_id = {
+            iid: _HeatmapQuote(close, prev, amount, volume, suspended, adj)
+            for iid, close, prev, amount, volume, suspended, adj in day_eq.iter_rows()
+        }
         circ_mv_by_id: dict[int, float] = {}
         for iid, cmv in basic_df.iter_rows():
             val = safe_float(cmv)
@@ -1227,14 +1243,10 @@ class MarketsQueryFacade:
     def _latest_industry_membership(
         self,
         ind_df: pl.DataFrame,
-    ) -> dict[int, tuple[str, str, str]]:
+    ) -> dict[int, tuple[str, str]]:
         if ind_df.is_empty():
             return {}
-        scoped = (
-            ind_df.filter(pl.col("taxonomy") == "sw_pit")
-            if "taxonomy" in ind_df.columns
-            else ind_df
-        )
+        scoped = ind_df.filter(pl.col("taxonomy") == "sw_pit")
         if scoped.is_empty():
             scoped = ind_df
         dedup = scoped.sort(["instrument_id", "effective_from"]).unique(
@@ -1244,16 +1256,11 @@ class MarketsQueryFacade:
             taxonomy="sw_pit"
         ) or self._reference_store.list_taxonomy_sectors(taxonomy="sw_2021")
         name_map = {s.sector_code: s.sector_name for s in sectors}
-        result: dict[int, tuple[str, str, str]] = {}
-        for row in dedup.to_dicts():
-            iid = int(row["instrument_id"])
-            code = str(row.get("l1_code") or row.get("industry_code") or "")
-            if not code:
-                continue
-            name = name_map.get(code) or str(row.get("industry_name") or code)
-            code_label = str(row.get("ticker") or iid)
-            result[iid] = (code, name, code_label)
-        return result
+        return {
+            iid: (code, name_map.get(code) or code)
+            for iid, code in dedup.select("instrument_id", "l1_code").iter_rows()
+            if code
+        }
 
     def _index_industry_flow(self, flow_df: pl.DataFrame) -> dict[str, float]:
         flow_map: dict[str, float] = {}
@@ -1291,46 +1298,29 @@ class MarketsQueryFacade:
         *,
         instrument_id: int,
         meta: InstrumentSummary | None,
-        quote: dict[str, object] | None,
-        membership: tuple[str, str, str] | None,
+        quote: _HeatmapQuote | None,
+        membership: tuple[str, str] | None,
         circ_mv: float | None,
         flow_by_key: Mapping[str, float],
     ) -> IndustryHeatmapConstituentView:
-        if membership is None:
-            ind_code = _UNCLASSIFIED_CODE
-            ind_name = _UNCLASSIFIED_NAME
-            member_code = None
-        else:
-            ind_code, ind_name, member_code = membership
-
-        code = (
-            meta.vendor_code
-            if meta is not None
-            else (member_code or str(instrument_id))
-        )
+        ind_code, ind_name = membership or (_UNCLASSIFIED_CODE, _UNCLASSIFIED_NAME)
+        code = meta.vendor_code if meta is not None else str(instrument_id)
         name = meta.name if meta is not None else code
         ind_flow = flow_by_key.get(ind_code)
         if ind_flow is None:
             ind_flow = flow_by_key.get(ind_name)
 
-        close_v = safe_float(quote.get("close")) if quote else None
-        pre_v = safe_float(quote.get("pre_close")) if quote else None
-        amt_v = safe_float(quote.get("amount")) if quote else None
-        vol_v = safe_float(quote.get("volume")) if quote else None
-        is_susp = bool(quote.get("is_suspended")) if quote else False
-        adj_status = (
-            str(quote["adj_status"])
-            if quote and quote.get("adj_status") is not None
-            else None
-        )
+        close_v = quote.close if quote else None
+        pre_v = quote.pre_close if quote else None
+        amt_v = quote.amount if quote else None
 
         status, pct_change = MarketsQueryFacade._classify_constituent_status(
             has_membership=membership is not None,
             has_quote=quote is not None,
-            is_suspended=is_susp,
+            is_suspended=bool(quote and quote.is_suspended),
             close_val=close_v,
             pre_close_val=pre_v,
-            volume_val=vol_v,
+            volume_val=quote.volume if quote else None,
             amount_val=amt_v,
         )
         return IndustryHeatmapConstituentView(
@@ -1346,7 +1336,7 @@ class MarketsQueryFacade:
             amount=amt_v,
             circ_mv=circ_mv,
             industry_net_flow=ind_flow,
-            adj_status=adj_status,
+            adj_status=quote.adj_status if quote else None,
         )
 
     @staticmethod
@@ -1422,10 +1412,11 @@ class MarketsQueryFacade:
             susp_cnt = sum(1 for c in ordered if c.status == "suspended")
             miss_cnt = sum(1 for c in ordered if c.status == "missing_quote")
 
-            top_amounts = sorted(
-                (c.amount for c in ordered if c.amount is not None and c.amount > 0.0),
-                reverse=True,
-            )[:_LEADER_TOP_N]
+            top_amounts = (
+                c.amount
+                for c in ordered[:_LEADER_TOP_N]
+                if c.amount is not None and c.amount > 0.0
+            )
             leader_conc = (sum(top_amounts) / total_amt) if total_amt > 0.0 else None
             ind_flow = flow_by_key.get(ind_code)
             if ind_flow is None:

@@ -1793,7 +1793,12 @@ def test_calendar_retains_source_disclosures_and_reads_only_selected_long_detail
             "disclosure",
         }
         assert sum(e.disclosure_status == "unresolved" for e in rows) == 2
-        assert len({e.summary for e in rows if e.category == "repurchase"}) == 4
+        assert {e.summary for e in rows if e.category == "repurchase"} == {
+            "来源标注“完成” · 办结待核 · 进度截至 2026-11-30",
+            "来源标注“完成” · 办结待核 · 进度截至 2026-12-12",
+            "预案",
+            "预案 · 期限至 2027-11-30",
+        }
         for key, frame in frames.items():
             frames[key] = frame.reverse()
         assert {e.summary: e.event_id for e in events(ann)} == {

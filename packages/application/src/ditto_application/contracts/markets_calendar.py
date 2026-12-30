@@ -11,6 +11,19 @@ type CalendarGap = (
 type DisclosureStatus = Literal["disclosure", "revision", "superseded", "unresolved"]
 
 
+def format_repurchase_stage(stage: object) -> str:
+    """The vendor also labels interim cumulative filings as 完成."""
+    if not isinstance(stage, str) or not stage:
+        return "股份回购公告"
+    # Keep the raw label distinct in the risk view's disclosure identity.
+    normalized = stage.strip()
+    if not normalized:
+        return f"股份回购公告 · 来源阶段“{stage}”待核"
+    if normalized == "完成":
+        return f"来源标注“{stage}” · 办结待核"
+    return stage
+
+
 def is_large_unlock(ratio: float | None) -> bool:
     """Compare one complete security-day total, before display rounding."""
     return ratio is not None and ratio >= 0.05

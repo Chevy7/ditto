@@ -130,7 +130,7 @@ describe("BacktestListPage", () => {
 	);
 	beforeEach(() => {
 		sessionStorage.clear();
-		useBacktestComparison.setState({ runIds: [], error: null });
+		useBacktestComparison.setState({ runIds: [], pair: null, pinnedDate: null, error: null });
 		server.use(
 			http.get("/api/v1/backtests/runs/status-counts", () => HttpResponse.json({ data: { completed: 1, running: 1 } })),
 			http.get("/api/v1/backtests/runs/:runId", ({ params }) =>
@@ -215,6 +215,34 @@ describe("BacktestListPage", () => {
 			view.unmount();
 			clock.reset();
 		}
+	});
+	it("seeds an explicit catalog cursor only with the original pair and clears the URL pin when a member leaves", async () => {
+		const ids = ["pair-base", "pair-var"];
+		const changes: { runs: readonly string[]; pinnedDate: string | null }[] = [];
+		server.use(
+			http.get("/api/v1/backtests/runs", () =>
+				HttpResponse.json({ data: ids.map((run_id) => ({ ...LIVE_RUNS[1], run_id })) }),
+			),
+		);
+		const view = render(
+			<BacktestListPage
+				initialCompareRuns={ids}
+				initialPinnedDate="2026-05-11"
+				onCompareSearchChange={(next) => changes.push(next)}
+			/>,
+			{ wrapper },
+		);
+		const link = await screen.findByTestId("enter-compare-tab-link");
+		expect(new URL(link.getAttribute("href") ?? "", location.origin).searchParams.get("pinnedDate")).toBe("2026-05-11");
+		await userEvent.click(screen.getByRole("checkbox", { name: "加入对比 pair-base" }));
+		expect(changes.at(-1)).toEqual({ runs: ["pair-var"], pinnedDate: null });
+		await userEvent.click(screen.getByRole("checkbox", { name: "加入对比 pair-base" }));
+		view.unmount();
+		render(<BacktestListPage initialPinnedDate="2026-05-11" />, { wrapper });
+		expect(await screen.findByTestId("enter-compare-tab-link")).not.toHaveAttribute(
+			"href",
+			expect.stringContaining("pinnedDate"),
+		);
 	});
 	it("withholds both inline readings and does not request divergence when reports are unavailable", async () => {
 		const ids = ["pair-base", "pair-var"];

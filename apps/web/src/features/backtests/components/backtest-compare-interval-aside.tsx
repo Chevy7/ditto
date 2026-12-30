@@ -12,6 +12,7 @@ export interface BacktestCompareIntervalAsideProps {
 	readonly effectiveFromDate: string;
 	readonly effectiveToDate: string;
 	readonly pinnedDate: string | null;
+	readonly pinnedDayCovered: boolean;
 	readonly tradesDrawerOpen: boolean;
 	readonly tradesTriggerRef: RefObject<HTMLButtonElement | null>;
 	readonly intervalComparison: {
@@ -36,6 +37,7 @@ export function BacktestCompareIntervalAside({
 	effectiveFromDate,
 	effectiveToDate,
 	pinnedDate,
+	pinnedDayCovered,
 	tradesDrawerOpen,
 	tradesTriggerRef,
 	intervalComparison,
@@ -195,12 +197,17 @@ export function BacktestCompareIntervalAside({
 						<DittoIcon name="caret-right" size={12} />
 					</Button>
 				</div>
+				{pinnedDate && !pinnedDayCovered && (
+					<p role="status" className="text-(--status-warn-fg)">
+						{pinnedDate} 缺少双方同日有效净值，无法核对成交与费用。可用方向键选共同交易日。
+					</p>
+				)}
 				<Button
 					ref={tradesTriggerRef}
 					type="button"
 					size="xs"
 					variant={tradesDrawerOpen ? "default" : "outline"}
-					disabled={!pinnedDate || !effectiveBaselineId || !effectiveVariantId}
+					disabled={!pinnedDayCovered}
 					data-testid="toggle-pinned-day-trades"
 					className="w-full"
 					onClick={onToggleTradesDrawer}

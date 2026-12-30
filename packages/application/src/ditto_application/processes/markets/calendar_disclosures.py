@@ -17,7 +17,10 @@ from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_kernel.scalars import finite_float
 from ditto_platform.foundation import json_dumps_bytes
 
-from ditto_application.contracts.markets_calendar import DisclosureStatus
+from ditto_application.contracts.markets_calendar import (
+    DisclosureStatus,
+    format_repurchase_stage,
+)
 
 _DATASETS = {
     "dividend": "corp_dividend_events",
@@ -156,7 +159,7 @@ def unlock_breakdown(
 
 
 def repurchase_summary(row: Mapping[str, object]) -> str:
-    parts = [str(row.get("stage") or "股份回购公告")]
+    parts = [format_repurchase_stage(row.get("stage"))]
     for key, label in (("cutoff_date", "进度截至"), ("expiration_date", "期限至")):
         if row.get(key):
             parts.append(f"{label} {row[key]}")
