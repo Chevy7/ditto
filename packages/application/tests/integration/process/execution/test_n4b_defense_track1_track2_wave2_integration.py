@@ -1170,6 +1170,54 @@ def test_netting_rejects_missing_bars_even_with_a_risk_suffix(
 
 
 @pytest.mark.pit
+def test_netting_blocked_portfolio_does_not_skip_independent_portfolio(
+    tmp_path: Path,
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, _, prior, daily = _netting_example(fx, weekly_first=True)
+        fx.signal_store.save_package(
+            replace(prior, items=(), regime_note="no_bars_on_signal_date")
+        )
+        portfolios = SQLiteStrategyPortfolioStore(fx.pools[0])
+        members = ("c", "d")
+        for sid in members:
+            fx.strategy_store.save(_make_spec(sid))
+        portfolios.create(
+            StrategyPortfolio(
+                portfolio_id="other",
+                name="Unrelated",
+                weighting_mode="fixed",
+                members=tuple(
+                    StrategyPortfolioMember(sid, fixed_weight=0.5) for sid in members
+                ),
+                created_at=_NOW - timedelta(days=1),
+                updated_at=_NOW - timedelta(days=1),
+            )
+        )
+        assert [p.portfolio_id for p in portfolios.list_all(status="active")] == [
+            "mixed",
+            "other",
+        ]
+        packages = {daily.strategy_id: daily}
+        for sid in members:
+            packages[sid] = replace(
+                daily, strategy_id=sid, package_id=f"today-{sid}", strategy_name=sid
+            )
+        day = daily.signal_date
+        with pytest.raises(AppProcessError, match="缺少当日行情"):
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(day), pkg_by_strategy=packages
+            )
+        assert not fx.signal_store.list_by_date(day, strategy_id="portfolio:mixed")
+        valid = fx.signal_store.list_by_date(day, strategy_id="portfolio:other")
+        assert len(valid) == 1
+        assert valid[0].items[0].reference_price == 12.0
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
 def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
     tmp_path: Path,
 ) -> None:

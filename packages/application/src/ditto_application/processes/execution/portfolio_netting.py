@@ -462,6 +462,7 @@ class PortfolioNettingCoordinator:
         }
         ind_map = load_industry_map(self._lake_query, clock)
         netted_packages: list[EodSignalPackage] = []
+        first_block: AppProcessError | None = None
         for portfolio in self._portfolio_store.list_all(status="active"):
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             if is_partial_emission and not all(
@@ -503,26 +504,40 @@ class PortfolioNettingCoordinator:
             total_capital_cny = self._resolve_portfolio_capital_cny(
                 enabled_sids, clock=clock
             )
-            netted_pkg, _ = build_netted_portfolio_package(
-                NettedPortfolioPackageRequest(
-                    portfolio=portfolio,
-                    member_weights=member_weights,
-                    member_packages=member_pkgs,
-                    prior_packages=prior_pkgs,
-                    signal_date=target_date,
-                    intended_trade_date=intended_date,
-                    now=now,
-                    inst_meta=inst_meta,
-                    industry_map=ind_map,
-                    total_capital_cny=total_capital_cny,
-                ),
-                panel_builder=self._panel_builder,
-            )
+            try:
+                netted_pkg, _ = build_netted_portfolio_package(
+                    NettedPortfolioPackageRequest(
+                        portfolio=portfolio,
+                        member_weights=member_weights,
+                        member_packages=member_pkgs,
+                        prior_packages=prior_pkgs,
+                        signal_date=target_date,
+                        intended_trade_date=intended_date,
+                        now=now,
+                        inst_meta=inst_meta,
+                        industry_map=ind_map,
+                        total_capital_cny=total_capital_cny,
+                    ),
+                    panel_builder=self._panel_builder,
+                )
+            except AppProcessError as exc:
+                # Report the failure after processing independent portfolios.
+                logger.warning(
+                    "Portfolio signals blocked",
+                    event="wave2_netted_portfolio_blocked",
+                    portfolio_id=portfolio.portfolio_id,
+                    target_date=target_date.isoformat(),
+                )
+                if first_block is None:
+                    first_block = exc
+                continue
             if degraded_datasets and netted_pkg.degraded_datasets != degraded_datasets:
                 netted_pkg = replace(netted_pkg, degraded_datasets=degraded_datasets)
             if data_provenance and netted_pkg.data_provenance != data_provenance:
                 netted_pkg = replace(netted_pkg, data_provenance=data_provenance)
             netted_packages.append(self._signal_store.save_package(netted_pkg))
+        if first_block is not None:
+            raise first_block
         return tuple(netted_packages)
 
     def estimate_member_return_series(
