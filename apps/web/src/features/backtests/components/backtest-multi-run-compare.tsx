@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
@@ -29,6 +29,7 @@ import {
 	hasPinnedFeeEvidence,
 	metricsRows,
 	multiRunSeries,
+	observedDates,
 	runColor,
 	runLineStyle,
 	variantMinusBaselinePointSeries,
@@ -110,20 +111,6 @@ function reportOutcome(item: RunResources): ReportReadOutcome {
 	if (item.reportPending) return { state: "pending" };
 	if (item.reportFailed) return { state: "failed" };
 	return { state: "unpublished" };
-}
-
-// A saved bill proves zero fills only on a day that the report actually observed.
-function observedDates(nav: readonly BacktestNavPoint[] | undefined, report: BacktestReport | undefined) {
-	if (!report || !nav || !validNav(nav)) return [];
-	const { coverage } = report;
-	const start = coverage ? coverage.actualStart : report.periodStart;
-	const end = coverage ? coverage.actualEnd : report.periodEnd;
-	if (!start || !end || !isValidIsoCalendarDate(start) || !isValidIsoCalendarDate(end)) return [];
-	const planned = coverage?.plannedSessions ? new Set(coverage.plannedSessions) : null;
-	const excluded = new Set([...(coverage?.discardedSessions ?? []), ...(report.skippedSessions ?? [])]);
-	return nav
-		.map((point) => point.tradeDate)
-		.filter((day) => day >= start && day <= end && (!planned || planned.has(day)) && !excluded.has(day));
 }
 
 function useRunResources(runs: readonly BacktestRun[]) {
@@ -499,8 +486,25 @@ export function BacktestMultiRunCompare({
 		const variant = new Set(observedDates(variantResource?.nav, variantResource?.report));
 		return baseline.filter((day) => variant.has(day));
 	}, [baselineResource?.nav, baselineResource?.report, variantResource?.nav, variantResource?.report]);
-	const pinnedDayCovered = pinnedDate !== null && tradeDates.includes(pinnedDate);
+	const pairNavError = [baselineResource, variantResource].find((item) => item?.fetchError?.kind === "nav")?.fetchError;
+	function tradeNotice(day: string | null) {
+		if (!day) return null;
+		if (!baselineResource || !variantResource) return "请先核对所选的两份报告。";
+		if (baselineResource.navLoading || variantResource.navLoading) return "正在读取两份报告的净值…";
+		if (pairNavError) return "所选报告净值读取失败，请在净值图处重试。";
+		return tradeDates.includes(day)
+			? null
+			: `${day} 缺少双方同日有效净值，无法核对成交与费用。可用方向键选共同交易日。`;
+	}
+	const firstNoticeId = useId();
+	const firstNotice = tradeNotice(firstDay);
+	const pinnedNotice = tradeNotice(pinnedDate);
+	const pinnedDayCovered = pinnedDate !== null && !pinnedNotice;
 	const tradesDrawerOpen = tradeSource !== null && pinnedDayCovered;
+	// A late recovery cannot reopen a hidden drawer and steal focus.
+	useEffect(() => {
+		if (!pinnedDayCovered) setTradeSource(null);
+	}, [pinnedDayCovered]);
 	const baselineDayTradesQuery = useQuery(
 		backtestTradesByDateQueryOptions(effectiveBaselineId ?? "", pinnedDate ?? "", tradesDrawerOpen),
 	);
@@ -575,7 +579,8 @@ export function BacktestMultiRunCompare({
 	);
 
 	const navLoading = memberResources.some((item) => item.navLoading);
-	const navFetchError = memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
+	const navFetchError =
+		pairNavError ?? memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
 	const reportFetchError = resources.find((item) => item.fetchError?.kind === "report")?.fetchError ?? null;
 
 	const visibleRunLabels = useMemo(
@@ -738,17 +743,24 @@ export function BacktestMultiRunCompare({
 					{firstDay && (
 						<Button
 							ref={firstDayTrigger}
+							disabled={firstNotice !== null}
+							aria-describedby={firstNotice ? firstNoticeId : undefined}
 							type="button"
 							size="xs"
 							variant="outline"
 							onClick={() => {
 								if (!setPinnedDate(firstDay)) return;
-								setTradeSource(tradeDates.includes(firstDay) ? "first" : null);
+								setTradeSource("first");
 								tradesResult.current?.focus();
 							}}
 						>
 							核对首分歧日逐笔与费用
 						</Button>
+					)}
+					{firstNotice && (
+						<span role="status" id={firstNoticeId} className="text-(--status-warn-fg)">
+							{firstNotice}
+						</span>
 					)}
 					{compareTabHref && (
 						<a
@@ -941,7 +953,7 @@ export function BacktestMultiRunCompare({
 							effectiveFromDate={effectiveFromDate}
 							effectiveToDate={effectiveToDate}
 							pinnedDate={pinnedDate}
-							pinnedDayCovered={pinnedDayCovered}
+							pinnedNotice={pinnedNotice}
 							tradesDrawerOpen={tradesDrawerOpen}
 							tradesTriggerRef={tradesTriggerRef}
 							intervalComparison={intervalComparison}

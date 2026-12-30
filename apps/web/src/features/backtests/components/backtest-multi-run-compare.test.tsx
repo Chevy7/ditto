@@ -88,6 +88,98 @@ function navHandler(runId: string, rows: { trade_date: string; nav: number }[]) 
 }
 
 describe("BacktestMultiRunCompare", () => {
+	it.each([true, false])(
+		"gates both trade actions on the selected reports while NAV lags, fails and recovers (first day observed: %s)",
+		async (observed) => {
+			const days = [
+				{ trade_date: "2026-06-11", nav: 100 },
+				{ trade_date: "2026-06-12", nav: 101 },
+			];
+			const reads: string[] = [];
+			let attempts = 0;
+			let release = () => {};
+			const pending = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			server.use(
+				navHandler("run-a", days),
+				http.get("/api/v1/backtests/runs/run-c/nav", () => new HttpResponse(null, { status: 503 })),
+				http.get("/api/v1/backtests/runs/run-b/nav", async () => {
+					attempts++;
+					if (attempts === 1 || attempts === 3) {
+						await pending;
+						return new HttpResponse(null, { status: 503 });
+					}
+					return HttpResponse.json({ data: observed ? days : days.slice(0, 1) });
+				}),
+				http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+					HttpResponse.json({
+						data: { ...reportDto(String(params["runId"])), period: { start: "2026-06-11", end: "2026-06-12" } },
+					}),
+				),
+				http.get("/api/v1/backtests/runs/:runId/trades", ({ request, params }) => {
+					reads.push(`${params["runId"]}/${new URL(request.url).searchParams.get("trade_date")}`);
+					return HttpResponse.json({ data: [] });
+				}),
+			);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<BacktestMultiRunCompare
+						runs={[run("run-c"), run("run-a"), run("run-b")]}
+						initialBaselineId="run-a"
+						initialVariantId="run-b"
+						initialPinnedDate="2026-06-11"
+					/>
+				</QueryClientProvider>,
+			);
+			const first = await screen.findByRole("button", { name: "核对首分歧日逐笔与费用" });
+			const pinned = screen.getByTestId("toggle-pinned-day-trades");
+			const date = screen.getByTestId("pinned-date-input");
+			try {
+				for (const action of [first, pinned]) {
+					expect(action).toBeDisabled();
+					expect(action).toHaveAccessibleDescription(/正在读取.*净值/);
+					fireEvent.click(action);
+				}
+				expect(date).toHaveValue("2026-06-11");
+			} finally {
+				release();
+			}
+			await waitFor(() => expect(first).toHaveAccessibleDescription(/净值读取失败.*重试/));
+			expect(pinned).toHaveAccessibleDescription(/净值读取失败.*重试/);
+			expect(first).toBeDisabled();
+			fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));
+			date.focus();
+			await waitFor(() => expect(pinned).toBeEnabled());
+			expect(attempts).toBe(2);
+			expect(date).toHaveFocus();
+			expect(date).toHaveValue("2026-06-11");
+			expect(reads).toHaveLength(0);
+			if (observed) {
+				expect(first).toBeEnabled();
+				fireEvent.click(first);
+				expect(date).toHaveValue("2026-06-12");
+			} else {
+				expect(first).toBeDisabled();
+				expect(first).toHaveAccessibleDescription(/2026-06-12.*缺少双方同日/);
+				fireEvent.click(pinned);
+			}
+			expect(await screen.findByTestId("pinned-day-trades-panel")).toHaveFocus();
+			const day = observed ? "2026-06-12" : "2026-06-11";
+			await waitFor(() => expect(reads.sort()).toEqual([`run-a/${day}`, `run-b/${day}`]));
+			await act(async () => client.invalidateQueries({ queryKey: backtestKeys.nav("run-b") }));
+			await waitFor(() => expect(pinned).toHaveAccessibleDescription(/净值读取失败.*重试/));
+			expect(screen.queryByTestId("pinned-day-trades-panel")).toBeNull();
+			fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));
+			date.focus();
+			await waitFor(() => expect(pinned).toBeEnabled());
+			expect(date).toHaveFocus();
+			expect(date).toHaveValue(day);
+			expect(screen.queryByTestId("pinned-day-trades-panel")).toBeNull();
+			expect(reads).toHaveLength(2);
+		},
+	);
 	it("opens the first divergent day's trades from the headline and restores the initiating focus", async () => {
 		const days = [
 			{ trade_date: "2026-06-11", nav: 100 },
@@ -109,6 +201,7 @@ describe("BacktestMultiRunCompare", () => {
 		);
 		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
 		const trigger = await screen.findByRole("button", { name: "核对首分歧日逐笔与费用" });
+		await waitFor(() => expect(trigger).toBeEnabled());
 		expect(reads).toHaveLength(0);
 		fireEvent.click(trigger);
 		const result = await screen.findByTestId("pinned-day-trades-panel");

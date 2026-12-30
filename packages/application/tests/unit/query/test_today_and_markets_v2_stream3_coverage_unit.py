@@ -1385,8 +1385,14 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize(
+    ("invalid_price", "invalid_amount"),
+    [(math.inf, math.nan), (0.0, -20.0), (-1.0, -10.0)],
+)
 def test_heatmap_ranks_visible_turnover_and_keeps_missing_values(
     tmp_path: Path,
+    invalid_price: float,
+    invalid_amount: float,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="industry_rank")
     prior, day = date(2026, 6, 1), date(2026, 6, 2)
@@ -1397,9 +1403,9 @@ def test_heatmap_ranks_visible_turnover_and_keeps_missing_values(
             {
                 "instrument_id": [*ids, ids[0]],
                 "trade_date": [prior] * len(ids) + [day],
-                "close": [11.0, 10.0, 9.0, 12.0, math.inf, 10.0, 15.0],
+                "close": [11.0, 10.0, 9.0, 12.0, invalid_price, 10.0, 15.0],
                 "pre_close": [10.0] * 7,
-                "amount": [10.0, 30.0, 20.0, 40.0, math.nan, 0.0, 900.0],
+                "amount": [10.0, 30.0, 20.0, 40.0, invalid_amount, 0.0, 900.0],
                 "volume": [100.0] * 5 + [0.0, 100.0],
             }
         ),

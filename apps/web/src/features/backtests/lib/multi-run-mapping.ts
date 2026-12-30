@@ -1,7 +1,14 @@
 import { ascending, fsum, rollups } from "d3-array";
 import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { MAX_COMPARE_RUNS } from "@/lib/recent-research";
-import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
+import type {
+	BacktestFeeStatement,
+	BacktestNavPoint,
+	BacktestReport,
+	BacktestRun,
+	BacktestTradeRecord,
+} from "../types";
 import { billedFeeDifference, comparisonFeeDelta } from "./comparison-fees";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 import { validNav } from "./report-evidence";
@@ -309,6 +316,20 @@ export interface PinnedDaySecurityDiffRow {
 	readonly feeDiff: number;
 	/** 变体 − 基线 成交笔数差 */
 	readonly countDiff: number;
+}
+
+// A saved bill proves zero fills only on a day that the report actually observed.
+export function observedDates(nav: readonly BacktestNavPoint[] | undefined, report: BacktestReport | undefined) {
+	if (!report || !nav || !validNav(nav)) return [];
+	const { coverage } = report;
+	const start = coverage ? coverage.actualStart : report.periodStart;
+	const end = coverage ? coverage.actualEnd : report.periodEnd;
+	if (!start || !end || !isValidIsoCalendarDate(start) || !isValidIsoCalendarDate(end)) return [];
+	const planned = coverage?.plannedSessions ? new Set(coverage.plannedSessions) : null;
+	const excluded = new Set([...(coverage?.discardedSessions ?? []), ...(report.skippedSessions ?? [])]);
+	return nav
+		.map((point) => point.tradeDate)
+		.filter((day) => day >= start && day <= end && (!planned || planned.has(day)) && !excluded.has(day));
 }
 
 /** 缺账单时接口可能回退到已平仓记录，空列表不能证明当日零成交。 */

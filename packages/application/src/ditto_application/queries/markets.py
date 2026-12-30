@@ -1117,8 +1117,16 @@ class MarketsQueryFacade:
         day_eq = eq_df.filter(pl.col("trade_date") == trade_date).select(
             "instrument_id",
             *(
-                pl.when(pl.col(field).is_finite()).then(pl.col(field))
-                for field in ("close", "pre_close", "amount", "volume")
+                pl.when(pl.col(field).is_finite() & (pl.col(field) > 0)).then(
+                    pl.col(field)
+                )
+                for field in ("close", "pre_close")
+            ),
+            *(
+                pl.when(pl.col(field).is_finite() & (pl.col(field) >= 0)).then(
+                    pl.col(field)
+                )
+                for field in ("amount", "volume")
             ),
             "is_suspended",
             "adj_status",
