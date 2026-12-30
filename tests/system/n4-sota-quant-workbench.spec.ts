@@ -275,6 +275,8 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await expect(nettedResult).toBeVisible({ timeout: 25_000 });
 		await expect(nettedResult).toContainText("600101.SH");
 		await expect(nettedResult).toContainText("600102.SH");
+		await expect(nettedResult).toContainText("2025-01-31 → 2025-02-03");
+		await expect(nettedResult.getByText("15.00", { exact: true })).toHaveCount(2);
 
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);

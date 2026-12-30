@@ -19,7 +19,7 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.reference import InstrumentMasterRow
@@ -438,6 +438,79 @@ def _assert_portfolio_crud_and_validation(client: TestClient) -> None:
         client.get("/api/v1/strategy-portfolios/port-core").json()["data"]["name"]
         == "Core Mom+Rev"
     )
+
+
+def test_portfolio_defaults_to_latest_bars_not_future_calendar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, container, days = _build_asgi_test_app(tmp_path, monkeypatch)
+    last = days[-1]
+    following = _trading_days(last + timedelta(days=1), 2)
+    ref = ReferenceStore(tmp_path / "state_root")
+    ref.upsert_trading_calendar(
+        "SSE",
+        [
+            (day, day in following)
+            for day in (last + timedelta(days=i) for i in range(1, 6))
+        ],
+    )
+    with TestClient(app) as client:
+        _create_member_strategies(client)
+        _assert_portfolio_crud_and_validation(client)
+        asyncio.run(
+            _seed_offsetting_packages(
+                container, prior_d=days[-2], sig_d=last, next_d=following[0]
+            )
+        )
+        base = "/api/v1/strategy-portfolios/port-core"
+        analytics = client.get(f"{base}/analytics")
+        assert analytics.status_code == 200, analytics.text
+        assert analytics.json()["data"]["as_of_date"] == last.isoformat()
+        result = client.post(f"{base}/netted-signals", json={})
+        assert result.status_code == 200, result.text
+        package = result.json()["data"]
+        assert package["signal_date"] == last.isoformat()
+        assert package["intended_trade_date"] == following[0].isoformat()
+        assert [item["reference_price"] for item in package["items"]] == [12.0, 12.0]
+        missing = client.post(
+            f"{base}/netted-signals", json={"signal_date": following[0].isoformat()}
+        )
+        assert missing.status_code == 422, missing.text
+        assert "缺少当日行情" in missing.text
+
+        async def check_no_writes() -> None:
+            store = await container.get(SQLiteEodSignalStore)
+            assert not store.list_by_date(following[0])
+            assert not store.list_by_date(days[-4])
+
+        preview = client.post(
+            f"{base}/netted-signals",
+            json={"signal_date": days[-4].isoformat(), "persist": False},
+        )
+        assert preview.status_code == 200, preview.text
+        asyncio.run(check_no_writes())
+        beyond = client.post(
+            f"{base}/netted-signals", json={"signal_date": following[-1].isoformat()}
+        )
+        assert beyond.status_code == 422
+        assert "下一交易日" in beyond.text
+
+        # A failed same-day refresh keeps the watermark date and the saved packages.
+        catalog = LakeCatalogStore(tmp_path / "state_root")
+        catalog.record_ingestion_run(
+            IngestionRunInput(
+                wave="wave1",
+                dataset_key="eq_bar_daily",
+                target_date=last,
+                status="failed",
+                update_watermark_status="failed",
+            )
+        )
+        blocked = client.post(f"{base}/netted-signals", json={})
+        assert blocked.status_code == 422, blocked.text
+        assert "行情" in blocked.text
+        assert client.get(f"{base}/analytics").status_code == 200
 
 
 def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(

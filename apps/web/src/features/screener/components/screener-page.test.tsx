@@ -171,6 +171,59 @@ describe("ScreenerPage", () => {
 		);
 	});
 
+	it("keeps a verified empty run distinct from a failed retry without a closing price", async () => {
+		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
+		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({
+			observation_date: "2026-12-27",
+			status: "waiting_close",
+			comparable_screener_count: 1,
+			watched_screener_count: 1,
+			items: [],
+		});
+		let failRetry: (() => void) | undefined;
+		const retry = new Promise<never>((_, reject) => {
+			failRetry = () => reject(new Error("筛选依据不足，请核对行情"));
+		});
+		vi.spyOn(screenerApi, "runScreener")
+			.mockResolvedValueOnce({
+				run_id: "verified-zero",
+				screener_id: "screener-momentum-clean",
+				screener_name: "动量与排雷精选",
+				spec_hash: "abc",
+				trade_date: "2026-12-27",
+				as_of_phase: "PRE_OPEN",
+				created_at: "2026-12-27T00:00:00Z",
+				temporal_context: {
+					observation_date: "2026-12-27",
+					basis_close_date: "2026-12-25",
+					earliest_executable_date: "2026-12-28",
+				},
+				candidates: [],
+			})
+			.mockReturnValueOnce(retry);
+		useQueryClockStore.getState().setLiveBoundary("2026-12-27", "PRE_OPEN");
+		renderWithQuery(<ScreenerPage initialTab="run" />);
+		const run = screen.getByTestId("screener-run-button");
+		fireEvent.click(run);
+		await screen.findByText("即时运行 (0)");
+		expect(screen.getByText(/当前条件下没有匹配标的/)).toBeVisible();
+		const banner = screen.getByTestId("screener-dual-temporal-banner");
+		expect(banner).toHaveTextContent("最早可执行 2026-12-28 开盘");
+		expect(banner).not.toHaveTextContent("待今日收盘");
+		fireEvent.click(run);
+		await waitFor(() => expect(run).toHaveTextContent("运行中"));
+		expect(screen.queryByText("即时运行 (0)")).toBeNull();
+		expect(screen.queryByText(/当前条件下没有匹配标的/)).toBeNull();
+		expect(screen.queryByText(/verified-zero/)).toBeNull();
+		expect(banner).toHaveTextContent("最早执行日待核");
+		failRetry?.();
+		await screen.findByText(/筛选依据不足/);
+		expect(screen.getByText("即时运行 (—)")).toBeVisible();
+		expect(screen.queryByText(/当前条件下没有匹配标的/)).toBeNull();
+		expect(screen.queryByText(/verified-zero/)).toBeNull();
+		expect(screen.getByLabelText("选股观察日")).toHaveValue("2026-12-27");
+	});
+
 	it("restores the clicked live run and its rules after a chart visit, never re-running or borrowing another clock", async () => {
 		vi.spyOn(screenerApi, "listWatchedScreeners").mockResolvedValue([]);
 		vi.spyOn(screenerApi, "fetchScreenerDailyChanges").mockResolvedValue({

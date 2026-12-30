@@ -1426,6 +1426,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         expect(browserErrors).toEqual([]);
 	});
 
+	test("empty price coverage never becomes a successful zero-candidate run", async ({ page }) => {
+		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
+		await expect(page.getByLabel("选股观察日")).toHaveValue("2026-12-27");
+		await page.getByTestId("screener-run-button").click();
+		await expect(page.getByTestId("screener-feedback")).toContainText("筛选依据不足");
+		await page.getByRole("button", { name: "即时运行 (—)" }).click();
+		await expect(page.getByTestId("screener-dual-temporal-banner")).toContainText("最早执行日待核");
+	});
+
 	test("Screener distinguishes both phases of one observation day regardless of the live clock", async ({ page }) => {
 		await page.goto(`${webOrigin}/markets/screener`, { waitUntil: "networkidle" });
 		const clock = page.getByTestId("query-clock-pill");
@@ -1951,6 +1960,17 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId("status-bar-shortcut-hint")).toHaveText("展开否决依据 · 个案中 Esc 返回当前步骤");
 		await page.keyboard.press("Enter");
 		await expect(rail).toContainText("sig-n3-archived-cmb");
+		await expect(activeCase).toBeFocused();
+		await expect(activeCase).toHaveCSS("outline-style", "solid");
+		await expect(activeCase).toHaveCSS("outline-width", "2px");
+		const focusClearance = await activeCase.evaluate((button) => {
+			const detail = button.nextElementSibling;
+			if (!detail) throw new Error("展开后缺少逐笔否决依据");
+			const style = getComputedStyle(button);
+			const edge = button.getBoundingClientRect().bottom + parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+			return detail.getBoundingClientRect().top - edge;
+		});
+		expect(focusClearance).toBeGreaterThanOrEqual(0);
 		await page.keyboard.press("Escape");
 		await expect(wfSlider).toBeFocused();
 		await expect(wfSlider).toHaveAttribute("aria-valuenow", "4");

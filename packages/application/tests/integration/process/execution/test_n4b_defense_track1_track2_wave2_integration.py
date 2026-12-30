@@ -1125,6 +1125,51 @@ def test_netting_hold_only_requires_a_current_bar(
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize("missing_prior", [False, True])
+def test_netting_rejects_missing_bars_even_with_a_risk_suffix(
+    tmp_path: Path, missing_prior: bool
+) -> None:
+    fx = _seed_cross_asset_lake(tmp_path, num_days=3)
+    try:
+        auto, manual, prior, daily = _netting_example(fx, weekly_first=True)
+        day = daily.signal_date
+        missing = replace(
+            prior if missing_prior else daily,
+            items=(),
+            regime_note="empty_panel; kill_switch:halt_new_orders:drawdown",
+        )
+        current = daily if missing_prior else missing
+        if missing_prior:
+            fx.signal_store.save_package(missing)
+        else:
+            # A valid same-day quote from another member cannot cure missing bars.
+            fx.signal_store.save_package(
+                replace(
+                    prior,
+                    package_id="weekly-today",
+                    signal_date=day,
+                    intended_trade_date=daily.intended_trade_date,
+                )
+            )
+        fx.signal_store.save_package(current)
+        with pytest.raises(AppProcessError, match="缺少当日行情"):
+            manual.generate_netted_signals("mixed", signal_date=day)
+        with pytest.raises(AppProcessError, match="缺少当日行情"):
+            auto.generate_active_portfolio_packages(
+                clock=QueryClock.post_close(day),
+                pkg_by_strategy={current.strategy_id: current},
+            )
+        assert not fx.signal_store.list_by_date(day, strategy_id="portfolio:mixed")
+        if not missing_prior:
+            fx.signal_store.save_package(
+                replace(missing, regime_note="macro_defensive_cash_active")
+            )
+            assert manual.generate_netted_signals("mixed", signal_date=day).items
+    finally:
+        fx.close()
+
+
+@pytest.mark.pit
 def test_netting_rejects_a_future_member_even_when_today_has_a_bar(
     tmp_path: Path,
 ) -> None:

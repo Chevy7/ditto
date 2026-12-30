@@ -391,7 +391,7 @@ export function ReviewAttributionTab({
 										)}
 									</button>
 									{expandedVeto === id && (
-										<p className="pb-2 text-xs text-(--text-secondary)">
+										<p className="mt-2 pb-2 text-xs text-(--text-secondary)">
 											否决 {id} · 标的 {row?.ticker || row?.instrument_id || "待核"}
 											{row && (
 												<>

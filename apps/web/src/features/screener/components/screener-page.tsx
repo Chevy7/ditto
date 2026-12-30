@@ -431,7 +431,7 @@ export function ScreenerPage({
 		},
 		onError: (err, request) => {
 			if (request.rules !== rules || request.clock !== visitClock || request.day !== observationDate) return;
-			setFeedback({ kind: "error", text: `运行筛选失败：${describeApiError(err)}` });
+			setFeedback({ kind: "error", text: `本次筛选未完成。${describeApiError(err)}` });
 		},
 	});
 
@@ -711,7 +711,7 @@ export function ScreenerPage({
 			fixedCrossingThresholds={fixedCrossingThresholds}
 			feedback={
 				feedback ??
-				(activeTab === "run" && initialVisit && !latestRun
+				(activeTab === "run" && initialVisit && !latestRun && !runMutation.isPending
 					? {
 							kind: "error",
 							text: "原筛选未恢复。访问记录已失效，或条件、时点已变化。请核对后重新运行筛选。",
@@ -722,6 +722,7 @@ export function ScreenerPage({
 			changesIsError={changesQuery.isError}
 			changesError={changesQuery.error}
 			filteredChangeItems={filteredChangeItems}
+			runPending={runMutation.isPending}
 			runCandidates={runCandidates}
 			focusedChange={focusedChange}
 			focusedCandidate={focusedCandidate}
@@ -797,7 +798,9 @@ export function ScreenerPage({
 				draftPending={draftMutation.isPending}
 				onConvertToDraft={() => draftMutation.mutate()}
 				runPending={runMutation.isPending}
-				onRunScreener={() =>
+				onRunScreener={() => {
+					if (latestRun) clearRun();
+					else setFeedback(null);
 					runMutation.mutate({
 						rules,
 						clock: visitClock,
@@ -805,8 +808,8 @@ export function ScreenerPage({
 						day: observationDate,
 						phase: observationPhase,
 						save: !isHistoricalReadOnly,
-					})
-				}
+					});
+				}}
 			/>
 
 			<ScreenerRulesDrawer

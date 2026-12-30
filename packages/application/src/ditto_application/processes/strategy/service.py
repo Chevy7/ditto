@@ -134,11 +134,31 @@ __all__ = [
     "ScreenerService",
     "StrategyRuntimeDeps",
     "StrategyService",
+    "confirmed_next_session",
 ]
 
 _WEEKEND_WEEKDAY = 5
+# Same horizon as the lake calendar. Require explicit closed days in between.
+_MAX_SESSION_GAP_DAYS = 20
 _ACTIVATION_LOCKS_GUARD = threading.Lock()
 _ACTIVATION_LOCKS: WeakKeyDictionary[object, threading.RLock] = WeakKeyDictionary()
+
+
+def confirmed_next_session(calendar: ReferenceReaderPort, basis: date) -> date | None:
+    """Open-day lookups skip missing rows. Never infer a holiday across a gap."""
+    try:
+        if not calendar.is_trading_day(basis):
+            return None
+        next_day = calendar.next_trading_day(basis)
+        span = (next_day - basis).days
+        if not 0 < span <= _MAX_SESSION_GAP_DAYS or any(
+            calendar.is_trading_day(basis + timedelta(days=offset))
+            for offset in range(1, span)
+        ):
+            return None
+    except LookupError:
+        return None
+    return next_day
 
 
 @dataclass(frozen=True, slots=True)
@@ -1295,6 +1315,46 @@ class StrategyService:
         )
 
 
+def _has_screener_basis(
+    panel: pl.DataFrame,
+    basis: date,
+    instrument_ids: tuple[int, ...] | None,
+) -> bool:
+    """Check the scheduled close before applying exclusions such as suspension."""
+    if panel.is_empty() or panel.get_column("trade_date").max() != basis:
+        return False
+    if instrument_ids is None:
+        return True
+    observed = panel.get_column("instrument_id").filter(
+        panel.get_column("trade_date") == basis
+    )
+    return bool(instrument_ids) and set(instrument_ids).issubset(observed)
+
+
+def _can_evaluate_screener(
+    panel: pl.DataFrame,
+    basis: date,
+    spec: ScreenerSpec,
+    rules: tuple[ScreenerFilterRule, ...],
+) -> bool:
+    """A mask can exclude everyone. Missing inputs for every eligible row cannot."""
+    required = {"score"}
+    if (
+        spec.universe.min_market_cap is not None
+        or spec.universe.max_market_cap is not None
+    ):
+        required.add("eq.total_market_cap")
+    for rule in rules:
+        name = rule.column.strip()
+        required.add(name if name in panel.columns else normalize_dsl_column_name(name))
+    eligible = (pl.col("trade_date") == basis) & pl.col(TRADABLE_MASK_COL)
+    # Leave unknown column diagnostics to the runner.
+    columns = sorted(required.intersection(panel.columns))
+    visible = panel.select(pl.col(columns).filter(eligible))
+    usable = pl.all_horizontal(pl.all().cast(pl.Float64, strict=False).is_finite())
+    return visible.is_empty() or bool(visible.select(usable.any()).item())
+
+
 class ScreenerService:
     """Block 1+2 Screener v2 execution, change list & lossless draft conversion."""
 
@@ -1405,66 +1465,73 @@ class ScreenerService:
             )
         )
 
+        temporal_ctx = self._build_temporal_context(as_of_date, phase=phase)
+        if temporal_ctx is None or not _has_screener_basis(
+            panel, temporal_ctx.basis_close_date, u.instrument_ids
+        ):
+            raise AppCommandError(
+                f"{as_of_date} 筛选依据不足。请核对交易日历和收盘行情覆盖。",
+                error_code="SCREENER_DATA_UNAVAILABLE",
+            )
         sparklines: dict[int, tuple[float, ...]] = {}
-        scored_panel = panel
-        if not panel.is_empty():
-            masked, _ = apply_tradable_mask(panel, mask_cfg)
-            evaluated = compiled.evaluate(masked, output="score")
-            a = spec.alpha
-            pre_cfg = PreprocessConfig(
-                winsorize_mad=a.winsorize_mad is not None,
-                mad_multiplier=a.winsorize_mad if a.winsorize_mad is not None else 3.0,
-                neutralize_industry_size=a.neutralize_industry or a.neutralize_size,
-                standardize=a.standardize != "none",
+        masked, _ = apply_tradable_mask(panel, mask_cfg)
+        evaluated = compiled.evaluate(masked, output="score")
+        a = spec.alpha
+        pre_cfg = PreprocessConfig(
+            winsorize_mad=a.winsorize_mad is not None,
+            mad_multiplier=a.winsorize_mad if a.winsorize_mad is not None else 3.0,
+            neutralize_industry_size=a.neutralize_industry or a.neutralize_size,
+            standardize=a.standardize != "none",
+        )
+        scored_panel = apply_factor_preprocessing(
+            evaluated, factor_col="score", config=pre_cfg
+        )
+        if not _can_evaluate_screener(
+            scored_panel, temporal_ctx.basis_close_date, spec, all_rules
+        ):
+            raise AppCommandError(
+                f"{as_of_date} 筛选依据不足。请核对指标历史窗口和数据覆盖。",
+                error_code="SCREENER_DATA_UNAVAILABLE",
             )
-            scored_panel = apply_factor_preprocessing(
-                evaluated, factor_col="score", config=pre_cfg
+        # Attach ticker and name from reference_store instrument_master
+        inst_rows = self._reference_store.list_instruments()
+        if inst_rows:
+            meta_df = pl.DataFrame(
+                [
+                    {
+                        "instrument_id": r.instrument_id,
+                        "ticker": r.vendor_code,
+                        "name": r.name,
+                    }
+                    for r in inst_rows
+                ],
+                schema={
+                    "instrument_id": pl.Int64,
+                    "ticker": pl.String,
+                    "name": pl.String,
+                },
             )
-            # Attach ticker and name from reference_store instrument_master
-            inst_rows = self._reference_store.list_instruments()
-            if inst_rows:
-                meta_df = pl.DataFrame(
-                    [
-                        {
-                            "instrument_id": r.instrument_id,
-                            "ticker": r.vendor_code,
-                            "name": r.name,
-                        }
-                        for r in inst_rows
-                    ],
-                    schema={
-                        "instrument_id": pl.Int64,
-                        "ticker": pl.String,
-                        "name": pl.String,
-                    },
-                )
-                drop_cols = [
-                    c
-                    for c in ("ticker", "ts_code", "name")
-                    if c in scored_panel.columns
-                ]
-                if drop_cols:
-                    scored_panel = scored_panel.drop(drop_cols)
-                scored_panel = scored_panel.join(
-                    meta_df, on="instrument_id", how="left"
-                )
-            # Build 10-day close sparklines strictly <= as_of_date
-            if "close" in scored_panel.columns:
-                tail10 = (
-                    scored_panel.filter(pl.col("trade_date") <= as_of_date)
-                    .sort(["instrument_id", "trade_date"])
-                    .group_by("instrument_id", maintain_order=True)
-                    .tail(10)
-                )
-                for row in tail10.select("instrument_id", "close").iter_rows(
-                    named=True
-                ):
-                    if row["close"] is not None:
-                        iid = int(row["instrument_id"])
-                        sparklines[iid] = (
-                            *sparklines.get(iid, ()),
-                            float(row["close"]),
-                        )
+            drop_cols = [
+                c for c in ("ticker", "ts_code", "name") if c in scored_panel.columns
+            ]
+            if drop_cols:
+                scored_panel = scored_panel.drop(drop_cols)
+            scored_panel = scored_panel.join(meta_df, on="instrument_id", how="left")
+        # Build 10-day close sparklines strictly <= as_of_date
+        if "close" in scored_panel.columns:
+            tail10 = (
+                scored_panel.filter(pl.col("trade_date") <= as_of_date)
+                .sort(["instrument_id", "trade_date"])
+                .group_by("instrument_id", maintain_order=True)
+                .tail(10)
+            )
+            for row in tail10.select("instrument_id", "close").iter_rows(named=True):
+                if row["close"] is not None:
+                    iid = int(row["instrument_id"])
+                    sparklines[iid] = (
+                        *sparklines.get(iid, ()),
+                        float(row["close"]),
+                    )
 
         prior_runs = self._screener_store.list_recent_prior_same_spec_runs(
             spec.screener_id,
@@ -1474,7 +1541,6 @@ class ScreenerService:
             limit=30,
         )
         entry_thr, exit_thr = self._resolve_rank_thresholds(spec)
-        temporal_ctx = self._build_temporal_context(as_of_date, phase=phase)
         try:
             raw_snapshot = self._runner.run_on_panel(
                 spec=spec,
@@ -1510,28 +1576,22 @@ class ScreenerService:
         observation_date: date,
         *,
         phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
-    ) -> ScreenerTemporalContext:
-        if phase == "PRE_OPEN":
-            try:
-                basis = self._reference_store.prev_trading_day(observation_date)
-            except LookupError:
-                basis = observation_date - timedelta(days=1)
-                while basis.weekday() >= _WEEKEND_WEEKDAY:
-                    basis -= timedelta(days=1)
-            return ScreenerTemporalContext(
-                observation_date=observation_date,
-                basis_close_date=basis,
-                earliest_executable_date=observation_date,
-            )
+    ) -> ScreenerTemporalContext | None:
+        calendar = self._reference_store
         try:
-            next_exec = self._reference_store.next_trading_day(observation_date)
+            basis = (
+                calendar.prev_trading_day(observation_date)
+                if phase == "PRE_OPEN"
+                else observation_date
+            )
         except LookupError:
-            next_exec = observation_date + timedelta(days=1)
-            while next_exec.weekday() >= _WEEKEND_WEEKDAY:
-                next_exec += timedelta(days=1)
+            return None
+        next_exec = confirmed_next_session(calendar, basis)
+        if next_exec is None or next_exec < observation_date:
+            return None
         return ScreenerTemporalContext(
             observation_date=observation_date,
-            basis_close_date=observation_date,
+            basis_close_date=basis,
             earliest_executable_date=next_exec,
         )
 

@@ -110,6 +110,15 @@ def _project_strategy_proxy_returns(
     return out
 
 
+def _require_member_bars(pkg: EodSignalPackage) -> None:
+    # The kill switch can append its own reason to the generator's original note.
+    reason = pkg.regime_note.partition(";")[0].strip()
+    if reason in {"empty_panel", "no_bars_on_signal_date"}:
+        raise AppProcessError(
+            f"{pkg.signal_date} 策略 {pkg.strategy_id} 缺少当日行情。"
+        )
+
+
 def _extract_netting_weight_maps(
     req: NettedPortfolioPackageRequest,
 ) -> tuple[
@@ -135,6 +144,7 @@ def _extract_netting_weight_maps(
                     f"策略 {sid} 的信号日与组合 {req.signal_date} 不一致。"
                 )
             if current is not None:
+                _require_member_bars(current)
                 for item in current.items:
                     quotes.setdefault(item.instrument_id, []).append(item)
             for item in pkg.items:
@@ -148,6 +158,7 @@ def _extract_netting_weight_maps(
         prior = req.prior_packages.get(sid)
         cur: dict[int, float] = {}
         if prior is not None:
+            _require_member_bars(prior)
             for item in prior.items:
                 if item.target_weight > 0.0:
                     cur[item.instrument_id] = item.target_weight
