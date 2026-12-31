@@ -1780,7 +1780,9 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
         const verifySavedStudy = async (via: string) => {
             const table=page.getByRole("region",{name:"保存的研究月表"});
-            await expect(table).toContainText("观察 2026-03 · 原固定 2026-05 · 高亮 上行");
+            await expect(table.getByTestId("study-saved-month-badge")).toHaveText("保存时 2026-05");
+            await expect(table.getByTestId("study-preview-month-badge")).toHaveText("预览 2026-03");
+            await expect(table).toContainText("高亮 上行");
             await expect(table.locator("tbody tr")).toHaveCount(7);
             await expect(page.getByTestId("saved-observation-2026-03").getByRole("button")).toBeFocused();
             for(const [i,point] of longer.monthly.entries()) {
