@@ -584,9 +584,11 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 				};
 				const remove = (id: string) => user.click(screen.getByRole("button", { name: `移出对比 ${id}` }));
 				await user.selectOptions(await open(), "run-c");
-				await waitFor(() =>
-					expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("run-c · run-var"),
-				);
+				await waitFor(() => {
+					const judgment = screen.getByTestId("research-judgment-section");
+					expect(judgment).toHaveTextContent("基线 run-c → 变体 run-var");
+					expect(judgment).toHaveTextContent("勾选顺序 run-var · run-c");
+				});
 				if (scenario === "reopen") {
 					await user.click(screen.getByRole("button", { name: "下一交易日" }));
 					await remove("run-base");

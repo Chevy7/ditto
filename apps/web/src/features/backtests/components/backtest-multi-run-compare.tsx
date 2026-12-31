@@ -181,6 +181,7 @@ export function BacktestMultiRunCompare({
 	const pinnedDate = onSelectPair ? initialPinnedDate : snapshotDate;
 	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
 	const [tradeSource, setTradeSource] = useState<"first" | "pinned" | null>(null);
+	const missingSelectRef = useRef<HTMLSelectElement>(null);
 	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const firstDayTrigger = useRef<HTMLButtonElement | null>(null);
 	const tradesResult = useRef<HTMLElement>(null);
@@ -600,9 +601,13 @@ export function BacktestMultiRunCompare({
 		[resources, partition.members, hiddenRuns],
 	);
 
+	const direction =
+		effectiveVariantId && effectiveBaselineId
+			? `变体 ${effectiveVariantId} − 基线 ${effectiveBaselineId}`
+			: "比较方向待选";
 	const identity = useMemo(
 		() => ({
-			dataSourceName: `运行产物（共同起点归一 100，#N 为槽位）：${visibleRunLabels.join(" · ")}；${resources
+			dataSourceName: `运行产物（共同起点归一 100，#N 为槽位）：${visibleRunLabels.join(" · ")}；${direction}；${resources
 				.filter(
 					(item, index) =>
 						index < MAX_COMPARE_RUNS && partition.members.includes(item.run.runId) && !hiddenRuns.has(item.run.runId),
@@ -621,7 +626,7 @@ export function BacktestMultiRunCompare({
 			knowledgeCutoff: null,
 			publicationCutoff: null,
 		}),
-		[visibleRunLabels, resources, partition, hiddenRuns, comparison, pairVerified],
+		[visibleRunLabels, direction, resources, partition, hiddenRuns, comparison, pairVerified],
 	);
 
 	const exportMarkdown = useCallback(() => {
@@ -708,7 +713,14 @@ export function BacktestMultiRunCompare({
 			{missingSelection && (
 				<p role="status" className="text-sm text-(--status-warn-fg)">
 					指定对照 <IdentityText value={baselineId ?? "待选"} /> → <IdentityText value={variantId ?? "待选"} />{" "}
-					尚不可用。请核对下方报告，或重新选择。图中其他运行仅供查看。
+					尚不可用。图中其他运行仅供查看。
+					{partition.members.length >= 2 && !pendingSelection ? (
+						<Button type="button" size="xs" variant="outline" onClick={() => missingSelectRef.current?.focus()}>
+							{effectiveBaselineId ? "重选变体" : "重选基线"}
+						</Button>
+					) : (
+						"请在下方核对报告或回目录补选。"
+					)}
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -822,6 +834,7 @@ export function BacktestMultiRunCompare({
 			) : (
 				<div className="space-y-3">
 					<div className="flex flex-wrap items-center justify-between gap-2">
+						<span className="min-w-0 text-xs text-(--text-secondary) [overflow-wrap:anywhere]">{direction}</span>
 						<ChartLegend
 							ariaLabel="净值叠加序列显隐"
 							testId="multi-run-legend"
@@ -951,6 +964,7 @@ export function BacktestMultiRunCompare({
 						</div>
 
 						<BacktestCompareIntervalAside
+							missingSelectRef={missingSelectRef}
 							memberRuns={memberResources.map((m) => m.run)}
 							effectiveBaselineId={effectiveBaselineId}
 							effectiveVariantId={effectiveVariantId}
@@ -977,23 +991,16 @@ export function BacktestMultiRunCompare({
 						/>
 					</div>
 
-					{effectiveBaselineId && effectiveVariantId && (
+					{effectiveBaselineId && effectiveVariantId && baselineResource && variantResource && (
 						<Suspense
 							fallback={
 								<p className="py-3 text-center text-xs text-(--text-secondary)">正在加载首分歧日与比较证据面板…</p>
 							}
 						>
 							<LazyBacktestDivergencePanel
-								baselineLabel={
-									baselineResource
-										? `${baselineResource.run.strategyName ?? baselineResource.run.strategyId}（修订 ${baselineResource.run.strategyVersion || "—"}）`
-										: undefined
-								}
-								variantLabel={
-									variantResource
-										? `${variantResource.run.strategyName ?? variantResource.run.strategyId}（修订 ${variantResource.run.strategyVersion || "—"}）`
-										: undefined
-								}
+								slots={{ baseline: resources.indexOf(baselineResource), variant: resources.indexOf(variantResource) }}
+								baselineLabel={`${baselineResource.run.strategyName ?? baselineResource.run.strategyId}（修订 ${baselineResource.run.strategyVersion || "—"}）`}
+								variantLabel={`${variantResource.run.strategyName ?? variantResource.run.strategyId}（修订 ${variantResource.run.strategyVersion || "—"}）`}
 								key={JSON.stringify([effectiveBaselineId, effectiveVariantId])}
 								baselineRunId={effectiveBaselineId}
 								variantRunId={effectiveVariantId}

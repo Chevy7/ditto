@@ -4,6 +4,7 @@ import type {
 	PendingCorporateActionListDto,
 	SevenTermEquityConservationDto,
 } from "../../api/account-trust";
+import type { ManualAccountLedger } from "../../api/manual-accounts";
 
 export interface SevenTermConservationViewModel {
 	readonly openingAsOf: string;
@@ -53,6 +54,40 @@ function readLedgerAmount(raw: string): { cents: bigint; amount: number } | null
 	if (!Number.isFinite(amount) || displayedAmount.format(amount) !== original || amount.toFixed(2) !== original)
 		return null;
 	return { cents: BigInt(`${integer}${digits}`), amount };
+}
+
+function formatNonnegativeCents(cents: bigint) {
+	return `¥${(cents / 100n).toLocaleString("zh-CN")}.${String(cents % 100n).padStart(2, "0")}`;
+}
+
+// This ledger is read without mark_to_market. Its row amounts are booked at cost.
+export function manualCostEquation(snapshot: ManualAccountLedger["snapshot"]) {
+	const cash = readLedgerAmount(snapshot.cash.available);
+	const total = readLedgerAmount(snapshot.total_value);
+	if (!cash || cash.cents < 0n || !total) return null;
+	let cost = 0n;
+	for (const position of snapshot.positions) {
+		const value = readLedgerAmount(position.market_value);
+		if (!value || value.cents < 0n) return null;
+		cost += value.cents;
+	}
+	if (cash.cents + cost !== total.cents) return null;
+	return `可用现金 ${formatNonnegativeCents(cash.cents)} + 持仓成本 ${formatNonnegativeCents(cost)} = 成本合计 ${formatNonnegativeCents(total.cents)}`;
+}
+
+export function manualEndingBalance(
+	snapshot: ManualAccountLedger["snapshot"],
+	conservation: SevenTermConservationViewModel | null | undefined,
+) {
+	if (!conservation?.isReconciled || snapshot.positions.length === 0) return null;
+	const cash = readLedgerAmount(snapshot.cash.available);
+	const ending = readLedgerAmount(conservation.endingEquity.toFixed(2));
+	if (!cash || cash.cents < 0n || !ending || ending.cents < cash.cents) return null;
+	return {
+		equity: formatNonnegativeCents(ending.cents),
+		cash: formatNonnegativeCents(cash.cents),
+		difference: formatNonnegativeCents(ending.cents - cash.cents),
+	};
 }
 
 export function mapSevenTermConservationDtoToViewModel(

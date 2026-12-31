@@ -987,3 +987,68 @@ def test_wave4_preopen_retry_upstream_recovery_empty_retry_and_etf_qdii_lag(
         options=LakeDQEvaluationOptions(companion_anchor_frame=etf_anchor_3d),
     )
     assert nav_outcome.status == "ready"
+
+
+def test_night_wave_replaces_only_same_day_carried_bond_yields(tmp_path: Path) -> None:
+    """A 17:30 placeholder must not count as a final curve after publication."""
+    store = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
+    day, tomorrow = date(2026, 6, 4), date(2026, 6, 5)
+    _seed_weekdays(store, day, tomorrow)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                vendor_code="CN10Y",
+                ticker="CN10Y",
+                name="国债十年",
+                asset_class="rate",
+                exchange="CHINABOND",
+                is_active=True,
+            )
+        ]
+    )
+    reader = LakePartitionReader(tmp_path / "lake")
+    calls: list[date] = []
+
+    def fetch(target: date) -> WaveTaskPayload:
+        calls.append(target)
+        carried = len(calls) == 1
+        return WaveTaskPayload(
+            frame=pl.DataFrame(
+                {
+                    "instrument_id": [1],
+                    "trade_date": [target],
+                    "yield_rate": [0.021 if carried else 0.019],
+                }
+            ),
+            partition_key="all",
+            source="chinabond_carry_forward" if carried else "eastmoney",
+            degraded_reason="curve not published" if carried else None,
+        )
+
+    key = "rate_cn_yield_daily"
+    scheduler = DataLakeWaveScheduler(
+        reference_store=store,
+        catalog_store=catalog,
+        lake_writer=LakePartitionWriter(
+            lake_root=tmp_path / "lake", catalog_store=catalog, reference_store=store
+        ),
+        lake_reader=reader,
+        task_handlers={key: fetch},
+    )
+    initial = scheduler.run_wave("wave1", target_date=day, only_datasets=(key,))
+    assert initial.outcomes[0].status == "degraded"
+    scheduler.run_wave("wave3", target_date=tomorrow)
+    assert calls == [day]
+    scheduler.run_wave("wave3", target_date=day)
+    assert calls == [day, day]
+    assert reader.read_partition(key, "all").select(
+        "trade_date", "yield_rate"
+    ).rows() == [(day, 0.019)]
+    wm = catalog.get_watermark(key)
+    assert wm is not None
+    assert wm.status == "ready"
+    assert wm.source == "eastmoney"
+    scheduler.run_wave("wave3", target_date=day)
+    assert calls == [day, day]

@@ -914,7 +914,7 @@ function SignalsPageSession({
 				<div className="flex items-center justify-between gap-2 px-2 text-sm">
 					<span>今日待办 · {signalDate} · 仅待核对</span>
 					<button className="min-h-6 text-(--text-link)" type="button" onClick={wb.showAllRows}>
-						查看全部信号
+						查看当日全部信号
 					</button>
 				</div>
 			)}

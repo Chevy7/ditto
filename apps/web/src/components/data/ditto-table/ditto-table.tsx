@@ -7,8 +7,8 @@ import {
 	useTable,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -31,7 +31,13 @@ export interface DittoTableColumn<T> {
 	readonly render: (row: T, index: number) => ReactNode;
 }
 
+interface DittoTableHandle {
+	/** True schedules focus for a matching row in the current sort order. Missing keys leave selection unchanged. */
+	focusRow(key: string): boolean;
+}
+
 export interface DittoTableProps<T> {
+	readonly ref?: Ref<DittoTableHandle> | undefined;
 	readonly tableId: string;
 	readonly caption: string;
 	readonly rows: readonly T[];
@@ -161,6 +167,7 @@ function isInteractiveElement(target: EventTarget | null): boolean {
  * and `sessionStorage` active-row/scroll restoration.
  */
 export function DittoTable<T extends object>({
+	ref,
 	tableId,
 	caption,
 	rows,
@@ -437,6 +444,19 @@ export function DittoTable<T extends object>({
 			});
 		},
 		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, virtualizer, liveRowHeightPx, scrollTop],
+	);
+
+	useImperativeHandle(
+		ref,
+		() => ({
+			focusRow(key: string) {
+				const index = sortedRows.findIndex((row) => getRowKey(row) === key);
+				if (index < 0) return false;
+				activateIndex(index);
+				return true;
+			},
+		}),
+		[sortedRows, getRowKey, activateIndex],
 	);
 
 	const toggleExpand = useCallback((rowKey: string) => {

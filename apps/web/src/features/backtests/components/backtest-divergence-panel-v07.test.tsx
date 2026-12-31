@@ -27,6 +27,7 @@ describe("BacktestDivergencePanel error states & two-step delete confirmation (V
 		);
 		renderWithQuery(
 			<BacktestDivergencePanel
+				slots={{ baseline: 0, variant: 1 }}
 				baselineRunId="bt-base"
 				variantRunId="bt-var"
 				activeSubTab="compare"
@@ -82,6 +83,7 @@ describe("BacktestDivergencePanel error states & two-step delete confirmation (V
 
 		renderWithQuery(
 			<BacktestDivergencePanel
+				slots={{ baseline: 0, variant: 1 }}
 				baselineRunId="bt-base"
 				variantRunId="bt-var"
 				activeSubTab="compare"
@@ -159,6 +161,7 @@ it.each([
 	);
 	renderWithQuery(
 		<BacktestDivergencePanel
+			slots={{ baseline: 0, variant: 1 }}
 			baselineRunId="v3.3"
 			variantRunId="v3.4"
 			activeSubTab="compare"

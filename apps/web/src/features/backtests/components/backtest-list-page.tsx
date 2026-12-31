@@ -587,6 +587,7 @@ function BacktestDirectory({
 						</div>
 
 						<BacktestInlineCompare
+							slotOrder={compareIds}
 							compareSearch={compareSearch}
 							caliber={caliber}
 							runs={compareRuns}

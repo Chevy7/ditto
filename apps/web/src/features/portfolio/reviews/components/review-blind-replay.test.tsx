@@ -149,6 +149,52 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(slider).toHaveAttribute("aria-valuenow", "3");
 	});
 
+	it("第六步同股两笔清除筛选后，↓ 直达逐笔表对应行并继续上下回放", async () => {
+		const user = userEvent.setup();
+		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+		const trades = [{ ...replayTrade, trade_id: "second", quantity: 300 }, replayTrade];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({ data: { ...range, trades, overlays_by_instrument: [] } }),
+			),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialAccountId={range.account_id}
+				initialStartDate={range.start_date}
+				initialEndDate={range.end_date}
+			/>,
+		);
+		const slider = await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+		act(() => slider.focus());
+		for (let i = 0; i < 5; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+		const item = await screen.findByTestId("waterfall-evidence-case-trd-1");
+		const section = screen.getByRole("region", { name: "周期逐笔交易复盘表" });
+		fireEvent.click(within(section).getByRole("button", { name: /清除/ }));
+		act(() => slider.focus());
+		await user.tab();
+		expect(item).toHaveFocus();
+		expect(item).toHaveAttribute("aria-keyshortcuts", "ArrowDown");
+		expect(screen.getByTestId("review-waterfall-evidence-rail")).toHaveTextContent("↓ 逐笔定位");
+		expect(getStatusHint()).toContain("↓ 定位逐笔表本笔");
+		expect(fireEvent.keyDown(item, { key: "ArrowDown", isComposing: true })).toBe(true);
+		expect(fireEvent.keyDown(item, { key: "ArrowDown", altKey: true })).toBe(true);
+		expect(item).toHaveFocus();
+		const second = screen.getByTestId("review-replay-btn-trd-1").closest("tr");
+		const first = screen.getByTestId("review-replay-btn-second").closest("tr");
+		await user.keyboard("{ArrowDown}");
+		await waitFor(() => expect(second).toHaveFocus());
+		expect(second).toHaveAttribute("tabindex", "0");
+		await user.keyboard("{ArrowUp}");
+		await waitFor(() => expect(first).toHaveFocus());
+		await user.keyboard("{Enter}");
+		const replay = await screen.findByTestId("review-trade-replay-drawer");
+		await waitFor(() => expect(replay).toHaveFocus());
+		expect(replay).toHaveAttribute("data-trade-id", "second");
+		await user.keyboard("{Escape}");
+		expect(first).toHaveFocus();
+	});
+
 	it("逐笔表方向键切换同股两笔，Enter 回放当前行，Esc 分别回原行和原按钮", async () => {
 		const user = userEvent.setup();
 		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };

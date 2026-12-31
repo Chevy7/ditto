@@ -62,6 +62,7 @@ from ditto_data.lake.layout import (
     validate_lake_root,
 )
 from ditto_data.lake.schemas import validate_and_align_frame
+from ditto_data.lake.unlock_review import UNLOCK_REVIEW_KEY, UnlockReview
 
 __all__ = [
     "DEFAULT_BOOTSTRAP_LOCK_TIMEOUT",
@@ -132,6 +133,31 @@ class LakeWriteOptions:
     coalesce_columns: tuple[str, ...] | None = None
     lock_timeout: float | None = None
     allow_historical_rewrite: bool = False
+    unlock_review: UnlockReview | None = None
+
+    def resolve_unlock_review(
+        self, dataset_key: str, merge: bool, prior: UnlockReview | None
+    ) -> LakeWriteOptions:
+        """Only an explicit full review can replace prior holds."""
+        if self.unlock_review is not None and (
+            dataset_key != "corp_share_unlock_events" or merge
+        ):
+            raise ValueError("Unlock review requires a full unlock partition")
+        review = self.unlock_review if self.unlock_review is not None else prior
+        if review is None:
+            return self
+        if not review.holds or self.status not in ("ready", "degraded"):
+            return replace(self, unlock_review=review)
+
+        # The gate evaluates this batch. Carry the footer's unresolved holds
+        # forward without inheriting previous source failures.
+        pending = "部分解禁股数或占比待核。"
+        reason = self.degraded_reason or pending
+        if pending not in reason:
+            reason = f"{reason}; {pending}"
+        return replace(
+            self, unlock_review=review, status="degraded", degraded_reason=reason
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +182,7 @@ class _UnlockBase:
     frame: pl.DataFrame
     revision: PartitionRevision
     verified_units: bool
+    review: UnlockReview | None
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -579,14 +606,13 @@ class LakePartitionWriter:
         self, path: Path, partition_key: str, *, merge: bool
     ) -> _UnlockBase | None:
         # Pin the same file for units, receipt and rows. Only a full rebuild
-        # may replace legacy data without a receipt or repopulate a missing file.
+        # may replace unreceipted legacy data without dropping review decisions.
         with open_partition(path) as source:
             committed = self._catalog_store.latest_partition_generation(
                 "corp_share_unlock_events", partition_key
             )
             if source is None:
-                if merge:
-                    verify_unlock_source(path, None, committed)
+                verify_unlock_source(path, None, committed)
                 return None
             revision = source_revision(source)
             verified_units = not unverified_unlock_shares(source)
@@ -595,11 +621,12 @@ class LakePartitionWriter:
                     "Unverified unlock_shares units: rebuild the partition "
                     "from source before merging"
                 )
-            if merge or committed is not None:
-                verify_unlock_source(path, source, committed)
+            review = None
+            if merge or committed is not None or verified_units:
+                review = verify_unlock_source(path, source, committed)
             frame = pl.read_parquet(source)
         require_unlock_revision(path, revision)
-        return _UnlockBase(frame, revision, verified_units)
+        return _UnlockBase(frame, revision, verified_units, review)
 
     def _try_zero_change_short_circuit(
         self,
@@ -678,6 +705,7 @@ class LakePartitionWriter:
         final_frame: pl.DataFrame,
         target_path: Path,
         starting_revision: PartitionRevision | None,
+        review: UnlockReview | None,
     ) -> str:
         fd, tmp_name = tempfile.mkstemp(
             dir=target_path.parent,
@@ -688,6 +716,8 @@ class LakePartitionWriter:
         tmp_path = Path(tmp_name)
         try:
             lineage_metadata = build_parquet_lineage_metadata(dataset_key)
+            if review is not None:
+                lineage_metadata[UNLOCK_REVIEW_KEY] = review.encode()
             final_frame.write_parquet(
                 tmp_path,
                 compression=LAKE_PARQUET_COMPRESSION,
@@ -708,9 +738,12 @@ class LakePartitionWriter:
                     f"got {dict(verified_schema)}"
                 )
                 raise RuntimeError(msg)
-            meta_errors = validate_parquet_lineage_metadata(
-                dataset_key, pl.read_parquet_metadata(tmp_path)
-            )
+            metadata = pl.read_parquet_metadata(tmp_path)
+            meta_errors = validate_parquet_lineage_metadata(dataset_key, metadata)
+            if metadata.get(UNLOCK_REVIEW_KEY) != lineage_metadata.get(
+                UNLOCK_REVIEW_KEY
+            ):
+                meta_errors.append("unlock review mismatch")
             if meta_errors:
                 msg = (
                     f"Parquet footer lineage metadata verification failed for "
@@ -768,6 +801,7 @@ class LakePartitionWriter:
         ):
             starting_revision = None
             unlock_verified = None
+            prior_review = None
             if dataset_key == "corp_share_unlock_events":
                 unlock_base = self._read_unlock_base(
                     target_path, partition_key, merge=eff_merge
@@ -778,11 +812,13 @@ class LakePartitionWriter:
                     existing = unlock_base.frame
                     starting_revision = unlock_base.revision
                     unlock_verified = unlock_base.verified_units
+                    prior_review = unlock_base.review
                 del unlock_base
             else:
                 existing = (
                     pl.read_parquet(target_path) if target_path.is_file() else None
                 )
+            opts = opts.resolve_unlock_review(dataset_key, eff_merge, prior_review)
             existing_aligned: pl.DataFrame | None = (
                 validate_and_align_frame(dataset_key, existing)
                 if existing is not None and existing.height > 0
@@ -873,6 +909,7 @@ class LakePartitionWriter:
             if (
                 target_path.is_file()
                 and existing_aligned is not None
+                and opts.unlock_review == prior_review
                 and added == 0
                 and removed == 0
                 and modified == 0
@@ -903,6 +940,7 @@ class LakePartitionWriter:
                 dataset_key=dataset_key,
                 partition_key=partition_key,
                 final_frame=final_frame,
+                review=opts.unlock_review,
                 target_path=target_path,
                 starting_revision=starting_revision,
             )

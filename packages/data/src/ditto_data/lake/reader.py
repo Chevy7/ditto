@@ -38,6 +38,16 @@ __all__ = [
 _YEAR_PARTITION_LEN: Final[int] = 4
 
 
+def _unverified_unlock_values(columns: Sequence[str]) -> list[pl.Expr]:
+    # Old rows also merged unresolved lots. Their summed ratios cannot establish
+    # a threshold crossing, even when a consumer requests only the ratio.
+    return [
+        pl.lit(None, dtype=pl.Float64).alias(name)
+        for name in ("unlock_shares", "unlock_share_ratio")
+        if name in columns
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class PartitionPhysicalStats:
     """Physical metadata computed from one Parquet partition on disk."""
@@ -133,10 +143,8 @@ class LakePartitionReader:
             self._check_unlock(path, source)
             mask = unverified_unlock_shares(source)
             frame = pl.read_parquet(source, columns=projection)
-        if mask and "unlock_shares" in frame.columns:
-            return frame.with_columns(
-                pl.lit(None, dtype=pl.Float64).alias("unlock_shares")
-            )
+        if mask:
+            return frame.with_columns(_unverified_unlock_values(frame.columns))
         return frame
 
     def read_dataset(
@@ -218,7 +226,7 @@ class LakePartitionReader:
                 rechunk=False,
             )
         if mask:
-            lf = lf.with_columns(pl.lit(None, dtype=pl.Float64).alias("unlock_shares"))
+            lf = lf.with_columns(_unverified_unlock_values(list(schema)))
         if columns is not None:
             valid = [col for col in dict.fromkeys(columns) if col in schema]
             if valid:

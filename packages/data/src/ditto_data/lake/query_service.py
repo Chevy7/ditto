@@ -601,7 +601,9 @@ class LakeQueryService:
                 columns=columns,
             )
 
-        frame = self._cache.get_dataset(dataset_key, years=years)
+        frame, review = self._cache.read_snapshot(
+            dataset_key, years=years, clock=validated_clock
+        )
         if frame.is_empty():
             return _select_requested_columns(frame, dataset_key, columns)
 
@@ -623,6 +625,8 @@ class LakeQueryService:
                 return _select_requested_columns(frame, dataset_key, columns)
 
         frame = self._apply_visibility_rule(spec, frame, validated_clock)
+        if review is not None:
+            frame = review.apply(frame, as_of=validated_clock.as_of_date)
         frame = self._apply_date_window(
             spec, frame, start_date=start_date, end_date=end_date
         )
@@ -690,10 +694,11 @@ class LakeQueryService:
             vintage_spec=None,
             event_window=None,
         )
-        raw = load_raw_for_alignment(
+        raw, review = load_raw_for_alignment(
             self._cache,
             spec,
             AlignmentLoadRequest(
+                clock=validated_clock,
                 years=years,
                 target_partitions=target_partitions,
                 instrument_ids=instrument_ids,
@@ -707,6 +712,8 @@ class LakeQueryService:
             reference_store=self._reference_store,
             exchange=self._exchange,
         )
+        if review is not None:
+            active = review.apply(active, as_of=validated_clock.as_of_date)
         if not active.is_empty():
             if start_date is not None:
                 active = active.filter(pl.col("available_date") >= start_date)
@@ -767,6 +774,7 @@ class LakeQueryService:
 
         if spine_indexed.is_empty():
             raw = empty_lake_frame(spec.dataset_key)
+            review = None
         else:
             spine_ids, grid_start, grid_end = resolve_alignment_load_bounds(
                 spec, spine_indexed, key_cols, validated_clock.as_of_date
@@ -784,10 +792,11 @@ class LakeQueryService:
                 vintage_spec=vintage_spec,
                 event_window=event_window,
             )
-            raw = load_raw_for_alignment(
+            raw, review = load_raw_for_alignment(
                 self._cache,
                 spec,
                 AlignmentLoadRequest(
+                    clock=validated_clock,
                     years=years,
                     target_partitions=target_partitions,
                     start_date=grid_start,
@@ -815,7 +824,9 @@ class LakeQueryService:
             return align_macro_vintages_to_spine(spec, raw, ctx)
         if spec.alignment_mode == "intervals":
             return align_intervals_to_spine(spec, raw, ctx)
-        return align_events_to_spine(spec, raw, ctx, event_window=event_window)
+        return align_events_to_spine(
+            spec, raw, ctx, event_window=event_window, review=review
+        )
 
     @staticmethod
     def _apply_post_close_filter(

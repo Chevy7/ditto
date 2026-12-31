@@ -83,6 +83,7 @@ export function SystemOverviewRight({
 			: null;
 
 	const scheduler = schedulerEvidence(health.scheduler);
+	const evidence = selectedWave && waveEvidence(health, selectedWave);
 	const targetData = selectedWave?.expected_business_date
 		? `${selectedWave.expected_business_date} 的数据`
 		: "本批数据";
@@ -97,7 +98,7 @@ export function SystemOverviewRight({
 	return (
 		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* 1. Selected Wave Inspector */}
-			{selectedWave && (
+			{selectedWave && evidence && (
 				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-2">
 					<div className="flex items-center justify-between gap-2">
 						<div className="flex items-center gap-2">
@@ -112,37 +113,33 @@ export function SystemOverviewRight({
 							核对表水位
 						</Button>
 					</div>
-					{selectedWave.cutoff_status === "overdue" && (
-						<p className="mt-1 font-medium text-(--status-warn-fg)">
-							{targetData}已到期，尚未就绪。补齐前先按各用途截止日判断。
-						</p>
-					)}
-					<WaveEvidence evidence={waveEvidence(health, selectedWave)} />
-					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
-						<div>
-							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
-						</div>
-						<div>
-							就绪{" "}
-							<span className="text-(--text-primary)">
-								{selectedWave.ready_datasets}/{selectedWave.total_datasets} 表
+					<WaveEvidence evidence={evidence} />
+					<div className="mt-1 space-y-1 font-data tabular-nums text-(--text-secondary)">
+						<div className="flex flex-wrap justify-between gap-x-3">
+							<span>
+								计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
+							</span>
+							<span>
+								目标数据日{" "}
+								<span className="text-(--text-primary)">{selectedWave.expected_business_date ?? "待核"}</span>
+							</span>
+							<span>
+								就绪{" "}
+								<span className="text-(--text-primary)">
+									{selectedWave.ready_datasets}/{selectedWave.total_datasets} 表
+								</span>
+							</span>
+							<span>
+								耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
 							</span>
 						</div>
-						<div>
-							最近启动{" "}
-							<span className="text-(--text-primary)">{sessionDateTime(selectedWave.last_run_at ?? "") ?? "待核"}</span>
-						</div>
-						<div>
-							表最后成功{" "}
-							<span className="text-(--text-primary)">
-								{sessionDateTime(selectedWave.last_dataset_success_at ?? "") ?? "暂无记录"}
+						<div className="flex flex-wrap justify-between gap-x-3">
+							<span>
+								最近启动 <span className="text-(--text-primary)">{evidence.lastRun}</span>
 							</span>
-						</div>
-						<div>
-							目标数据日 <span className="text-(--text-primary)">{selectedWave.expected_business_date ?? "待核"}</span>
-						</div>
-						<div>
-							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
+							<span>
+								表最后成功 <span className="text-(--text-primary)">{evidence.lastSuccess}</span>
+							</span>
 						</div>
 					</div>
 					{selectedWave.cutoff_status === "pending_window" && <p>{targetData}尚未到计划时刻，届时再核对。</p>}
@@ -151,7 +148,7 @@ export function SystemOverviewRight({
 			)}
 
 			{/* 2. ADR 0024 3-SQLite Storage + Embedded Scheduler + Daily Backup */}
-			<section aria-label="三库存储与调度热备" data-testid="system-runtime-strip" className="space-y-1.5 px-4 py-2">
+			<section aria-label="三库存储与调度热备" data-testid="system-runtime-strip" className="space-y-1 px-4 py-2">
 				{health.databases && health.databases.length > 0 && (
 					<div data-testid="system-databases-card">
 						<div className="flex items-center justify-between gap-2">
@@ -191,13 +188,13 @@ export function SystemOverviewRight({
 				)}
 
 				{health.scheduler && (
-					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-1.5">
+					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-1">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
 							<StatusBadge label={scheduler.status} variant={scheduler.verified ? "healthy" : "critical"} size="sm" />
 						</div>
 						<p className="mt-1 font-data tabular-nums text-(--text-secondary)">
-							心跳 {formatIsoShort(health.scheduler.heartbeat_at)} · {health.scheduler.timezone} · 当前{" "}
+							心跳 {scheduler.heartbeat ?? "待核"} · {health.scheduler.timezone} · 当前{" "}
 							{health.scheduler.active_wave ?? "空闲"}
 							{health.scheduler.last_catchup_at ? ` · 补跑 ${formatIsoShort(health.scheduler.last_catchup_at)}` : ""}
 						</p>
@@ -208,7 +205,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.latest_backup && (
-					<div data-testid="system-backup-card" className="border-t border-(--border-subtle) pt-1.5">
+					<div data-testid="system-backup-card" className="border-t border-(--border-subtle) pt-1">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">每日分级热备回执</span>
 							<StatusBadge
@@ -233,7 +230,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.ingestion_telemetry && (
-					<div data-testid="system-ingestion-telemetry" className="border-t border-(--border-subtle) pt-1.5">
+					<div data-testid="system-ingestion-telemetry" className="border-t border-(--border-subtle) pt-1">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">摄取传输遥测（AIMD / 熔断）</span>
 							<StatusBadge
@@ -270,7 +267,7 @@ export function SystemOverviewRight({
 				)}
 
 				{health.strategy_gate_decisions && health.strategy_gate_decisions.length > 0 && (
-					<div data-testid="system-strategy-gate-decisions" className="border-t border-(--border-subtle) pt-1.5">
+					<div data-testid="system-strategy-gate-decisions" className="border-t border-(--border-subtle) pt-1">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-semibold text-(--text-primary)">
 								单策略信号放行矩阵（{health.strategy_gate_decisions.length} 策略）

@@ -57,6 +57,34 @@ function renderSection(runIds: readonly string[] = ["sys-fx-nav-001", "sys-fx-na
 	);
 }
 
+it("换向时单独保存方向，重开两份报告仍按原勾选顺序着色", async () => {
+	const requests: unknown[] = [];
+	server.use(
+		http.get("/api/v1/research/judgments", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/research/judgments", async ({ request }) => {
+			requests.push(await request.json());
+			return HttpResponse.json({ data: savedJudgment }, { status: 201 });
+		}),
+	);
+	const a = "sys-fx-nav-001",
+		b = "sys-fx-nav-002";
+	render(
+		<BacktestJudgmentSection
+			selectionBlocked={false}
+			baselineRunId={b}
+			variantRunId={a}
+			runIds={[a, b]}
+			runs={[run(a), run(b, "2")]}
+		/>,
+		{ wrapper: wrapper() },
+	);
+	const user = userEvent.setup();
+	await user.type(screen.getByLabelText("判断结论"), "换向检查");
+	await user.click(screen.getByRole("button", { name: "保存研究判断" }));
+	await screen.findAllByText(/research-judgment:sha256:/);
+	expect(requests[0]).toMatchObject({ run_ids: [a, b], baseline_run_id: b, variant_run_id: a });
+});
+
 it("saves a judgment bound to the explicit comparison run identities", async () => {
 	const user = userEvent.setup();
 	const posted: unknown[] = [];

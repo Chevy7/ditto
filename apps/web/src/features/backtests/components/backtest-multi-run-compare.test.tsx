@@ -541,6 +541,9 @@ describe("BacktestMultiRunCompare", () => {
 		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
 		expect(screen.getByRole("button", { name: "导出 Markdown" })).toBeDisabled();
 		expect(screen.getByText(/指定对照.*v3.3.*v3.4/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "重选基线" }));
+		expect(screen.getByTestId("compare-baseline-select")).toHaveFocus();
+		expect(screen.getByTestId("compare-baseline-select")).toHaveValue("");
 		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
 		expect(pairs).toEqual([]);
 	});
@@ -609,7 +612,12 @@ describe("BacktestMultiRunCompare", () => {
 				}),
 			);
 			expect(screen.getByRole("option", { name: "run-a · alpha@33" })).toBeInTheDocument();
-			fireEvent.change(screen.getByTestId("compare-baseline-select"), { target: { value: "run-b" } });
+			const baseline = screen.getByTestId("compare-baseline-select");
+			expect(fireEvent.keyDown(baseline, { key: "ArrowDown", altKey: true })).toBe(true);
+			expect(baseline).toHaveValue("run-a");
+			expect(fireEvent.keyDown(baseline, { key: "ArrowDown" })).toBe(false);
+			await waitFor(() => expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("变体 run-a − 基线 run-b"));
+			expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("run-a#1 · run-b#2");
 			await waitFor(() =>
 				expect(readRecentResearchSnapshot()).toMatchObject({
 					title: "基线 alpha@34 → 变体 alpha@33",

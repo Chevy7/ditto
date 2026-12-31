@@ -16,6 +16,7 @@ from ditto_kernel.lake_alignment import LakeAlignmentContractError
 
 from ditto_data.catalog.lake_catalog_store import LakeGenerationRow
 from ditto_data.lake.contracts import validate_parquet_lineage_metadata
+from ditto_data.lake.unlock_review import UNLOCK_REVIEW_KEY, UnlockReview
 
 # A local change detector only. A replay still needs the committed checksum.
 type PartitionRevision = tuple[int, int, int, int, int]
@@ -95,31 +96,43 @@ class _PinnedPartition:
 
 
 @lru_cache(maxsize=8)
-def _matches_unlock_receipt(file: _PinnedPartition, checksum: str, rows: int) -> bool:
+def _verified_unlock_review(
+    file: _PinnedPartition, checksum: str, rows: int
+) -> tuple[bool, UnlockReview | None]:
     if partition_sha256(file.source) != checksum:
-        return False
+        return False, None
     physical_rows = pl.scan_parquet(file.source).select(pl.len()).collect().item()
     file.source.seek(0)
-    return physical_rows == rows and source_revision(file.source) == file.revision
+    if physical_rows != rows or source_revision(file.source) != file.revision:
+        return False, None
+    review = pl.read_parquet_metadata(file.source).get(UNLOCK_REVIEW_KEY)
+    file.source.seek(0)
+    return True, UnlockReview.decode(review)
 
 
 def verify_unlock_source(
     path: Path, source: BufferedReader | None, entry: LakeGenerationRow | None
-) -> None:
-    """Check the same open file whose footer and rows the caller will consume."""
+) -> UnlockReview | None:
+    """Verify the same open file whose footer and rows the caller will consume."""
     if source is None:
         if entry is not None:
             raise _unlock_mismatch()
         require_unlock_revision(path, None)
-        return
+        return None
     revision = source_revision(source)
-    if entry is None or not _matches_unlock_receipt(
+    if entry is None:
+        raise _unlock_mismatch()
+    verified, review = _verified_unlock_review(
         _PinnedPartition(path, revision, source), entry.checksum_sha256, entry.row_count
-    ):
+    )
+    if not verified:
         raise _unlock_mismatch()
     require_unlock_revision(path, revision)
+    return review
 
 
-def verify_unlock_partition(path: Path, entry: LakeGenerationRow | None) -> None:
+def verify_unlock_partition(
+    path: Path, entry: LakeGenerationRow | None
+) -> UnlockReview | None:
     with open_partition(path) as source:
-        verify_unlock_source(path, source, entry)
+        return verify_unlock_source(path, source, entry)

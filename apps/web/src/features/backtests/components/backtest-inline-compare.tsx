@@ -15,6 +15,7 @@ import { backtestCompareDivergenceQueryOptions, backtestNavQueryOptions } from "
 import type { BacktestRun } from "../types";
 
 export interface BacktestInlineCompareProps {
+	readonly slotOrder: readonly string[];
 	readonly caliber: InlineComparison;
 	readonly runs: readonly BacktestRun[];
 	readonly pinnedDate: string | null;
@@ -24,6 +25,7 @@ export interface BacktestInlineCompareProps {
 }
 
 export function BacktestInlineCompare({
+	slotOrder,
 	caliber,
 	runs,
 	pinnedDate,
@@ -68,7 +70,9 @@ export function BacktestInlineCompare({
 				}
 			}
 			const label = idx === 0 ? "基线" : idx === 1 ? "变体" : `运行 ${idx + 1}`;
-			return [{ run, map, idx, label, query }];
+			const slot = slotOrder.indexOf(run.runId);
+			if (slot < 0) return [];
+			return [{ run, map, idx, slot, label, query }];
 		});
 
 		// Later members must never take the place of a missing baseline or variant.
@@ -81,17 +85,17 @@ export function BacktestInlineCompare({
 		}
 		const dates = [...dateSet].sort();
 
-		const series = seriesMaps.map(({ run, map, idx, label }) => ({
+		const series = seriesMaps.map(({ run, map, slot, label }) => ({
 			id: run.runId,
 			label,
 			formatEndValue: formatNav,
 			values: dates.map((d) => map.get(d) ?? null),
-			color: runColor(idx),
-			lineStyle: runLineStyle(idx),
+			color: runColor(slot),
+			lineStyle: runLineStyle(slot),
 		}));
 
 		return { dates, series, members };
-	}, [navQueries, runs, caliber]);
+	}, [navQueries, runs, caliber, slotOrder]);
 
 	const activeDate = pinnedDate ?? aligned.dates.at(-1) ?? null;
 	const anchorDelta = useMemo(() => {

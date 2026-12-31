@@ -11,6 +11,7 @@ import {
 import { describeApiError } from "@/lib/api-error-text";
 import { comparisonFee, comparisonFeeDelta } from "../lib/comparison-fees";
 import { divergenceLabel } from "../lib/divergence-readings";
+import { runColor, runLineStyle } from "../lib/multi-run-mapping";
 import { backtestCompareDivergenceQueryOptions } from "../queries/backtest-queries";
 
 export interface RealCalendarPlotPoint {
@@ -24,7 +25,56 @@ export interface BenchmarkCalendarPoint {
 	readonly value: number | null;
 }
 
+type CurveSlots = { readonly baseline: number; readonly variant: number };
+
+const linePatterns = {
+	solid: { label: "实线", dash: undefined },
+	dashed: { label: "虚线", dash: "5 2" },
+	dotted: { label: "点线", dash: "1.5 2" },
+};
+
+function curve(slot: number) {
+	const pattern = linePatterns[runLineStyle(slot)];
+	return { stroke: runColor(slot), strokeDasharray: pattern.dash };
+}
+
+function curveSymbol(slot: number, slots: CurveSlots) {
+	if (runLineStyle(slots.baseline) !== runLineStyle(slots.variant)) return "";
+	// Each repeat of the three line styles gets its own shape, regardless of comparison direction.
+	return slot < 3 ? "○" : slot < 6 ? "□" : "△";
+}
+
+function curveLabel(slot: number, slots: CurveSlots) {
+	const symbol = curveSymbol(slot, slots);
+	const label = linePatterns[runLineStyle(slot)].label;
+	return symbol ? `${symbol} ${label}` : label;
+}
+
+function curveMarkers(points: readonly RealCalendarPlotPoint[], slot: number, slots: CurveSlots) {
+	const symbol = curveSymbol(slot, slots);
+	if (!symbol) return null;
+	const style = { stroke: runColor(slot), strokeWidth: 1.6, fill: "none" };
+	const marks = [];
+	// Start at the last observation and keep the number of marks bounded even for multi-year runs.
+	let lastX = Infinity;
+	for (let i = points.length - 1; i >= 0; i--) {
+		const point = points[i];
+		if (!point || point.y === null || !Number.isFinite(point.y) || lastX - point.x < 88) continue;
+		const { date, x, y } = point;
+		lastX = x;
+		if (symbol === "○") {
+			marks.push(<circle key={date} cx={x} cy={y} r={2.5} {...style} />);
+		} else if (symbol === "□") {
+			marks.push(<rect key={date} x={x - 4} y={y - 4} width={8} height={8} {...style} />);
+		} else {
+			marks.push(<polygon key={date} points={`${x},${y - 5} ${x - 5},${y + 4} ${x + 5},${y + 4}`} {...style} />);
+		}
+	}
+	return <g pointerEvents="none">{marks}</g>;
+}
+
 export interface BacktestDivergencePanelProps {
+	readonly slots: CurveSlots;
 	readonly baselineRunId: string;
 	readonly baselineLabel?: string | undefined;
 	readonly variantLabel?: string | undefined;
@@ -93,6 +143,7 @@ function fmtSignedPp(val: number | null | undefined): string {
 }
 
 interface DualCalendarSeriesChartProps {
+	readonly slots: CurveSlots;
 	readonly testId: string;
 	readonly ariaLabel: string;
 	readonly height: number;
@@ -108,6 +159,7 @@ interface DualCalendarSeriesChartProps {
 }
 
 function RealCalendarDualSvg({
+	slots,
 	testId,
 	ariaLabel,
 	height,
@@ -145,15 +197,13 @@ function RealCalendarDualSvg({
 	const vSpan = Math.max(0.01, maxV - minV);
 	const toY = (v: number | null) => (v === null ? null : PAD_Y + ((maxV - v) / vSpan) * (height - PAD_Y * 2));
 
-	const baseSegments = buildRealCalendarPathSegments(
-		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(baselineVals[i] ?? null) })),
-	);
-	const varSegments = buildRealCalendarPathSegments(
-		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(variantVals[i] ?? null) })),
-	);
-	const benchSegments = buildRealCalendarPathSegments(
-		dates.map((d, i) => ({ date: d, x: toX(d), y: toY(benchmarkVals[i] ?? null) })),
-	);
+	const project = (values: readonly (number | null)[]) =>
+		dates.map((date, i) => ({ date, x: toX(date), y: toY(values[i] ?? null) }));
+	const basePoints = project(baselineVals);
+	const varPoints = project(variantVals);
+	const baseSegments = buildRealCalendarPathSegments(basePoints);
+	const varSegments = buildRealCalendarPathSegments(varPoints);
+	const benchSegments = buildRealCalendarPathSegments(project(benchmarkVals));
 
 	// Detect missing-benchmark calendar regions ONLY when benchmark data is actually present
 	const hasAnyBenchmark = benchmarkVals.some((v) => v !== null && Number.isFinite(v));
@@ -243,13 +293,16 @@ function RealCalendarDualSvg({
 
 			{/* Baseline */}
 			{baseSegments.map((d) => (
-				<path key={`base-${d}`} d={d} fill="none" stroke="var(--chart-run-1)" strokeWidth={1.8} />
+				<path key={`base-${d}`} d={d} fill="none" {...curve(slots.baseline)} strokeWidth={1.8} />
 			))}
 
 			{/* Variant */}
 			{varSegments.map((d) => (
-				<path key={`var-${d}`} d={d} fill="none" stroke="var(--chart-run-2)" strokeWidth={1.8} strokeDasharray="5 2" />
+				<path key={`var-${d}`} d={d} fill="none" {...curve(slots.variant)} strokeWidth={1.8} />
 			))}
+
+			{curveMarkers(basePoints, slots.baseline, slots)}
+			{curveMarkers(varPoints, slots.variant, slots)}
 
 			{/* Cursor guide */}
 			{cursorX !== null && (
@@ -342,6 +395,7 @@ function RealCalendarDualSvg({
  * - SQLite-persisted `saved_comparison_evidences` with inline receipt & exact reopen
  */
 export function BacktestDivergencePanel({
+	slots,
 	baselineRunId,
 	baselineLabel,
 	variantLabel,
@@ -554,7 +608,18 @@ export function BacktestDivergencePanel({
 				</div>
 			)}
 
-			{/* Linked Real-Calendar Full-Period Overview + Fixed Zoom Window with True Gap Breaking & Benchmark Hatching */}
+			{fullCalendarData.dates.length > 0 && (
+				<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--text-secondary) [overflow-wrap:anywhere]">
+					<span>两图净值 · 首日 100</span>
+					<span>
+						{curveLabel(slots.variant, slots)} · 变体 {variantRunId}
+					</span>
+					<span>
+						{curveLabel(slots.baseline, slots)} · 基线 {baselineRunId}
+					</span>
+					{fullCalendarData.benchmarkVals.some((v) => v !== null) && <span>细虚线 · 市场基准</span>}
+				</div>
+			)}
 			<div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
 				<div className="space-y-1">
 					<div className="flex items-center justify-between text-(--text-secondary)">
@@ -562,6 +627,7 @@ export function BacktestDivergencePanel({
 						<span className="font-data text-xs text-(--text-tertiary)">斜纹：基准缺失</span>
 					</div>
 					<RealCalendarDualSvg
+						slots={slots}
 						testId="divergence-real-calendar-overview"
 						ariaLabel="全期真实历日净值与基准缺数斜纹概览图"
 						height={OVERVIEW_H}
@@ -586,6 +652,7 @@ export function BacktestDivergencePanel({
 						<span className="font-data text-xs text-(--text-tertiary)">游标 {cursorDate ?? "未固定"}</span>
 					</div>
 					<RealCalendarDualSvg
+						slots={slots}
 						testId="divergence-real-calendar-zoom"
 						ariaLabel="联动固定局部缩放窗真实历日图"
 						height={ZOOM_H}

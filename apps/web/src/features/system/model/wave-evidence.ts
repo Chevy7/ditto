@@ -1,10 +1,23 @@
 import { isValidIsoCalendarDate, sessionDateTime } from "@/lib/iso-calendar-date";
 import type { SystemDataHealth, TriggerWaveActionRequest, WaveHealthSummary } from "../api/system";
 
+import { formatReadinessCutoff } from "../lib/system-format";
+
+// Scheduler snapshots carry offset-aware instants. A date or local wall clock is not a heartbeat.
+function schedulerTime(value: string | null | undefined) {
+	if (
+		!value ||
+		!isValidIsoCalendarDate(value.slice(0, 10)) ||
+		!/^.{10}T(?:[01]\d|2[0-3]):\d{2}(:\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+	)
+		return null;
+	return sessionDateTime(value);
+}
+
 export function schedulerEvidence(scheduler: SystemDataHealth["scheduler"]) {
-	const heartbeat = sessionDateTime(scheduler?.heartbeat_at ?? "");
+	const heartbeat = schedulerTime(scheduler?.heartbeat_at);
 	const status = !scheduler
-		? "调度状态待核"
+		? "未返回调度状态"
 		: !scheduler.running
 			? "调度已停止"
 			: !scheduler.alive
@@ -24,20 +37,37 @@ const DATASET_NAMES: Readonly<Record<string, string>> = {
 
 export function waveEvidence(health: SystemDataHealth, wave: WaveHealthSummary) {
 	const { status, heartbeat, verified } = schedulerEvidence(health.scheduler);
-	const next = verified ? sessionDateTime(wave.next_run_at ?? "") : null;
+	const next = verified ? schedulerTime(wave.next_run_at) : null;
 	const failed = wave.failed_datasets ?? [];
-	const uses = health.use_readiness?.filter((use) =>
+	const uses = health.use_readiness ?? [];
+	const related = uses.filter((use) =>
 		[...(use.missing_datasets ?? []), ...(use.degraded_datasets ?? [])].some((key) => failed.includes(key)),
 	);
 	const names = failed
 		.map((key) => DATASET_NAMES[key])
 		.filter(Boolean)
 		.join("、");
-	const impact = uses?.length ? `影响${uses.map((use) => use.label).join("、")}` : "按用途核对可用截止日";
+	const overdue = wave.cutoff_status === "overdue";
+	const check = related.length ? related : uses.filter((use) => use.status !== "ready");
+	const impact = check.map((use) => `${use.label} ${formatReadinessCutoff(health.current_clock, use)}`).join("、");
+	const nextRun =
+		next && heartbeat && next > heartbeat
+			? `下次目标 ${next}`
+			: verified
+				? "未取得下次运行时间。本波次未返回有效安排，请只读刷新。"
+				: "未取得下次运行时间。待调度运行且心跳正常后只读刷新。";
 	return {
+		wave,
 		summary: `${wave.label} · ${wave.ready_datasets}/${wave.total_datasets} 表就绪`,
-		failures: failed.length ? `${names} 失败表 ${failed.join("、")} · ${impact}` : null,
-		timing: `${status} · 末次心跳 ${heartbeat ?? "待核"} · ${next ? `下次目标 ${next}` : "未取得下次运行时间。请刷新核对调度与心跳。"}`,
+		overdue: overdue
+			? `${wave.expected_business_date ? `${wave.expected_business_date} 的数据` : "本批数据"}已到期，尚未就绪。`
+			: null,
+		failures: failed.length ? `${names} 失败表 ${failed.join("、")}` : overdue ? "未列出失败表，原因待核。" : null,
+		impact: impact && (failed.length || overdue) ? `${related.length ? "影响" : "用途另核"} · ${impact}` : null,
+		timing: `${status} · 末次心跳 ${heartbeat ?? "待核"}`,
+		nextRun,
+		lastRun: sessionDateTime(wave.last_run_at ?? "") ?? "待核",
+		lastSuccess: sessionDateTime(wave.last_dataset_success_at ?? "") ?? "暂无记录",
 	};
 }
 export type WaveEvidenceModel = ReturnType<typeof waveEvidence>;

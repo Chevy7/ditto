@@ -1,6 +1,6 @@
 import type { SystemDataHealth } from "../api/system";
 import { waveEvidence } from "../model/wave-evidence";
-import { useWaveTargetStore } from "../stores/wave-inspection-store";
+import { rememberWave, useWaveTargetStore } from "../stores/wave-inspection-store";
 
 export function useWaveInspection(health: SystemDataHealth | undefined) {
 	const origin = useWaveTargetStore();
@@ -13,19 +13,14 @@ export function useWaveInspection(health: SystemDataHealth | undefined) {
 		: (issue ?? waves[0]);
 	const selectWave = (key: string) => {
 		const wave = waves.find((w) => w.wave === key);
-		if (!wave) return;
-		useWaveTargetStore.setState({
-			wave: wave.wave,
-			schedule_time_shanghai: wave.schedule_time_shanghai,
-			expected_business_date: wave.expected_business_date ?? null,
-		});
+		if (wave) rememberWave(wave);
 	};
 	const changed =
 		origin && health && !selected
 			? `${origin.schedule_time_shanghai} 原目标数据日 ${origin.expected_business_date ?? "待核"} 已变化或波次已移除，请在运行总览重选。`
 			: null;
 	const context = selected
-		? `${selected.schedule_time_shanghai} · 目标数据日 ${selected.expected_business_date ?? "待核"}`
+		? `计划 ${selected.schedule_time_shanghai} · 目标数据日 ${selected.expected_business_date ?? "待核"}`
 		: changed;
 	return {
 		selected: selected ?? null,

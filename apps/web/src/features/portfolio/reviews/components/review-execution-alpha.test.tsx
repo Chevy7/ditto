@@ -371,12 +371,20 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		};
 		server.events.on("request:start", onRequest);
 		try {
-			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+			const account = screen.getByLabelText("对照 Paper 账户");
+			expect(account).toHaveAccessibleDescription(/↑↓/);
+			fireEvent.keyDown(account, { key: "ArrowDown", altKey: true });
+			expect(account).toHaveValue("");
+			fireEvent.keyDown(account, { key: "ArrowDown" });
+			expect(account).toHaveValue("paper-1");
 			// The cockpit reloads for the new comparator; the drift request would start on that same render.
 			expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
 			expect(driftRequests).toEqual([]);
 
-			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
+			const model = screen.getByLabelText("对照 Model 策略");
+			expect(model).toHaveAccessibleDescription(/↑↓/);
+			fireEvent.keyDown(model, { key: "ArrowDown" });
+			expect(model).toHaveValue("strat-v3-1");
 			const driftPanel = await screen.findByTestId("review-live-backtest-drift-panel");
 			expect(driftRequests).toEqual(["strat-v3-1"]);
 			expect(driftPanel).toBeInTheDocument();

@@ -24,6 +24,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 )
 
 from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
     DQAnomalyInput,
     IngestionRunInput,
     LakeCatalogStore,
@@ -790,17 +791,25 @@ class DataLakeWaveScheduler:
         *,
         wave: WaveName,
         target_date: date | None,
-        watermarks: Mapping[str, object],
+        watermarks: Mapping[str, DatasetWatermarkRow],
     ) -> None:
         for ds_key, wm in watermarks.items():
-            wm_status = getattr(wm, "status", None)
-            wm_date = getattr(wm, "latest_business_date", None)
-            if (
-                wm_status in {"failed", "empty_suspect"}
-                and ds_key in self._handlers
-                and ds_key not in target_datasets
-                and (target_date is None or wm_date is None or wm_date < target_date)
-            ):
+            if ds_key not in self._handlers or ds_key in target_datasets:
+                continue
+            wm_date = wm.latest_business_date
+            failed = wm.status in {"failed", "empty_suspect"} and (
+                target_date is None or wm_date is None or wm_date < target_date
+            )
+            spec = LAKE_DATASET_SPECS.get(ds_key)
+            provisional = (
+                wave == "wave3"
+                and spec is not None
+                and target_date is not None
+                and wm_date == target_date
+                and wm.status == "degraded"
+                and wm.source.endswith(spec.wave3_retry_source_suffixes)
+            )
+            if failed or provisional:
                 target_datasets.append(ds_key)
         if target_date is not None:
             self._append_upstream_blocked_retry_datasets(

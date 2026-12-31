@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import type { AccountPerformanceSummaryDto } from "../../api/account-trust";
 import { fetchManualAccountLedger } from "../../api/manual-accounts";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
@@ -104,6 +105,104 @@ it("requires a choice with two accounts, including after Paper, and honors a lin
 	page.rerender(<RiskPage />);
 	expect(screen.getByLabelText("评估账户")).toHaveValue("");
 	expect(await screen.findByText(/请先选择实盘账户/)).toBeVisible();
+});
+
+async function openUnpricedLedger(overrides: Partial<AccountPerformanceSummaryDto> = {}, endingAsOf = "2026-08-31") {
+	const ledger = await fetchManualAccountLedger("manual-a", "2026-08-31");
+	const cash = "285108.00";
+	const date = "2026-08-31";
+	const summary = {
+		account_id: "manual-a",
+		account_kind: "manual",
+		ledger_hash: ledger.ledger_revision.ledger_hash,
+		start_date: "2026-05-29",
+		end_date: date,
+		valuation_end_date: date,
+		data_generation: 18,
+		conservation: {
+			opening_as_of: "2026-05-28",
+			ending_as_of: endingAsOf,
+			opening_equity: "0.00",
+			net_external_inflow: "327868.00",
+			realized_price_pnl: "0.00",
+			unrealized_pnl_delta: "-27560.00",
+			pretax_cash_dividends: "0.00",
+			dividend_and_withholding_taxes: "0.00",
+			trading_fees_and_charges: "0.00",
+			ending_equity: "300308.00",
+			expected_ending_equity: "300308.00",
+			residual: "0.00",
+			is_reconciled: true,
+			discrepancy_sources: [],
+		},
+		...overrides,
+	} satisfies AccountPerformanceSummaryDto;
+	server.use(
+		http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+			HttpResponse.json({
+				data: {
+					...ledger,
+					snapshot: {
+						...ledger.snapshot,
+						cash: { available: cash, frozen: "0.00", settled: cash, total: cash },
+						positions: ledger.snapshot.positions.map((position) => ({
+							...position,
+							quantity: "400",
+							available_quantity: "400",
+							average_cost: "106.9000",
+							last_price: "106.9000",
+							market_value: "42760.00",
+						})),
+						total_value: "327868.00",
+						valuation_complete: false,
+					},
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/accounts/manual-a/performance-summary", () => HttpResponse.json({ data: summary })),
+	);
+	useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+	useQueryClockStore.getState().enterHistorical("2026-09-01", "PRE_OPEN");
+	portfolio(["manual-b", "manual-a"]);
+	fireEvent.click(await screen.findByRole("button", { name: "打开 乙" }));
+	await screen.findByTestId("manual-valuation-incomplete-banner");
+	return screen.getByTestId("accounts-hero-equity");
+}
+
+it("leads with the reconciled seven-term balance and labels its cash difference as inferred", async () => {
+	try {
+		const hero = await openUnpricedLedger();
+		await screen.findByTestId("account-perf-conservation-badge");
+		expect(hero).toHaveTextContent("七项期末净值 ¥300,308.00 = 可用现金 ¥285,108.00 + 倒算差额 ¥15,200.00");
+		expect(hero).toHaveTextContent("取价日未知");
+		expect(hero).not.toHaveTextContent("327,868.00");
+		expect(screen.getByTestId("manual-valuation-incomplete-banner")).toHaveTextContent(
+			"可用现金 ¥285,108.00 + 持仓成本 ¥42,760.00 = 成本合计 ¥327,868.00",
+		);
+		expect(screen.getByRole("region", { name: "账户快照" })).toHaveTextContent("成本合计327,868.00");
+	} finally {
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it.each([
+	["account", { account_id: "manual-b" }],
+	["kind", { account_kind: "paper" }],
+	["revision", { ledger_hash: "late" }],
+	["summary day", { end_date: "2026-09-01" }],
+	["market cutoff", { valuation_end_date: "2026-09-01" }],
+	["balance day", {}, "2026-09-01"],
+] as const)("withholds the seven-term balance across a different %s", async (_, overrides, endingAsOf?: string) => {
+	try {
+		const hero = await openUnpricedLedger(overrides, endingAsOf);
+		expect(hero).not.toHaveTextContent("300,308.00");
+		expect(hero).not.toHaveTextContent("15,200.00");
+		expect(hero).toHaveTextContent("可用现金 ¥285,108.00");
+		expect(await screen.findByRole("button", { name: "重试业绩汇总" })).toBeEnabled();
+		expect(screen.queryByTestId("account-perf-conservation-badge")).toBeNull();
+	} finally {
+		useQueryClockStore.getState().reset();
+	}
 });
 
 it.each([false, true])(

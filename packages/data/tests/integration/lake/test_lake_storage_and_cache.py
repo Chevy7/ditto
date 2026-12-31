@@ -22,6 +22,7 @@ from ditto_data.lake.contracts import (
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService, collect_query_partitions
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.unlock_review import UnlockHold, UnlockReview
 from ditto_data.lake.writer import (
     LakePartitionWriter,
     LakeWriteOptions,
@@ -422,6 +423,108 @@ def _other_unlock_partition(tmp_path: Path) -> LakeWriteReceipt:
     ).write_partition(_UNLOCK, _unlock(5000.0))
 
 
+def _pending_review() -> UnlockReview:
+    return UnlockReview(
+        holds=(
+            UnlockHold(
+                instrument_id=1,
+                unlock_date=date(2026, 12, 18),
+                effective=QueryClock.pre_open(date(2026, 12, 17)),
+                reason="quantity",
+            ),
+        )
+    )
+
+
+@pytest.mark.integration
+def test_unlock_review_degrades_clean_refresh_until_explicit_clear(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    initial = writer.write_partition(
+        _UNLOCK, _unlock(100), options=LakeWriteOptions(unlock_review=_pending_review())
+    )
+    held = store.get_watermark(_UNLOCK)
+    assert held is not None
+    assert held.status == "degraded"
+    assert held.degraded_reason == "部分解禁股数或占比待核。"
+
+    same = writer.write_dataset_frame(
+        _UNLOCK,
+        _unlock(100),
+        options=LakeWriteOptions(merge_existing=True, run_id="same"),
+    )
+    assert same.lake_generation_id == initial.lake_generation_id
+    assert store.get_watermark(_UNLOCK) == held
+    changed = writer.write_dataset_frame(
+        _UNLOCK,
+        _unlock(120),
+        options=LakeWriteOptions(merge_existing=True, run_id="changed"),
+    )
+    assert changed.lake_generation_id > same.lake_generation_id
+    current = store.get_watermark(_UNLOCK)
+    assert current is not None
+    assert current.status == "degraded"
+    assert current.degraded_reason == held.degraded_reason
+    runs = {run.run_id: run for run in store.list_ingestion_runs(dataset_key=_UNLOCK)}
+    assert runs["same"].rows_written == 0
+    assert runs["changed"].rows_written == 1
+    for run in runs.values():
+        assert run.status == "degraded"
+        assert run.error_message == held.degraded_reason
+
+    cleared = writer.write_partition(
+        _UNLOCK,
+        _unlock(120),
+        options=LakeWriteOptions(unlock_review=UnlockReview(holds=())),
+    )
+    assert cleared.lake_generation_id > changed.lake_generation_id
+    ready = store.get_watermark(_UNLOCK)
+    assert ready is not None
+    assert ready.status == "ready"
+    assert ready.degraded_reason is None
+
+
+@pytest.mark.integration
+def test_unlock_review_keeps_only_current_source_issues_and_never_weakens_failure(
+    tmp_path: Path,
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    rows = _unlock(100)
+    writer.write_partition(
+        _UNLOCK,
+        rows,
+        options=LakeWriteOptions(
+            unlock_review=_pending_review(),
+            status="degraded",
+            degraded_reason="source_incomplete",
+        ),
+    )
+    partial = store.get_watermark(_UNLOCK)
+    assert partial is not None
+    assert partial.status == "degraded"
+    assert partial.degraded_reason == "source_incomplete; 部分解禁股数或占比待核。"
+
+    writer.write_partition(_UNLOCK, rows, merge_existing=True)
+    held = store.get_watermark(_UNLOCK)
+    assert held is not None
+    assert held.status == "degraded"
+    assert held.degraded_reason == "部分解禁股数或占比待核。"
+
+    writer.write_partition(
+        _UNLOCK,
+        rows,
+        merge_existing=True,
+        options=LakeWriteOptions(status="failed", degraded_reason="source_failed"),
+    )
+    failed = store.get_watermark(_UNLOCK)
+    assert failed is not None
+    assert failed.status == "failed"
+    assert failed.degraded_reason == "source_failed"
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 def test_unlock_late_revisions_close_all_rows_at_the_next_distinct_open(
@@ -655,6 +758,9 @@ def test_unlock_half_missing_is_neither_empty_nor_a_merge_base(
     writer = LakePartitionWriter(lake_root=root, catalog_store=store)
     with pytest.raises(LakeAlignmentContractError, match="解禁"):
         writer.write_partition(_UNLOCK, row, merge_existing=True)
+    if missing == "file":
+        with pytest.raises(LakeAlignmentContractError, match="解禁"):
+            writer.write_partition(_UNLOCK, row)
     assert first.path.is_file() == (missing == "catalog")
 
 

@@ -53,7 +53,7 @@ export function CockpitCandleDataWindow(props: {
 			data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
 			className={
 				inline
-					? "inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-2 whitespace-nowrap font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
+					? "inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 whitespace-nowrap font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
 					: "mb-1 flex items-center gap-x-2 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1 font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
 			}
 		>
@@ -129,7 +129,6 @@ export function CockpitReadoutToolbar(props: {
 	readonly activeReadout: Readout | null;
 	readonly activePriceBar: CockpitBar | undefined;
 	readonly asOf: ChartCockpitProps["asOf"];
-	readonly asOfIsDecisionClock: boolean;
 	readonly stale: boolean;
 	readonly gaps: readonly GapRange[];
 	readonly effectiveScaleMode: ChartScaleMode;
@@ -161,7 +160,6 @@ export function CockpitReadoutToolbar(props: {
 		activeReadout,
 		activePriceBar,
 		asOf,
-		asOfIsDecisionClock,
 		stale,
 		gaps,
 		effectiveScaleMode,
@@ -300,8 +298,8 @@ export function CockpitReadoutToolbar(props: {
 				)}
 			{asOf && (
 				<span className="inline-flex items-center gap-1.5">
-					{!asOfIsDecisionClock && <StaleIndicator isStale={stale} />}
-					<span className="tabular-nums">as_of {formatReadoutTime(asOf.time)}</span>
+					<StaleIndicator isStale={stale} />
+					<span className="tabular-nums">数据截至 {formatReadoutTime(asOf.time)}</span>
 				</span>
 			)}
 			{firstGap && (
@@ -310,7 +308,7 @@ export function CockpitReadoutToolbar(props: {
 					{formatReadoutTime(firstGap.from)} → {formatReadoutTime(firstGap.to)}
 				</span>
 			)}
-			<span className="ml-auto inline-flex shrink-0 flex-nowrap items-center gap-1.5">
+			<span className="ml-auto inline-flex max-w-full flex-wrap items-center justify-end gap-1.5">
 				<fieldset
 					aria-label="价格刻度模式"
 					data-testid={`chart-scale-mode-${chartId}`}

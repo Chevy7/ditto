@@ -326,6 +326,31 @@ class _HeatmapQuote(NamedTuple):
     adj_status: str | None
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _HeatmapInputs:
+    clock: QueryClock
+    generation: int
+    trade_date: date
+    quotes: pl.DataFrame
+    market_caps: pl.DataFrame
+    members: Mapping[int, tuple[str, str]]
+    flow: Mapping[str, float]
+    instruments: Mapping[int, InstrumentSummary]
+
+    def matches(self, other: _HeatmapInputs) -> bool:
+        # Compare the two one-day frames before materializing thousands of rows.
+        return (
+            self.generation == other.generation
+            and self.clock == other.clock
+            and self.trade_date == other.trade_date
+            and self.quotes.equals(other.quotes)
+            and self.market_caps.equals(other.market_caps)
+            and self.members == other.members
+            and self.flow == other.flow
+            and self.instruments == other.instruments
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class IndustryHeatmapConstituentView:
     """Single constituent cell inside an SW L1 industry heatmap block."""
@@ -594,6 +619,7 @@ class MarketsQueryFacade:
         self._catalog_store = catalog_store
         self._yields = MarketYieldReader(lake_query, reference_store, catalog_store)
         self._exchange = exchange
+        self._last_heatmap: tuple[_HeatmapInputs, IndustryHeatmapView] | None = None
 
     # ------------------------------------------------------------------
     # View 1: Global Macro Quadrants
@@ -1147,21 +1173,50 @@ class MarketsQueryFacade:
             end_date=trade_date,
         )
 
-        quote_by_id = {
-            iid: _HeatmapQuote(close, prev, amount, volume, suspended, adj)
-            for iid, close, prev, amount, volume, suspended, adj in day_eq.iter_rows()
-        }
-        circ_mv_by_id: dict[int, float] = {}
-        for iid, cmv in basic_df.iter_rows():
-            val = safe_float(cmv)
-            if val is not None:
-                circ_mv_by_id[int(iid)] = val
-
         member_by_id = self._latest_industry_membership(ind_df)
         flow_by_key = self._index_industry_flow(flow_df)
 
-        all_ids = sorted(set(quote_by_id) | set(member_by_id))
+        all_ids = sorted(
+            set(day_eq.get_column("instrument_id").to_list()) | set(member_by_id)
+        )
         meta_by_id = self._reference_store.get_instrument_summaries(all_ids)
+
+        # Both projections use the same complete ranking. Re-read the PIT inputs
+        # and reference names: a rename need not advance the lake generation.
+        inputs = _HeatmapInputs(
+            clock=resolved_clock,
+            generation=generation,
+            trade_date=trade_date,
+            quotes=day_eq,
+            market_caps=basic_df,
+            members=member_by_id,
+            flow=flow_by_key,
+            instruments=meta_by_id,
+        )
+        last = self._last_heatmap
+        if last is not None and last[0].matches(inputs):
+            view = last[1]
+        else:
+            view = self._assemble_heatmap(inputs, all_ids)
+        require_lake_generation(self._lake.latest_generation_id(), generation)
+        self._last_heatmap = inputs, view
+        if overview:
+            return replace(view, industries=_leading_industries(view.industries))
+        return view
+
+    def _assemble_heatmap(
+        self, inputs: _HeatmapInputs, all_ids: Sequence[int]
+    ) -> IndustryHeatmapView:
+        quote_rows = inputs.quotes.iter_rows()
+        quote_by_id = {
+            iid: _HeatmapQuote(close, prev, amount, volume, suspended, adj)
+            for iid, close, prev, amount, volume, suspended, adj in quote_rows
+        }
+        circ_mv_by_id: dict[int, float] = {}
+        for iid, cmv in inputs.market_caps.iter_rows():
+            val = safe_float(cmv)
+            if val is not None:
+                circ_mv_by_id[int(iid)] = val
 
         grouped: dict[tuple[str, str], list[IndustryHeatmapConstituentView]] = (
             defaultdict(list)
@@ -1169,17 +1224,17 @@ class MarketsQueryFacade:
         for iid in all_ids:
             constituent = self._build_heatmap_constituent(
                 instrument_id=iid,
-                meta=meta_by_id.get(iid),
+                meta=inputs.instruments.get(iid),
                 quote=quote_by_id.get(iid),
-                membership=member_by_id.get(iid),
+                membership=inputs.members.get(iid),
                 circ_mv=circ_mv_by_id.get(iid),
-                flow_by_key=flow_by_key,
+                flow_by_key=inputs.flow,
             )
             grouped[(constituent.industry_code, constituent.industry_name)].append(
                 constituent
             )
 
-        all_groups = self._assemble_heatmap_groups(grouped, flow_by_key)
+        all_groups = self._assemble_heatmap_groups(grouped, inputs.flow)
         formal_groups = tuple(
             g for g in all_groups if g.industry_code != _UNCLASSIFIED_CODE
         )
@@ -1218,18 +1273,14 @@ class MarketsQueryFacade:
         total_amount = sum(g.total_amount for g in all_groups)
         total_circ_mv = sum(g.total_circ_mv for g in all_groups)
         return IndustryHeatmapView(
-            lake_generation_id=require_lake_generation(
-                self._lake.latest_generation_id(), generation
-            ),
-            clock=resolved_clock,
+            lake_generation_id=inputs.generation,
+            clock=inputs.clock,
             data_available=bool(all_groups),
-            trade_date=trade_date,
+            trade_date=inputs.trade_date,
             total_amount=total_amount,
             total_circ_mv=total_circ_mv,
             formal_industry_count=len(formal_groups),
-            industries=_leading_industries(formal_groups)
-            if overview
-            else formal_groups,
+            industries=formal_groups,
             advancing_formal_count=advancing_formal,
             effective_formal_count=effective_formal,
             expected_formal_count=31,

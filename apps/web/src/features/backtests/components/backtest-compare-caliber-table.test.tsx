@@ -47,6 +47,7 @@ it.each(["historical", "session", "standalone", "automatic"])(
 			path: "/research/backtests",
 			component: () => (
 				<BacktestInlineCompare
+					slotOrder={runs.map((r) => r.runId)}
 					runs={runs}
 					caliber={{ state: "pending", notice: "正在核对报告口径…" }}
 					directCompareHref="/research/backtests/bt-001?tab=compare"

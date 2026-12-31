@@ -1,4 +1,4 @@
-import { type KeyboardEvent, lazy, Suspense, useRef, useState } from "react";
+import { type ComponentRef, type KeyboardEvent, lazy, Suspense, useRef, useState } from "react";
 import {
 	BrinsonAttributionChart,
 	DittoTable,
@@ -135,8 +135,27 @@ export function ReviewAttributionTab({
 	const [expandedVeto, setExpandedVeto] = useState<string | null>(null);
 	const trackRef = useRef<HTMLDivElement>(null);
 	const evidenceRef = useRef<HTMLElement>(null);
+	const tradeTableRef = useRef<ComponentRef<typeof DittoTable>>(null);
 	const firstCase = () => evidenceRef.current?.querySelector<HTMLElement>("[data-linked-case]");
-	const returnToTrack = (event: KeyboardEvent<HTMLElement>) => {
+	const navigateCase = (event: KeyboardEvent<HTMLElement>) => {
+		const tradeId = event.currentTarget.getAttribute("data-linked-case");
+		if (event.key === "ArrowDown" && tradeId) {
+			if (
+				event.defaultPrevented ||
+				event.nativeEvent.isComposing ||
+				event.nativeEvent.keyCode === 229 ||
+				event.ctrlKey ||
+				event.altKey ||
+				event.metaKey ||
+				event.shiftKey
+			)
+				return;
+			event.preventDefault();
+			if (!tradeTableRef.current?.focusRow(tradeId)) {
+				publishStatusHint("当前逐笔表中未找到这笔成交，请核对筛选条件");
+			}
+			return;
+		}
 		if (event.key !== "Escape" && !(event.key === "Tab" && event.shiftKey && event.currentTarget === firstCase()))
 			return;
 		if (!trackRef.current) return;
@@ -366,7 +385,9 @@ export function ReviewAttributionTab({
 			className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)"
 			onFocusCapture={({ target }) => {
 				if (target.hasAttribute("data-linked-case")) {
-					publishStatusHint(`${caseActions} · 个案中 Esc 返回当前步骤`);
+					publishStatusHint(
+						`${caseActions}${target.getAttribute("data-linked-case") ? " · ↓ 定位逐笔表本笔" : ""} · 个案中 Esc 返回当前步骤`,
+					);
 				} else if (target.closest('tr[aria-keyshortcuts="Enter"]')) {
 					publishStatusHint("↑↓ 切换成交 · Enter 回放");
 				}
@@ -411,7 +432,7 @@ export function ReviewAttributionTab({
 										aria-expanded={expandedVeto === id}
 										onClick={() => setExpandedVeto(expandedVeto === id ? null : id)}
 										data-linked-case=""
-										onKeyDown={returnToTrack}
+										onKeyDown={navigateCase}
 										className="w-full text-left cursor-pointer py-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 									>
 										{row ? (
@@ -460,8 +481,9 @@ export function ReviewAttributionTab({
 							<li key={tr.trade_id}>
 								<button
 									type="button"
-									data-linked-case=""
-									onKeyDown={returnToTrack}
+									data-linked-case={tr.trade_id}
+									aria-keyshortcuts="ArrowDown"
+									onKeyDown={navigateCase}
 									data-testid={`waterfall-evidence-case-${tr.trade_id}`}
 									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
 									className="flex w-full items-center justify-between gap-2 py-1 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
@@ -496,7 +518,9 @@ export function ReviewAttributionTab({
 				)}
 				<div className="flex flex-wrap items-center justify-end gap-2 text-(--text-tertiary)">
 					{caseActions && (
-						<span className="mr-auto text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</span>
+						<span className="mr-auto text-xs text-(--text-secondary)">
+							Tab 个案{evidenceRailTrades.length > 0 && " · ↓ 逐笔定位"} · Esc 回图
+						</span>
 					)}
 					<button
 						type="button"
@@ -527,6 +551,7 @@ export function ReviewAttributionTab({
 					)}
 				</div>
 				<DittoTable
+					ref={tradeTableRef}
 					tableId="review-trades-table"
 					className="[--density-cell-padding-x:4px]"
 					caption="周期逐笔交易复盘表"

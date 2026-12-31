@@ -23,19 +23,25 @@ from ditto_data.lake.calendar_fallback import (
 from ditto_data.lake.contracts import get_lake_field_contract
 from ditto_data.lake.corporate_events import (
     active_unlock_versions,
+    aggregate_share_float_by_unlock_date,
     enrich_event_lifecycle_columns,
 )
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.intervals import build_margin_eligibility_intervals
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.unlock_review import UnlockHold, UnlockReview
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.adapters.capital_corporate import (
     normalize_share_float_frame,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_kernel.lake_alignment import EvaluationSpine, EventWindowSpec
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    LakeAlignmentContractError,
+)
 from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -1862,3 +1868,236 @@ def test_unlock_missing_announcements_and_master_mapping_are_accounted_for(
     )
     assert unmapped_day.is_empty()
     assert pl.concat([unmapped_day, rows]).equals(rows)
+
+
+@pytest.mark.pit
+def test_denominator_review_preserves_original_unlock_conflicts(tmp_path: Path) -> None:
+    reference, writer, service = _build_env(tmp_path)
+    dataset = "corp_share_unlock_events"
+    first, next_day, review, unlock = (date(2026, 6, n) for n in (4, 5, 9, 15))
+    early, late = QueryClock.pre_open(review), QueryClock.post_close(review)
+    # Valid across two announcements, >100% on one, genuinely incomplete
+    # across two, and a corrected lot whose obsolete ratio must not count.
+    rows = enrich_event_lifecycle_columns(
+        dataset,
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 1, 2, 2, 3, 3, 4, 4, 4],
+                "ann_date": [
+                    first,
+                    next_day,
+                    first,
+                    first,
+                    first,
+                    next_day,
+                    first,
+                    next_day,
+                    first,
+                ],
+                "unlock_date": [unlock] * 9,
+                "holder_name": ["甲", "乙"] * 3 + ["甲", "甲", "乙"],
+                "share_type": ["首发"] * 9,
+                "unlock_shares": [100.0, 200.0] * 3 + [900.0, 100.0, 200.0],
+                "unlock_share_ratio": [
+                    0.01,
+                    0.02,
+                    0.60,
+                    0.41,
+                    None,
+                    0.02,
+                    0.99,
+                    0.01,
+                    0.02,
+                ],
+            }
+        ),
+        reference_store=reference,
+    )
+    ids = [1, 2, 3, 4]
+    holds = tuple(
+        UnlockHold(
+            instrument_id=i, unlock_date=unlock, effective=late, reason="denominator"
+        )
+        for i in ids
+    )
+    writer.write_partition(
+        dataset, rows, options=LakeWriteOptions(unlock_review=UnlockReview(holds=holds))
+    )
+    for clock, ratio in ((early, 0.03), (late, None), (early, 0.03)):
+        expected = [
+            (1, 300.0, ratio),
+            (2, None, None),
+            (3, None, None),
+            (4, 300.0, ratio),
+        ]
+        visible = service.query(dataset, clock=clock)
+        if clock == late:
+            assert visible["unlock_share_ratio"].null_count() == 9
+        daily = aggregate_share_float_by_unlock_date(
+            active_unlock_versions(visible, as_of=review)
+        )
+        upcoming = service.query_upcoming_unlocks(
+            clock=clock,
+            instrument_ids=ids,
+            available_since=first,
+            unlock_through=unlock,
+        )
+        for totals in (daily, upcoming):
+            assert (
+                totals.sort("instrument_id")
+                .select("instrument_id", "unlock_shares", "unlock_share_ratio")
+                .rows()
+                == expected
+            )
+
+
+@pytest.mark.pit
+def test_unlock_review_preserves_prior_clock_and_survives_refresh(
+    tmp_path: Path,
+) -> None:
+    reference, writer, service = _build_env(tmp_path)
+    dataset = "corp_share_unlock_events"
+    announcement, review, first, second = (date(2026, 6, n) for n in (5, 9, 15, 16))
+    rows = enrich_event_lifecycle_columns(
+        dataset,
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 1, 2, 3],
+                "ann_date": [announcement] * 4,
+                "unlock_date": [first, second, first, first],
+                "holder_name": ["甲"] * 4,
+                "share_type": ["首发"] * 4,
+                "unlock_shares": [500.0, 200.0, 120.0, 0.0],
+                "unlock_share_ratio": [0.05, 0.02, 0.06, 0.0],
+            }
+        ),
+        reference_store=reference,
+    )
+    writer.write_partition(dataset, rows)
+    early = QueryClock.pre_open(review)
+    late = QueryClock.post_close(review)
+    cols = ["instrument_id", "unlock_date", "unlock_shares", "unlock_share_ratio"]
+    raw = [
+        (1, first, 500.0, 0.05),
+        (1, second, 200.0, 0.02),
+        (2, first, 120.0, 0.06),
+        (3, first, 0.0, 0.0),
+    ]
+    limited = [(1, first, None, None), raw[1], (2, first, 120.0, None), raw[3]]
+    assert sorted(service.query(dataset, clock=late, columns=cols).rows()) == raw
+    next_open = QueryClock.pre_open(date(2026, 6, 10))
+    restriction = UnlockReview(
+        holds=(
+            UnlockHold(
+                instrument_id=1, unlock_date=first, effective=late, reason="quantity"
+            ),
+            UnlockHold(
+                instrument_id=2, unlock_date=first, effective=late, reason="denominator"
+            ),
+            UnlockHold(
+                instrument_id=1,
+                unlock_date=second,
+                effective=next_open,
+                reason="quantity",
+            ),
+        )
+    )
+    writer.write_partition(
+        dataset, rows, options=LakeWriteOptions(unlock_review=restriction)
+    )
+    delayed = [limited[0], (1, second, None, None), *limited[2:]]
+    for clock, expected in [
+        (late, limited),
+        (early, raw),
+        (next_open, delayed),
+        (late, limited),
+    ]:
+        assert (
+            sorted(service.query(dataset, clock=clock, columns=cols).rows()) == expected
+        )
+        assert (
+            sorted(
+                service.query_active_events(dataset, clock=clock, columns=cols).rows()
+            )
+            == expected
+        )
+    # A later query includes decisions from both sides of each review boundary.
+    for phase, expected in [
+        (ClockPhase.PRE_OPEN, [1, 1, 0]),
+        (ClockPhase.POST_CLOSE, [1, 0, 0]),
+    ]:
+        history = service.query_aligned(
+            dataset,
+            spine=EvaluationSpine(
+                frame=pl.DataFrame(
+                    {
+                        "instrument_id": [1] * 3,
+                        "trade_date": [date(2026, 6, n) for n in [8, 9, 10]],
+                    }
+                ),
+                decision_phase=phase,
+            ),
+            clock=QueryClock.post_close(date(2026, 6, 10)),
+            event_window=EventWindowSpec(
+                anchor_col="unlock_date",
+                offset_start=0,
+                offset_end=30,
+                filter_expr=pl.col("unlock_share_ratio") >= 0.05,
+                aggs=(("*", "count", "large"),),
+            ),
+        )
+        assert history["large"].to_list() == expected
+    # A hold never removes a visible event, even with consecutive decisions.
+    counts = service.query_aligned(
+        dataset,
+        spine=EvaluationSpine(
+            frame=pl.DataFrame(
+                {
+                    "instrument_id": [1, 1, 1, 2, 2, 3],
+                    "trade_date": [date(2026, 6, n) for n in (8, 9, 10, 8, 9, 9)],
+                }
+            ),
+            decision_phase=ClockPhase.POST_CLOSE,
+        ),
+        clock=QueryClock.post_close(date(2026, 6, 10)),
+        event_window=EventWindowSpec(
+            anchor_col="unlock_date",
+            offset_start=0,
+            offset_end=30,
+            aggs=(("*", "count", "events"), ("unlock_shares", "sum", "shares")),
+        ),
+    )
+    assert counts["events"].to_list() == [2, 2, 2, 1, 1, 1]
+    assert counts["shares"].to_list() == [700.0, 200.0, None, 120.0, 120.0, 0.0]
+    with pytest.raises(ValueError, match="full unlock partition"):
+        writer.write_partition(
+            dataset,
+            rows,
+            merge_existing=True,
+            options=LakeWriteOptions(unlock_review=UnlockReview(holds=())),
+        )
+    update = rows.filter(pl.col("instrument_id") == 2).with_columns(
+        pl.lit(130.0).alias("unlock_shares")
+    )
+    writer.write_partition(dataset, update, merge_existing=True)
+    upcoming = service.query_upcoming_unlocks(
+        clock=late,
+        instrument_ids=[1, 2, 3],
+        available_since=announcement,
+        unlock_through=second,
+    )
+    assert sorted(upcoming.select(cols).rows()) == [
+        limited[0],
+        raw[1],
+        (2, first, 130.0, None),
+        raw[3],
+    ]
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    "payload", ["", "{}", '{"holds":[{"reason":"unknown"}]}', '{"holds":[],"holds":[]}']
+)
+def test_unlock_review_rejects_invalid_receipts(payload: str) -> None:
+    with pytest.raises(LakeAlignmentContractError, match="复核记录无效"):
+        UnlockReview.decode(payload)

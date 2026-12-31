@@ -35,7 +35,7 @@ export function SnapshotSummary({
 	const unrealized = snapshot.valuation_complete ? formatMoney(snapshot.unrealized_pnl) : "未估值";
 	const metrics = showCashRatio
 		? ([
-				["合并总权益", formatMoney(snapshot.total_value)],
+				[snapshot.valuation_complete ? "合并总权益" : "合并成本合计", formatMoney(snapshot.total_value)],
 				["合并可用现金", formatMoney(snapshot.cash.available)],
 				["现金占比", cashRatioText],
 				["已实现盈亏", formatMoney(snapshot.realized_pnl)],
@@ -43,7 +43,7 @@ export function SnapshotSummary({
 				["累计费用", formatMoney(snapshot.total_fees)],
 			] as const)
 		: ([
-				["总资产", formatMoney(snapshot.total_value)],
+				[snapshot.valuation_complete ? "总资产" : "成本合计", formatMoney(snapshot.total_value)],
 				["可用现金", formatMoney(snapshot.cash.available)],
 				["已实现盈亏", formatMoney(snapshot.realized_pnl)],
 				["未实现盈亏", unrealized],
@@ -53,7 +53,7 @@ export function SnapshotSummary({
 		<section
 			aria-label="账户快照"
 			data-testid={testId}
-			className={`grid gap-3 border-y border-(--border-subtle) py-2.5 ${
+			className={`grid gap-3 border-y border-(--border-subtle) py-2 ${
 				showCashRatio ? "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
 			}`}
 		>

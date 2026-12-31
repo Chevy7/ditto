@@ -19,10 +19,9 @@ export function batchCashView({
 }) {
 	const sales = simulation?.leave_one_out_cash_options.filter((o) => o.side === "sell") ?? [];
 	const main = sales.length === 1 ? sales[0] : undefined;
-	const buys =
-		simulation?.leave_one_out_cash_options.filter(
-			(o) => o.side === "buy" && (o.fixed_confirmed_shares > 0 || o.removable_shares > 0),
-		).length ?? 0;
+	const included =
+		simulation?.leave_one_out_cash_options.filter((o) => o.fixed_confirmed_shares > 0 || o.removable_shares > 0) ?? [];
+	const buys = included.filter((o) => o.side === "buy").length;
 	const removed = batchLines.flatMap((line, i) => {
 		const item = batchItems[i];
 		return item?.exclude_unconfirmed_remaining ? [{ line, item }] : [];
@@ -88,7 +87,8 @@ export function batchCashView({
 				amount: Math.abs(option.cash_delta_if_removed),
 			});
 		const repeated = (counts.get(option.instrument_id) ?? 0) > 1;
-		return { name: repeated && line ? `${name} · ${line.strategy}` : name, legs };
+		const identity = repeated && line ? `${name} · ${line.strategy}` : name;
+		return { name: legs.length ? identity : `${identity} · 不计入`, legs };
 	});
 
 	// The preview may still include a fixed, confirmed but unbooked sale.
@@ -123,6 +123,7 @@ export function batchCashView({
 		focusRows: focusRows(),
 		cashOrigin,
 		executionScope,
+		includedCount: included.length,
 		after,
 		scope,
 		rows,

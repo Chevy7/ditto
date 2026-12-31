@@ -17,15 +17,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import polars as pl
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake._partition_integrity import (
     PartitionRevision,
+    partition_revision,
+    require_unlock_revision,
     verify_unlock_partition,
 )
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.unlock_review import UnlockReview
 
 __all__ = [
     "DEFAULT_HOT_TAIL_YEARS",
@@ -220,18 +224,34 @@ class LakeHotCache:
         *,
         years: tuple[int, ...] | None = None,
     ) -> pl.DataFrame:
-        """Return dataset DataFrame, incrementally reloading only changed partitions."""
+        """Without a decision clock, withhold all disputed measures."""
+        frame, review = self.read_snapshot(dataset_key, years=years, clock=None)
+        return review.apply(frame) if review else frame
+
+    def read_snapshot(
+        self,
+        dataset_key: str,
+        *,
+        years: tuple[int, ...] | None,
+        clock: QueryClock | None,
+    ) -> tuple[pl.DataFrame, UnlockReview | None]:
+        """Pin rows and restrictions before selecting applicable events."""
         spec = get_lake_dataset_spec(dataset_key)
         with self._lock:
             latest_gens: dict[str, int] | None = None
+            review = None
+            unlock_file = None
             if dataset_key == "corp_share_unlock_events":
                 entry = self._catalog_store.latest_partition_generation(
                     dataset_key, "all"
                 )
                 path = spec.partition_path(self._reader.lake_root, "all")
-                verify_unlock_partition(path, entry)
+                unlock_file = (path, partition_revision(path))
+                review = verify_unlock_partition(path, entry)
+                if review is not None and clock is not None:
+                    review = review.visible_at(clock)
                 if entry is None:
-                    return empty_lake_frame(dataset_key)
+                    return empty_lake_frame(dataset_key), None
                 latest_gens = {"all": entry.lake_generation_id}
                 disk_partitions = ("all",)
             else:
@@ -243,7 +263,7 @@ class LakeHotCache:
                 target_partitions = disk_partitions
 
             if not target_partitions:
-                return empty_lake_frame(dataset_key)
+                return empty_lake_frame(dataset_key), None
 
             if latest_gens is None:
                 latest_gens = self._catalog_store.partition_generations(dataset_key)
@@ -254,12 +274,14 @@ class LakeHotCache:
                 latest_gens=latest_gens,
                 partitioned_by_year=spec.partitioned_by_year,
             )
+            if unlock_file is not None:
+                require_unlock_revision(*unlock_file)
             if not frames:
-                return empty_lake_frame(dataset_key)
+                return empty_lake_frame(dataset_key), None
             if len(frames) == 1:
-                return frames[0]
+                return frames[0], review
             # Zero-copy chunked concat avoids doubling RAM for assembled views.
-            return pl.concat(frames, rechunk=False)
+            return pl.concat(frames, rechunk=False), review
 
     def invalidate(self, dataset_key: str | None = None) -> None:
         """Clear cached frames for one dataset or all datasets."""

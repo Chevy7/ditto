@@ -126,6 +126,7 @@ it.each([
 		commonWindowUnavailable: null,
 		comparison,
 	});
+	expect(record).toContain("# shared_window=未指定完整的共同起止日，区间收益留空");
 	expect(record).toContain(`# first_divergence=${status}`);
 	if (status === "incomparable_no_overlap") expect(record).toContain("币种冲突 USD CNY");
 	expect(record).toContain("v3.4 − v3.3");

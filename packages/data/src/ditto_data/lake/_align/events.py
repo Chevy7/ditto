@@ -32,6 +32,7 @@ from ditto_data.lake.corporate_events import (
 )
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec
+from ditto_data.lake.unlock_review import UnlockReview
 
 __all__ = ["align_events_to_spine", "prepare_active_events"]
 
@@ -539,6 +540,7 @@ def align_events_to_spine(
     ctx: AlignmentContext,
     *,
     event_window: EventWindowSpec[pl.Expr] | None,
+    review: UnlockReview | None = None,
 ) -> pl.DataFrame:
     """Align ``_events`` onto spine via event-side interval pre-intersection."""
     if event_window is None:
@@ -574,7 +576,7 @@ def align_events_to_spine(
         if not active_events.is_empty()
         else active_events
     )
-    if event_window.filter_expr is not None and not ev.is_empty():
+    if review is None and event_window.filter_expr is not None and not ev.is_empty():
         ev = ev.filter(event_window.filter_expr.fill_null(False))
     if ev.is_empty():
         return _empty_event_aligned_result(ctx, event_window, payload_cols, agg_schema)
@@ -582,6 +584,10 @@ def align_events_to_spine(
     ev_idx, grid_dates, by_entity = _prepare_event_window_ordinals(
         spec, ev, ctx=ctx, event_window=event_window
     )
+    if review is not None and not ev_idx.is_empty():
+        ev_idx = review.apply_to_windows(ev_idx, grid_dates, ctx.decision_phase)
+        if event_window.filter_expr is not None:
+            ev_idx = ev_idx.filter(event_window.filter_expr.fill_null(False))
     if ev_idx.is_empty():
         return _empty_event_aligned_result(ctx, event_window, payload_cols, agg_schema)
 

@@ -111,6 +111,9 @@ export function toComparisonCsv(
 		...(common
 			? [`# shared_window=${common.start} 至 ${common.end} · ${common.sessions} 个交易日 · ${commonWindowBasis}`]
 			: []),
+		...(evidence && !common && !evidence.commonWindowUnavailable
+			? ["# shared_window=未指定完整的共同起止日，区间收益留空"]
+			: []),
 		...(evidence?.commonWindowUnavailable ? [`# shared_window_unavailable=${evidence.commonWindowUnavailable}`] : []),
 		...(evidence?.comparison ? [`# ${divergenceRecord(evidence.comparison)}`] : []),
 		...(evidence?.pinnedDate ? [`# pinned_date=${evidence.pinnedDate}`] : []),

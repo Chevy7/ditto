@@ -865,7 +865,7 @@ describe("Reopening a dated signal", () => {
 				onlineManager.setOnline(online);
 			}
 			const conflict = await screen.findByTestId("signal-receipt-changed");
-			expect(conflict).toHaveTextContent("计划版本已变化（原回执 v1，当前 v2）");
+			expect(conflict).toHaveTextContent("计划版本已变化（进入时 v1，当前 v2）");
 			expect(conflict).toHaveTextContent("重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。");
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 			const check = screen.getByTestId("signals-pre-open-check-btn");
@@ -873,7 +873,7 @@ describe("Reopening a dated signal", () => {
 
 			await upsertSignalPlan({ ...plan, planned_shares: 600 });
 			await userEvent.click(within(conflict).getByRole("button", { name: "重读原笔" }));
-			await waitFor(() => expect(screen.getByTestId("signal-receipt-changed")).toHaveTextContent("原回执 v1，当前 v3"));
+			await waitFor(() => expect(screen.getByTestId("signal-receipt-changed")).toHaveTextContent("进入时 v1，当前 v3"));
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 			expect(screen.getByTestId("signal-fill-btn-sig-buy-smic")).toBeDisabled();
 
@@ -987,6 +987,7 @@ describe("Reopening a dated signal", () => {
 		[285108, 0, 4, false, "先买后余 ¥29,760.00", "当前范围 ¥72,520.00"],
 		[285108, 0, 2, false, "先买后余 ¥130,788.00", "当前范围 ¥173,548.00"],
 		[253038, 300, 4, true, "先买缺口 ¥2,310.00", "当前范围 · 试算可用 ¥29,760.00"],
+		[285108, 0, 2, true, "先买后余 ¥130,788.00", "当前范围 · 试算可用 ¥130,788.00"],
 		[285108, 0, 4, true, "先买后余 ¥29,760.00", "当前范围 · 试算可用 ¥29,760.00"],
 	] as const)(
 		"reads %i cash with %i pending and %i rows (exclude remaining=%s) before hypothetical sale proceeds",
@@ -1071,6 +1072,11 @@ describe("Reopening a dated signal", () => {
 			expect(panel).toHaveTextContent(pending ? /韦尔股份.*v2.*待登记 300 股/ : /韦尔股份.*v3.*已登记 300 股/);
 			expect(panel).toHaveTextContent(/账本可用.*先买.*当前范围/);
 			if (excluded) {
+				expect(panel).toHaveTextContent(`已勾选 ${count} 笔`);
+				expect(screen.getByTestId("shared-zero-cash-axis")).toHaveTextContent(
+					`按当前范围执行后 · 计入 ${pending ? count : count - 1} 笔`,
+				);
+				if (!pending) expect(scope).toHaveTextContent("韦尔股份卖出 · 不计入");
 				expect(screen.getByTestId("signals-save-batch-draft-btn")).toBeDisabled();
 				expect(panel).toHaveTextContent("已暂不计入 400 股");
 				expect(screen.getByTestId("batch-headline")).toHaveTextContent(pending ? / · 含假设卖款$/ : / · 不含假设卖款$/);
@@ -1378,7 +1384,7 @@ describe("Reopening a dated signal", () => {
 		expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("688981");
 		expect(screen.getByTestId("signal-batch-check-sig-buy-smic")).toBeChecked();
 		expect(screen.getByTestId("signal-batch-check-sig-exit-700")).not.toBeChecked();
-		await userEvent.click(screen.getByRole("button", { name: "查看全部信号" }));
+		await userEvent.click(screen.getByRole("button", { name: "查看当日全部信号" }));
 		expect(screen.queryByText(/待办已有变化/)).toBeNull();
 	});
 
@@ -1484,7 +1490,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 	it("keeps invalid fill quantities editable without calculating or confirming them and rechecks the booked remainder", async () => {
 		const user = userEvent.setup();
 		const signal = { ...EXIT_SIGNAL, signal_id: "sell-quantity", instrument_id: 771008, reference_price: 106.9 };
-		serveFillLedger("p-quantity", signal, [{ shares: 300, time: "10:15:00" }]);
+		serveFillLedger("p-quantity", signal, [{ shares: 300, time: "10:13:38" }]);
 		await upsertSignalPlan({
 			plan_id: "p-quantity",
 			account_id: "manual-a",
@@ -1527,6 +1533,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(panel).toHaveTextContent("若登记本笔草稿后余 400 股");
 		expect(within(panel).getByRole("table")).toHaveTextContent("¥32,070");
 		expect(within(panel).getByRole("link", { name: /风险/ }).getAttribute("href")).toContain("shares=300");
+		const time = within(panel).getByLabelText("分笔成交时刻");
+		fireEvent.change(time, { target: { value: "10:13:38" } });
 		await user.click(confirm);
 		await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toBeEnabled());
 		server.use(
@@ -1544,7 +1552,15 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		await user.click(retry);
 		await waitFor(() => expect(panel).toHaveTextContent("已登记 300 股，当前剩余 400 股"));
 		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("已核对登记回执"));
+		const receipt = within(panel).getByRole("group", { name: "上一笔登记回执" });
+		expect(receipt).toHaveTextContent(/已登记 300 股.*2026-10-15 10:13:38.*净额 ¥32,070.00/);
+		expect(input).toHaveValue(400);
+		expect(input).toHaveAccessibleDescription(/下一笔草稿 · 未确认/);
+		expect(time).toHaveValue("10:15:00");
+		expect(time).toHaveAccessibleDescription("下一笔草稿 · 未确认");
+		expect(within(panel).getByTestId("plan-book-leg-btn")).toBeDisabled();
 		assertInvalid("401", 400);
+		expect(receipt).toHaveTextContent("已登记 300 股");
 		edit("400");
 		expect(panel).toHaveTextContent("若登记本笔草稿后余 0 股");
 		expect(within(panel).getByRole("table")).toHaveTextContent("¥42,760");
@@ -1671,10 +1687,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 		// While leg #2 is confirmed_pending, "撤销第 1 笔登记" MUST be locked/disabled
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-undo-last-leg-btn")).toBeDisabled());
+		expect(execPanel).not.toHaveTextContent("下一笔草稿");
 
 		// Book leg #2 -> 600 booked, 100 remaining
 		await user.click(within(execPanel).getByTestId("plan-book-leg-btn"));
 		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 100 股"));
+		const lastReceipt = () => within(execPanel).getByRole("group", { name: "上一笔登记回执" });
+		expect(lastReceipt()).toHaveTextContent(/已登记 200 股.*10:40:00.*净额 ¥12,000.00/);
 
 		// Undo leg #2 -> immutable reversal returns restored draft (200 shares @ 10:40:00), back to 400 booked & preserves leg #1 10:15:00
 		const undoBtn = within(execPanel).getByTestId("plan-undo-last-leg-btn");
@@ -1684,6 +1703,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 		await waitFor(() => expect(execPanel).toHaveTextContent("当前剩余 300 股"));
 		expect(within(execPanel).getByLabelText("本笔成交股数")).toHaveValue(200);
+		expect(lastReceipt()).toHaveTextContent(/已登记 400 股.*10:15:00.*净额 ¥24,000.00/);
+		expect(within(execPanel).getByLabelText("分笔成交时刻")).toHaveValue("10:40:00");
 		expect(execPanel).toHaveTextContent("10:15:00");
 		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-book-leg-btn")).toBeEnabled());
@@ -2406,6 +2427,7 @@ it("keeps an unknown plan read out of the new-plan path and retries the same acc
 it.each([
 	["book", "other request"],
 	["book", "wrong signal"],
+	["book", "wrong settlement"],
 	["book", "wrong price"],
 	["book", "wrong net cash"],
 	["book", "leg price precision"],
@@ -2512,6 +2534,7 @@ it.each([
 										...event,
 										idempotency_key: !verified && (queued || mismatch === "other request") ? "other-request" : key,
 										...(!verified && mismatch === "wrong signal" ? { signal_id: "different" } : {}),
+										...(!verified && mismatch === "wrong settlement" ? { settlement_date: "2026-10-16" } : {}),
 										...(!verified && mismatch === "wrong price" ? { price: "60.0100" } : {}),
 										...(!verified && mismatch === "wrong net cash" ? { net_cash: "11999.99" } : {}),
 										...(!verified && mismatch === "missing fee" ? { fees: null } : {}),
@@ -2615,6 +2638,8 @@ it.each([
 		view = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
 		await waitFor(() => expect(screen.getByTestId("signal-plan-execution-panel")).toBeVisible());
 		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("原回执尚未核实");
+		expect(screen.queryByRole("group", { name: "上一笔登记回执" })).toBeNull();
+		expect(screen.queryByText("下一笔草稿 · 未确认")).toBeNull();
 		const verify = await screen.findByRole("button", { name: "核对回执" });
 		expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeDisabled();
 		expect(screen.getByTestId("plan-confirm-checkbox")).toHaveAttribute("aria-disabled", "true");
@@ -2625,11 +2650,21 @@ it.each([
 				`已核对${reversing ? "冲正" : "登记"}回执 ${event.event_id}`,
 			),
 		);
-		if (charged)
+		if (charged) {
 			expect(screen.getByTestId("signals-feedback")).toHaveTextContent("费用 ¥5.00 · 税额 ¥6.01 · 净额 ¥11988.99");
+			expect(screen.getByRole("group", { name: "上一笔登记回执" })).toHaveTextContent("净额 ¥11,988.99");
+		}
 		if (!queued) expect(screen.getByTestId("plan-undo-last-leg-btn")).toBeEnabled();
 		expect(screen.queryByRole("button", { name: "核对回执" })).toBeNull();
 		if (!queued) expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
+		if (mismatch === "wrong settlement" || mismatch === "wrong account" || mismatch === "wrong net cash") {
+			view.unmount();
+			verified = false;
+			render(<SignalsPage />, { wrapper: createWrapper() });
+			const receipt = await screen.findByRole("group", { name: "上一笔登记回执" });
+			expect(receipt).toHaveTextContent("账本净额待核");
+			expect(receipt).not.toHaveTextContent("¥");
+		}
 		if (reversing) {
 			expect(screen.getByTestId("plan-undo-last-leg-btn")).toHaveTextContent("撤销第 1 笔");
 			expect(screen.getByTestId("plan-draft-shares-input")).toHaveValue(200);

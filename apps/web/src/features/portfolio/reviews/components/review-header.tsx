@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { stepSelect } from "@/components/ui/select-navigation";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { splitCurrencyParts } from "@/lib/format-market";
 import { ConservationDetail } from "../../accounts/components/account-performance-strip";
@@ -104,6 +106,7 @@ export function ReviewHeader({
 	onOpenMarkdownModal,
 	onOpenBlindReplay,
 }: ReviewHeaderProps) {
+	const comparisonHelp = useId();
 	const conclusion = buildReviewConclusionHeadline(cockpit);
 	const performanceMetrics = mapReviewPerformanceMetrics(cockpit);
 	const cash = cockpit?.cash_identity;
@@ -310,15 +313,17 @@ export function ReviewHeader({
 					<span className="text-xs text-(--text-secondary)">按交易日复盘，包含事后补录与更正</span>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-1.5">
-					<span className="text-(--text-tertiary)">三轨对照：</span>
+				<div className="group/compare flex flex-wrap items-center gap-1.5">
+					<span className="text-(--text-tertiary)">三轨对照</span>
 					<select
 						aria-label="对照 Paper 账户"
+						aria-describedby={comparisonHelp}
+						onKeyDown={(event) => stepSelect(event, onComparePaperChange)}
 						value={comparePaperAccountId}
 						onChange={(e) => onComparePaperChange(e.currentTarget.value)}
 						className={SELECT_CLASS}
 					>
-						<option value="">对照 Paper：未指定</option>
+						<option value="">未指定 Paper 账户</option>
 						{paperAccountOptions.map((acc) => (
 							<option key={acc.account_id} value={acc.account_id}>
 								Paper · {acc.account_name}
@@ -327,11 +332,13 @@ export function ReviewHeader({
 					</select>
 					<select
 						aria-label="对照 Model 策略"
+						aria-describedby={comparisonHelp}
+						onKeyDown={(event) => stepSelect(event, onCompareStrategyChange)}
 						value={compareStrategyId}
 						onChange={(e) => onCompareStrategyChange(e.currentTarget.value)}
 						className={SELECT_CLASS}
 					>
-						<option value="">对照策略：未指定</option>
+						<option value="">未指定 Model 策略</option>
 						{selectableStrategyOptions.map((opt) => (
 							<option key={opt.strategyId} value={opt.strategyId}>
 								Model · {opt.name}
@@ -350,6 +357,12 @@ export function ReviewHeader({
 							</option>
 						))}
 					</select>
+					<span
+						id={comparisonHelp}
+						className="text-sm text-(--text-secondary) sr-only group-focus-within/compare:not-sr-only"
+					>
+						↑↓ 切换账户或策略 · ←→ 逐步读图
+					</span>
 				</div>
 			</div>
 
