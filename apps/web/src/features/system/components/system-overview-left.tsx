@@ -272,7 +272,10 @@ export function SystemOverviewLeft({
 									<span className="font-medium text-(--text-primary)">{useItem.label}</span>
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
-								<div className="w-full font-data tabular-nums wrap-anywhere text-(--text-tertiary)">
+								<div
+									title={formatReadinessDetail(health.current_clock, useItem)}
+									className="line-clamp-2 w-full font-data tabular-nums text-(--text-tertiary)"
+								>
 									{formatReadinessDetail(health.current_clock, useItem)}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
@@ -364,16 +367,20 @@ export function SystemOverviewLeft({
 													)}
 												</div>
 												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
-													<div className="truncate font-data text-xs text-(--status-warn-fg)">
-														异常：{wave.failed_datasets.join(", ")}
+													<div
+														title={wave.failed_datasets.join(", ")}
+														className="max-w-[240px] truncate font-data text-xs text-(--status-warn-fg)"
+													>
+														异常 {wave.failed_datasets.length} 表：{wave.failed_datasets.join(", ")}
 													</div>
 												)}
 												{wave.lagging_datasets && wave.lagging_datasets.length > 0 && (
 													<div
 														data-testid={`system-wave-lagging-${wave.wave}`}
-														className="truncate font-data text-xs text-(--text-warning)"
+														title={wave.lagging_datasets.join(", ")}
+														className="max-w-[240px] truncate font-data text-xs text-(--text-warning)"
 													>
-														滞后：{wave.lagging_datasets.join(", ")}
+														滞后 {wave.lagging_datasets.length} 表：{wave.lagging_datasets.join(", ")}
 													</div>
 												)}
 											</td>

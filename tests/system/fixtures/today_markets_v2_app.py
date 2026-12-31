@@ -923,7 +923,9 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
 
 
 def _seed_etfs(writer: LakePartitionWriter, open_days: list[date]) -> None:
-    series_days = [d for d in open_days if d <= D_CURR][-65:]
+    # Seed ETF bars through 2026-06-03 (prev_trading_day of _live_now=2026-06-04)
+    # so target_date=2026-06-03 has valid comparable ETF rows while P1 stays on D_CURR.
+    series_days = [d for d in open_days if d <= date(2026, 6, 3)][-65:]
     lag2_day = series_days[-3]
     etf_bar_rows: list[dict[str, object]] = []
     etf_nav_rows: list[dict[str, object]] = []

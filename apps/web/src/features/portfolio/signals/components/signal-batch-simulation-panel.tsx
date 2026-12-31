@@ -476,16 +476,21 @@ export function SignalBatchSimulationPanel({
 							];
 							// Collapse rows with identical cashAfter values (keeping scenario names & arithmetic)
 							// so the shared-zero axis stays compact without losing any scenario identity.
+							const anchorIds = new Set(["only-pending", "buys-first", "full-batch"]);
 							const grouped: SharedZeroCashAxisRow[] = [];
 							for (const item of rawRows) {
-								const existingIdx = grouped.findIndex(
-									(g) =>
-										g.canRemove !== false &&
-										item.canRemove !== false &&
-										!g.onAction &&
-										!item.onAction &&
-										Math.abs(g.cashAfter - item.cashAfter) < 0.005,
-								);
+								const isAnchor = anchorIds.has(item.id);
+								const existingIdx = isAnchor
+									? -1
+									: grouped.findIndex(
+											(g) =>
+												!anchorIds.has(g.id) &&
+												g.canRemove !== false &&
+												item.canRemove !== false &&
+												!g.onAction &&
+												!item.onAction &&
+												Math.abs(g.cashAfter - item.cashAfter) < 0.005,
+										);
 								if (existingIdx >= 0) {
 									const prev = grouped[existingIdx];
 									if (prev) {

@@ -29,7 +29,7 @@ const DEFAULT_CHART_WIDTH = 420;
 const PLOT_HEIGHT = 56;
 const PAD_LEFT = 24;
 const PAD_RIGHT = 24;
-const PAD_BOTTOM = 34;
+const PAD_BOTTOM = 30;
 
 function resolveFillToken(item: HoldingDecayBarItem): string {
 	if (item.emphasis === "warn") return "var(--status-warn-fg)";
