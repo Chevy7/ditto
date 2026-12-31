@@ -182,11 +182,16 @@ function SignalsPageSession({
 	}, [wb.factsPending, wb.factsError, wb.conflict, wb.originalForReview, signalsQuery.dataUpdatedAt]);
 
 	function selectRow(row: SignalQueueRow) {
-		wb.acceptLatest();
+		// Browsing/switching rows must NEVER implicitly accept a newer plan version.
 		wb.setSelectedSignalId(row.signal_id);
 		wb.clearServerSizeResult();
 		if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) wb.setFillDraft(null);
 	}
+	function acceptReviewedRow(row: SignalQueueRow) {
+		wb.acceptLatest();
+		selectRow(row);
+	}
+	const [activeDraftShares, setActiveDraftShares] = useState<number | null>(null);
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
@@ -459,6 +464,13 @@ function SignalsPageSession({
 										plannedShares={plan.progress.planned_shares}
 										bookedShares={plan.progress.booked_shares}
 										confirmedPendingShares={plan.progress.confirmed_pending_shares}
+										draftShares={
+											row.signal_id === selectedSignal?.signal_id &&
+											!plan.confirmed_pending &&
+											activeDraftShares != null
+												? activeDraftShares
+												: 0
+										}
 									/>
 									<span
 										data-testid={`signal-row-progress-${row.instrument_id}`}
@@ -660,7 +672,7 @@ function SignalsPageSession({
 						<div className="flex items-center gap-1.5 @max-[1210px]/queue:flex-col">
 							<Button
 								size="xs"
-								variant="default"
+								variant={row.signal_id === selectedSignal?.signal_id ? "default" : "outline"}
 								disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id)}
 								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 								data-testid={`signal-fill-btn-${row.signal_id}`}
@@ -706,11 +718,13 @@ function SignalsPageSession({
 			},
 		],
 		[
+			activeDraftShares,
 			batchSelectedIds,
 			batchBySignal,
 			getPlanForSignal,
 			isHistoricalReadOnly,
 			writesUnavailable,
+			selectedSignal?.signal_id,
 			wb.hasPendingReceipt,
 			wb.originalForReview,
 			wb.rowWriteBlocked,
@@ -923,19 +937,92 @@ function SignalsPageSession({
 				</p>
 			) : (
 				wb.conflict && (
-					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
-						{wb.conflict}。重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。
-						<button
-							type="button"
-							onClick={() => {
-								focusOriginalAfter.current = signalsQuery.dataUpdatedAt;
-								wb.retryFacts();
-							}}
-							className="min-h-6 text-(--text-link)"
-						>
-							重读原笔
-						</button>
-					</p>
+					<div
+						role="alert"
+						data-testid="signal-receipt-changed"
+						className="space-y-1 border-b border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-3 py-2 text-sm text-(--status-warn-fg)"
+					>
+						<p>{wb.conflict}。浏览、取消或切户均不会自动接纳新版，重读仅刷新数据。</p>
+						{wb.originalForReview &&
+							(() => {
+								const revPlan = getPlanForSignal(wb.originalForReview);
+								if (!revPlan) return null;
+								return (
+									<p className="font-tabular text-xs text-(--text-secondary)">
+										新旧对比：{wb.originalForReview.name}（{wb.originalForReview.ticker}）· 账户 {effectiveManualId} ·{" "}
+										原链接 v{receipt?.version ?? "?"} → 当前 v{revPlan.plan_version}（
+										{formatPlanProgressShort(revPlan.progress)}）
+									</p>
+								);
+							})()}
+						<div className="flex flex-wrap items-center gap-2 pt-0.5">
+							<button
+								type="button"
+								onClick={() => {
+									focusOriginalAfter.current = signalsQuery.dataUpdatedAt;
+									wb.retryFacts();
+								}}
+								className="min-h-6 rounded border border-(--border-default) bg-(--surface-panel-base) px-2 py-0.5 text-xs text-(--text-primary) hover:bg-(--interaction-hover-subtle-bg)"
+							>
+								重读原笔
+							</button>
+							{effectiveManualId &&
+								(router ? (
+									<Link
+										to="/portfolio/accounts"
+										search={{ tab: "manual", account_id: effectiveManualId, session_id: undefined }}
+										className="text-xs text-(--text-link) underline underline-offset-2"
+									>
+										查看新账
+									</Link>
+								) : (
+									<a
+										href={`/portfolio/accounts?tab=manual&account_id=${encodeURIComponent(effectiveManualId)}`}
+										className="text-xs text-(--text-link) underline underline-offset-2"
+									>
+										查看新账
+									</a>
+								))}
+							{wb.originalForReview &&
+								(() => {
+									const reviewRow = wb.originalForReview;
+									const revPlan = getPlanForSignal(reviewRow);
+									if (!revPlan) return null;
+									return (
+										<button
+											type="button"
+											data-testid="signal-accept-latest-version-btn"
+											onClick={() => {
+												wb.acceptLatest();
+												const acceptedOrigin = originFor(reviewRow);
+												const acceptedSearch = signalSearch({
+													...acceptedOrigin,
+													planId: revPlan.plan_id,
+													version: revPlan.plan_version,
+												});
+												wb.saveReview({
+													...acceptedOrigin,
+													planId: revPlan.plan_id,
+													version: revPlan.plan_version,
+												});
+												if (router) {
+													void router.navigate({
+														to: "/portfolio/signals",
+														search: acceptedSearch,
+														replace: true,
+														resetScroll: false,
+													});
+												}
+												wb.setSelectedSignalId(reviewRow.signal_id);
+											}}
+											className="min-h-6 rounded border border-(--brand-accent) bg-(--brand-accent-subtle) px-2 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+										>
+											接纳最新版本 v{revPlan.plan_version}
+										</button>
+									);
+								})()}
+						</div>
+					</div>
 				)
 			)}
 			{wb.pendingOnly && (
@@ -1075,11 +1162,10 @@ function SignalsPageSession({
 						activeRowKey={selectedSignal?.signal_id ?? null}
 						ref={signalTable}
 						onActiveRowChange={selectRow}
-						{...(wb.originalForReview ? { onEnterRow: selectRow } : {})}
+						{...(wb.originalForReview ? { onEnterRow: acceptReviewedRow } : {})}
 						onToggleQuickChart={(row, rowEl) => {
 							wb.setReturnFocusEl(rowEl);
 							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
-							wb.acceptLatest();
 							wb.setSelectedSignalId(row.signal_id);
 							wb.setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
 						}}
@@ -1226,6 +1312,7 @@ function SignalsPageSession({
 							}
 							writesUnavailable={writesUnavailable}
 							onOpenVeto={() => openVetoForRow(selectedSignal)}
+							onDraftSharesChange={setActiveDraftShares}
 							onOpen1RResize={() => {
 								const calculator = calcSectionRef.current;
 								if (!calculator) return;

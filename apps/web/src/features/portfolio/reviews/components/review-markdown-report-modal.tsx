@@ -147,6 +147,23 @@ export function ReviewMarkdownReportModal({
 						</div>
 					) : (
 						<>
+							{(!(report.opening_valuation_complete ?? true) || !(report.ending_valuation_complete ?? true)) && (
+								<div
+									role="status"
+									data-testid="review-markdown-valuation-pending"
+									className="rounded-(--radius-sm) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-3 py-2 text-(--status-warn-fg)"
+								>
+									端点持仓缺价，周期损益待核（现金流水守恒：{report.cash_reconciled ? "已核对" : "待核"}）
+									{report.missing_quote_instruments.length > 0
+										? ` · 缺价标的：${report.missing_quote_instruments.join("、")}`
+										: ""}
+								</div>
+							)}
+							{!(report.daily_valuation_complete ?? true) && (
+								<p role="status" className="text-(--status-warn-fg)">
+									逐日 TWR 缺日待核（区间内存在未估值交易日）。
+								</p>
+							)}
 							{report.sections_included.length > 0 && (
 								<div className="flex flex-wrap items-center gap-1.5">
 									<span className="text-(--color-foreground-secondary)">包含章节：</span>

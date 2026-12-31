@@ -121,6 +121,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
 	const [selection, setSelection] = useState<ReplaySelection | null>(null);
+	const [activeTradeId, setActiveTradeId] = useState<string | null>(null);
 	const replayCutoff = props.clockSyncFailed ? null : rc.replayCutoff;
 	const eligibleTrades = useMemo(
 		() =>
@@ -305,6 +306,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 
 	const openDailyReplay = useCallback(
 		(tradeId: string, trigger: HTMLElement | null) => {
+			setActiveTradeId(tradeId);
 			rc.tradeReplayReturnFocusRef.current = trigger;
 			rc.setSelectedTradeInitialPeriod("daily");
 			rc.setSelectedTradeId(tradeId);
@@ -346,12 +348,18 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				header: "净损益(元) / R",
 				numeric: true,
 				sortable: true,
-				accessor: (t) => t.net_pnl,
+				accessor: (t) => t.net_pnl ?? -Infinity,
 				render: (t) => (
 					<div className="grid justify-items-end">
-						<span className={t.net_pnl > 0 ? "text-(--market-up-fg)" : t.net_pnl < 0 ? "text-(--market-down-fg)" : ""}>
-							{fmtReviewSignedMoney(t.net_pnl)}
-						</span>
+						{t.net_pnl !== null ? (
+							<span
+								className={t.net_pnl > 0 ? "text-(--market-up-fg)" : t.net_pnl < 0 ? "text-(--market-down-fg)" : ""}
+							>
+								{fmtReviewSignedMoney(t.net_pnl)}
+							</span>
+						) : (
+							<span className="text-(--status-warn-fg)">待核</span>
+						)}
 						<span>{t.realized_r !== null ? `${t.realized_r >= 0 ? "+" : ""}${t.realized_r.toFixed(2)}R` : "—"}</span>
 					</div>
 				),
@@ -552,6 +560,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						onSelectStep={rc.setActiveWaterfallStepId}
 						activeWaterfallLeg={activeWaterfallLeg}
 						evidenceRailTrades={evidenceRailTrades}
+						activeTradeId={activeTradeId}
+						onActiveTradeChange={setActiveTradeId}
 						onOpenTradeReplay={openDailyReplay}
 						driftPaperAccountId={rc.driftPaperAccountId}
 						paperAccountsError={rc.paperAccountsQuery.isError}

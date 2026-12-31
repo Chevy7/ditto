@@ -130,7 +130,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		expect(screen.getByText("RUNNING")).toBeInTheDocument();
 		expect(screen.getByText("日终已平衡")).toBeInTheDocument();
 		expect(screen.getByText("limit_up_no_buy")).toBeInTheDocument();
@@ -399,7 +399,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		// 下单面与执行列表都以「人工条件模拟」命名当前模式（票 774）。
 		expect(screen.getAllByText("人工条件模拟").length).toBeGreaterThanOrEqual(2);
 		expect(screen.getByText(/收盘价、昨收、涨跌停、费用规则与行情快照 ID 全部由人工给定/u)).toBeInTheDocument();
@@ -430,7 +430,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		expect(screen.queryAllByText("人工条件模拟")).toHaveLength(0);
 		expect(screen.queryAllByText(/operator-snapshot/u)).toHaveLength(0);
 		expect(screen.getAllByText("ETF 受管交接").length).toBeGreaterThanOrEqual(2);
@@ -460,7 +460,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		expect(screen.getByText(/尚无执行记录；逐单来源将按回执 market\.source 标注。/u)).toBeInTheDocument();
 		expect(screen.queryByText(/模拟撮合产物/u)).not.toBeInTheDocument();
 	});
@@ -495,7 +495,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		// 每行按自身回执标注：第一笔人工给定，第二笔受管行情源。
 		expect(screen.getByText("人工给定 operator-snapshot")).toBeInTheDocument();
 		expect(screen.getByText("行情源 fuyao")).toBeInTheDocument();
@@ -639,7 +639,7 @@ describe("PaperAccountWorkspace", () => {
 			wrapper: createWrapper(),
 		});
 
-		await screen.findByText("PAPER 模拟账户");
+		await screen.findByText("PAPER");
 		expect(screen.getByText(/本会话由策略交接链创建并绑定已发布策略版本/u)).toBeInTheDocument();
 		// 策略交接会话沿用人工条件模拟路径：不声称行情核验，也不冒充 ETF 受管执行。
 		expect(screen.queryAllByText(/ETF 受管交接/u)).toHaveLength(0);

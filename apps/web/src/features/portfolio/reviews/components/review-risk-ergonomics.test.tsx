@@ -507,7 +507,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 		// Realized drawdown is "—" (insufficient observations), distinct from 120d simulated holdings risk
 		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent("—");
-		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent("5 日");
+		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent("5 / 20 日");
 		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("-6.40%");
 		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("现仓回推 120 日模拟");
 

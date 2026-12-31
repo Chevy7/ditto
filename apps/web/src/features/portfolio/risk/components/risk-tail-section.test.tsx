@@ -27,6 +27,9 @@ function buildOverview(dailyReturns: number[], sampleDays: number): PortfolioRis
 		funding_state: "funded_positive_cash",
 		ledger_event_count: 5,
 		ledger_hash: "mock-ledger-hash",
+		missing_price_instruments: [],
+		unclassified_industry_count: 0,
+		unclassified_industry_weight: 0,
 		realized_drawdown_min_days: 20,
 		realized_account_max_drawdown_rate: -0.06,
 		realized_account_observation_days: 90,
@@ -103,7 +106,7 @@ describe("RiskTailSection", () => {
 		expect(msg).toHaveTextContent(real);
 		expect(msg).toHaveTextContent(tail);
 		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent(value);
-		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent(`观测 ${days} 日 · 至少 20 日`);
+		expect(screen.getByTestId("risk-realized-drawdown")).toHaveTextContent(`观测 ${days} / 20 日`);
 	});
 
 	it("names the independent window, moment and adjustment limits", () => {
@@ -129,7 +132,7 @@ describe("RiskTailSection", () => {
 	it("renders real FatTailHistogram when backend provides >= 5 daily_return_rates", () => {
 		const returns = [-0.035, -0.022, -0.014, -0.008, -0.002, 0.003, 0.007, 0.012, 0.018, 0.025];
 		render(<RiskTailSection overview={buildOverview(Array.from({ length: 12 }, () => returns).flat(), 120)} />);
-		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("120 / 120 日");
+		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("120 / 120 段");
 		expect(screen.getByTestId("fat-tail-histogram")).toBeInTheDocument();
 		expect(screen.getByTestId("risk-crowding-alerts")).toHaveTextContent("高相关性集中");
 	});

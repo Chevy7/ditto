@@ -76,11 +76,11 @@ function industryRiskBadge(maxDays: number | null): { readonly label: string; re
 	};
 }
 
-type IndustryCoverage = IndustryLiquidityItemResponse & { covered: number; full: number };
+type IndustryCoverage = IndustryLiquidityItemResponse & { covered: number; full: number; sharePct: number | null };
 const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryCoverage>[] = [
 	{
 		id: "industry",
-		header: "申万一级行业",
+		header: "行业",
 		sticky: true,
 		alwaysVisible: true,
 		sortable: true,
@@ -88,32 +88,8 @@ const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryCoverage>[] = [
 		render: (row) => <span className="font-medium text-(--color-foreground)">{row.industry}</span>,
 	},
 	{
-		id: "position_count",
-		header: "有成交额 / 持仓",
-		numeric: true,
-		sortable: true,
-		accessor: (row) => row.position_count,
-		render: (row) => `${row.covered} / ${row.position_count} 只`,
-	},
-	{
-		id: "total_value",
-		header: "持仓市值",
-		numeric: true,
-		sortable: true,
-		accessor: (row) => row.total_position_value,
-		render: (row) => fmtMoneyInt(row.total_position_value),
-	},
-	{
-		id: "weighted_avg_days",
-		header: "加权退清天数",
-		numeric: true,
-		sortable: true,
-		accessor: (row) => row.weighted_avg_days ?? -1,
-		render: (row) => fmtDays(row.weighted_avg_days),
-	},
-	{
 		id: "max_days",
-		header: "最慢退清天数",
+		header: "最慢退清",
 		numeric: true,
 		sortable: true,
 		accessor: (row) => row.max_days ?? -1,
@@ -122,7 +98,7 @@ const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryCoverage>[] = [
 			if (row.full < row.position_count)
 				return (
 					<span>
-						{fmtDays(row.max_days)} · {row.covered ? "仅已覆盖部分" : "缺数据"}
+						{fmtDays(row.max_days)} · {row.covered ? "仅已覆盖" : "缺数据"}
 					</span>
 				);
 			return (
@@ -134,6 +110,22 @@ const INDUSTRY_DTL_COLUMNS: readonly DittoTableColumn<IndustryCoverage>[] = [
 				</span>
 			);
 		},
+	},
+	{
+		id: "weight",
+		header: "占比",
+		numeric: true,
+		sortable: true,
+		accessor: (row) => row.sharePct ?? row.total_position_value,
+		render: (row) => (row.sharePct !== null ? `${row.sharePct.toFixed(1)}%` : fmtMoneyInt(row.total_position_value)),
+	},
+	{
+		id: "position_count",
+		header: "覆盖",
+		numeric: true,
+		sortable: true,
+		accessor: (row) => row.position_count,
+		render: (row) => `${row.covered}/${row.position_count} 只`,
 	},
 ];
 
@@ -153,31 +145,8 @@ const HOLDING_DTL_COLUMNS: readonly DittoTableColumn<HoldingLiquidityItemRespons
 		),
 	},
 	{
-		id: "industry",
-		header: "申万行业",
-		sortable: true,
-		accessor: (row) => row.industry,
-		render: (row) => <span className="text-(--color-foreground-secondary)">{row.industry}</span>,
-	},
-	{
-		id: "position_value",
-		header: "持仓市值",
-		numeric: true,
-		sortable: true,
-		accessor: (row) => row.position_value,
-		render: (row) => fmtMoneyInt(row.position_value),
-	},
-	{
-		id: "adv_20_cny",
-		header: "日均成交额 · 样本",
-		numeric: true,
-		sortable: true,
-		accessor: (row) => row.adv_20_cny ?? -1,
-		render: (row) => `${fmtMoneyInt(row.adv_20_cny)} · ${row.adv_sample_days ?? "—"}/20 日`,
-	},
-	{
 		id: "days_to_liquidate",
-		header: "退清天数 (10% ADV)",
+		header: "退清",
 		numeric: true,
 		sortable: true,
 		accessor: (row) => row.days_to_liquidate ?? -1,
@@ -185,7 +154,7 @@ const HOLDING_DTL_COLUMNS: readonly DittoTableColumn<HoldingLiquidityItemRespons
 	},
 	{
 		id: "status",
-		header: "流动性评估",
+		header: "评估",
 		alwaysVisible: true,
 		render: (row) => {
 			if (row.status !== "missing_adv" && (row.adv_sample_days ?? 0) < 20)
@@ -194,13 +163,21 @@ const HOLDING_DTL_COLUMNS: readonly DittoTableColumn<HoldingLiquidityItemRespons
 			return (
 				<span
 					data-testid={`risk-dtl-status-${row.instrument_id}`}
-					className={`inline-flex items-center gap-1 rounded-(--radius-sm) border px-2 py-0.5 text-xs font-medium ${meta.cls}`}
+					className={`inline-flex items-center gap-1 rounded-(--radius-sm) border px-1.5 py-0.5 text-xs font-medium ${meta.cls}`}
 				>
 					<span aria-hidden="true">{meta.symbol}</span>
 					{meta.label}
 				</span>
 			);
 		},
+	},
+	{
+		id: "coverage",
+		header: "覆盖",
+		numeric: true,
+		sortable: true,
+		accessor: (row) => row.adv_sample_days ?? -1,
+		render: (row) => <span className="font-tabular text-xs">{row.adv_sample_days ?? "—"}/20 日</span>,
 	},
 ];
 
@@ -225,7 +202,12 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 			if (holding.adv_sample_days === liquidity.adv_window_days) counts.full++;
 			coverage.set(holding.industry, counts);
 		}
-		return liquidity.by_industry.map((row) => ({ ...row, ...(coverage.get(row.industry) ?? { covered: 0, full: 0 }) }));
+		const totalValue = liquidity.by_industry.reduce((sum, row) => sum + Math.max(0, row.total_position_value), 0);
+		return liquidity.by_industry.map((row) => ({
+			...row,
+			...(coverage.get(row.industry) ?? { covered: 0, full: 0 }),
+			sharePct: totalValue > 0 ? (row.total_position_value / totalValue) * 100 : null,
+		}));
 	}, [liquidity]);
 	const covered = liquidity?.holdings.filter((row) => row.days_to_liquidate != null).length ?? 0;
 	const complete = liquidity?.holdings.every(
@@ -401,6 +383,15 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 								rows={industries}
 								columns={INDUSTRY_DTL_COLUMNS}
 								getRowKey={(row) => row.industry}
+								renderExpandedRow={(row) => (
+									<div className="flex flex-wrap gap-x-6 gap-y-1 font-tabular text-xs text-(--color-foreground-secondary)">
+										<span>持仓市值：{fmtMoneyInt(row.total_position_value)}</span>
+										<span>加权退清天数：{fmtDays(row.weighted_avg_days)}</span>
+										<span>
+											覆盖：{row.covered}/{row.position_count} 只（满窗 {row.full} 只）
+										</span>
+									</div>
+								)}
 								showPresetBar={false}
 								emptyMessage="暂无行业退清天数汇总。"
 							/>
@@ -415,6 +406,15 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 								rows={liquidity.holdings}
 								columns={HOLDING_DTL_COLUMNS}
 								getRowKey={(row) => String(row.instrument_id)}
+								renderExpandedRow={(row) => (
+									<div className="flex flex-wrap gap-x-6 gap-y-1 font-tabular text-xs text-(--color-foreground-secondary)">
+										<span>申万行业：{row.industry}</span>
+										<span>持仓市值：{fmtMoneyInt(row.position_value)}</span>
+										<span>
+											日均成交额：{fmtMoneyInt(row.adv_20_cny)}（{row.adv_sample_days ?? "—"}/20 日）
+										</span>
+									</div>
+								)}
 								getRowClassName={(row) =>
 									row.status === "critical"
 										? "bg-(--risk-critical-bg)"

@@ -583,6 +583,7 @@ export function HomePage({
 					<TodayHeroBand
 						accountAction={accountNotice?.action ?? null}
 						accountPnl={vm.accountPnl}
+						activeClockDate={queueDate || null}
 						csi300ChangeRate={csi300?.changeRate ?? null}
 						queue={queue}
 						onOpenQueue={() => rememberQueue("today-signal-badge")}

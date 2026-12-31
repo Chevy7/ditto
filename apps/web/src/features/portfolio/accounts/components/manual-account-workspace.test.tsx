@@ -258,8 +258,7 @@ describe("ManualAccountWorkspace", () => {
 
 		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
 
-		await screen.findByText("MANUAL 手工实际账户");
-		expect(screen.getByText("只记录用户确认的实际账户事实")).toBeInTheDocument();
+		await screen.findByText("MANUAL");
 		// 快照可用现金与资金构成分解（推导期末/账面现金）三处同值（票 771）。
 		expect(screen.getAllByText("80,885.00")).toHaveLength(3);
 		expect(screen.getByText("资金构成与来源")).toBeInTheDocument();
@@ -1614,10 +1613,12 @@ describe("ManualAccountWorkspace", () => {
 		});
 		await screen.findByText("流水与数据完整性");
 
-		// Open rename -> cancel -> re-open -> fail -> retry succeed
-		await user.click(screen.getByTestId("manual-rename-account-btn"));
+		// Open rename from overflow menu -> cancel -> re-open -> fail -> retry succeed
+		await user.click(screen.getByTestId("manual-account-actions-menu"));
+		await user.click(await screen.findByTestId("manual-rename-account-btn"));
 		await user.click(screen.getByRole("button", { name: "取消" }));
-		await user.click(screen.getByTestId("manual-rename-account-btn"));
+		await user.click(screen.getByTestId("manual-account-actions-menu"));
+		await user.click(await screen.findByTestId("manual-rename-account-btn"));
 		const renameInput = screen.getByTestId("manual-rename-account-input");
 		await user.clear(renameInput);
 		await user.type(renameInput, "华泰核心实盘");

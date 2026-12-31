@@ -9,6 +9,7 @@ import {
 	type CockpitSubPane,
 	type CollisionPriceLabelSpec,
 	type OffsetBracketSpec,
+	type ReferenceLineSpec,
 } from "@/components/chart";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,10 +35,14 @@ function isoToUnix(iso: string): number {
 	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
 }
 
-function replayPrice(value: number) {
-	if (!Number.isFinite(value) || value <= 0) return "待核";
+function replayPrice(value: number | null | undefined) {
+	if (value == null || !Number.isFinite(value) || value <= 0) return "待核";
 	const cents = value.toFixed(2);
 	return Number(cents) === value ? cents : String(value);
+}
+
+function priceUnitForTicker(ticker: string): string {
+	return /^(?:5[0168]|15|16|18)\d{4}\./.test(ticker) ? "元/份" : "元/股";
 }
 
 function fmtSignedPct(val: number): string {
@@ -75,8 +80,11 @@ export function TradeReplayDrawer({
 	const fillPrice = isFill ? trade.fill_price : trade.entry_price;
 	const side = isFill ? trade.side : "buy";
 	const sideLabel = side === "sell" ? "卖出" : "买入";
-	const exitDay = isFill || !trade.is_closed || trade.exit_price <= 0 ? null : trade.exit_date;
+	const exitPrice = !isFill && trade.exit_price !== null && trade.exit_price > 0 ? trade.exit_price : null;
+	const exitDay = isFill || !trade.is_closed || exitPrice === null ? null : trade.exit_date;
 	const plannedStop = isFill ? null : trade.planned_stop;
+	const priceUnit = priceUnitForTicker(trade.ticker);
+	const fillSourceLabel = isFill ? "实盘成交" : trade.signal_id ? "关联信号成交" : "手工成交";
 	const drawerRef = useRef<HTMLElement>(null);
 	// Move focus off the initiating evidence button, whose own Escape returns to the waterfall.
 	useEffect(() => {
@@ -198,7 +206,8 @@ export function TradeReplayDrawer({
 					id: `${side}-minute-${trade.trade_id}`,
 					time: anchoredFillBarTime,
 					kind: side,
-					label: `${sideLabel} ${executedAt} @${replayPrice(fillPrice)}`,
+					// Date/direction anchor only: true price is drawn via off-axis label + ReferenceLineSpec.
+					label: `${sideLabel} ${executedAt}`,
 				});
 			}
 			return list;
@@ -218,14 +227,15 @@ export function TradeReplayDrawer({
 			id: `${side}-${trade.trade_id}`,
 			time: entryTime,
 			kind: side,
-			label: `${sideLabel} @${replayPrice(fillPrice)}`,
+			// Date/direction anchor only (no @price on bar marker so arrow y is never misread as fill price).
+			label: `${sideLabel}`,
 		});
 		if (!isFill && exitDay) {
 			list.push({
 				id: `sell-${trade.trade_id}`,
 				time: isoToUnix(exitDay),
 				kind: "sell",
-				label: `卖出 @${replayPrice(trade.exit_price)}`,
+				label: "卖出",
 			});
 		}
 		if (showSwing && overlayBundle) {
@@ -252,7 +262,6 @@ export function TradeReplayDrawer({
 		isFill,
 		exitDay,
 		fillDay,
-		fillPrice,
 	]);
 
 	const rawPriceZones = useMemo<readonly CockpitPriceZone[]>(() => {
@@ -348,29 +357,82 @@ export function TradeReplayDrawer({
 		return panes;
 	}, [mappedIntraday, moneyflowQuery.data, overlayBundle, showRvol, showSmartMoney]);
 
+	const tradeReferenceLines = useMemo<readonly ReferenceLineSpec[]>(() => {
+		const lines: ReferenceLineSpec[] = [...(mappedIntraday?.referenceLines ?? [])];
+		if (Number.isFinite(fillPrice) && fillPrice > 0) {
+			lines.push({
+				id: `trade-fill-line-${trade.trade_id}`,
+				price: fillPrice,
+				label: `${sideLabel}成交 ${replayPrice(fillPrice)} ${priceUnit}`,
+				color: "var(--action-primary-bg)",
+				lineStyle: "solid",
+			});
+		}
+		if (!isFill && exitDay && exitPrice !== null) {
+			lines.push({
+				id: `trade-exit-line-${trade.trade_id}`,
+				price: exitPrice,
+				label: `离场 ${replayPrice(exitPrice)} ${priceUnit}`,
+				color: "var(--status-warn-fg)",
+				lineStyle: "dashed",
+			});
+		}
+		if (plannedStop != null && Number.isFinite(plannedStop) && plannedStop > 0) {
+			lines.push({
+				id: `trade-stop-line-${trade.trade_id}`,
+				price: plannedStop,
+				label: `止损 ${replayPrice(plannedStop)} ${priceUnit}`,
+				color: "var(--status-danger-fg)",
+				lineStyle: "dashed",
+			});
+		}
+		return lines;
+	}, [
+		mappedIntraday?.referenceLines,
+		fillPrice,
+		trade.trade_id,
+		sideLabel,
+		priceUnit,
+		isFill,
+		exitDay,
+		exitPrice,
+		plannedStop,
+	]);
+
 	const tradePriceLabels = useMemo<readonly CollisionPriceLabelSpec[]>(() => {
 		const labels: CollisionPriceLabelSpec[] = [...(mappedIntraday?.priceLabels ?? [])];
 		labels.push({
 			id: "trade-fill",
-			label: "成交",
+			label: `${sideLabel}成交（原始成交价 · 未复权）`,
 			price: fillPrice,
-			valueText: replayPrice(fillPrice),
+			valueText: `${replayPrice(fillPrice)} ${priceUnit}`,
 			color: "var(--action-primary-bg)",
 			priority: INTRADAY_LABEL_PRIORITY.cost,
 			solid: true,
 		});
+		if (!isFill && exitDay && exitPrice !== null) {
+			labels.push({
+				id: "trade-exit",
+				label: "离场成交",
+				price: exitPrice,
+				valueText: `${replayPrice(exitPrice)} ${priceUnit}`,
+				color: "var(--status-warn-fg)",
+				priority: INTRADAY_LABEL_PRIORITY.cost,
+				solid: true,
+			});
+		}
 		if (plannedStop != null) {
 			labels.push({
 				id: "trade-stop",
 				label: "止损",
 				price: plannedStop,
-				valueText: plannedStop.toFixed(2),
+				valueText: `${plannedStop.toFixed(2)} ${priceUnit}`,
 				color: "var(--status-danger-fg)",
 				priority: INTRADAY_LABEL_PRIORITY.stop,
 			});
 		}
 		return labels;
-	}, [mappedIntraday?.priceLabels, fillPrice, plannedStop]);
+	}, [mappedIntraday?.priceLabels, sideLabel, fillPrice, priceUnit, isFill, exitDay, exitPrice, plannedStop]);
 
 	const tradeOffsetBracket = useMemo<OffsetBracketSpec | null>(() => {
 		// The minute window can begin before the fill day or midway through a session.
@@ -407,7 +469,7 @@ export function TradeReplayDrawer({
 		markers: rawMarkers,
 		priceZones: rawPriceZones,
 		subPanes: rawSubPanes,
-		referenceLines: mappedIntraday?.referenceLines ?? [],
+		referenceLines: tradeReferenceLines,
 		volumeProfile: intradayVolumeProfile,
 	});
 	const { stopReplay } = replay;
@@ -467,11 +529,13 @@ export function TradeReplayDrawer({
 					>
 						{isFill ? (
 							<>
-								{sideLabel} {fillDay} @{replayPrice(fillPrice)} · {trade.quantity} 股 · 单笔成交
+								{sideLabel} {fillDay} {replayPrice(fillPrice)} {priceUnit} · {trade.quantity} 股 · {fillSourceLabel} ·
+								原始成交价 · 未复权
 							</>
 						) : replay.replayActive && !replayRevealsExit ? (
 							<>
-								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {fillDay} @{replayPrice(fillPrice)}
+								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {fillDay} {replayPrice(fillPrice)}{" "}
+								{priceUnit}
 								{replayRunningExtremes
 									? ` · 截至当前 MAE ${fmtSignedPct(replayRunningExtremes.maePct)} · MFE ${fmtSignedPct(replayRunningExtremes.mfePct)}`
 									: " · 尚未到达入场日"}
@@ -479,13 +543,13 @@ export function TradeReplayDrawer({
 							</>
 						) : (
 							<>
-								入场 {fillDay} @{replayPrice(fillPrice)} · {trade.quantity} 股 ·{" "}
+								{fillSourceLabel} · 入场 {fillDay} {replayPrice(fillPrice)} {priceUnit} · {trade.quantity} 股 ·{" "}
 								{trade.is_closed
-									? exitDay
-										? `离场 ${exitDay} @${replayPrice(trade.exit_price)}`
+									? exitDay && exitPrice !== null
+										? `离场 ${exitDay} ${replayPrice(exitPrice)} ${priceUnit}`
 										: "离场日期或价格待核"
-									: `持仓中 · 估值 @${replayPrice(trade.exit_price)}`}{" "}
-								· MAE {trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
+									: `持仓未平${trade.mtm_valuation_complete && trade.exit_price !== null ? `（${trade.mtm_quote_date ? `${trade.mtm_quote_date} ` : ""}估值参考 ${replayPrice(trade.exit_price)} ${priceUnit}）` : trade.mtm_reference_price != null ? `（缺当日价 · 参考 ${replayPrice(trade.mtm_reference_price)} ${priceUnit}${trade.mtm_reference_quote_date ? ` ${trade.mtm_reference_quote_date}` : ""}）` : "（估值待核）"}`}{" "}
+								· 原始成交价 · 未复权 · MAE {trade.mae_rate !== null ? fmtSignedPct(trade.mae_rate) : "—"} · MFE{" "}
 								{trade.mfe_rate !== null ? fmtSignedPct(trade.mfe_rate) : "—"}
 								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
 								{trade.note ? ` · ${trade.note}` : " · 未记录理由"}

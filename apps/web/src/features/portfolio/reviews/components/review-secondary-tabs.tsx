@@ -290,7 +290,7 @@ export function ReviewTagsTab({
 									{tr.ticker} {tr.name} · {tr.entry_date}
 								</span>
 								<span className="inline-flex shrink-0 items-center gap-1.5 font-tabular text-(--text-secondary)">
-									<span>{fmtReviewSignedMoney(tr.net_pnl)}</span>
+									<span>{tr.net_pnl !== null ? fmtReviewSignedMoney(tr.net_pnl) : "待核"}</span>
 									<DittoIcon name="arrow-right" size={11} />
 								</span>
 							</button>
