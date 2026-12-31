@@ -351,7 +351,7 @@ def _evaluate_pre_open_micro_warnings(
     resolved_prev: float | None,
     resolved_limit: float,
 ) -> tuple[bool, float | None, bool, bool, tuple[str, ...]]:
-    """Evaluate 09:20 near up-limit, ETF unit_nav premium, and 1R stop gap."""
+    """Evaluate 09:20 near up-limit, ETF unit_nav premium, and stop gap."""
     extra_reasons: list[str] = []
     has_near_up_limit_warning = False
     if (
@@ -390,7 +390,7 @@ def _evaluate_pre_open_micro_warnings(
     ):
         has_gap_below_stop_loss_warning = True
         extra_reasons.append(
-            f"Auction price {resolved_open:.2f} gapped below 1R stop {stop_loss_px:.2f}"
+            f"竞价价格 {resolved_open:.2f} 跌破止损价 {stop_loss_px:.2f}"
         )
 
     return (

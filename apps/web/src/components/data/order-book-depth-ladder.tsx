@@ -54,7 +54,7 @@ export function OrderBookDepthLadder({
 	const spreadHigh = spreadBps !== null && spreadBps > 30;
 	const derivedWarnings: string[] = [...warningReasons];
 	if (ratioHigh && !derivedWarnings.some((r) => r.includes("25%"))) {
-		derivedWarnings.push(`计划金额占同侧 5 档深度 ${(orderToDepthRatio * 100).toFixed(1)}% (>25%)，建议拆单或挂限价`);
+		derivedWarnings.push(`计划金额占可成交 5 档深度 ${(orderToDepthRatio * 100).toFixed(1)}% (>25%)，建议拆单或挂限价`);
 	}
 	if (spreadHigh && !derivedWarnings.some((r) => r.includes("30 bps"))) {
 		derivedWarnings.push(`盘口买卖点差 ${spreadBps.toFixed(1)} bps (>30 bps)，注意冲击滑点`);
@@ -181,7 +181,7 @@ export function OrderBookDepthLadder({
 			{plannedOrderCny !== null && plannedOrderCny > 0 && (
 				<div className="mt-2 border-t border-(--border-subtle) pt-1.5 font-data text-xs text-(--text-tertiary)">
 					下单金额 ¥{fmtAmount(plannedOrderCny)}
-					{sameSideDepth5Cny !== null ? ` / 同侧 5 档 ¥${fmtAmount(sameSideDepth5Cny)}` : ""}
+					{sameSideDepth5Cny !== null ? ` / 可成交 5 档 ¥${fmtAmount(sameSideDepth5Cny)}` : ""}
 				</div>
 			)}
 		</section>

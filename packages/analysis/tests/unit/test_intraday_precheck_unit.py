@@ -267,3 +267,27 @@ def test_precheck_four_verdict_levels_and_0920_0925_trend() -> None:
     assert one_word.verdict == "halted_or_limit_blocked"
     assert one_word.is_limit_up_blocked is True
     assert one_word.is_one_word_limit is True
+
+
+def test_precheck_reports_actual_stop_without_implying_a_sizing_model() -> None:
+    warning = evaluate_pre_open_and_liquidity(
+        PreOpenEvaluationInput(
+            side="sell",
+            auction=AuctionSnapshotInput(
+                pre_close=10.00,
+                open_price=10.10,
+                open_volume_shares=100_000.0,
+                open_amount_cny=1_010_000.0,
+            ),
+            depth_quote=None,
+            prev_close=10.00,
+            atr_20=0.25,
+            adv_20_shares=2_000_000.0,
+            stop_loss_price=10.25,
+            is_suspended=False,
+            is_st=False,
+        )
+    )
+    assert warning.has_gap_below_stop_loss_warning
+    assert any("止损价 10.25" in r for r in warning.reasons)
+    assert all("1R" not in r for r in warning.reasons)

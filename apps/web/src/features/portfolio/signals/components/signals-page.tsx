@@ -139,7 +139,6 @@ function SignalsPageSession({
 		selectedSide,
 		getPlanForSignal,
 		liveQuotes,
-		liveMicro,
 		activeMicroItem,
 		activePlan,
 		plannedOrderCny,
@@ -151,7 +150,7 @@ function SignalsPageSession({
 		signalDate,
 		batchSelectedIds,
 		locallyVetoedSignalIds,
-		preOpenByInstrumentId,
+		preOpenBySignalId,
 		openFillDraftFromRow,
 		openVetoForRow,
 		toggleBatchSelection,
@@ -539,7 +538,7 @@ function SignalsPageSession({
 				id: "minefields",
 				header: "排雷与状态",
 				render: (row) => {
-					const precheck = preOpenByInstrumentId.get(row.instrument_id);
+					const precheck = preOpenBySignalId?.get(row.signal_id);
 					return (
 						<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-32">
 							{precheck && (
@@ -582,7 +581,7 @@ function SignalsPageSession({
 									data-testid={`signal-gap-stop-${row.instrument_id}`}
 									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)"
 								>
-									跳空破 1R 止损
+									跳空跌破止损价
 								</span>
 							)}
 							{(precheck?.overnight_minefields ?? []).map((mf) => (
@@ -704,7 +703,7 @@ function SignalsPageSession({
 			locallyVetoedSignalIds,
 			openFillDraftFromRow,
 			openVetoForRow,
-			preOpenByInstrumentId,
+			preOpenBySignalId,
 			router,
 			toggleBatchSelection,
 			unvetoMutation,
@@ -750,7 +749,12 @@ function SignalsPageSession({
 						<span className="text-(--status-danger-fg)">停牌拦截 {wb.preOpenResult.blocked_count}</span>
 					</div>
 					<span className="font-data text-(--text-tertiary)">
-						{wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback" ? "备用行情" : "盘前实时"} ·{" "}
+						{wb.preOpenResult.short_circuited
+							? "未取实时行情"
+							: wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback"
+								? "备用行情"
+								: "盘前实时"}{" "}
+						·{" "}
 						{wb.preOpenResult.market_session === "PRE_OPEN"
 							? "盘前竞价"
 							: wb.preOpenResult.market_session === "LIVE"
@@ -1224,14 +1228,10 @@ function SignalsPageSession({
 					<Accordion>
 						<AccordionItem value="auction-microstructure">
 							<AccordionTrigger>
-								{!isHistoricalReadOnly && (liveMicro.isActive || wb.checkedMicrostructure !== null) && activeMicroItem
-									? "竞价与盘口五档（默认收起，点击展开）"
-									: "竞价与盘口（默认收起）"}
+								{activeMicroItem ? "竞价与盘口五档（默认收起，点击展开）" : "竞价与盘口（默认收起）"}
 							</AccordionTrigger>
 							<AccordionContent>
-								{!isHistoricalReadOnly &&
-								(liveMicro.isActive || wb.checkedMicrostructure !== null) &&
-								activeMicroItem ? (
+								{activeMicroItem ? (
 									<OrderBookDepthLadder
 										buyLevels={activeMicroItem.buy_levels ?? []}
 										sellLevels={activeMicroItem.sell_levels ?? []}
@@ -1328,6 +1328,7 @@ function SignalsPageSession({
 				bookedCount={planCountsReady ? bookedCount : null}
 				minefieldCount={minefieldCount}
 				vetoCount={signalsQuery.data?.veto_count ?? null}
+				canPreOpen={wb.canPreOpen}
 				preOpenPending={wb.preOpenMutation.isPending}
 				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
 				dataLineageSummary={activeLineageEntry.summary}

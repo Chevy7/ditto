@@ -7,7 +7,7 @@ import { LotDiscretizationStrip } from "@/components/data";
 import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { adaptLotDiagnosticsToViewModel } from "../../api/signals";
+import { adaptLotDiagnosticsToViewModel, type PreOpenCheckRequest } from "../../api/signals";
 import { isAuctionAnomaly } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
@@ -212,11 +212,7 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 
 	it("shows fail-closed amber Wave 4 pending badge and lot discretization warning strip", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
-		const capturedPreOpenBodies: Array<{
-			readonly as_of_date?: string;
-			readonly strategy_id?: string | null;
-			readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
-		}> = [];
+		const capturedPreOpenBodies: PreOpenCheckRequest[] = [];
 		const capturedLotBodies: Array<{
 			readonly phase?: string;
 			readonly items?: ReadonlyArray<Record<string, unknown>>;
@@ -260,18 +256,13 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 					},
 				});
 			}),
-			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
-				capturedPreOpenBodies.push(
-					(await request.json()) as {
-						readonly as_of_date?: string;
-						readonly strategy_id?: string | null;
-						readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
-					},
-				);
+			http.post<never, PreOpenCheckRequest>("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				const body = await request.json();
+				capturedPreOpenBodies.push(body);
 				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "manual-main",
+						as_of_date: body.as_of_date,
+						account_id: body.account_id ?? null,
 						market_session: "AUCTION",
 						freshness_semantics: "live_eltdx",
 						short_circuited: false,
@@ -309,7 +300,7 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 								bid_depth_5_cny: 3_000_000,
 								ask_depth_5_cny: 3_000_000,
 								same_side_depth_5_cny: 3_000_000,
-								planned_order_cny: 50_000,
+								planned_order_cny: body.items[0]?.planned_order_cny ?? null,
 								order_to_depth_ratio: 0.016,
 								spread_bps: 2.0,
 								is_suspended: false,
@@ -382,7 +373,6 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 			bid_depth_5_cny: 3_000_000,
 			ask_depth_5_cny: 3_000_000,
 			same_side_depth_5_cny: 3_000_000,
-			planned_order_cny: 50_000,
 			order_to_depth_ratio: 0.016,
 			spread_bps: 2.0,
 			is_suspended: false,
@@ -433,11 +423,13 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/signals/pre-open-check", () =>
-				HttpResponse.json({
+			http.post<never, PreOpenCheckRequest>("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				const body = await request.json();
+
+				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "manual-main",
+						as_of_date: body.as_of_date,
+						account_id: body.account_id ?? null,
 						market_session: "AUCTION",
 						freshness_semantics: "live_eltdx",
 						short_circuited: false,
@@ -466,12 +458,11 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 								summary: "纳斯达克100 隔夜 -2.8%",
 							},
 						],
-						items: [precheckItem],
+						items: [{ ...precheckItem, planned_order_cny: body.items[0]?.planned_order_cny ?? null }],
 					},
-				}),
-			),
+				});
+			}),
 		);
-
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
 		await screen.findByTestId("signal-open-chart-1000001");

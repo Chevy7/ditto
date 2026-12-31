@@ -21,6 +21,7 @@ from ditto_application.processes.alerts import (
     IntradayStopBreachCandidate,
     PreopenAuctionAnomaly,
     TieredAlertService,
+    UpcomingCorporateEvent,
     WatchlistBreakoutCandidate,
     Wave2SignalSummary,
     evaluate_upcoming_corporate_events_3d,
@@ -105,6 +106,75 @@ def _make_service(
         clock=clock_fn,
     )
     return service, store, macos_calls, email_calls
+
+
+def _dual_channel_unlock(service: TieredAlertService) -> UpcomingCorporateEvent:
+    service.update_preferences(
+        [
+            AlertPreferenceUpdateItem(
+                rule_key="decision_upcoming_corporate_events_3d",
+                enabled=True,
+                macos_enabled=True,
+                email_enabled=True,
+                cooldown_minutes=0,
+            )
+        ]
+    )
+    return UpcomingCorporateEvent(
+        "600519.SH", "贵州茅台", "share_unlock", date(2026, 6, 16)
+    )
+
+
+def test_unlock_dedup_read_failure_does_not_strand_the_first_channel(
+    tmp_path: Path,
+) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    event = _dual_channel_unlock(service)
+    day = date(2026, 6, 12)
+    with patch.object(
+        store, "has_alert_dispatched_for_day", side_effect=[False, OSError("read")]
+    ):
+        with pytest.raises(OSError, match="read"):
+            service.notify_upcoming_corporate_events_3d(day, [event])
+    assert not calls
+    with patch.object(email_module.smtplib, "SMTP"):
+        (retry,) = service.notify_upcoming_corporate_events_3d(day, [event])
+    assert len(calls) == 1
+    assert set(retry.channel_results) == {"macos", "email"}
+
+
+def test_unlock_restart_before_email_does_not_repeat_recorded_desktop_notice(
+    tmp_path: Path,
+) -> None:
+    service, _, calls, _ = _make_service(tmp_path)
+    event = _dual_channel_unlock(service)
+    day = date(2026, 6, 12)
+    with patch.object(
+        email_module.smtplib, "SMTP", side_effect=SystemExit("interrupted")
+    ):
+        with pytest.raises(SystemExit, match="interrupted"):
+            service.notify_upcoming_corporate_events_3d(day, [event])
+    assert len(calls) == 1
+    reopened, _, repeated, _ = _make_service(tmp_path)
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        (retry,) = reopened.notify_upcoming_corporate_events_3d(day, [event])
+        smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+    assert not repeated
+    assert set(retry.channel_results) == {"email"}
+
+
+def test_unlock_log_failure_keeps_the_other_channel_independent(tmp_path: Path) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    event = _dual_channel_unlock(service)
+    day = date(2026, 6, 12)
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        with patch.object(
+            store, "record_alert_dispatch", side_effect=[OSError("write"), None]
+        ):
+            with pytest.raises(OSError, match="write"):
+                service.notify_upcoming_corporate_events_3d(day, [event])
+        smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+    assert len(calls) == 1
 
 
 def test_p0_ops_rules_default_to_dual_channel_with_cooldown_anti_storm(

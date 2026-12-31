@@ -280,7 +280,7 @@ def test_upstream_circuit_open_alert_rule_registered_and_dispatches(
     pool = SQLitePool(str(tmp_path / "ws.sqlite"))
     pref_store = SQLiteAlertPreferencesStore(pool)
     pref_store.init_schema()
-    sent: list[tuple[str, str]] = []
+    sent: list[tuple[str, str, str]] = []
 
     class _StubTransport:
         def channel_readiness(self) -> AlertChannelReadiness:
@@ -299,7 +299,7 @@ def test_upstream_circuit_open_alert_rule_registered_and_dispatches(
             sound: str | None = None,
         ) -> dict[str, ChannelDeliveryResult]:
             _ = level, subtitle, sound
-            sent.append((title, body))
+            sent.extend((channel, title, body) for channel in channels)
             return {
                 ch: ChannelDeliveryResult(channel=ch, ok=True, status="sent")
                 for ch in channels
@@ -333,8 +333,13 @@ def test_upstream_circuit_open_alert_rule_registered_and_dispatches(
     assert outcome.suppressed_reason is None
     assert outcome.channel_results["macos"].ok is True
     assert outcome.channel_results["email"].ok is True
-    assert len(sent) == 1
-    assert "tushare" in sent[0][0]
+    assert sorted(channel for channel, _, _ in sent) == ["email", "macos"]
+    assert sent[0][1:] == sent[1][1:]
+    assert "tushare" in sent[0][1]
+    assert sorted(row.channel for row in cat_store.list_alert_dispatch_log()) == [
+        "email",
+        "macos",
+    ]
 
 
 @pytest.mark.integration
