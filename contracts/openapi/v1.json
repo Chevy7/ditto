@@ -7363,8 +7363,18 @@
             "title": "Account Kind",
             "type": "string"
           },
+          "cash_reconciled": {
+            "default": true,
+            "title": "Cash Reconciled",
+            "type": "boolean"
+          },
           "conservation": {
             "$ref": "#/components/schemas/SevenTermEquityConservationResponse"
+          },
+          "daily_valuation_complete": {
+            "default": true,
+            "title": "Daily Valuation Complete",
+            "type": "boolean"
           },
           "data_generation": {
             "title": "Data Generation",
@@ -7379,6 +7389,11 @@
             "title": "Ending Ledger Hash",
             "type": "string"
           },
+          "ending_valuation_complete": {
+            "default": true,
+            "title": "Ending Valuation Complete",
+            "type": "boolean"
+          },
           "ending_valuations": {
             "items": {
               "$ref": "#/components/schemas/EndingPositionValuationResponse"
@@ -7390,6 +7405,22 @@
             "title": "Ledger Hash",
             "type": "string"
           },
+          "missing_ending_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Ending Instruments",
+            "type": "array"
+          },
+          "missing_opening_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Opening Instruments",
+            "type": "array"
+          },
           "mwr_xirr_rate": {
             "anyOf": [
               {
@@ -7400,6 +7431,11 @@
               }
             ],
             "title": "Mwr Xirr Rate"
+          },
+          "opening_valuation_complete": {
+            "default": true,
+            "title": "Opening Valuation Complete",
+            "type": "boolean"
           },
           "start_date": {
             "format": "date",
@@ -7420,6 +7456,11 @@
           "valuation_end_date": {
             "format": "date",
             "title": "Valuation End Date",
+            "type": "string"
+          },
+          "valuation_status": {
+            "default": "complete",
+            "title": "Valuation Status",
             "type": "string"
           }
         },
@@ -9323,6 +9364,17 @@
           "summary_sentence": {
             "title": "Summary Sentence",
             "type": "string"
+          },
+          "unexplained_return_diff_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unexplained Return Diff Pp"
           }
         },
         "required": [
@@ -13501,37 +13553,100 @@
       "CashIdentitySummaryResponse": {
         "description": "Weekly Review B / Capital Bar A identity (opening + inflow + pnl = ending).",
         "properties": {
+          "cash_reconciled": {
+            "default": true,
+            "title": "Cash Reconciled",
+            "type": "boolean"
+          },
+          "daily_valuation_complete": {
+            "default": true,
+            "title": "Daily Valuation Complete",
+            "type": "boolean"
+          },
           "discrepancy": {
-            "title": "Discrepancy",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy"
           },
           "ending_equity": {
-            "title": "Ending Equity",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending Equity"
+          },
+          "ending_valuation_complete": {
+            "default": true,
+            "title": "Ending Valuation Complete",
+            "type": "boolean"
           },
           "is_zero_change": {
             "title": "Is Zero Change",
             "type": "boolean"
+          },
+          "missing_quote_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Quote Instruments",
+            "type": "array"
           },
           "net_external_inflow": {
             "title": "Net External Inflow",
             "type": "number"
           },
           "net_pnl_after_fees": {
-            "title": "Net Pnl After Fees",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl After Fees"
           },
           "opening_equity": {
-            "title": "Opening Equity",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Equity"
+          },
+          "opening_valuation_complete": {
+            "default": true,
+            "title": "Opening Valuation Complete",
+            "type": "boolean"
           },
           "reconciles": {
             "title": "Reconciles",
             "type": "boolean"
           },
           "total_change": {
-            "title": "Total Change",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Change"
           }
         },
         "required": [
@@ -20116,6 +20231,86 @@
         "title": "ETFCandidateResponse",
         "type": "object"
       },
+      "ETFExcludedItemResponse": {
+        "description": "Inspectable ETF candidate excluded from ranking with exact reasons.",
+        "properties": {
+          "change_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Rate"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "exclusion_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclusion Reasons",
+            "type": "array"
+          },
+          "first_exclusion_reason": {
+            "title": "First Exclusion Reason",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "return_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 20D"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ticker",
+          "name",
+          "first_exclusion_reason"
+        ],
+        "title": "ETFExcludedItemResponse",
+        "type": "object"
+      },
       "ETFFieldResponse": {
         "description": "One ETF comparison field and its source and availability.",
         "properties": {
@@ -20553,6 +20748,12 @@
       "ETFRotationResponse": {
         "description": "Full bucket counts, with only the six leading ETFs in the overview.",
         "properties": {
+          "category_eligible_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Category Eligible Count",
+            "type": "integer"
+          },
           "clock": {
             "anyOf": [
               {
@@ -20571,6 +20772,20 @@
           "data_available": {
             "title": "Data Available",
             "type": "boolean"
+          },
+          "excluded_items": {
+            "items": {
+              "$ref": "#/components/schemas/ETFExcludedItemResponse"
+            },
+            "title": "Excluded Items",
+            "type": "array"
+          },
+          "exclusion_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Exclusion Counts",
+            "type": "object"
           },
           "groups": {
             "items": {
@@ -20591,6 +20806,13 @@
             ],
             "title": "Lake Generation Id"
           },
+          "metric_eligible_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Metric Eligible Counts",
+            "type": "object"
+          },
           "projection": {
             "enum": [
               "full",
@@ -20598,6 +20820,35 @@
             ],
             "title": "Projection",
             "type": "string"
+          },
+          "ranked_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Ranked Count",
+            "type": "integer"
+          },
+          "raw_candidate_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Raw Candidate Count",
+            "type": "integer"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          },
+          "target_date_eligible_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Target Date Eligible Count",
+            "type": "integer"
           },
           "trade_date": {
             "anyOf": [
@@ -20848,7 +21099,7 @@
         "type": "object"
       },
       "EndingPositionValuationResponse": {
-        "description": "End position value. Missing close date and price indicate cost valuation.",
+        "description": "End position value. Missing quote leaves market_value null and cost separate.",
         "properties": {
           "close_date": {
             "anyOf": [
@@ -20874,13 +21125,61 @@
             ],
             "title": "Close Price"
           },
+          "cost_basis_value": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis Value"
+          },
           "instrument_id": {
             "title": "Instrument Id",
             "type": "integer"
           },
           "market_value": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Market Value",
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value"
+          },
+          "reference_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Price"
+          },
+          "reference_quote_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Quote Date"
+          },
+          "valuation_status": {
+            "default": "missing_quote",
+            "title": "Valuation Status",
             "type": "string"
           }
         },
@@ -36072,6 +36371,14 @@
             "title": "Ledger Hash",
             "type": "string"
           },
+          "missing_price_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Price Instruments",
+            "type": "array"
+          },
           "positions": {
             "items": {
               "$ref": "#/components/schemas/PortfolioPositionSnapshotResponse"
@@ -36102,6 +36409,17 @@
           "valuation_complete": {
             "title": "Valuation Complete",
             "type": "boolean"
+          },
+          "valuation_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Date"
           }
         },
         "required": [
@@ -37744,10 +38062,44 @@
             "title": "Quantity",
             "type": "string"
           },
+          "quote_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Date"
+          },
           "realized_pnl": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Realized Pnl",
             "type": "string"
+          },
+          "reference_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Price"
+          },
+          "reference_quote_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Quote Date"
           },
           "total_fees": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -37758,6 +38110,17 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Unrealized Pnl",
             "type": "string"
+          },
+          "valuation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Status"
           }
         },
         "required": [
@@ -37785,6 +38148,7 @@
             "enum": [
               "missing_account",
               "empty_positions",
+              "missing_valuation",
               "insufficient_history",
               "ready"
             ],
@@ -37868,8 +38232,15 @@
             "type": "string"
           },
           "hhi": {
-            "title": "Hhi",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hhi"
           },
           "industry_exposures": {
             "items": {
@@ -37925,6 +38296,14 @@
             ],
             "title": "Max Drawdown Rate"
           },
+          "missing_price_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Price Instruments",
+            "type": "array"
+          },
           "phase": {
             "enum": [
               "PRE_OPEN",
@@ -37964,20 +38343,64 @@
             "type": "string"
           },
           "top1_weight": {
-            "title": "Top1 Weight",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top1 Weight"
           },
           "top3_weight": {
-            "title": "Top3 Weight",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top3 Weight"
           },
           "top5_weight": {
-            "title": "Top5 Weight",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top5 Weight"
           },
           "total_equity": {
-            "title": "Total Equity",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Equity"
+          },
+          "unclassified_industry_count": {
+            "default": 0,
+            "title": "Unclassified Industry Count",
+            "type": "integer"
+          },
+          "unclassified_industry_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclassified Industry Weight"
           },
           "var_95_daily_rate": {
             "anyOf": [
@@ -38539,6 +38962,14 @@
             "title": "Ledger Hash",
             "type": "string"
           },
+          "missing_price_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Price Instruments",
+            "type": "array"
+          },
           "positions": {
             "items": {
               "$ref": "#/components/schemas/PortfolioPositionSnapshotResponse"
@@ -38569,6 +39000,17 @@
           "valuation_complete": {
             "title": "Valuation Complete",
             "type": "boolean"
+          },
+          "valuation_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Date"
           }
         },
         "required": [
@@ -41113,6 +41555,17 @@
             "title": "Ann Date",
             "type": "string"
           },
+          "disclosure_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclosure Status"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -41123,6 +41576,17 @@
               }
             ],
             "title": "End Date"
+          },
+          "event_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Key"
           },
           "exp_date": {
             "anyOf": [
@@ -41890,13 +42354,40 @@
           "cash_identity": {
             "$ref": "#/components/schemas/CashIdentitySummaryResponse"
           },
+          "cash_reconciled": {
+            "default": true,
+            "title": "Cash Reconciled",
+            "type": "boolean"
+          },
           "comparability": {
             "$ref": "#/components/schemas/ReviewComparabilityResponse"
+          },
+          "daily_valuation_complete": {
+            "default": true,
+            "title": "Daily Valuation Complete",
+            "type": "boolean"
           },
           "end_date": {
             "format": "date",
             "title": "End Date",
             "type": "string"
+          },
+          "ending_quote_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending Quote Date"
+          },
+          "ending_valuation_complete": {
+            "default": true,
+            "title": "Ending Valuation Complete",
+            "type": "boolean"
           },
           "equity_conservation": {
             "anyOf": [
@@ -41913,6 +42404,14 @@
             "title": "Mae Mfe Sample Count",
             "type": "integer"
           },
+          "missing_quote_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Quote Instruments",
+            "type": "array"
+          },
           "mwr_xirr_rate": {
             "anyOf": [
               {
@@ -41924,6 +42423,23 @@
             ],
             "title": "Mwr Xirr Rate"
           },
+          "opening_quote_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Quote Date"
+          },
+          "opening_valuation_complete": {
+            "default": true,
+            "title": "Opening Valuation Complete",
+            "type": "boolean"
+          },
           "plan_deviations": {
             "items": {
               "$ref": "#/components/schemas/PlanDeviationItemResponse"
@@ -41933,6 +42449,11 @@
           },
           "r_sample_count": {
             "title": "R Sample Count",
+            "type": "integer"
+          },
+          "required_position_count": {
+            "default": 0,
+            "title": "Required Position Count",
             "type": "integer"
           },
           "segment_returns": {
@@ -41978,6 +42499,11 @@
               }
             ],
             "title": "Twr Rate"
+          },
+          "valued_position_count": {
+            "default": 0,
+            "title": "Valued Position Count",
+            "type": "integer"
           },
           "veto_records": {
             "default": [],
@@ -42067,10 +42593,25 @@
             "title": "Account Id",
             "type": "string"
           },
+          "cash_reconciled": {
+            "default": true,
+            "title": "Cash Reconciled",
+            "type": "boolean"
+          },
+          "daily_valuation_complete": {
+            "default": true,
+            "title": "Daily Valuation Complete",
+            "type": "boolean"
+          },
           "end_date": {
             "format": "date",
             "title": "End Date",
             "type": "string"
+          },
+          "ending_valuation_complete": {
+            "default": true,
+            "title": "Ending Valuation Complete",
+            "type": "boolean"
           },
           "filename": {
             "title": "Filename",
@@ -42079,6 +42620,19 @@
           "markdown": {
             "title": "Markdown",
             "type": "string"
+          },
+          "missing_quote_instruments": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Quote Instruments",
+            "type": "array"
+          },
+          "opening_valuation_complete": {
+            "default": true,
+            "title": "Opening Valuation Complete",
+            "type": "boolean"
           },
           "sections_included": {
             "items": {
@@ -43850,6 +44404,7 @@
           },
           "status": {
             "enum": [
+              "no_watched_rules",
               "waiting_close",
               "no_comparable_prior",
               "no_changes",
@@ -44709,6 +45264,11 @@
       "SevenTermEquityConservationResponse": {
         "description": "Exact 7-term Decimal equity conservation identity (residual == 0.00).",
         "properties": {
+          "cash_reconciled": {
+            "default": true,
+            "title": "Cash Reconciled",
+            "type": "boolean"
+          },
           "discrepancy_sources": {
             "default": [],
             "items": {
@@ -44730,6 +45290,11 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Ending Equity",
             "type": "string"
+          },
+          "ending_valuation_complete": {
+            "default": true,
+            "title": "Ending Valuation Complete",
+            "type": "boolean"
           },
           "expected_ending_equity": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -44753,6 +45318,11 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Opening Equity",
             "type": "string"
+          },
+          "opening_valuation_complete": {
+            "default": true,
+            "title": "Opening Valuation Complete",
+            "type": "boolean"
           },
           "pretax_cash_dividends": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -50243,8 +50813,15 @@
             "title": "Exit Date"
           },
           "exit_price": {
-            "title": "Exit Price",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -50320,13 +50897,60 @@
             ],
             "title": "Mfe Rate"
           },
+          "mtm_quote_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mtm Quote Date"
+          },
+          "mtm_reference_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mtm Reference Price"
+          },
+          "mtm_reference_quote_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mtm Reference Quote Date"
+          },
+          "mtm_valuation_complete": {
+            "default": true,
+            "title": "Mtm Valuation Complete",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
           "net_pnl": {
-            "title": "Net Pnl",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
           },
           "note": {
             "default": "",
@@ -50371,8 +50995,15 @@
             "title": "Realized R"
           },
           "return_rate": {
-            "title": "Return Rate",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Rate"
           },
           "risk_1r": {
             "anyOf": [
@@ -52037,6 +52668,13 @@
             "title": "Label",
             "type": "string"
           },
+          "lagging_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lagging Datasets",
+            "type": "array"
+          },
           "latest_available_date": {
             "anyOf": [
               {
@@ -52077,11 +52715,23 @@
             "enum": [
               "ready",
               "degraded",
+              "lagging",
               "blocked",
               "not_initialized"
             ],
             "title": "Status",
             "type": "string"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
           },
           "use_key": {
             "title": "Use Key",
@@ -53495,6 +54145,13 @@
             "title": "Label",
             "type": "string"
           },
+          "lagging_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lagging Datasets",
+            "type": "array"
+          },
           "last_dataset_success_at": {
             "anyOf": [
               {
@@ -53550,6 +54207,11 @@
           "schedule_time_shanghai": {
             "title": "Schedule Time Shanghai",
             "type": "string"
+          },
+          "target_date_executed": {
+            "default": false,
+            "title": "Target Date Executed",
+            "type": "boolean"
           },
           "total_datasets": {
             "title": "Total Datasets",

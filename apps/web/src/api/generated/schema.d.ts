@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 08029c283875736048f09bc2ea0fce56a47a0e6d2d2c4740461832d7c126068b
+ * Schema SHA-256: 12a748bc4b28aebe089e634f82cce704ddfefb6fcc17ed058318b07cf8080650
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6471,7 +6471,17 @@ export interface components {
             account_id: string;
             /** Account Kind */
             account_kind: string;
+            /**
+             * Cash Reconciled
+             * @default true
+             */
+            cash_reconciled: boolean;
             conservation: components["schemas"]["SevenTermEquityConservationResponse"];
+            /**
+             * Daily Valuation Complete
+             * @default true
+             */
+            daily_valuation_complete: boolean;
             /** Data Generation */
             data_generation: number;
             /**
@@ -6481,12 +6491,32 @@ export interface components {
             end_date: string;
             /** Ending Ledger Hash */
             ending_ledger_hash: string;
+            /**
+             * Ending Valuation Complete
+             * @default true
+             */
+            ending_valuation_complete: boolean;
             /** Ending Valuations */
             ending_valuations: components["schemas"]["EndingPositionValuationResponse"][];
             /** Ledger Hash */
             ledger_hash: string;
+            /**
+             * Missing Ending Instruments
+             * @default []
+             */
+            missing_ending_instruments: number[];
+            /**
+             * Missing Opening Instruments
+             * @default []
+             */
+            missing_opening_instruments: number[];
             /** Mwr Xirr Rate */
             mwr_xirr_rate?: number | null;
+            /**
+             * Opening Valuation Complete
+             * @default true
+             */
+            opening_valuation_complete: boolean;
             /**
              * Start Date
              * Format: date
@@ -6499,6 +6529,11 @@ export interface components {
              * Format: date
              */
             valuation_end_date: string;
+            /**
+             * Valuation Status
+             * @default complete
+             */
+            valuation_status: string;
         };
         /**
          * AccountResponse
@@ -7387,6 +7422,8 @@ export interface components {
             same_day_return_diff_pp: number | null;
             /** Summary Sentence */
             summary_sentence: string;
+            /** Unexplained Return Diff Pp */
+            unexplained_return_diff_pp?: number | null;
         };
         /**
          * BacktestDivergenceComparisonResponse
@@ -8901,22 +8938,47 @@ export interface components {
          * @description Weekly Review B / Capital Bar A identity (opening + inflow + pnl = ending).
          */
         CashIdentitySummaryResponse: {
+            /**
+             * Cash Reconciled
+             * @default true
+             */
+            cash_reconciled: boolean;
+            /**
+             * Daily Valuation Complete
+             * @default true
+             */
+            daily_valuation_complete: boolean;
             /** Discrepancy */
-            discrepancy: number;
+            discrepancy: number | null;
             /** Ending Equity */
-            ending_equity: number;
+            ending_equity: number | null;
+            /**
+             * Ending Valuation Complete
+             * @default true
+             */
+            ending_valuation_complete: boolean;
             /** Is Zero Change */
             is_zero_change: boolean;
+            /**
+             * Missing Quote Instruments
+             * @default []
+             */
+            missing_quote_instruments: number[];
             /** Net External Inflow */
             net_external_inflow: number;
             /** Net Pnl After Fees */
-            net_pnl_after_fees: number;
+            net_pnl_after_fees: number | null;
             /** Opening Equity */
-            opening_equity: number;
+            opening_equity: number | null;
+            /**
+             * Opening Valuation Complete
+             * @default true
+             */
+            opening_valuation_complete: boolean;
             /** Reconciles */
             reconciles: boolean;
             /** Total Change */
-            total_change: number;
+            total_change: number | null;
         };
         /**
          * CashSnapshotResponse
@@ -11368,6 +11430,30 @@ export interface components {
             tracking?: components["schemas"]["ETFTrackingResponse"] | null;
         };
         /**
+         * ETFExcludedItemResponse
+         * @description Inspectable ETF candidate excluded from ranking with exact reasons.
+         */
+        ETFExcludedItemResponse: {
+            /** Change Rate */
+            change_rate?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Exclusion Reasons */
+            exclusion_reasons?: string[];
+            /** First Exclusion Reason */
+            first_exclusion_reason: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Return 20D */
+            return_20d?: number | null;
+            /** Ticker */
+            ticker: string;
+            /** Trade Date */
+            trade_date?: string | null;
+        };
+        /**
          * ETFFieldResponse
          * @description One ETF comparison field and its source and availability.
          */
@@ -11477,20 +11563,52 @@ export interface components {
          * @description Full bucket counts, with only the six leading ETFs in the overview.
          */
         ETFRotationResponse: {
+            /**
+             * Category Eligible Count
+             * @default 0
+             */
+            category_eligible_count: number;
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Current Quote Count */
             current_quote_count: number;
             /** Data Available */
             data_available: boolean;
+            /** Excluded Items */
+            excluded_items?: components["schemas"]["ETFExcludedItemResponse"][];
+            /** Exclusion Counts */
+            exclusion_counts?: {
+                [key: string]: number;
+            };
             /** Groups */
             groups?: components["schemas"]["ETFRotationGroupResponse"][];
             /** Lake Generation Id */
             lake_generation_id?: number | null;
+            /** Metric Eligible Counts */
+            metric_eligible_counts?: {
+                [key: string]: number;
+            };
             /**
              * Projection
              * @enum {string}
              */
             projection: "full" | "overview";
+            /**
+             * Ranked Count
+             * @default 0
+             */
+            ranked_count: number;
+            /**
+             * Raw Candidate Count
+             * @default 0
+             */
+            raw_candidate_count: number;
+            /** Target Date */
+            target_date?: string | null;
+            /**
+             * Target Date Eligible Count
+             * @default 0
+             */
+            target_date_eligible_count: number;
             /** Trade Date */
             trade_date?: string | null;
         };
@@ -11552,17 +11670,28 @@ export interface components {
         };
         /**
          * EndingPositionValuationResponse
-         * @description End position value. Missing close date and price indicate cost valuation.
+         * @description End position value. Missing quote leaves market_value null and cost separate.
          */
         EndingPositionValuationResponse: {
             /** Close Date */
             close_date: string | null;
             /** Close Price */
             close_price: string | null;
+            /** Cost Basis Value */
+            cost_basis_value?: string | null;
             /** Instrument Id */
             instrument_id: number;
             /** Market Value */
-            market_value: string;
+            market_value: string | null;
+            /** Reference Price */
+            reference_price?: string | null;
+            /** Reference Quote Date */
+            reference_quote_date?: string | null;
+            /**
+             * Valuation Status
+             * @default missing_quote
+             */
+            valuation_status: string;
         };
         /**
          * ErpBandPointResponse
@@ -17343,6 +17472,11 @@ export interface components {
             event_count: number;
             /** Ledger Hash */
             ledger_hash: string;
+            /**
+             * Missing Price Instruments
+             * @default []
+             */
+            missing_price_instruments: number[];
             /** Positions */
             positions: components["schemas"]["PortfolioPositionSnapshotResponse"][];
             /** Realized Pnl */
@@ -17355,6 +17489,8 @@ export interface components {
             unrealized_pnl: string;
             /** Valuation Complete */
             valuation_complete: boolean;
+            /** Valuation Date */
+            valuation_date?: string | null;
         };
         /**
          * PaperReconciliationResponse
@@ -18011,12 +18147,20 @@ export interface components {
             market_value: string;
             /** Quantity */
             quantity: string;
+            /** Quote Date */
+            quote_date?: string | null;
             /** Realized Pnl */
             realized_pnl: string;
+            /** Reference Price */
+            reference_price?: string | null;
+            /** Reference Quote Date */
+            reference_quote_date?: string | null;
             /** Total Fees */
             total_fees: string;
             /** Unrealized Pnl */
             unrealized_pnl: string;
+            /** Valuation Status */
+            valuation_status?: string | null;
         };
         /**
          * PortfolioRiskOverviewResponse
@@ -18029,7 +18173,7 @@ export interface components {
              * Account State
              * @enum {string}
              */
-            account_state: "missing_account" | "empty_positions" | "insufficient_history" | "ready";
+            account_state: "missing_account" | "empty_positions" | "missing_valuation" | "insufficient_history" | "ready";
             /** Annualized Volatility Rate */
             annualized_volatility_rate: number | null;
             /**
@@ -18057,7 +18201,7 @@ export interface components {
              */
             funding_state: "missing_account" | "funded_zero_cash" | "funded_positive_cash";
             /** Hhi */
-            hhi: number;
+            hhi: number | null;
             /** Industry Exposures */
             industry_exposures: components["schemas"]["ExposureBarItemResponse"][];
             /** Is Valuation Complete */
@@ -18079,6 +18223,11 @@ export interface components {
             market_cap_exposures: components["schemas"]["ExposureBarItemResponse"][];
             /** Max Drawdown Rate */
             max_drawdown_rate: number | null;
+            /**
+             * Missing Price Instruments
+             * @default []
+             */
+            missing_price_instruments: number[];
             /**
              * Phase
              * @enum {string}
@@ -18102,13 +18251,20 @@ export interface components {
              */
             scenario_var_status: "uncomputed";
             /** Top1 Weight */
-            top1_weight: number;
+            top1_weight: number | null;
             /** Top3 Weight */
-            top3_weight: number;
+            top3_weight: number | null;
             /** Top5 Weight */
-            top5_weight: number;
+            top5_weight: number | null;
             /** Total Equity */
-            total_equity: number;
+            total_equity: number | null;
+            /**
+             * Unclassified Industry Count
+             * @default 0
+             */
+            unclassified_industry_count: number;
+            /** Unclassified Industry Weight */
+            unclassified_industry_weight?: number | null;
             /** Var 95 Daily Rate */
             var_95_daily_rate: number | null;
         };
@@ -18319,6 +18475,11 @@ export interface components {
             event_count: number;
             /** Ledger Hash */
             ledger_hash: string;
+            /**
+             * Missing Price Instruments
+             * @default []
+             */
+            missing_price_instruments: number[];
             /** Positions */
             positions: components["schemas"]["PortfolioPositionSnapshotResponse"][];
             /** Realized Pnl */
@@ -18331,6 +18492,8 @@ export interface components {
             unrealized_pnl: string;
             /** Valuation Complete */
             valuation_complete: boolean;
+            /** Valuation Date */
+            valuation_date?: string | null;
         };
         /** @enum {string} */
         PortfolioStatus: "active" | "paused" | "archived";
@@ -19271,8 +19434,12 @@ export interface components {
             amount?: number | null;
             /** Ann Date */
             ann_date: string;
+            /** Disclosure Status */
+            disclosure_status?: string | null;
             /** End Date */
             end_date?: string | null;
+            /** Event Key */
+            event_key?: string | null;
             /** Exp Date */
             exp_date?: string | null;
             /** Proc */
@@ -19546,24 +19713,58 @@ export interface components {
             alpha_waterfall: components["schemas"]["ExecutionAlphaWaterfallResponse"] | null;
             brinson: components["schemas"]["BrinsonAttributionResponse"];
             cash_identity: components["schemas"]["CashIdentitySummaryResponse"];
+            /**
+             * Cash Reconciled
+             * @default true
+             */
+            cash_reconciled: boolean;
             comparability: components["schemas"]["ReviewComparabilityResponse"];
+            /**
+             * Daily Valuation Complete
+             * @default true
+             */
+            daily_valuation_complete: boolean;
             /**
              * End Date
              * Format: date
              */
             end_date: string;
+            /** Ending Quote Date */
+            ending_quote_date?: string | null;
+            /**
+             * Ending Valuation Complete
+             * @default true
+             */
+            ending_valuation_complete: boolean;
             equity_conservation?: components["schemas"]["SevenTermEquityConservationResponse"] | null;
             /**
              * Mae Mfe Sample Count
              * @default 0
              */
             mae_mfe_sample_count: number;
+            /**
+             * Missing Quote Instruments
+             * @default []
+             */
+            missing_quote_instruments: number[];
             /** Mwr Xirr Rate */
             mwr_xirr_rate?: number | null;
+            /** Opening Quote Date */
+            opening_quote_date?: string | null;
+            /**
+             * Opening Valuation Complete
+             * @default true
+             */
+            opening_valuation_complete: boolean;
             /** Plan Deviations */
             plan_deviations: components["schemas"]["PlanDeviationItemResponse"][];
             /** R Sample Count */
             r_sample_count: number;
+            /**
+             * Required Position Count
+             * @default 0
+             */
+            required_position_count: number;
             /** Segment Returns */
             segment_returns: components["schemas"]["SegmentReturnSummaryResponse"][];
             /**
@@ -19578,6 +19779,11 @@ export interface components {
             trade_count: number;
             /** Twr Rate */
             twr_rate?: number | null;
+            /**
+             * Valued Position Count
+             * @default 0
+             */
+            valued_position_count: number;
             /**
              * Veto Records
              * @default []
@@ -19612,14 +19818,39 @@ export interface components {
             /** Account Id */
             account_id: string;
             /**
+             * Cash Reconciled
+             * @default true
+             */
+            cash_reconciled: boolean;
+            /**
+             * Daily Valuation Complete
+             * @default true
+             */
+            daily_valuation_complete: boolean;
+            /**
              * End Date
              * Format: date
              */
             end_date: string;
+            /**
+             * Ending Valuation Complete
+             * @default true
+             */
+            ending_valuation_complete: boolean;
             /** Filename */
             filename: string;
             /** Markdown */
             markdown: string;
+            /**
+             * Missing Quote Instruments
+             * @default []
+             */
+            missing_quote_instruments: number[];
+            /**
+             * Opening Valuation Complete
+             * @default true
+             */
+            opening_valuation_complete: boolean;
             /** Sections Included */
             sections_included: string[];
             /**
@@ -20420,7 +20651,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "waiting_close" | "no_comparable_prior" | "no_changes" | "changes_found";
+            status: "no_watched_rules" | "waiting_close" | "no_comparable_prior" | "no_changes" | "changes_found";
             temporal_context?: components["schemas"]["ScreenerTemporalContextResponse"] | null;
             /** Watched Screener Count */
             watched_screener_count: number;
@@ -20725,6 +20956,11 @@ export interface components {
          */
         SevenTermEquityConservationResponse: {
             /**
+             * Cash Reconciled
+             * @default true
+             */
+            cash_reconciled: boolean;
+            /**
              * Discrepancy Sources
              * @default []
              */
@@ -20735,6 +20971,11 @@ export interface components {
             ending_as_of: string;
             /** Ending Equity */
             ending_equity: string;
+            /**
+             * Ending Valuation Complete
+             * @default true
+             */
+            ending_valuation_complete: boolean;
             /** Expected Ending Equity */
             expected_ending_equity: string;
             /** Is Reconciled */
@@ -20745,6 +20986,11 @@ export interface components {
             opening_as_of: string;
             /** Opening Equity */
             opening_equity: string;
+            /**
+             * Opening Valuation Complete
+             * @default true
+             */
+            opening_valuation_complete: boolean;
             /** Pretax Cash Dividends */
             pretax_cash_dividends: string;
             /** Realized Price Pnl */
@@ -22821,7 +23067,7 @@ export interface components {
             /** Exit Date */
             exit_date: string | null;
             /** Exit Price */
-            exit_price: number;
+            exit_price: number | null;
             /** Instrument Id */
             instrument_id: number;
             /** Is Closed */
@@ -22838,10 +23084,21 @@ export interface components {
             mfe_r: number | null;
             /** Mfe Rate */
             mfe_rate: number | null;
+            /** Mtm Quote Date */
+            mtm_quote_date?: string | null;
+            /** Mtm Reference Price */
+            mtm_reference_price?: number | null;
+            /** Mtm Reference Quote Date */
+            mtm_reference_quote_date?: string | null;
+            /**
+             * Mtm Valuation Complete
+             * @default true
+             */
+            mtm_valuation_complete: boolean;
             /** Name */
             name: string;
             /** Net Pnl */
-            net_pnl: number;
+            net_pnl: number | null;
             /**
              * Note
              * @default
@@ -22856,7 +23113,7 @@ export interface components {
             /** Realized R */
             realized_r: number | null;
             /** Return Rate */
-            return_rate: number;
+            return_rate: number | null;
             /** Risk 1R */
             risk_1r: number | null;
             /** Signal Id */
@@ -23465,6 +23722,8 @@ export interface components {
             degraded_datasets?: string[];
             /** Label */
             label: string;
+            /** Lagging Datasets */
+            lagging_datasets?: string[];
             /** Latest Available Date */
             latest_available_date?: string | null;
             /** Missing Datasets */
@@ -23477,7 +23736,9 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "ready" | "degraded" | "blocked" | "not_initialized";
+            status: "ready" | "degraded" | "lagging" | "blocked" | "not_initialized";
+            /** Target Date */
+            target_date?: string | null;
             /** Use Key */
             use_key: string;
         };
@@ -24014,6 +24275,8 @@ export interface components {
             failed_datasets?: string[];
             /** Label */
             label: string;
+            /** Lagging Datasets */
+            lagging_datasets?: string[];
             /** Last Dataset Success At */
             last_dataset_success_at?: string | null;
             /** Last Duration Ms */
@@ -24028,6 +24291,11 @@ export interface components {
             ready_datasets: number;
             /** Schedule Time Shanghai */
             schedule_time_shanghai: string;
+            /**
+             * Target Date Executed
+             * @default false
+             */
+            target_date_executed: boolean;
             /** Total Datasets */
             total_datasets: number;
             /** Wave */
