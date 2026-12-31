@@ -1356,9 +1356,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(page.getByRole("button", { name: "15m", exact: true })).toHaveAttribute("aria-pressed", "true");
+		const returnedReviewHref = new URL((await reviewLink.getAttribute("href")) ?? "", page.url());
 		for (const key of ["plan_id", "plan_version", "account_id"]) {
 			expect(verification.searchParams.get(key)).toBeTruthy();
-			expect(new URL(page.url()).searchParams.get(key)).toBe(verification.searchParams.get(key));
+			expect(returnedReviewHref.searchParams.get(key)).toBe(verification.searchParams.get(key));
 		}
 		await expect(reviewLink).toBeFocused();
 
@@ -1370,6 +1371,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await expect(page).toHaveURL(/instruments\/100001/);
         await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",isComposing:true,bubbles:true})));
         await expect(page).toHaveURL(/instruments\/100001/);
+        await page.keyboard.press("Escape");
+        // B4 layered Esc unwind: B3 (today_plan) -> B2 (tomorrow_candidate) -> B1 (Screener).
+        await expect(page).toHaveURL(/instruments\/100001/);
+        await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
         await page.keyboard.press("Escape");
         const originalRow=page.locator('[data-row-key="100001"]').first();
         await expect(originalRow).toBeFocused();
