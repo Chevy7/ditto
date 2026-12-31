@@ -498,7 +498,7 @@ function SignalsPageSession({
 			},
 			{
 				id: "price",
-				header: liveQuotes.isActive ? "盘中（元）" : "参考价（元）",
+				header: liveQuotes.isActive ? (wb.viewMode === "batch" ? "盘中参考（元）" : "盘中（元）") : "参考价（元）",
 				numeric: true,
 				render: (row) => {
 					const showPrice = (value: number) =>

@@ -278,6 +278,78 @@ describe("ChartCockpit DOM 合同", () => {
 		expect(host).not.toHaveAttribute("data-chart-pinned-time");
 	});
 
+	it.each(["Enter", "click"])("rejects a forming minute candle via %s even without a saved view", (action) => {
+		const onPinTimeChange = vi.fn();
+		const ten = Date.parse("2026-12-15T10:00:00+08:00") / 1000;
+		const next = ten + 15 * 60;
+		const chart = (close: number, isComplete: boolean) => (
+			<ChartCockpit
+				chartId="minutes"
+				rangeId="minutes"
+				ariaLabel="15 分钟"
+				timeVisible
+				identity={{ dataSourceName: "fixture" }}
+				series={[
+					{
+						...SERIES[0]!,
+						kind: "candle",
+						bars: [
+							{ time: ten, close: 96, volume: 100, isComplete: true },
+							{ time: next, close, volume: 150, isComplete },
+						],
+					},
+				]}
+				onPinTimeChange={onPinTimeChange}
+			/>
+		);
+		const view = render(chart(96.37, false));
+		const host = screen.getByRole("img");
+		const pin = (time: number) => {
+			act(() => {
+				for (const handler of action === "click" ? clickHandlers : crosshairHandlers)
+					handler({ time: time as Time, point: { x: 10 as Coordinate, y: 10 as Coordinate }, seriesData: new Map() });
+			});
+			if (action === "Enter") fireEvent.keyDown(host, { key: "Enter" });
+		};
+		pin(next);
+		expect(onPinTimeChange).not.toHaveBeenCalled();
+		expect(host).not.toHaveAttribute("data-chart-pinned-time");
+		pin(ten);
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(ten);
+		expect(screen.queryByTestId("chart-anchor-delta-minutes")).toBeNull();
+		view.rerender(chart(98.88, false));
+		expect(screen.queryByTestId("chart-anchor-delta-minutes")).toBeNull();
+		pin(next);
+		expect(onPinTimeChange).toHaveBeenCalledTimes(1);
+		expect(host).toHaveAttribute("data-chart-pinned-time", String(ten));
+		view.rerender(chart(96.45, true));
+		if (action === "click") expect(screen.getByTestId("chart-anchor-delta-minutes")).toHaveTextContent("+0.47%");
+		pin(next);
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(next);
+		expect(host).toHaveAttribute("data-chart-pinned-time", String(next));
+	});
+
+	it("still pins a comparison run when the first run has no bars", () => {
+		renderCockpit({
+			series: [
+				{ ...SERIES[0]!, bars: [] },
+				{ ...SERIES[0]!, id: "other" },
+			],
+		});
+		const host = screen.getByRole("img");
+		fireEvent.keyDown(host, { key: "Enter" });
+		expect(host).toHaveAttribute("data-chart-pinned-time", "300");
+	});
+
+	it("does not present a linked chart's pin on an unfinished candle", () => {
+		renderCockpit({
+			series: [{ ...SERIES[0]!, kind: "candle", bars: [{ time: 100, close: 98.88, volume: 120, isComplete: false }] }],
+			pinnedTime: 100,
+		});
+		expect(screen.getByRole("img")).not.toHaveAttribute("data-chart-pinned-time");
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("未完柱");
+	});
+
 	it("maps an intraday cutoff to the nearest plotted coordinate", () => {
 		const timeToIndex = vi.fn(() => 1);
 		const logicalToCoordinate = vi.fn(() => 42);
@@ -438,6 +510,13 @@ describe("ChartCockpit DOM 合同", () => {
 });
 
 describe("ChartCockpit 数据映射", () => {
+	it("keeps the first intraday decision window when a plan switch changes the price axis width", () => {
+		renderCockpit({ decisionMargin: true, timeVisible: true });
+		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
+		expect(scale?.lockVisibleTimeRangeOnResize).toBe(true);
+		expect(scale?.rightOffset).toBe(20);
+	});
+
 	it("reserves space for daily plan labels in pixels without resetting the user's time window", () => {
 		renderCockpit({ decisionMargin: true, timeVisible: false });
 		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
@@ -702,6 +781,34 @@ describe("ChartCockpit 缺口标注", () => {
 });
 
 describe("ChartCockpit 读数口径与副图图例", () => {
+	it("labels the cursor date before comparison values while another date is pinned", () => {
+		const pinned = Date.UTC(2026, 4, 11) / 1000;
+		const hover = Date.UTC(2026, 3, 15) / 1000;
+		renderCockpit({
+			pinnedTime: pinned,
+			series: [
+				{
+					...SERIES[0]!,
+					bars: [
+						{ time: hover, close: 100, volume: null },
+						{ time: pinned, close: 105, volume: null },
+					],
+				},
+			],
+		});
+		act(() => {
+			for (const handler of crosshairHandlers)
+				handler({ time: hover as Time, point: { x: 10 as Coordinate, y: 10 as Coordinate }, seriesData: new Map() });
+		});
+		const legend = screen.getByTestId("chart-pinned-badge-spec-close").parentElement;
+		expect(legend).toHaveTextContent(/已钉住 2026-05-11.*光标 2026-04-15.*100/);
+		act(() => {
+			for (const handler of crosshairHandlers) handler({ seriesData: new Map() });
+		});
+		expect(legend).not.toHaveTextContent("光标");
+		expect(legend).toHaveTextContent(/已钉住 2026-05-11.*105/);
+	});
+
 	it("keeps end-labelled series readouts together and the first time tick inside the chart", () => {
 		renderCockpit({ showRightEndLabels: true });
 		const scale = vi.mocked(createChart).mock.calls.at(-1)?.[1]?.timeScale;
@@ -794,7 +901,7 @@ describe("ChartCockpit 主图区间底色", () => {
 });
 
 describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZones / TradingView 署名）", () => {
-	it("renders fixed single-line OHLC Data Window, separates hover preview from click/Enter pinned day, and shows TradingView attribution", () => {
+	it("wraps weekly ranges with a pin, separates cursor values from the pinned day, and shows TradingView attribution", () => {
 		const onPinTimeChange = vi.fn();
 		const t1 = Date.UTC(2026, 9, 15) / 1000;
 		const t2 = Date.UTC(2026, 9, 16) / 1000;
@@ -818,6 +925,8 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 						},
 						{
 							time: t2,
+							firstTradeDate: "2026-10-12",
+							lastTradeDate: "2026-10-16",
 							open: 104,
 							high: 110,
 							low: 103,
@@ -870,7 +979,9 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 				handler({ time: t2 as Time, point: { x: 20, y: 20 } } as unknown as MouseEventParams<Time>);
 			}
 		});
-		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-16");
+		expect(dataWindow).toHaveTextContent("光标 2026-10-16");
+		expect(screen.getByTestId("chart-period-spec-close")).toHaveTextContent("区间 2026-10-12 → 2026-10-16");
+		expect(dataWindow.parentElement).toHaveClass("flex-wrap");
 
 		expect(bands).toHaveTextContent(/2026-10-16 .*· 悬停预览/);
 		expect(bands).toHaveTextContent("111");

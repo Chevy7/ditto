@@ -86,9 +86,16 @@ export const REVIEW_TAB_OPTIONS: readonly {
 
 export const MISSING_COMPARATOR_LABELS: Readonly<Record<string, string>> = {
 	paper_account_id: "独立 Paper 模拟账户",
-	paper_account_missing: "独立 Paper 模拟账户",
+	paper_account_missing: "请在三轨对照中选择独立的 Paper 账户",
+	paper_account_not_independent: "Paper 对照与当前账户相同，请换一个独立账户",
+	paper_account_not_found: "找不到所选 Paper 账户，请重新选择",
+	paper_account_wrong_kind: "所选对照不是 Paper 模拟账户，请重新选择",
+	paper_period_return_unavailable: "所选 Paper 账户在当前区间缺少收益，请核对日期或更换账户",
+	manual_period_return_unavailable: "当前实盘账户在此区间缺少收益，请核对日期和流水",
 	strategy_id: "对照 Model 策略基线",
-	model_strategy_missing: "对照 Model 策略基线",
+	model_strategy_missing: "请在三轨对照中选择 Model 策略",
+	model_strategy_not_found: "找不到所选 Model 策略，请重新选择",
+	model_period_return_unavailable: "所选 Model 策略在当前区间缺少收益，请调整日期或更换策略",
 	model_signals: "区间内 Model 策略调仓信号",
 	model_signals_missing: "区间内 Model 策略调仓信号",
 	paper_history: "区间内 Paper 账户净值历史",

@@ -26,6 +26,7 @@ vi.mock("@/components/chart", async () => {
 		...actual,
 		ChartCockpit: function TestChart({
 			chartId,
+			height,
 			series,
 			referenceLines,
 			trialLevels,
@@ -37,6 +38,7 @@ vi.mock("@/components/chart", async () => {
 			readonly initialView?: ChartCockpitProps["initialView"];
 			readonly onViewClose?: ChartCockpitProps["onViewClose"];
 			readonly chartId: string;
+			readonly height?: number;
 			readonly series: readonly { readonly bars: readonly unknown[] }[];
 			readonly trialLevels?: {
 				readonly entryLabel?: string;
@@ -59,6 +61,8 @@ vi.mock("@/components/chart", async () => {
 				<div
 					data-view={JSON.stringify(initialView)}
 					data-testid={`mock-cockpit-${chartId}`}
+					data-chart-interaction-contract={chartId}
+					style={{ height }}
 					data-period={identity.period ?? ""}
 					data-bar-count={String(series[0]?.bars.length ?? 0)}
 					data-ref-labels={(referenceLines ?? []).map((l) => l.label).join("|")}
@@ -165,6 +169,22 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		expect(expired).not.toHaveTextContent(/最新已存结果|当次即时结果/);
 		expect(expired).toHaveTextContent("原筛选未恢复");
 	});
+	it("单图为折行读数和展开的键盘帮助留出实际高度", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
+		render(<InstrumentChartView id="1000001" initialPeriod="weekly" />, { wrapper: createWrapper() });
+		const plot = await screen.findByTestId("mock-cockpit-instrument-candles-1000001");
+		const container = plot.parentElement;
+		if (!container) throw new Error("missing chart container");
+		const top = window.innerHeight - 640;
+		vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top + 60, 1100, 480));
+		const frame = vi.spyOn(container, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 1100, 564));
+		fireEvent.resize(window);
+		expect(plot.style.height).toBe("520px");
+		frame.mockReturnValue(new DOMRect(0, top, 1100, 584));
+		fireEvent.resize(window);
+		expect(plot.style.height).toBe("500px");
+	});
+
 	it("从选股行重新进入保留周线，独立研究、其他观察日和显式日线互不继承", async () => {
 		const user = userEvent.setup();
 		useQueryClockStore.getState().setLiveBoundary("2026-12-15", "PRE_OPEN");
@@ -494,6 +514,11 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			live: "12-15 计划 · 依据 12-14 收盘",
 		};
 		await waitFor(() => expect(rail).toHaveTextContent(expected[kind]));
+		if (kind === "live" || kind === "historical" || kind === "screener-return") {
+			expect(screen.getByTestId("chart-plan-owner")).toHaveTextContent(/manual-a.*v1/);
+		} else if (kind !== "vetoed") {
+			expect(screen.queryByTestId("chart-plan-owner")).not.toBeInTheDocument();
+		}
 		if (kind === "late-booking") expect(screen.queryByTestId("instrument-meta-plan-progress")).not.toBeInTheDocument();
 		if (kind === "live" || kind === "historical") {
 			expect(chartReads.length).toBeGreaterThan(0);

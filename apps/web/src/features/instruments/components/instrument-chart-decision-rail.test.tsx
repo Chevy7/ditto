@@ -49,9 +49,21 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 		clockMode: "live",
 		hasRouter: false,
 		activeObjectMode: "today_plan",
-		dualContext: undefined,
+		dualContext: {
+			instrument_id: 688981,
+			name: "中芯国际",
+			ticker: "688981.SH",
+			asset_class: "stock",
+			is_suspended: false,
+			clock: { as_of_date: "2026-06-05", phase: "POST_CLOSE" },
+			is_trading_day: true,
+			next_trading_date: null,
+			candidate_object: null,
+			has_both_objects: false,
+			today_plan_object: null,
+		},
 		activeTodayPlanProgress: null,
-		activeTodayPlanMeta: null,
+		activeTodayPlanMeta: { account_id: "m", plan_version: 2, plan_price: 50, stop_price: 45, side: "buy" },
 		activeTodayPlanAccountId: "m",
 		draftHref: "",
 		observationNote: "",
@@ -77,6 +89,15 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 	const { rerender } = render(rail());
 	expect(await screen.findByText("500 股")).toBeVisible();
 	expect(screen.getByTestId("chart-trial-1r-card")).toHaveTextContent("手工甲");
+	const owner = () => screen.getByTestId("chart-plan-owner");
+	expect(owner()).toHaveTextContent("手工甲 · m · v2");
+	rerender(rail({ clockMode: "historical" }));
+	expect(owner()).toHaveTextContent("账户 m · v2");
+	rerender(
+		rail({ activeTodayPlanMeta: { account_id: "m2", plan_version: 2, plan_price: 50, stop_price: 45, side: "buy" } }),
+	);
+	expect(owner()).toHaveTextContent("账户 m2 · v2");
+	rerender(rail());
 	fireEvent.click(screen.getByRole("button", { name: "假设本金" }));
 	expect(await screen.findByText("2000 股")).toBeVisible();
 	fireEvent.change(screen.getByTestId("chart-trial-capital-input"), { target: { value: "" } });
@@ -87,6 +108,7 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 	fireEvent.change(select, { target: { value: "p" } });
 	expect(await screen.findByText("1000 股")).toBeVisible();
 	expect(screen.getByTestId("chart-trial-1r-card")).toHaveTextContent("纸面乙");
+	expect(owner()).toHaveTextContent("账户 m · v2");
 	fireEvent.click(screen.getByRole("button", { name: "自动(实盘优先)" }));
 	rerender(rail({ trialEntry: 95.64, trialStop: 83.125 }));
 	expect(await screen.findByText("0 股")).toBeVisible();

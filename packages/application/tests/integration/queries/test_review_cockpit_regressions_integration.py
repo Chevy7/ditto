@@ -745,6 +745,8 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
         assert len(cockpit_before.plan_deviations) == 1
         assert cockpit_before.plan_deviations[0].plan_id == manual_plan.plan_id
         assert cockpit_before.plan_deviations[0].status == "waiting_as_planned"
+        # e2 was bought on the observation day and settled the next day.
+        assert cockpit_before.plan_deviations[0].matched_event_ids == ("e3", "e4")
         paper_cockpit = svc.get_cockpit(
             account_id="paper-reg", start_date=start_d, end_date=end_d
         )
@@ -1252,6 +1254,9 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
         )
         assert len(cockpit.plan_deviations) == 1
         assert cockpit.plan_deviations[0].plan_id == plan.plan_id
+        # Earlier fills and transfers cannot execute this plan.
+        assert cockpit.plan_deviations[0].matched_event_ids == ()
+        assert cockpit.plan_deviations[0].status == "unlinked_record"
         assert cockpit.comparability.veto_total_count == 1
 
         cal_cells = cockpit_svc.get_calendar(

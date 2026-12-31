@@ -214,19 +214,15 @@ export function ReviewAttributionTab({
 						data-testid="execution-alpha-waterfall-incomparable"
 						className="space-y-2 border-l-2 border-(--status-warn-fg) pl-3 text-sm"
 					>
-						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布（缺少独立对照）</h2>
-						<p className="text-(--text-secondary)">
-							在顶部「三轨对照」选择独立的 Paper 账户和 Model 策略，用同一期间的信号和成交核对执行偏差。
-						</p>
+						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布</h2>
 						{(cockpit.comparability?.missing_comparators ?? []).length > 0 && (
 							<div className="flex flex-wrap gap-1.5">
-								<span className="text-(--text-tertiary)">缺失项：</span>
 								{cockpit.comparability.missing_comparators.map((item) => (
 									<span
 										key={item}
 										className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-(--risk-medium-fg)"
 									>
-										{MISSING_COMPARATOR_LABELS[item] ?? item}
+										{MISSING_COMPARATOR_LABELS[item] ?? "当前区间的对照数据不完整"}
 									</span>
 								))}
 							</div>
@@ -576,25 +572,30 @@ export function ReviewAttributionTab({
 				data-testid="review-plan-deviations"
 				className="space-y-2 px-4 py-3.5 text-sm"
 			>
-				<h2 className="ditto-sec-title text-(--text-primary)">次日计划对照（优先展开已确认偏差）</h2>
+				<h2 className="ditto-sec-title text-(--text-primary)">次日计划对照（最近 200 份内）</h2>
 				{planDeviations.length === 0 ? (
-					<p className="py-2 text-(--text-tertiary)">当前周期该账户暂无关联次日计划。</p>
+					<p className="py-2 text-(--text-tertiary)">
+						本期未查到该账户从「选股」记入的次日计划。信号成交登记请到「次日信号」核对。
+					</p>
 				) : (
 					<div className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
+						<p className="py-1 text-(--text-secondary)">
+							计划日后，本期同账户同标的的买卖仅供核对，区间线索无法证明计划已执行。
+						</p>
 						{planDeviations.map((item) => {
 							const isExpanded = expandedPlanId === item.plan_id;
 							const statusLabel =
 								item.status === "confirmed_deviation"
-									? "已确认偏差"
+									? "区间有违纪标签"
 									: item.status === "waiting_as_planned"
-										? "按计划等待 · 未行动理由"
-										: "未关联记录（缺流水）";
+										? "区间有成交"
+										: "计划日后未见成交";
 							const resolved = instrumentLabelMap.get(item.instrument_id);
 							const displayName = item.instrument_name?.trim() || resolved?.name || null;
 							const displayCode = item.ticker?.trim() || resolved?.tsCode || null;
 							return (
 								<article
-									key={item.plan_id}
+									key={`${item.plan_id}:${item.instrument_id}`}
 									data-testid={`review-plan-${item.plan_id}`}
 									data-plan-status={item.status}
 									data-expanded={isExpanded ? "true" : "false"}
@@ -638,7 +639,7 @@ export function ReviewAttributionTab({
 											</p>
 											{item.matched_event_ids.length > 0 && (
 												<p className="font-data text-(--text-tertiary)">
-													关联账本分录：{item.matched_event_ids.join("、")}
+													待核账本分录：{item.matched_event_ids.join("、")}
 												</p>
 											)}
 										</div>

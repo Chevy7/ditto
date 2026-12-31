@@ -451,19 +451,19 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								instrument_id: 1000002,
 								account_id: "manual-a",
 								plan_text: "回踩 20 日线买",
-								matched_event_ids: [],
+								matched_event_ids: ["evt-2"],
 								status: "waiting_as_planned",
-								status_note: "价格未触发条件，按计划等待",
+								status_note: "同标的成交未见违纪标签。执行关系待核",
 							},
 							{
 								plan_id: "plan-unlinked-1",
 								observation_date: "2026-10-12",
 								instrument_id: 1000003,
-								account_id: null,
-								plan_text: "纯观察计划",
+								account_id: "manual-a",
+								plan_text: "留意成交量",
 								matched_event_ids: [],
 								status: "unlinked_record",
-								status_note: "未绑定账本",
+								status_note: "本期计划日后未见该标的买卖。无法判断是否执行",
 							},
 						],
 						trade_count: 1,
@@ -553,11 +553,14 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 
 		// Deviation-first Next-Day Plan: first confirmed_deviation auto-expanded on initial load
 		expect(screen.getByTestId("review-plan-plan-dev-1")).toHaveTextContent("未等回踩提前追高");
-		expect(screen.getByTestId("review-plan-plan-wait-1")).toHaveTextContent("按计划等待");
-		expect(screen.getByTestId("review-plan-plan-unlinked-1")).toHaveTextContent("未关联记录");
-		// Expanding waiting_as_planned shows neutral "未行动理由" copy (never deviation warning)
+		expect(screen.getByTestId("review-plan-plan-wait-1")).toHaveTextContent("区间有成交");
+		expect(screen.getByTestId("review-plan-plan-unlinked-1")).toHaveTextContent("计划日后未见成交");
+		// A same-security fill is context only. It cannot establish intent or execution.
 		fireEvent.click(screen.getByTestId("review-plan-plan-wait-1").querySelector("button")!);
-		expect(screen.getByTestId("review-plan-plan-wait-1")).toHaveTextContent("未行动理由");
+		const candidate = screen.getByTestId("review-plan-plan-wait-1");
+		expect(candidate).toHaveTextContent("执行关系待核");
+		expect(candidate).toHaveTextContent("待核账本分录：evt-2");
+		expect(candidate).not.toHaveTextContent(/已确认偏差|按计划等待|未行动理由/);
 
 		// Waterfall click cross-filter
 		fireEvent.click(screen.getByTestId("execution-alpha-waterfall-bar-timing"));

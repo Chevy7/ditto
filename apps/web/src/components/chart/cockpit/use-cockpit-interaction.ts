@@ -208,21 +208,17 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 	const [pinExpired, setPinExpired] = useState(false);
 	const needsPrimary = props.initialView !== undefined || props.onViewClose !== undefined;
 	const canPin = useCallback(
-		(time: number) =>
-			!needsPrimary ||
-			series[0]?.bars.some((bar) => bar.time === time && bar.isComplete !== false && Number.isFinite(bar.close)),
+		(time: number) => {
+			// A live quote is preview-only. Multi-run charts may have no first-series point at all.
+			const primary = series[0]?.bars.find((bar) => bar.time === time);
+			return primary?.isComplete !== false && (!needsPrimary || Number.isFinite(primary?.close));
+		},
 		[needsPrimary, series],
 	);
 	// Validate only on a new primary series or pin, never on crosshair movement.
-	const missingPrimary = useMemo(
-		() => uncontrolledPinnedTime !== null && !canPin(uncontrolledPinnedTime),
-		[canPin, uncontrolledPinnedTime],
-	);
-	const pinnedTime = isControlledPinned
-		? (controlledPinnedTime ?? null)
-		: missingPrimary
-			? null
-			: uncontrolledPinnedTime;
+	const requestedPin = isControlledPinned ? controlledPinnedTime : uncontrolledPinnedTime;
+	const missingPrimary = useMemo(() => requestedPin !== null && !canPin(requestedPin), [canPin, requestedPin]);
+	const pinnedTime = missingPrimary ? null : requestedPin;
 	const updatePinnedTime = useCallback(
 		(next: number | null) => {
 			if (next !== null && !canPin(next)) return;
@@ -267,8 +263,12 @@ export function useCockpitInteraction(props: ChartCockpitProps): CockpitInteract
 		effectiveReadoutTime === null ? initialReadout : readoutAtIndex(readoutIndex, effectiveReadoutTime);
 
 	const pinnedAnchorDelta = useMemo(() => {
-		const latestTime = lastNonNullClose(series[0]?.bars ?? [])?.time ?? null;
-		const targetTime = hoverTime ?? latestTime;
+		if (pinnedTime === null) return null;
+		// Without a cursor the legend describes the pin, so never imply a provisional return is final.
+		const targetTime =
+			hoverTime ??
+			series[0]?.bars.findLast((bar) => bar.isComplete !== false && Number.isFinite(bar.close))?.time ??
+			null;
 		return computePinnedAnchorDelta({
 			pinnedTime,
 			targetTime,

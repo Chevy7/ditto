@@ -253,7 +253,7 @@ describe("BacktestPage governed workspace", () => {
 		render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
 		expect(await screen.findByText(/指定对照.*尚不可用/)).toHaveTextContent("bt-live-001 → bt-b");
 		expect(screen.getByRole("button", { name: "导出对比 CSV" })).toBeDisabled();
-		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("尚未选择运行");
+		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("当前对照尚不可用");
 	});
 
 	it("uses a new full-screen direction in the ordinary session and when revisiting the catalog link", async () => {
@@ -316,6 +316,30 @@ describe("BacktestPage governed workspace", () => {
 		expect(await screen.findByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-01-02");
 		await user.selectOptions(screen.getByTestId("compare-baseline-select"), "bt-a");
 		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
+	});
+
+	it("blocks an automatic judgment until both reports are available and keeps the draft through retry", async () => {
+		const user = userEvent.setup();
+		loadCatalogMembers().setIncluded("bt-live-001", false);
+		server.use(
+			http.get(
+				"/api/v1/backtests/runs/bt-b/report",
+				() => HttpResponse.json({ detail: "unavailable" }, { status: 503 }),
+				{ once: true },
+			),
+		);
+		render(<BacktestPage routeSearch={{ tab: "compare", pinnedDate: "2025-01-02" }} />, { wrapper });
+		const retry = await screen.findByRole("button", { name: "重试读取 report 证据" });
+		const draft = screen.getByLabelText("判断结论");
+		await user.type(draft, "等另一份报告");
+		const save = screen.getByRole("button", { name: "保存研究判断" });
+		expect(save).toBeDisabled();
+		expect(screen.queryByTestId("judgment-bound-pinned")).toBeNull();
+		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("当前对照尚不可用");
+		await user.click(retry);
+		await waitFor(() => expect(save).toBeEnabled());
+		expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("bt-a · bt-b");
+		expect(draft).toHaveValue("等另一份报告");
 	});
 
 	it("keeps an incompatible catalog second member but allows an unspecified ordinary comparison to default", async () => {

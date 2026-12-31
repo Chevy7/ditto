@@ -298,7 +298,28 @@ export function SignalBatchSimulationPanel({
 					data-testid="batch-scope"
 					className="inline text-sm text-(--text-secondary)"
 				>
-					{reviewError ? "本批范围待核" : selectedCount > 0 ? `勾选范围 · ${scope}` : "请勾选要一起比较的信号"}
+					{reviewError ? (
+						"本批范围待核"
+					) : selectedCount > 0 ? (
+						<>
+							勾选范围 ·{" "}
+							{scope.map(({ name, legs }, index) => (
+								<span key={batchLines[index]?.signalId ?? index}>
+									{index > 0 && "、"}
+									{name}
+									{legs.map(({ label, shares, price, amount }) => (
+										<span key={label} className="font-tabular text-(--text-primary)">
+											{" · "}
+											{label} {shares.toLocaleString("zh-CN")} 股
+											{price != null && Number.isFinite(price) && price > 0 ? ` × ${price} = ` : " · "}¥{fmtCny(amount)}
+										</span>
+									))}
+								</span>
+							))}
+						</>
+					) : (
+						"请勾选要一起比较的信号"
+					)}
 				</p>
 				{saveIssue && (
 					<span id={reasonId} className="text-(--status-warn-fg)">

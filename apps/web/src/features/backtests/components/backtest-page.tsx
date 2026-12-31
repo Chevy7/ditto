@@ -754,7 +754,8 @@ function ReportWorkspace({
 												/>
 											</Suspense>
 											<BacktestJudgmentSection
-												runIds={compareCtx.selectionBlocked ? [] : activeCompareIds}
+												runIds={activeCompareIds}
+												selectionBlocked={compareCtx.selectionBlocked}
 												runs={compareRuns}
 												baselineRunId={compareCtx.baselineRunId}
 												variantRunId={compareCtx.variantRunId}

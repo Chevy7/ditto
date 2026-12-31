@@ -318,6 +318,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 			const first = start - 255348;
 			await expect(batch).toContainText("已勾选 4 笔");
+			await expect(batch.getByTestId("batch-scope")).toContainText("中芯国际买入 · 试算 1,600 股 × 96.45 = ¥154,320.00");
 			await expect(batch).toContainText(`${first < 0 ? "缺口" : "可用"} ¥${fmt(first)}`);
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
@@ -491,7 +492,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const status=page.getByTestId("signals-order-check");
 		await expect(download).toBeDisabled();
 		// The live quote must not replace the selected order's limit price.
-		await expect(page.getByRole("columnheader", { name: /盘中（元）/ })).toBeVisible();
+		await expect(page.getByRole("columnheader", { name: /盘中参考（元）/ })).toBeVisible();
 		await expect(row.getByText("102.500", { exact: true })).toBeVisible();
 		await etf.click();
 		await mixed.click();

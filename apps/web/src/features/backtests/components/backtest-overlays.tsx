@@ -207,7 +207,8 @@ export function BacktestCompareOverlay({
 					/>
 				)}
 				<BacktestJudgmentSection
-					runIds={ctx.selectionBlocked || runIds.length < 2 || runs.length !== runIds.length ? [] : runIds}
+					runIds={runIds}
+					selectionBlocked={ctx.selectionBlocked}
 					runs={runs}
 					baselineRunId={ctx.baselineRunId}
 					variantRunId={ctx.variantRunId}

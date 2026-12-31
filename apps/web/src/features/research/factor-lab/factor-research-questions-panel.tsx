@@ -371,9 +371,9 @@ export function FactorResearchQuestionsPanel({
 									: ""}
 							</span>
 						)}
-						{pinned && (
+						{current && (
 							<span className="block text-(--text-primary)">
-								已固定 {pinned.ym} · IC {formatSigned(pinned.meanIc)}
+								{pinned ? `已固定 ${pinned.ym} · IC ${formatSigned(pinned.meanIc)}` : "未固定，Q4 / Q5 跟随当前月"}
 							</span>
 						)}
 					</span>

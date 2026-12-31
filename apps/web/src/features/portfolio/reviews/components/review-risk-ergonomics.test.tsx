@@ -211,6 +211,9 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 		expect(within(svg).getByText("残差")).toBeInTheDocument();
 		expect(within(svg).getByText("主动否决")).toBeInTheDocument();
 		expect(within(svg).getByText("Paper")).toBeInTheDocument();
+		expect(within(svg).getByText("+5.00%")).toBeInTheDocument();
+		expect(within(svg).getByText("+0.40 pp")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /主动否决.*0.40 pp/ })).toBeInTheDocument();
 		expect(screen.getByTestId("execution-alpha-waterfall-veto-rule")).toHaveTextContent(
 			"fixed_horizon_t5_with_paper_costs",
 		);
@@ -260,6 +263,8 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 					const sp = new URL(request.url).searchParams;
 					requestedParams.push(sp);
 					const hasBoth = Boolean(sp.get("paper_account_id") && sp.get("strategy_id"));
+					const missingReturn = hasBoth && sp.get("strategy_id") === "no-returns";
+					const comparable = hasBoth && !missingReturn;
 					return HttpResponse.json({
 						data: {
 							account_id: "manual-a",
@@ -277,15 +282,19 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 								discrepancy: 0,
 							},
 							comparability: {
-								is_comparable: hasBoth,
-								missing_comparators: hasBoth ? [] : ["paper_account_id", "strategy_id"],
+								is_comparable: comparable,
+								missing_comparators: missingReturn
+									? ["model_period_return_unavailable"]
+									: hasBoth
+										? []
+										: ["paper_account_missing", "model_strategy_missing"],
 								model_basis: hasBoth ? "rebalanced_signals" : "none",
 								veto_counterfactual_rule: "fixed_horizon_t5_with_paper_costs",
 								veto_evaluated_count: 1,
 								veto_total_count: 1,
 								veto_coverage_ratio: 1,
 							},
-							alpha_waterfall: hasBoth
+							alpha_waterfall: comparable
 								? {
 										model_return: 0.03,
 										paper_return: 0.025,
@@ -337,18 +346,20 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 								},
 							],
 							segment_returns: [],
-							plan_deviations: [
-								{
-									plan_id: "plan-1",
-									observation_date: "2026-10-14",
-									instrument_id: 100002,
-									account_id: "manual-a",
-									plan_text: "等待回踩均线低吸",
-									status: "confirmed_deviation",
-									status_note: "追高提前买入",
-									matched_event_ids: [],
-								},
-							],
+							plan_deviations: missingReturn
+								? []
+								: [
+										{
+											plan_id: "plan-1",
+											observation_date: "2026-10-14",
+											instrument_id: 100002,
+											account_id: "manual-a",
+											plan_text: "等待回踩均线低吸",
+											status: "confirmed_deviation",
+											status_note: "追高提前买入",
+											matched_event_ids: [],
+										},
+									],
 							trade_count: 1,
 							r_sample_count: 1,
 						},
@@ -360,14 +371,17 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 				<ReviewCockpitPage
 					initialStartDate="2026-10-01"
 					initialEndDate="2026-10-15"
-					strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势轮动 v3" }]}
+					strategyOptions={[
+						{ strategyId: "no-returns", name: "无收益数据" },
+						{ strategyId: "strat-v3-1", name: "趋势轮动 v3" },
+					]}
 				/>,
 				{ wrapper: createWrapper() },
 			);
 
 			// When incomparable: waterfall hidden, missing-comparator banner shown, cash identity & contributors kept
 			const banner = await screen.findByTestId("execution-alpha-waterfall-incomparable");
-			expect(banner).toBeInTheDocument();
+			expect(banner).toHaveTextContent("选择独立的 Paper 账户");
 			expect(screen.queryByTestId("execution-alpha-waterfall")).not.toBeInTheDocument();
 			expect(screen.getByTestId("review-cash-identity")).toBeInTheDocument();
 			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("周复盘 B");
@@ -395,12 +409,22 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 
 			// Plan row displays security name + ticker + observation_date (NO bare #100002!)
 			const planCard = screen.getByTestId("review-plan-plan-1");
+			expect(screen.getByTestId("review-plan-deviations")).toHaveTextContent(/同账户同标的.*线索/);
+			expect(planCard).toHaveTextContent("区间有违纪标签");
+			expect(planCard).not.toHaveTextContent("已确认偏差");
 			expect(planCard).toHaveTextContent("贵州茅台");
 			expect(planCard).toHaveTextContent("600519.SH");
 			expect(planCard).not.toHaveTextContent("#100002");
 
 			// Bind Paper account + Model strategy via comparator selectors -> refetches & renders waterfall
 			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+			if (source === "equal") {
+				fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "no-returns" } });
+				expect(await screen.findByText(/所选 Model 策略在当前区间缺少收益/)).toBeInTheDocument();
+				const notice = screen.getByTestId("execution-alpha-waterfall-incomparable");
+				expect(notice).not.toHaveTextContent(/选择独立的 Paper|model_period_return_unavailable/);
+				expect(screen.getByText(/选股.*次日计划.*次日信号/)).toBeInTheDocument();
+			}
 			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
 			expect(await screen.findByTestId("execution-alpha-waterfall")).toBeInTheDocument();
 			const summary = screen.getByTestId("review-secondary-diagnostics").querySelector("summary");

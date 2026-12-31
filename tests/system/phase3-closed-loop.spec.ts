@@ -316,8 +316,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		// Honest comparability guard: without explicit Paper + Model comparators, hide waterfall & show binding prompt while keeping cash/Brinson/tags
 		const comparabilityBanner = page.getByTestId("execution-alpha-waterfall-incomparable");
 		await expect(comparabilityBanner).toBeVisible();
-		await expect(comparabilityBanner).toContainText("独立 Paper 模拟账户");
-		await expect(comparabilityBanner).toContainText("对照 Model 策略基线");
+		await expect(comparabilityBanner).toContainText("请在三轨对照中选择独立的 Paper 账户");
+		await expect(comparabilityBanner).toContainText("请在三轨对照中选择 Model 策略");
 		await expect(page.getByTestId("execution-alpha-waterfall")).toHaveCount(0);
 
 		// Bind Paper + Model comparators inline -> 8-step closed Execution Alpha Waterfall renders
@@ -381,7 +381,11 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const planSection = page.getByTestId("review-plan-deviations");
 		await expect(planSection).toBeVisible();
 		const planItems = planSection.locator("[data-testid^='review-plan-']");
-		await expect(planItems.first()).toContainText("确认偏差");
+		await expect(planItems.first()).toHaveAttribute("data-expanded", "true");
+		await expect(planItems.first()).toContainText("区间有违纪标签");
+		await expect(planItems.first()).toContainText("请核实是否涉及本计划");
+		await expect(planItems.first()).toContainText("待核账本分录：rev-sell-2");
+		await expect(planItems.first()).not.toContainText(/rev-buy-2|确认偏差/);
 		await expect(planItems.first()).toContainText("贵州茅台");
 		await expect(planItems.first()).toContainText("600519.SH");
 		await expect(planItems.first()).not.toContainText("#100002");

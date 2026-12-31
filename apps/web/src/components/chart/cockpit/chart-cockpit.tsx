@@ -142,7 +142,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				</p>
 			)}
 			<CockpitReadoutToolbar
-				wrapReadouts={showRightEndLabels && !showCandleDataWindow}
+				wrapReadouts={pinnedTime !== null || (showRightEndLabels && !showCandleDataWindow)}
 				chartId={chartId}
 				theme={theme}
 				candleDataWindow={

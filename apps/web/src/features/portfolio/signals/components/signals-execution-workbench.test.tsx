@@ -458,6 +458,59 @@ describe("Reopening a dated signal", () => {
 		expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 		expect(reads).toEqual([]);
 	});
+	it.each(["next live day", "historical receipt"])("isolates pending booking charges on the %s", async (change) => {
+		const day = "2026-10-16";
+		useQueryClockStore.getState().setLiveBoundary(day, "POST_CLOSE");
+		const plan = await upsertSignalPlan({
+			plan_id: "prior-pending",
+			account_id: origin.accountId,
+			signal_id: origin.signalId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+		});
+		const pending = await confirmSignalPlanLeg(plan.plan_id, { shares: 100, price: 94, executed_at: "10:15:00" });
+		server.use(
+			today([BUY_SMIC_SIGNAL]),
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({
+					data: { plans: [{ ...pending, plan_version: 2 }], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" },
+				}),
+			),
+		);
+		const receipt = { ...origin, planId: plan.plan_id, version: 2 };
+		const first = render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		fireEvent.change(await screen.findByLabelText("本笔费用（元）"), { target: { value: "5.00" } });
+		fireEvent.change(screen.getByLabelText("本笔税额（元）"), { target: { value: "6.01" } });
+		fireEvent.change(screen.getByTestId("plan-executed-at-input"), { target: { value: "10:41:00" } });
+		first.unmount();
+
+		if (change === "next live day") useQueryClockStore.getState().setLiveBoundary("2026-10-19", "POST_CLOSE");
+		const reopened = render(
+			<SignalsPage
+				receipt={
+					change === "next live day" ? receipt : { ...receipt, date: day, phase: "POST_CLOSE", historical: true }
+				}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByLabelText("本笔费用（元）")).toHaveValue("");
+		expect(screen.getByLabelText("本笔税额（元）")).toHaveValue("");
+		expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:15:00");
+		expect(screen.getByText(/计划版本或业务时点已变/)).toBeVisible();
+		expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();
+		reopened.unmount();
+
+		useQueryClockStore.getState().setLiveBoundary(day, "POST_CLOSE");
+		render(<SignalsPage receipt={receipt} />, { wrapper: createWrapper() });
+		expect(await screen.findByLabelText("本笔费用（元）")).toHaveValue("5.00");
+		expect(screen.getByLabelText("本笔税额（元）")).toHaveValue("6.01");
+		expect(screen.getByTestId("plan-executed-at-input")).toHaveValue("10:41:00");
+	});
 	it.each(["reopen", "replace", "remove", "withdraw"])(
 		"isolates an old draft after another plan takes the same signal and version (%s)",
 		async (scenario) => {
@@ -895,6 +948,40 @@ describe("Reopening a dated signal", () => {
 		return { item, props };
 	}
 
+	it("labels the queue's intraday price as a reference in batch mode", async () => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-15T10:05:00+08:00"));
+		try {
+			server.use(today([BUY_SMIC_SIGNAL]));
+			render(<SignalsPage initialViewMode="batch" />, { wrapper: createWrapper() });
+			await screen.findByTestId(`signal-batch-check-${origin.signalId}`);
+			expect(screen.getByRole("columnheader", { name: /盘中参考（元）/ })).toBeVisible();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("keeps a confirmed trade price separate from the proposed quantity at plan price", async () => {
+		const { item, props } = draftSnapshot();
+		const buy = {
+			...item,
+			side: "buy" as const,
+			confirmed_pending_price: 95.25,
+			plan_price: 96.45,
+			proposed_shares: 200,
+		};
+		const simulation = await batchSimulateSignals({ starting_cash: 250000, total_equity: 300000, items: [buy] });
+		const view = render(<SignalBatchSimulationPanel {...props} simulation={simulation} batchItems={[buy]} />, {
+			wrapper: createWrapper(),
+		});
+		expect(screen.getByTestId("batch-scope")).toHaveTextContent(
+			"待登记 300 股 × 95.25 = ¥28,575.00 · 试算 200 股 × 96.45 = ¥19,290.00",
+		);
+		view.rerender(
+			<SignalBatchSimulationPanel {...props} simulation={simulation} batchItems={[{ ...buy, plan_id: "another" }]} />,
+		);
+		expect(screen.getByTestId("batch-scope")).not.toHaveTextContent("×");
+	});
+
 	it.each([
 		[253038, 300, 4, false, "先买缺口 ¥2,310.00", "当前范围 ¥72,520.00"],
 		[285108, 0, 4, false, "先买后余 ¥29,760.00", "当前范围 ¥72,520.00"],
@@ -973,6 +1060,13 @@ describe("Reopening a dated signal", () => {
 			const panel = screen.getByTestId("signals-batch-panel");
 			expect(panel).toHaveTextContent(balance);
 			expect(panel).toHaveTextContent(total);
+			const scope = screen.getByTestId("batch-scope");
+			expect(scope).toHaveTextContent("中芯国际买入 · 试算 1,600 股 × 96.45 = ¥154,320.00");
+			if (count === 4) expect(scope).toHaveTextContent("沪深300ETF买入 · 试算 9,000 股 × 6.212 = ¥55,908.00");
+			if (!excluded) expect(scope).toHaveTextContent("试算 400 股 × 106.9 = ¥42,760.00");
+			else expect(scope).not.toHaveTextContent("试算 400 股");
+			if (pending) expect(scope).toHaveTextContent("待登记 300 股 × 106.9 = ¥32,070.00");
+			else expect(scope).not.toHaveTextContent("待登记 300 股");
 			expect(panel).toHaveTextContent(pending ? /账户乙.*12-15 盘前.*账本可用/ : /账户丁.*12-15 盘前.*账本可用/);
 			expect(panel).toHaveTextContent(pending ? /韦尔股份.*v2.*待登记 300 股/ : /韦尔股份.*v3.*已登记 300 股/);
 			expect(panel).toHaveTextContent(/账本可用.*先买.*当前范围/);

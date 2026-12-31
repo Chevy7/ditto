@@ -196,7 +196,8 @@ export function useCockpitLifecycle(params: {
 					}
 				: {}),
 			timeScale: {
-				lockVisibleTimeRangeOnResize: !!propsRef.current.initialView,
+				// Plan labels can resize the price axis even when the chart host keeps its width.
+				lockVisibleTimeRangeOnResize: decisionMargin || !!propsRef.current.initialView,
 				borderColor: initialTheme.axisLine,
 				// Align the first date inside the plot for end-labelled research series.
 				fixLeftEdge: showRightEndLabels && !decisionMargin && !timeVisible,

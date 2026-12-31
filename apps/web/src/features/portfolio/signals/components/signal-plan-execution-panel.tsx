@@ -150,7 +150,21 @@ export function SignalPlanExecutionPanel({
 		[accountId, clockPhase, plan?.plan_id, plan?.plan_version, signal.signal_date, signal.signal_id],
 	);
 	const draftOrigin = `${accountName || accountId} · ${signal.ticker} · ${signal.signal_date} · v${draftScope.version}`;
-	const booking = usePendingBookingDraft(draftScope, draftOrigin);
+	const valuationClock = {
+		as_of_date: valuationDate ?? signal.signal_date,
+		phase: valuationPhase ?? clockPhase,
+		lake_generation_id: generation ?? undefined,
+	};
+	const historical = origin?.historical ?? clockMode === "historical";
+	// A prior signal can be reopened against another ledger date or a read-only receipt.
+	const bookingScope = useMemo(
+		() => ({
+			...draftScope,
+			clockKey: JSON.stringify([draftScope.clockKey, valuationClock.as_of_date, valuationClock.phase, historical]),
+		}),
+		[draftScope, valuationClock.as_of_date, valuationClock.phase, historical],
+	);
+	const booking = usePendingBookingDraft(bookingScope, draftOrigin);
 	const restoredDraftRef = useRef<{
 		readonly planId: string;
 		readonly signalId: string;
@@ -832,11 +846,6 @@ export function SignalPlanExecutionPanel({
 		setDraftSharesStr(next);
 		persistDraft(next, draftPriceStr, executedAtStr);
 	};
-	const valuationClock = {
-		as_of_date: valuationDate ?? signal.signal_date,
-		phase: valuationPhase ?? clockPhase,
-		lake_generation_id: generation ?? undefined,
-	};
 	const source = signalSearch({
 		...origin,
 		mode: origin?.mode ?? "verify",
@@ -848,7 +857,7 @@ export function SignalPlanExecutionPanel({
 		date: valuationClock.as_of_date,
 		phase: valuationClock.phase,
 		generation: valuationClock.lake_generation_id,
-		historical: origin?.historical ?? clockMode === "historical",
+		historical,
 	});
 	const riskSearch = {
 		...valuationClock,

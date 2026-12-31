@@ -312,7 +312,10 @@ def _recover_interrupted_publication(client, patch, run_id: str, fault: str) -> 
     from ditto_apps.jobs.flows.backtest import recover_workbench_backtests
 
     path = f"/api/v1/backtests/runs/{run_id}"
-    assert client.get(path).json()["data"]["status"] == "failed"
+    failed = client.get(path).json()["data"]
+    assert failed["status"] == "failed"
+    assert failed["progress_pct"] == 96
+    assert failed["current_step"] == "publishing_report"
     assert _publication_counts(run_id) == (1, 0)
     # Explicit retry owns a separate, still cancellable child.
     queued: list[str] = []
@@ -375,7 +378,8 @@ def _check_terminal_report(client, run_id: str, expected: str) -> None:
     while True:
         response = client.get(f"/api/v1/backtests/runs/{run_id}")
         assert response.is_success, response.text
-        status = response.json()["data"]["status"]
+        detail = response.json()["data"]
+        status = detail["status"]
         if status not in ("running", "pending"):
             break
         assert monotonic() < deadline, response.text
@@ -384,6 +388,8 @@ def _check_terminal_report(client, run_id: str, expected: str) -> None:
     report = client.get(f"/api/v1/backtests/runs/{run_id}/report")
     assert report.status_code == (200 if status == "completed" else 404), report.text
     if status == "completed":
+        assert detail["progress_pct"] == 100
+        assert detail["current_step"] == "completed"
         nav = client.get(f"/api/v1/backtests/runs/{run_id}/nav?require_report=true")
         assert nav.is_success, nav.text
         assert nav.json()["data"]
