@@ -15,11 +15,39 @@ from ditto_data.sources.tencent import TencentIfzqFallbackSource
 from ditto_data.sources.tencent.intraday_fallback import (
     _parse_bar_end,
     _parse_float,
-    _parse_mkline_row,
+    _parse_mkline_rows,
     _to_tencent_symbol,
 )
 
 CST = ZoneInfo("Asia/Shanghai")
+
+
+@pytest.mark.parametrize("bad", [None, True, "-1", "nan", "inf", ""])
+def test_invalid_reported_amount_is_not_a_missing_field_or_a_valid_old_quote(
+    bad: object,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        row = ["202612110945", "4", "4", "4", "4", "32", {}]
+        rows = [
+            [*row, "12800"],
+            ["2026-12-11 09:45", *row[1:], bad],
+            ["202612111000", *row[1:], "0"],
+            ["202612111015", *row[1:], bad],
+        ]
+        return httpx.Response(
+            200, json={"code": 0, "data": {"sh510300": {"m15": rows}}}
+        )
+
+    with TencentIfzqFallbackSource(
+        settings=DataSourceSettings(), transport=httpx.MockTransport(handler)
+    ) as source:
+        result = source.fetch_bars(
+            "510300.SH",
+            period="15m",
+            now_cst=datetime(2026, 12, 11, 10, 4, tzinfo=CST),
+        )
+    assert result.closed_bars["amount"].to_list() == [0.0]
+    assert result.in_progress_bar is None
 
 
 def test_tencent_ifzq_parses_ochl_splits_in_progress_and_marks_degraded() -> None:
@@ -172,11 +200,18 @@ def test_tencent_ifzq_parsing_helpers_and_edge_cases() -> None:
     assert _parse_float("inf") is None
     assert _parse_float(None) is None
 
-    assert _parse_mkline_row("not-a-list") is None
-    assert _parse_mkline_row(["202612110945", "1.0"]) is None
-    assert _parse_mkline_row(["bad-ts", "1", "1", "1", "1", "10"]) is None
-    assert _parse_mkline_row(["202612110945", "0", "1", "1", "1", "10"]) is None
-    assert _parse_mkline_row(["202612110945", "1", "1", "1", "1", "0"]) is None
+    for row in (
+        "not-a-list",
+        ["202612110945", "1.0"],
+        ["bad-ts", "1", "1", "1", "1", "10"],
+        ["202602310945", "1", "1", "1", "1", "10"],
+        ["202612110945", "0", "1", "1", "1", "10"],
+        ["202612110945", "1", "1", "1", "1", "0"],
+        ["202612110945", "1", "1", "1", "1", 10**400],
+        ["202612110945", "1", "1", "1", "1", "1e308", {}, "0"],
+        ["202612110945", "1", "1", "1e308", "1", "1e200"],
+    ):
+        assert _parse_mkline_rows([row]) == []
 
 
 def test_tencent_ifzq_envelope_network_and_empty_row_handling() -> None:

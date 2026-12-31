@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
@@ -301,6 +301,14 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 		[rc.setActiveDisciplineTag, rc.setActiveTab, rc.setLastReadTag, rc.lastReadTag, rc.setLastReadTcaTradeId],
 	);
 
+	const openDailyReplay = useCallback(
+		(tradeId: string, trigger: HTMLElement | null) => {
+			rc.tradeReplayReturnFocusRef.current = trigger;
+			rc.setSelectedTradeInitialPeriod("daily");
+			rc.setSelectedTradeId(tradeId);
+		},
+		[rc.setSelectedTradeId, rc.setSelectedTradeInitialPeriod, rc.tradeReplayReturnFocusRef],
+	);
 	const tradeColumns = useMemo<readonly DittoTableColumn<TradeReplayMetricsResponse>[]>(
 		() => [
 			{
@@ -366,20 +374,16 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					<Button
 						size="xs"
 						variant="secondary"
-						aria-label={`${t.name} ${t.ticker} K 线回放`}
+						aria-label={`${t.name} ${t.ticker} K 线回放 · 入场 ${t.entry_date} · ${t.quantity} 股 · ${t.is_closed ? "已平仓" : "持仓"}`}
 						data-testid={`review-replay-btn-${t.trade_id}`}
-						onClick={(e) => {
-							rc.tradeReplayReturnFocusRef.current = e.currentTarget;
-							rc.setSelectedTradeInitialPeriod("daily");
-							rc.setSelectedTradeId(t.trade_id);
-						}}
+						onClick={(e) => openDailyReplay(t.trade_id, e.currentTarget)}
 					>
 						回放
 					</Button>
 				),
 			},
 		],
-		[rc.setSelectedTradeId, rc.setSelectedTradeInitialPeriod, rc.tradeReplayReturnFocusRef],
+		[openDailyReplay],
 	);
 
 	// Full-Canvas Anti-Peeking Blind Replay Studio
@@ -541,11 +545,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						onSelectStep={rc.setActiveWaterfallStepId}
 						activeWaterfallLeg={activeWaterfallLeg}
 						evidenceRailTrades={evidenceRailTrades}
-						onOpenTradeReplay={(tradeId, el) => {
-							rc.tradeReplayReturnFocusRef.current = el;
-							rc.setSelectedTradeInitialPeriod("daily");
-							rc.setSelectedTradeId(tradeId);
-						}}
+						onOpenTradeReplay={openDailyReplay}
 						driftPaperAccountId={rc.driftPaperAccountId}
 						paperAccountsError={rc.paperAccountsQuery.isError}
 						paperAccountsSuccess={rc.paperAccountsQuery.isSuccess}
@@ -610,11 +610,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 						lastReadTcaTradeId={linkedTradeId}
 						activeDisciplineTag={rc.activeDisciplineTag}
 						allTrades={rc.tradeRecord?.trades}
-						onOpenTradeReplay={(tradeId, el) => {
-							rc.tradeReplayReturnFocusRef.current = el;
-							rc.setSelectedTradeInitialPeriod("daily");
-							rc.setSelectedTradeId(tradeId);
-						}}
+						onOpenTradeReplay={openDailyReplay}
 					/>
 				) : (
 					<ReviewBlindTab tradeCount={eligibleTrades?.length} onOpenBlindReplay={openBlindReplay} />

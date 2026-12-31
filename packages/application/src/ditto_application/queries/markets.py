@@ -10,7 +10,7 @@ reads PIT-visible frames through ``LakeQueryService(QueryClock)`` and
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -39,6 +39,7 @@ from ditto_features.market_context.macro_quadrants import (
 from ditto_kernel.etf_taxonomy import (
     CANONICAL_ETF_ASSET_CLASSES,
     ETFAssetClassGroup,
+    resolve_etf_asset_class_group,
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import (
@@ -1596,7 +1597,19 @@ class MarketsQueryFacade:
         bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
+        count_only: Counter[ETFAssetClassGroup] = Counter()
         for iid in all_etf_ids:
+            if overview and iid not in bars:
+                # Non-candidates contribute only to the denominator. No need
+                # to infer settlement, price limits or NAV lag for each one.
+                meta = meta_by_id.get(iid)
+                group = resolve_etf_asset_class_group(
+                    meta.etf_category if meta else None,
+                    ticker=meta.vendor_code if meta else str(iid),
+                    name=meta.name if meta else str(iid),
+                )
+                count_only[group] += 1
+                continue
             item = build_item(iid)
             if not overview and _quoted_on(item, latest_trade_date):
                 current_quote_count += 1
@@ -1621,7 +1634,7 @@ class MarketsQueryFacade:
             groups.append(
                 ETFRotationGroupView(
                     asset_class_group=grp,
-                    count=len(ordered),
+                    count=len(ordered) + count_only[grp],
                     items=ordered,
                 )
             )

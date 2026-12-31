@@ -22,6 +22,36 @@ afterEach(() => {
 	sessionStorage.removeItem(slot);
 });
 
+it("keeps exact charges after an interrupted booking and rejects incomplete or invalid amounts", async () => {
+	const { updatePlanReceipt } = await reload();
+	const intent = {
+		kind: "ledger",
+		key: "sell-1",
+		targetLegId: null,
+		planId: "sale",
+		version: 3,
+		legSequence: 1,
+		shares: 300,
+		price: "106.90",
+		fees: "5.00",
+		tax: "16.04",
+		executedAt: "10:13:38",
+	} as const;
+	updatePlanReceipt(first, { kind: "submitting", intent });
+	expect((await reload()).usePlanReceipts.getState().pending.get(first)).toEqual(intent);
+	for (const changes of [
+		{ price: "0x3c" },
+		{ price: " 60" },
+		{ fees: undefined },
+		{ tax: null },
+		{ fees: -1 },
+		{ tax: "1.001" },
+	]) {
+		sessionStorage.setItem(slot, JSON.stringify([[first, { ...intent, ...changes }]]));
+		expect((await reload()).usePlanReceipts.getState().storage).toBe("invalid");
+	}
+});
+
 it("recovers an interrupted confirmation as a pending lookup and clears only the verified account", async () => {
 	const { updatePlanReceipt } = await reload();
 	const reversal = {

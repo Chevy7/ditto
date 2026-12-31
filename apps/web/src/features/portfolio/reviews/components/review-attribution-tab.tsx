@@ -12,6 +12,7 @@ import {
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { publishStatusHint } from "@/lib/status-hint-bus";
 import type {
 	CalendarDayCellResponse,
 	LiveBacktestDriftResponse,
@@ -365,7 +366,17 @@ export function ReviewAttributionTab({
 	);
 
 	const rightPane = (
-		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
+		<div
+			className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)"
+			onFocusCapture={({ target }) => {
+				if (target.hasAttribute("data-linked-case")) {
+					publishStatusHint(`${caseActions} · 个案中 Esc 返回当前步骤`);
+				} else if (target.closest('tr[aria-keyshortcuts="Enter"]')) {
+					publishStatusHint("↑↓ 切换成交 · Enter 回放");
+				}
+			}}
+			onBlurCapture={() => publishStatusHint(null)}
+		>
 			{/* Waterfall Evidence Rail */}
 			<aside
 				ref={evidenceRef}
@@ -527,6 +538,11 @@ export function ReviewAttributionTab({
 					rows={filteredTrades ?? []}
 					columns={tradeColumns}
 					getRowKey={(t) => t.trade_id}
+					onEnterRow={(trade, row) => onOpenTradeReplay(trade.trade_id, row)}
+					getRowAttributes={() => ({ "aria-keyshortcuts": "Enter" })}
+					getRowClassName={() =>
+						"focus-visible:-outline-offset-2! [&:focus-visible>td:first-child]:outline-2 [&:focus-visible>td:first-child]:-outline-offset-2 [&:focus-visible>td:first-child]:outline-(--border-focus)"
+					}
 					showPresetBar={false}
 					emptyMessage={filteredTrades ? "当前筛选条件下暂无已闭环或持仓交易明细。" : "当前账户成交明细尚未核实。"}
 				/>
@@ -642,7 +658,6 @@ export function ReviewAttributionTab({
 			left={leftPane}
 			right={rightPane}
 			leftHint="←/→ 步进 8 步归因瀑布 · 点击日期查看当日明细"
-			{...(caseActions ? { rightHint: `${caseActions} · 个案中 Esc 返回当前步骤` } : {})}
 		/>
 	);
 }

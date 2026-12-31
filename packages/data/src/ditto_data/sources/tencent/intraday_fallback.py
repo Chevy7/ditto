@@ -80,11 +80,14 @@ def _to_tencent_symbol(symbol: str) -> str:
 
 def _parse_bar_end(raw: object) -> datetime | None:
     text = str(raw).strip()
-    if len(text) == len("202612110945") and text.isdigit():
-        return datetime.strptime(text, "%Y%m%d%H%M").replace(tzinfo=_SHANGHAI_TZ)
-    if len(text) == len("20261211094500") and text.isdigit():
-        return datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=_SHANGHAI_TZ)
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+    formats = {12: "%Y%m%d%H%M", 14: "%Y%m%d%H%M%S"}
+    if text.isdigit():
+        if len(text) not in formats:
+            return None
+        candidates = (formats[len(text)],)
+    else:
+        candidates = ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S")
+    for fmt in candidates:
         try:
             return datetime.strptime(text, fmt).replace(tzinfo=_SHANGHAI_TZ)
         except ValueError:
@@ -96,7 +99,10 @@ def _parse_float(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        parsed = float(value)
+        try:
+            parsed = float(value)
+        except OverflowError:
+            return None
         return parsed if math.isfinite(parsed) else None
     if isinstance(value, str):
         cleaned = value.strip()
@@ -110,13 +116,27 @@ def _parse_float(value: object) -> float | None:
     return None
 
 
-def _parse_mkline_row(raw_row: object) -> dict[str, object] | None:
-    if not isinstance(raw_row, Sequence) or isinstance(raw_row, (str, bytes)):
-        return None
+def _parse_mkline_rows(rows: Sequence[object]) -> list[dict[str, object]]:
+    # Revisions may use different spellings of the same close. Resolve them
+    # before validation so a bad last revision cannot revive the old quote.
+    latest: dict[datetime, Sequence[object]] = {}
+    for row in rows:
+        if not isinstance(row, Sequence) or isinstance(row, (str, bytes)) or not row:
+            continue
+        end = _parse_bar_end(row[0])
+        if end is not None:
+            latest[end] = row
+    return [
+        parsed
+        for end, row in latest.items()
+        if (parsed := _parse_mkline_values(end, row)) is not None
+    ]
+
+
+def _parse_mkline_values(
+    bar_end: datetime, raw_row: Sequence[object]
+) -> dict[str, object] | None:
     if len(raw_row) < _MIN_ROW_FIELDS:
-        return None
-    bar_end = _parse_bar_end(raw_row[0])
-    if bar_end is None:
         return None
     # Tencent ifzq mkline row order: [time, open, close, high, low, volume_hands, ...]
     open_px = _parse_float(raw_row[1])
@@ -135,16 +155,14 @@ def _parse_mkline_row(raw_row: object) -> dict[str, object] | None:
     ):
         return None
     volume_shares = vol_hands * _LOTS_TO_SHARES
-    explicit_amount = (
-        _parse_float(raw_row[_AMOUNT_FIELD_INDEX])
-        if len(raw_row) > _AMOUNT_FIELD_INDEX
-        else None
-    )
-    amount = (
-        explicit_amount
-        if explicit_amount is not None and explicit_amount >= 0.0
-        else ((high_px + low_px + close_px) / 3.0) * volume_shares
-    )
+    if len(raw_row) > _AMOUNT_FIELD_INDEX:
+        amount = _parse_float(raw_row[_AMOUNT_FIELD_INDEX])
+        if amount is None or amount < 0.0:
+            return None
+    else:
+        amount = ((high_px + low_px + close_px) / 3.0) * volume_shares
+    if not math.isfinite(volume_shares) or not math.isfinite(amount):
+        return None
     return {
         "bar_end": bar_end,
         "trade_date": bar_end.date(),
@@ -310,9 +328,7 @@ class TencentIfzqFallbackSource:
             tencent_code=tencent_code,
             period_key=period_key,
         )
-        parsed_rows = [
-            parsed for row in raw_rows if (parsed := _parse_mkline_row(row)) is not None
-        ]
+        parsed_rows = _parse_mkline_rows(raw_rows)
         if not parsed_rows:
             empty = pl.DataFrame(schema=BARS_5M_SCHEMA)
             return IntradayBarFetchResult(
@@ -324,11 +340,7 @@ class TencentIfzqFallbackSource:
                 fetched_at=cutoff,
             )
 
-        frame = (
-            pl.DataFrame(parsed_rows, schema=BARS_5M_SCHEMA)
-            .unique(subset=["bar_end"], keep="last")
-            .sort("bar_end")
-        )
+        frame = pl.DataFrame(parsed_rows, schema=BARS_5M_SCHEMA).sort("bar_end")
         closed = frame.filter(pl.col("bar_end") <= cutoff)
         in_flight = frame.filter(pl.col("bar_end") > cutoff)
         return IntradayBarFetchResult(

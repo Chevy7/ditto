@@ -98,25 +98,49 @@ export interface ManualAccountEvent {
 function roundMagnitude(value: bigint, divisor: bigint) {
 	return (value + divisor / 2n) / divisor;
 }
-function units(input: string | number, scale: number, source: "request" | "receipt" | "nonnegative" = "request") {
-	if (source === "receipt" && (typeof input !== "string" || input.trim() !== input)) return null;
+function decimalParts(input: unknown) {
 	if (typeof input !== "string" && typeof input !== "number") return null;
 	const value = String(input).trim();
 	if (value.length > 128) return null;
 	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
 	if (!match || (!match[2] && !match[3])) return null;
 	const fraction = match[3] ?? "";
-	const shift = scale + Number(match[4] ?? 0) - fraction.length;
+	return {
+		raw: BigInt((match[2] ?? "") + fraction),
+		negative: match[1] === "-",
+		exponent: Number(match[4] ?? 0) - fraction.length,
+	};
+}
+export function positivePlanPrice(input: string | number) {
+	if (typeof input === "string" && input.trim() !== input) return null;
+	const parts = decimalParts(input);
+	if (!parts || parts.negative || !parts.raw || Math.abs(parts.exponent) > 256) return null;
+	return parts;
+}
+// A plan retains the original price. Only its journal posting rounds to four decimals.
+export function samePlanPrice(received: string, requested: string | number) {
+	if (typeof received !== "string") return false;
+	const a = positivePlanPrice(received);
+	const b = positivePlanPrice(requested);
+	if (!a || !b) return false;
+	const precision = Math.min(a.exponent, b.exponent);
+	return a.raw * 10n ** BigInt(a.exponent - precision) === b.raw * 10n ** BigInt(b.exponent - precision);
+}
+function units(input: string | number, scale: number, source: "request" | "receipt" | "nonnegative" = "request") {
+	if (source === "receipt" && (typeof input !== "string" || input.trim() !== input)) return null;
+	const parts = decimalParts(input);
+	if (!parts) return null;
+	const { raw, negative, exponent } = parts;
+	const shift = scale + exponent;
 	if (Math.abs(shift) > 256) return null;
-	const raw = BigInt((match[2] ?? "") + fraction);
 	// HTTP checks quantity, price and charges before ledger quantization.
-	if (source === "nonnegative" && match[1] === "-" && raw !== 0n) return null;
+	if (source === "nonnegative" && negative && raw !== 0n) return null;
 	const factor = 10n ** BigInt(Math.abs(shift));
 	// Requests are quantized by the ledger. A receipt is already quantized
 	// and must describe the exact stored amount, without a second rounding.
 	if (source === "receipt" && shift < 0 && raw % factor !== 0n) return null;
 	const magnitude = shift >= 0 ? raw * factor : roundMagnitude(raw, factor);
-	return match[1] === "-" ? -magnitude : magnitude;
+	return negative ? -magnitude : magnitude;
 }
 function sameOptional(
 	received: string | null | undefined,
@@ -148,7 +172,11 @@ export function sameManualPosting(left: ManualEventRequest, right: ManualEventRe
 }
 
 type PostingPayload = Omit<ManualEventRequest, "event_type"> & { event_type: ManualBusinessEventType | "reversal" };
-function postingAmounts(body: PostingPayload) {
+type PostingAmounts = Pick<
+	PostingPayload,
+	"event_type" | "price" | "quantity" | "gross_amount" | "net_cash" | "fees" | "tax"
+>;
+function postingAmounts(body: PostingAmounts) {
 	const quantity = units(body.quantity, 4, "nonnegative"),
 		price = units(body.price, 4, "nonnegative");
 	const fees = units(body.fees, 2, "nonnegative"),
@@ -160,7 +188,7 @@ function postingAmounts(body: PostingPayload) {
 	return { quantity, price, fees, tax, gross };
 }
 
-function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
+export function matchesPostingAmounts(event: ManualAccountEvent, body: PostingAmounts) {
 	const amounts = postingAmounts(body);
 	if (!amounts) return false;
 	const { quantity, price, fees, tax, gross } = amounts;
@@ -176,11 +204,7 @@ function matchesAmounts(event: ManualAccountEvent, body: PostingPayload) {
 		quantity === units(event.quantity, 4, "receipt") &&
 		price === units(event.price, 4, "receipt") &&
 		fees === units(event.fees, 2, "receipt") &&
-		tax === units(event.tax, 2, "receipt") &&
-		sameOptional(event.planned_entry, body.planned_entry, 4) &&
-		sameOptional(event.planned_stop, body.planned_stop, 4) &&
-		sameOptional(event.planned_target, body.planned_target, 4) &&
-		sameOptional(event.risk_1r, body.risk_1r, 2)
+		tax === units(event.tax, 2, "receipt")
 	);
 }
 
@@ -251,6 +275,10 @@ export function matchesEvent(
 		(event.flow_position ?? null) === (body.flow_position ?? null) &&
 		JSON.stringify(event.attachment_refs) === JSON.stringify(body.attachment_refs) &&
 		JSON.stringify(event.tags ?? []) === JSON.stringify([...new Set(body.tags?.map((t) => t.trim()))]) &&
-		matchesAmounts(event, body)
+		matchesPostingAmounts(event, body) &&
+		sameOptional(event.planned_entry, body.planned_entry, 4) &&
+		sameOptional(event.planned_stop, body.planned_stop, 4) &&
+		sameOptional(event.planned_target, body.planned_target, 4) &&
+		sameOptional(event.risk_1r, body.risk_1r, 2)
 	);
 }

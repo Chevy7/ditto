@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Collection, Sequence
@@ -489,7 +490,17 @@ class TieredAlertService:
     ) -> None:
         try:
             self._store.record_alert_dispatch(entry)
-        except InterruptedError:
+        except (InterruptedError, sqlite3.OperationalError) as error:
+            match error:
+                case (
+                    InterruptedError()
+                    | sqlite3.OperationalError(
+                        sqlite_errorcode=sqlite3.SQLITE_INTERRUPT
+                    )
+                ):
+                    pass
+                case _:
+                    raise
             # Only daily rules have an unambiguous receipt key. Never resend
             # the notification to recover an interrupted local write.
             if (
@@ -954,27 +965,33 @@ class TieredAlertService:
             "earnings_event": "业绩预告/快报窗",
         }
         outcomes: list[AlertDispatchOutcome] = []
+        failures: list[OSError | sqlite3.Error] = []
         for ev in events:
             ev_label = labels.get(ev.event_type, ev.event_type)
             ev_day = ev.event_date.isoformat()
             subject_key = f"{ev.ticker.strip().upper()}:{ev.event_type}:{ev_day}"
             detail_suffix = f" ({ev.detail})" if ev.detail else ""
-            outcomes.append(
-                self.dispatch(
-                    AlertEvent(
-                        rule_key="decision_upcoming_corporate_events_3d",
-                        subject_key=subject_key,
-                        trade_date=day_iso,
-                        title=f"Ditto 持仓事件前瞻: {ev.ticker} {ev.name}",
-                        subtitle=f"{ev_label} · {ev_day}",
-                        body=(
-                            f"持仓标的 {ev.ticker} {ev.name} 将于 "
-                            f"{ev_day} 迎来{ev_label}{detail_suffix}。"
-                        ),
-                        now=now,
-                    )
-                )
+            event = AlertEvent(
+                rule_key="decision_upcoming_corporate_events_3d",
+                subject_key=subject_key,
+                trade_date=day_iso,
+                title=f"Ditto 持仓事件前瞻: {ev.ticker} {ev.name}",
+                subtitle=f"{ev_label} · {ev_day}",
+                body=(
+                    f"持仓标的 {ev.ticker} {ev.name} 将于 "
+                    f"{ev_day} 迎来{ev_label}{detail_suffix}。"
+                ),
+                now=now,
             )
+            try:
+                outcomes.append(self.dispatch(event))
+            except (OSError, sqlite3.Error) as exc:
+                # Each holding must pass its own dedup check. Keep the job failed.
+                failures.append(exc)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise ExceptionGroup("Corporate event notification failures", failures)
         return tuple(outcomes)
 
     def notify_calendar_hole_detected(

@@ -33,8 +33,10 @@ import {
 } from "@/lib/scoped-session-draft";
 import { tradingKeys } from "../../api/query-keys";
 import { riskKeys } from "../../api/risk";
+import { usePendingBookingDraft } from "../hooks/use-pending-booking-draft";
 import {
 	type FillReceipt,
+	isTradeCharge,
 	type LedgerReceipt,
 	matchesFillReceipt,
 	matchLedgerReceipt,
@@ -148,6 +150,7 @@ export function SignalPlanExecutionPanel({
 		[accountId, clockPhase, plan?.plan_id, plan?.plan_version, signal.signal_date, signal.signal_id],
 	);
 	const draftOrigin = `${accountName || accountId} · ${signal.ticker} · ${signal.signal_date} · v${draftScope.version}`;
+	const booking = usePendingBookingDraft(draftScope, draftOrigin);
 	const restoredDraftRef = useRef<{
 		readonly planId: string;
 		readonly signalId: string;
@@ -225,11 +228,12 @@ export function SignalPlanExecutionPanel({
 	const restoreConfirm = useRef<string | null>(null);
 	const timeInputRef = useRef<HTMLInputElement>(null);
 	const [timeInvalid, setTimeInvalid] = useState(false);
-	const [executedAtStr, setExecutedAtStr] = useState<string>(() => {
+	const [unconfirmedTime, setExecutedAtStr] = useState<string>(() => {
 		if (!confirmedPending && initialDraftRead.draft?.payload.executedAt)
 			return initialDraftRead.draft.payload.executedAt;
 		return confirmedPending?.executed_at ?? DEFAULT_EXECUTED_AT;
 	});
+	const executedAtStr = confirmedPending ? (booking.executedAt ?? confirmedPending.executed_at) : unconfirmedTime;
 	const [draftWarning, setDraftWarning] = useState<string | null>(() => {
 		if (initialDraftRead.storageUnprotected) return "当前浏览器存储不可用 · 未提交草稿未受保护";
 		return initialDraftRead.staleOriginNotice;
@@ -259,7 +263,7 @@ export function SignalPlanExecutionPanel({
 			restoredDraftRef.current = null;
 			setDraftSharesStr(String(confirmedPending.shares));
 			setDraftPriceStr(String(confirmedPending.price));
-			setExecutedAtStr(confirmedPending.executed_at);
+
 			return;
 		}
 		if (
@@ -414,7 +418,7 @@ export function SignalPlanExecutionPanel({
 				});
 				onFeedback({
 					kind: "ok",
-					text: `已确认本笔成交待登记（${unverified.shares} 股 @ ¥${unverified.price}），尚未入账。按 Tab 核对时刻并登记。`,
+					text: `已确认本笔成交待登记（${unverified.shares} 股 @ ¥${unverified.price}），尚未入账。核对费用、税额和时刻后登记。`,
 				});
 			}
 			setUnverified(null);
@@ -423,6 +427,9 @@ export function SignalPlanExecutionPanel({
 		const match = matchLedgerReceipt(unverified, plan, signal.signal_id, manualLedgerEvents);
 		if (!match) return;
 		const { event, leg } = match;
+		if (unverified.targetLegId === null) {
+			clearScopedSessionDraftIfMatching({ ...booking.scope, version: unverified.version - 1 });
+		}
 		// A later edit or a new leg must never inherit this older draft.
 		if (unverified.targetLegId && plan.plan_version === unverified.version && !plan.confirmed_pending) {
 			const restored = { shares: String(leg.shares), price: String(leg.price), executedAt: leg.executed_at };
@@ -435,7 +442,7 @@ export function SignalPlanExecutionPanel({
 		setUnverified(null);
 		onFeedback({
 			kind: "ok",
-			text: `已核对${unverified.targetLegId ? "冲正" : "登记"}回执 ${event.event_id} · ${formatPlanProgressShort(plan.progress)}。`,
+			text: `已核对${unverified.targetLegId ? "冲正" : "登记"}回执 ${event.event_id}${unverified.targetLegId === null ? ` · 费用 ¥${event.fees} · 税额 ¥${event.tax} · 净额 ¥${event.net_cash}` : ""} · ${formatPlanProgressShort(plan.progress)}。`,
 		});
 	}, [
 		unverified,
@@ -447,6 +454,7 @@ export function SignalPlanExecutionPanel({
 		signal.signal_id,
 		draftOrigin,
 		manualLedgerEvents,
+		booking.scope,
 		onFeedback,
 		draftScope,
 	]);
@@ -458,7 +466,7 @@ export function SignalPlanExecutionPanel({
 			setConflict({
 				signalId: signal.signal_id,
 				account: accountId,
-				input: `${draftSharesStr} 股 × ${draftPriceStr} 元 · ${executedAtStr}`,
+				input: `${draftSharesStr} 股 × ${draftPriceStr} 元 · ${executedAtStr}${confirmedPending ? ` · 费用 ¥${booking.fees} · 税额 ¥${booking.tax}` : ""}`,
 			});
 		}
 	};
@@ -597,6 +605,7 @@ export function SignalPlanExecutionPanel({
 			});
 		},
 		onSuccess: (res) => {
+			clearScopedSessionDraftIfMatching(booking.scope);
 			restoredDraftRef.current = {
 				planId: res.plan.plan_id,
 				signalId: signal.signal_id,
@@ -617,11 +626,11 @@ export function SignalPlanExecutionPanel({
 		},
 	});
 
-	const verifyLedgerWrite = (operation: "登记" | "冲正", result?: { eventId: string; version: number }) => {
+	const verifyLedgerWrite = (operation: "登记" | "冲正", result?: { eventId: string }) => {
 		const intent = ledgerIntent.current;
 		if (!intent) return;
 		ledgerIntent.current = null;
-		setUnverified(result ? { ...intent, ...result } : intent);
+		setUnverified(result ? { ...intent, eventId: result.eventId } : intent);
 		onFeedback(
 			result
 				? { kind: "ok", text: `已收到${operation}回执 ${result.eventId}，账户和计划待核。` }
@@ -649,6 +658,7 @@ export function SignalPlanExecutionPanel({
 		mutationFn: async () => {
 			if (writesUnavailable) throw new Error("当前只读，无法登记成交");
 			if (!plan?.confirmed_pending) throw new Error("请先勾选「已成交」确认本笔后再登记");
+			if (!booking.valid) throw new Error("本笔费用与税额须为非负金额，最多两位小数");
 			// Pass edited executed_at directly into /book so backend atomically overrides confirmed_pending without 409
 			const normalizedTime = checkedTime();
 			const editedExecutedAt = normalizedTime !== plan.confirmed_pending.executed_at ? normalizedTime : undefined;
@@ -661,6 +671,8 @@ export function SignalPlanExecutionPanel({
 				legSequence: plan.legs.reduce((last, leg) => Math.max(last, leg.leg_seq), 0) + 1,
 				shares: plan.confirmed_pending.shares,
 				price: plan.confirmed_pending.price,
+				fees: booking.fees,
+				tax: booking.tax,
 				executedAt: normalizedTime,
 			};
 			setUnverified({ kind: "submitting", intent: ledgerIntent.current });
@@ -669,6 +681,8 @@ export function SignalPlanExecutionPanel({
 				signal_id: signal.signal_id,
 				trade_date: plan.earliest_executable_date,
 				settlement_date: plan.earliest_executable_date,
+				fees: booking.fees,
+				tax: booking.tax,
 				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
 				note: `分批执行 ${signal.ticker} ${sideLabel}`,
 				...(accountId ? { account_id: accountId } : {}),
@@ -676,8 +690,7 @@ export function SignalPlanExecutionPanel({
 				idempotency_key: ledgerIntent.current.key,
 			});
 		},
-		onSuccess: (res) =>
-			verifyLedgerWrite("登记", { eventId: res.booked_leg.manual_entry_id, version: res.plan.plan_version }),
+		onSuccess: (res) => verifyLedgerWrite("登记", { eventId: res.booked_leg.manual_entry_id }),
 		onError: (err) => rejectLedgerWrite(err, "登记"),
 	});
 
@@ -707,8 +720,7 @@ export function SignalPlanExecutionPanel({
 				idempotency_key: ledgerIntent.current.key,
 			});
 		},
-		onSuccess: (res) =>
-			verifyLedgerWrite("冲正", { eventId: res.restored_draft.reversal_entry_id, version: res.plan.plan_version }),
+		onSuccess: (res) => verifyLedgerWrite("冲正", { eventId: res.restored_draft.reversal_entry_id }),
 		onError: (err) => rejectLedgerWrite(err, "冲正"),
 	});
 
@@ -1276,6 +1288,39 @@ export function SignalPlanExecutionPanel({
 			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
 			    Zero stray focusable elements inserted between these three controls! */}
 			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1.5">
+				{hasConfirmedPending && (
+					<div className="grid grid-cols-2 gap-2 text-(--text-secondary)">
+						{(["fees", "tax"] as const).map((field) => (
+							<label key={field} className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
+								<span>{field === "fees" ? "本笔费用（元）" : "本笔税额（元）"}</span>
+								<input
+									className={`${INPUT_CLASS} min-w-0 grow basis-28`}
+									inputMode="decimal"
+									value={booking[field]}
+									disabled={busy || writesUnavailable}
+									aria-invalid={!isTradeCharge(booking[field])}
+									aria-describedby={!isTradeCharge(booking[field]) ? "booking-charge-error" : undefined}
+									onChange={(event) => booking.update(field, event.currentTarget.value)}
+								/>
+							</label>
+						))}
+						{!booking.valid && (
+							<p role="alert" id="booking-charge-error" className="col-span-2 text-(--status-danger-fg)">
+								费用与税额须为非负金额，整数最多 12 位，小数最多 2 位。没有费用或税额请填 0。
+							</p>
+						)}
+						{booking.notice && (
+							<p role="alert" className="col-span-2">
+								{booking.notice}
+							</p>
+						)}
+						{booking.storageUnprotected && (
+							<p role="alert" className="col-span-2">
+								本笔时刻和费税未受保护，刷新后请重新核对。
+							</p>
+						)}
+					</div>
+				)}
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
 					<div ref={confirmAnchor} className="inline-flex h-8 items-center font-medium text-(--text-primary)">
 						<DittoCheckbox
@@ -1304,10 +1349,20 @@ export function SignalPlanExecutionPanel({
 							aria-invalid={timeInvalid}
 							aria-describedby={timeInvalid ? "execution-time-error" : undefined}
 							onKeyDown={(event) => {
-								if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+								if (
+									event.key !== "Enter" ||
+									event.nativeEvent.isComposing ||
+									event.nativeEvent.keyCode === 229 ||
+									event.repeat ||
+									event.ctrlKey ||
+									event.metaKey ||
+									event.altKey ||
+									event.shiftKey
+								)
+									return;
 								event.preventDefault();
 								event.stopPropagation();
-								if (!busy && hasConfirmedPending) bookMutation.mutate();
+								if (!busy && hasConfirmedPending && booking.valid) bookMutation.mutate();
 							}}
 							data-testid="plan-executed-at-input"
 							type="text"
@@ -1317,6 +1372,10 @@ export function SignalPlanExecutionPanel({
 							onChange={(e) => {
 								const next = e.currentTarget.value;
 								setTimeInvalid(false);
+								if (confirmedPending) {
+									booking.update("executedAt", next);
+									return;
+								}
 								setExecutedAtStr(next);
 								persistDraft(draftSharesStr, draftPriceStr, next);
 							}}
@@ -1329,7 +1388,7 @@ export function SignalPlanExecutionPanel({
 						size="sm"
 						variant="default"
 						data-testid="plan-book-leg-btn"
-						disabled={!hasConfirmedPending || writesUnavailable || busy}
+						disabled={!hasConfirmedPending || writesUnavailable || busy || !booking.valid}
 						onClick={() => bookMutation.mutate()}
 					>
 						{bookMutation.isPending ? "登记中…" : `登记${signal.name.slice(0, 2)}${sideLabel} ${trialShares ?? "—"} 股`}

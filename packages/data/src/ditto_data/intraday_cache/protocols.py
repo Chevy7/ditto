@@ -88,11 +88,11 @@ AFTERNOON_CLOSE_MIN: Final = 15 * 60  # 900
 BASE_PERIOD_MINUTES: Final = 5
 
 
-def session_atoms(bars: pl.DataFrame) -> pl.DataFrame:
-    """Only exact exchange closes may fill a five-minute slot."""
+def on_session_grid() -> pl.Expr:
+    """A five-minute close belongs to its dated morning or afternoon session."""
     end = pl.col("bar_end")
     minute = end.dt.hour().cast(pl.Int32) * 60 + end.dt.minute().cast(pl.Int32)
-    return bars.filter(
+    return (
         (end == end.dt.truncate("5m"))
         & (pl.col("trade_date") == end.dt.date())
         & (
@@ -100,6 +100,20 @@ def session_atoms(bars: pl.DataFrame) -> pl.DataFrame:
             | minute.is_between(AFTERNOON_OPEN_MIN, AFTERNOON_CLOSE_MIN, closed="right")
         )
     )
+
+
+def has_valid_turnover() -> pl.Expr:
+    return (
+        pl.col("volume").is_finite()
+        & (pl.col("volume") >= 0)
+        & pl.col("amount").is_finite()
+        & (pl.col("amount") >= 0)
+    ).fill_null(False)
+
+
+def session_atoms(bars: pl.DataFrame) -> pl.DataFrame:
+    """Reject damaged turnover before a sum can hide it or count it as zero."""
+    return bars.filter(on_session_grid() & has_valid_turnover())
 
 
 def align_5m_session_ends(bars: pl.DataFrame, *, one_feed: bool) -> pl.DataFrame:
