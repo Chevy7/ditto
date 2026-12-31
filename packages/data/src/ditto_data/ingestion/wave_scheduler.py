@@ -801,16 +801,25 @@ class DataLakeWaveScheduler:
                 target_date is None or wm_date is None or wm_date < target_date
             )
             spec = LAKE_DATASET_SPECS.get(ds_key)
-            provisional = (
-                wave == "wave3"
-                and spec is not None
-                and target_date is not None
-                and wm_date == target_date
-                and wm.status == "degraded"
-                and wm.source.endswith(spec.wave3_retry_source_suffixes)
-            )
-            if failed or provisional:
+            if failed:
                 target_datasets.append(ds_key)
+                continue
+            # A backfill can change the table's last source without changing
+            # its maximum date. Only the target day's receipt can request a retry.
+            if (
+                wave == "wave3"
+                and target_date is not None
+                and spec is not None
+                and spec.wave3_retry_source_suffixes
+                and wm_date == target_date
+            ):
+                run = self._catalog_store.latest_day_write(ds_key, target_date)
+                if (
+                    run
+                    and run.status == "degraded"
+                    and run.source.endswith(spec.wave3_retry_source_suffixes)
+                ):
+                    target_datasets.append(ds_key)
         if target_date is not None:
             self._append_upstream_blocked_retry_datasets(
                 target_datasets, wave=wave, target_date=target_date

@@ -995,6 +995,7 @@ def test_wave4_preopen_retry_upstream_recovery_empty_retry_and_etf_qdii_lag(
     ("source", "expected_ids"),
     [
         ("eastmoney_carry_forward", [2, 5, 10, 30]),
+        ("chinabond", [1, 2, 5, 10, 30]),
         ("eastmoney+carry_forward_10y", [1, 2, 5, 10, 30]),
     ],
 )
@@ -1008,7 +1009,8 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
     store = ReferenceStore(tmp_path)
     catalog = LakeCatalogStore(tmp_path)
     day, tomorrow = date(2026, 6, 4), date(2026, 6, 5)
-    _seed_weekdays(store, day, tomorrow)
+    previous = day - timedelta(days=1)
+    _seed_weekdays(store, previous, tomorrow)
     terms = [1, 2, 5, 10, 30]
     store.upsert_instruments(
         [
@@ -1029,9 +1031,11 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
     key = "rate_cn_yield_daily"
     provider = CnBondYieldProvider(provider_mode="eastmoney")
 
+    real = source == "chinabond"
+
     def published(start_date: date, end_date: date) -> pl.DataFrame:
         assert start_date == end_date == day
-        if len(calls) == 2:
+        if calls.count(day) == 2:
             return pl.DataFrame()
         return pl.DataFrame(
             {
@@ -1051,18 +1055,19 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
 
     def fetch(target: date) -> WaveTaskPayload:
         calls.append(target)
-        if len(calls) == 1:
+        if len(calls) == 1 or target == previous:
+            provisional = not real or target == previous
             return WaveTaskPayload(
                 frame=pl.DataFrame(
                     {
                         "instrument_id": terms,
-                        "trade_date": [day] * 5,
+                        "trade_date": [target] * 5,
                         "yield_rate": [0.021] * 5,
                     }
                 ),
                 partition_key="all",
-                source=source,
-                degraded_reason="curve not published",
+                source="eastmoney_carry_forward" if target == previous else source,
+                degraded_reason="curve not published" if provisional else None,
             )
         batch = night(target)
         return WaveTaskPayload(
@@ -1084,22 +1089,36 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
         task_handlers={key: fetch},
     )
     initial = scheduler.run_wave("wave1", target_date=day, only_datasets=(key,))
-    assert initial.outcomes[0].status == "degraded"
+    assert initial.outcomes[0].status == ("success" if real else "degraded")
     scheduler.run_wave("wave3", target_date=tomorrow)
     assert calls == [day]
-    scheduler.run_wave("wave3", target_date=day)
+    if real:
+        # An older backfill can change the source of the table watermark
+        # without changing its maximum date. It cannot disown today's 1Y.
+        scheduler.run_wave("wave1", target_date=previous, only_datasets=(key,))
+        scheduler.run_wave("wave3", target_date=day)
+        assert calls == [day, previous]
+        # A same-day outage on manual refresh cannot demote known quotes.
+        scheduler.run_wave("wave1", target_date=day, only_datasets=(key,))
+    else:
+        scheduler.run_wave("wave3", target_date=day)
     after_outage = catalog.get_watermark(key)
     assert after_outage is not None
     assert after_outage.status == "degraded"
     assert after_outage.source == source
-    scheduler.run_wave("wave3", target_date=day)
-    assert calls == [day, day, day]
-    assert reader.read_partition(key, "all").sort("instrument_id").select(
-        "instrument_id", "trade_date", "yield_rate"
-    ).rows() == [(i, day, 0.021 if i == 1 else 0.019) for i in expected_ids]
+    if real:
+        scheduler.run_wave("wave1", target_date=day, only_datasets=(key,))
+    else:
+        scheduler.run_wave("wave3", target_date=day)
+    assert calls == ([day, previous, day, day] if real else [day, day, day])
+    assert reader.read_partition(key, "all").filter(pl.col("trade_date") == day).sort(
+        "instrument_id"
+    ).select("instrument_id", "trade_date", "yield_rate").rows() == [
+        (i, day, 0.021 if i == 1 else 0.019) for i in expected_ids
+    ]
     wm = catalog.get_watermark(key)
     assert wm is not None
     assert wm.status == "ready"
     assert wm.source == "eastmoney"
     scheduler.run_wave("wave3", target_date=day)
-    assert calls == [day, day, day]
+    assert calls == ([day, previous, day, day] if real else [day, day, day])

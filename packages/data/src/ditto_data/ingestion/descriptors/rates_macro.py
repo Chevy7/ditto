@@ -14,6 +14,7 @@ from ditto_data.catalog.macro_indicators import FRED_INDICATORS
 from ditto_data.errors.network import (
     EmptyLakeBondCurveUnavailableError,
     SourceConfigurationError,
+    SourceFetchError,
 )
 from ditto_data.ingestion.descriptors.types import (
     BootstrapRuntimeContext,
@@ -214,24 +215,28 @@ def ingest_cn_rate_day(
     frame = result.frame
     provider_used = str(result.provider_used)
     degraded_reason = result.degraded_reason
-    # One watermarked batch can contain either a fully provisional curve
-    # or just a carried 10Y. Only the former may be discarded as a whole.
-    wm = (
-        ctx.catalog_store.get_watermark("rate_cn_yield_daily")
+    # An earlier backfill can own the watermark source even when the latest
+    # business date is today. Never delete tenors based on the watermark.
+    run = (
+        ctx.catalog_store.latest_day_write("rate_cn_yield_daily", effective_target)
         if ctx.catalog_store is not None
         else None
     )
     replace_window = None
-    if wm and wm.latest_business_date == effective_target and wm.status == "degraded":
-        if wm.source.endswith("_carry_forward"):
-            replace_window = ("trade_date", effective_target, effective_target)
-        elif wm.source.endswith("+carry_forward_10y") and provider_used.endswith(
-            "_carry_forward"
-        ):
-            # A second outage must not turn the earlier genuine tenors into
-            # placeholders or add other carried keys to a mixed curve.
-            provider_used = wm.source
-            frame = frame.filter(pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
+    if run and run.status == "degraded" and run.source.endswith("_carry_forward"):
+        replace_window = ("trade_date", effective_target, effective_target)
+    elif provider_used.endswith("_carry_forward") and prior_frame is not None:
+        # An outage on a repeated read cannot turn existing same-day quotes
+        # into placeholders or import extra stale tenors from previous dates.
+        same_day = prior_frame.filter(pl.col("obs_date") == effective_target)
+        if not same_day.is_empty():
+            if run is None:
+                raise SourceFetchError(
+                    "Missing same-day curve receipt during outage",
+                    source="cn_bond_yield",
+                )
+            provider_used = run.source
+            frame = same_day
     shaped = shape_cn_bond_yield_to_rate_daily(
         frame, reference_store=ctx.reference_store
     )
