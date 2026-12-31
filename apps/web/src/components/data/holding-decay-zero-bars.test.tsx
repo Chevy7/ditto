@@ -68,4 +68,37 @@ describe("HoldingDecayZeroBars shared zero-baseline primitive", () => {
 		await user.click(screen.getByTestId("holding-decay-hit-H10"));
 		expect(onSelect).toHaveBeenCalledWith("H10");
 	});
+
+	it("places dual-negative Q4/Q5 difference bracket above the zero baseline without overlapping bars or labels", () => {
+		const { container } = render(
+			<HoldingDecayZeroBars
+				title="Q4 / Q5 倒挂"
+				items={[
+					{ key: "Q4", label: "Q4", value: -2.4, formattedValue: "−2.40%", emphasis: "accent" },
+					{ key: "Q5", label: "Q5", value: -4.8, formattedValue: "−4.80%", emphasis: "warn" },
+				]}
+				differenceBracket={{
+					fromKey: "Q4",
+					toKey: "Q5",
+					label: "Q4 − Q5 = +2.40 pp",
+				}}
+			/>,
+		);
+
+		const svg = container.querySelector("svg");
+		const vbHeight = Number((svg?.getAttribute("viewBox") ?? "").split(/\s+/)[3]);
+		const zeroY = Number(screen.getByTestId("holding-decay-zero-line").getAttribute("y1"));
+		const bracket = screen.getByTestId("holding-decay-bracket");
+		expect(bracket).toHaveAttribute("data-placement", "above-zero");
+		const bracketTextY = Number(bracket.querySelector("text")?.getAttribute("y"));
+		expect(bracketTextY).toBeGreaterThanOrEqual(12);
+		expect(bracketTextY).toBeLessThan(zeroY);
+
+		const barQ5 = screen.getByTestId("holding-decay-bar-Q5");
+		const labelQ5 = screen.getByTestId("holding-decay-label-Q5");
+		const q5Bottom = Number(barQ5.getAttribute("y")) + Number(barQ5.getAttribute("height"));
+		expect(Number(labelQ5.getAttribute("y"))).toBeGreaterThan(q5Bottom);
+		expect(Number(labelQ5.getAttribute("y"))).toBeLessThan(vbHeight);
+		expect(container.querySelector("[style]")).toBeNull();
+	});
 });

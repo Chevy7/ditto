@@ -348,7 +348,7 @@ export function FactorResearchQuestionsPanel({
 								? "悬停"
 								: observationMonth === current.ym
 									? "观察月"
-									: "末月预览"}{" "}
+									: "预览"}{" "}
 						<strong className="text-(--text-primary)">{current?.ym ?? "—"}</strong>
 						{current && ` · IC ${formatSigned(current.meanIc)} · ${current.regime} · ${current.regimeReason ?? ""}`}
 						{current && (

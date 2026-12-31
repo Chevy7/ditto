@@ -23,8 +23,10 @@ import { downloadTextBlob } from "../lib/download";
 import { backtestExportContext } from "../lib/export-context";
 import {
 	buildPinnedDaySecurityComparison,
+	checkDrawdownConflict,
 	computeIntervalComparison,
 	formatNavPointDiff,
+	formatRawFeeDelta,
 	formatSignedPp,
 	hasPinnedFeeEvidence,
 	metricsRows,
@@ -32,11 +34,12 @@ import {
 	observedDates,
 	runColor,
 	runLineStyle,
+	runSlotMarker,
 	variantMinusBaselinePointSeries,
 } from "../lib/multi-run-mapping";
 import { alignedBenchmarkPoints, drawdownPoints, formatSignedPercent } from "../lib/nav-chart-mapping";
-import { benchmarkPath, isMissingReport, requiredReportReason, validNav } from "../lib/report-evidence";
-import { strategyRevision } from "../lib/run-display";
+import { benchmarkPath, isMissingReport, reportPath, requiredReportReason, validNav } from "../lib/report-evidence";
+import { backtestDisplayTitle, strategyRevision } from "../lib/run-display";
 import {
 	backtestBenchmarkQueryOptions,
 	backtestCompareDivergenceQueryOptions,
@@ -603,6 +606,47 @@ export function BacktestMultiRunCompare({
 		[resources, reports],
 	);
 
+	const drawdownConflicts = useMemo(() => {
+		const map = new Map<string, { readonly reportedPct: number; readonly curvePct: number }>();
+		for (const item of resources) {
+			const reported = item.report?.alphaStats?.maxDrawdown ?? null;
+			if (!item.report || item.nav.length === 0 || reported == null) continue;
+			const basis = reportPath(item.nav, {
+				initialCash: item.report.initialCash,
+				finalNav: item.report.finalNav,
+				reportedDrawdownPct: reported,
+				currency: item.report.feeStatement?.currency ?? item.report.dividendStatement?.currency ?? null,
+				plannedSessions: item.report.coverage?.plannedSessions ?? null,
+				periodStart: item.report.periodStart,
+				periodEnd: item.report.periodEnd,
+			});
+			if (basis.status === "conflict") {
+				const conflict = checkDrawdownConflict(reported, basis.deepestPct);
+				if (conflict) map.set(item.run.runId, { reportedPct: conflict.reportedPct, curvePct: conflict.curvePct });
+			}
+		}
+		return map;
+	}, [resources]);
+
+	const survivingSingleSeries = useMemo(() => {
+		const candidates = memberResources.filter((item) => item.nav.length > 0 && validNav(item.nav));
+		if (candidates.length !== 1) return [];
+		const survivor = candidates[0];
+		if (!survivor) return [];
+		const slot = resources.indexOf(survivor);
+		return multiRunSeries([{ runId: survivor.run.runId, nav: survivor.nav, slot }], {
+			base100: true,
+			rebaseDate: commonStart || null,
+		});
+	}, [commonStart, memberResources, resources]);
+
+	const headerFeeDelta = useMemo(() => {
+		const totalDelta = comparison?.analysis.cost_breakdown?.delta.total_cost;
+		return formatRawFeeDelta(totalDelta);
+	}, [comparison?.analysis.cost_breakdown?.delta.total_cost]);
+
+	const headerUnexplainedPp = comparison?.analysis.unexplained_return_diff_pp ?? null;
+
 	const navLoading = memberResources.some((item) => item.navLoading);
 	const navFetchError =
 		pairNavError ?? memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
@@ -743,10 +787,53 @@ export function BacktestMultiRunCompare({
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-				<p className="space-y-1">
+				<div className="space-y-1">
 					<span className="block text-(--status-warn-fg)">
 						受限历史研究对比 · 变体 − 基线 · 区间收益差按百分点，净值差按归一净值点
 					</span>
+					{(baselineResource || variantResource) && (
+						<div
+							data-testid="compare-headline-summary"
+							className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-data text-xs text-(--text-secondary) tabular-nums"
+						>
+							<span>
+								基线{" "}
+								<strong className="font-sans text-(--text-primary)">
+									{baselineResource
+										? `${backtestDisplayTitle(baselineResource.run)} v${baselineResource.run.strategyVersion || "—"}`
+										: "待选"}
+								</strong>
+							</span>
+							<span>
+								变体{" "}
+								<strong className="font-sans text-(--text-primary)">
+									{variantResource
+										? `${backtestDisplayTitle(variantResource.run)} v${variantResource.run.strategyVersion || "—"}`
+										: "待选"}
+								</strong>
+							</span>
+							<span>
+								首分歧日{" "}
+								<strong className="text-(--text-primary)">
+									{firstDay ?? (comparison?.analysis.comparison_status === "coincident" ? "无（未达阈值）" : "待核")}
+								</strong>
+							</span>
+							{headerFeeDelta !== null && (
+								<span data-testid="compare-header-fee-delta">
+									费用差 <strong className="text-(--text-primary)">{headerFeeDelta}</strong>
+								</span>
+							)}
+							{headerUnexplainedPp !== null && Number.isFinite(headerUnexplainedPp) && (
+								<span
+									data-testid="compare-header-unexplained-pp"
+									className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-1.5 py-0.5 text-(--status-warn-fg)"
+								>
+									未解释收益差 {headerUnexplainedPp > 0 ? "+" : headerUnexplainedPp < 0 ? "−" : ""}
+									{Math.abs(headerUnexplainedPp).toFixed(2)} pp
+								</span>
+							)}
+						</div>
+					)}
 					{comparison && (
 						<strong className="block text-sm text-(--text-primary) tabular-nums" data-testid="full-period-decision">
 							<IdentityText value={comparison.variant} /> − <IdentityText value={comparison.baseline} /> ·{" "}
@@ -772,7 +859,7 @@ export function BacktestMultiRunCompare({
 									)}
 						</strong>
 					)}
-				</p>
+				</div>
 				<div className="flex flex-wrap items-center gap-1.5">
 					{firstDay && (
 						<Button
@@ -845,10 +932,47 @@ export function BacktestMultiRunCompare({
 			) : partition.members.length === 1 ? (
 				<div
 					data-testid="multi-run-caliber-single"
-					className="flex h-44 flex-col items-center justify-center gap-2 border-y border-(--border-subtle) p-4 text-center text-xs text-(--text-secondary)"
+					className="space-y-3 border-y border-(--border-subtle) py-3 text-xs text-(--text-secondary)"
 				>
-					<p>可并入同一叠加的 run 只有一个，不构成对比。</p>
-					<p>其余 run 已按口径分开解释（见下表结论列）；移出不相容 run 或选择同口径运行。</p>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<p className="font-medium text-(--text-primary)">可并入同一叠加的 run 只有一个，不构成对比。</p>
+							<p>
+								其余 run 已按口径分开解释（见下表结论列）；保留当前单侧曲线仅供核对，移出不相容 run 或补回同口径运行。
+							</p>
+						</div>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="compare-recover-run-btn"
+							onClick={() => {
+								const failedItem = resources.find((item) => item.fetchError || item.requiredReportMissing);
+								if (failedItem) {
+									if (failedItem.requiredReportMissing) void retryRequiredReport(failedItem.run.runId);
+									else failedItem.fetchError?.retry();
+								} else {
+									missingSelectRef.current?.focus();
+								}
+							}}
+						>
+							补回
+						</Button>
+					</div>
+					{survivingSingleSeries.length > 0 && (
+						<div data-single-side="true" className="min-w-0">
+							<ChartCockpit
+								chartId="backtest-multi-run-single-survivor"
+								rangeId="backtest-multi-run-nav"
+								ariaLabel="单侧留存净值曲线（不构成对比）"
+								height={240}
+								series={survivingSingleSeries}
+								showRightEndLabels
+								identity={identity}
+								exportName="backtest-single-survivor"
+							/>
+						</div>
+					)}
 				</div>
 			) : (
 				<div className="space-y-3">
@@ -861,9 +985,16 @@ export function BacktestMultiRunCompare({
 							testId="multi-run-legend"
 							items={memberResources.map((item) => {
 								const slot = resources.indexOf(item);
+								const marker = runSlotMarker(slot);
+								const name = backtestDisplayTitle(item.run);
+								const rev = item.run.strategyVersion ? `v${item.run.strategyVersion}` : "—";
+								const label =
+									name === item.run.runId
+										? `${marker} ${item.run.runId} ${rev}`
+										: `${marker} ${name} ${rev} · ${item.run.runId}`;
 								return {
 									id: item.run.runId,
-									label: item.run.runId,
+									label,
 									color: runColor(slot),
 									lineStyle: runLineStyle(slot),
 									visible: !hiddenRuns.has(item.run.runId),
@@ -895,15 +1026,45 @@ export function BacktestMultiRunCompare({
 					<div className="grid min-w-0 grid-cols-1 gap-3 border-y border-(--border-subtle) xl:grid-cols-[minmax(0,1fr)_21rem]">
 						<div className="min-w-0 py-3">
 							{navFetchError ? (
-								<div role="alert" data-state="fetch-error" className="flex flex-col items-start gap-2 p-4 text-xs">
-									<p className="font-medium text-(--text-primary)">
-										<IdentityText value={navFetchError.runId} /> 净值证据读取失败：
-										{describeApiError(navFetchError.cause)}
-									</p>
-									<p className="text-(--text-secondary)">已发布的报告指标仍可核对。请重试读取这份报告的净值。</p>
-									<Button ref={retryNav} type="button" size="sm" variant="outline" onClick={navFetchError.retry}>
-										重试读取所选 run 证据
-									</Button>
+								<div className="space-y-3">
+									<div role="alert" data-state="fetch-error" className="flex flex-col items-start gap-2 p-4 text-xs">
+										<p className="font-medium text-(--text-primary)">
+											<IdentityText value={navFetchError.runId} /> 净值证据读取失败：
+											{describeApiError(navFetchError.cause)}
+										</p>
+										<p className="text-(--text-secondary)">已发布的报告指标仍可核对。请重试读取这份报告的净值。</p>
+										<div className="flex flex-wrap items-center gap-2">
+											<Button ref={retryNav} type="button" size="sm" variant="outline" onClick={navFetchError.retry}>
+												重试读取所选 run 证据
+											</Button>
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												data-testid="compare-recover-run-btn"
+												onClick={navFetchError.retry}
+											>
+												补回
+											</Button>
+										</div>
+									</div>
+									{survivingSingleSeries.length > 0 && (
+										<div data-single-side="true" className="min-w-0">
+											<p className="mb-1 text-xs text-(--text-secondary)">
+												保留单侧留存曲线仅供核对；缺席侧恢复前不计算收益差。
+											</p>
+											<ChartCockpit
+												chartId="backtest-multi-run-single-survivor"
+												rangeId="backtest-multi-run-nav"
+												ariaLabel="单侧留存净值曲线（缺席侧读取失败）"
+												height={220}
+												series={survivingSingleSeries}
+												showRightEndLabels
+												identity={identity}
+												exportName="backtest-single-survivor"
+											/>
+										</div>
+									)}
 								</div>
 							) : navLoading ? (
 								<div
@@ -1095,6 +1256,7 @@ export function BacktestMultiRunCompare({
 				runs={runs}
 				rows={rows}
 				reports={reports}
+				drawdownConflicts={drawdownConflicts}
 				selectedBaselineId={selectedBaselineId}
 				selectedVariantId={selectedVariantId}
 				commonStart={commonStart}

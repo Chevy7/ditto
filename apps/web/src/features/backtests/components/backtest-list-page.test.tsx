@@ -473,8 +473,11 @@ describe("BacktestListPage", () => {
 
 		render(<BacktestListPage />, { wrapper: invalidateWrapper });
 		await screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
-		// 目录已迁至语义 DittoTable，表头与行由原生 HTML <table> 保证严格列对齐
-		expect(screen.getByTestId("backtest-runs-table").tagName).toBe("TABLE");
+		// 目录已迁至语义 DittoTable，表头与行由原生 HTML <table> 保证严格列对齐；前 4 列固定为 对比/名称/版本/状态
+		const table = screen.getByTestId("backtest-runs-table");
+		expect(table.tagName).toBe("TABLE");
+		const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+		expect(headers.slice(0, 4)).toEqual(["对比", "名称", "版本", "状态"]);
 		for (let index = 1; index <= 8; index += 1) {
 			await user.click(screen.getByRole("checkbox", { name: `加入对比 bt-live-00${index}` }));
 		}

@@ -60,7 +60,23 @@ function normalizeRebalanceFreq(raw?: string | null): RobustnessRebalanceFreq {
 }
 
 function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityResult }) {
-	const width = 620;
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [width, setWidth] = useState(620);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.getBoundingClientRect().width;
+			if (w > 120) setWidth(Math.max(280, Math.round(w)));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
 	const height = 200;
 	const padL = 48;
 	const padR = 52;
@@ -123,7 +139,7 @@ function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityR
 	if (!geom) return null;
 
 	return (
-		<div data-testid="backtest-cost-sensitivity-svg" className="space-y-1.5">
+		<div ref={containerRef} data-testid="backtest-cost-sensitivity-svg" className="space-y-1.5">
 			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<span className="font-medium text-(--color-foreground)">成本倍数衰减曲线（左轴 Sharpe · 右轴年化收益 %）</span>
 				<div className="flex items-center gap-3 text-(--color-foreground-secondary)">
@@ -144,9 +160,11 @@ function CostSensitivitySvgChart({ result }: { readonly result: CostSensitivityR
 
 			<svg
 				viewBox={`0 0 ${width} ${height}`}
+				width="100%"
+				height={height}
 				role="img"
 				aria-label="交易成本倍数 1x 至 3x 敏感度衰减曲线"
-				className="h-48 w-full rounded-(--radius-xs) bg-(--chart-bg)"
+				className="block w-full rounded-(--radius-xs) bg-(--chart-bg)"
 			>
 				{geom.sTicks.map((t) => (
 					<g key={`s-${t.label}`}>

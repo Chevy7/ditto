@@ -195,6 +195,7 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 	// Use the target (including its counterexamples), never the highlight or inclusion flag.
 	const months = scopeEval?.rows ?? [];
 	const pairedRow = useRef<HTMLTableRowElement>(null);
+	const timelineDisclosureRef = useRef<HTMLDetailsElement>(null);
 	const onlyPair = soleStudyPair(scopeEval);
 	const savedMonth = activeDraft?.active_month;
 	const source = activeDraft?.origin_snapshot;
@@ -211,6 +212,15 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 	const monthRows = byTarget
 		? [...targeted, ...months.filter((row) => toDisplayRegime(row.regime) !== target)]
 		: months;
+	const upfrontTargetRows = targeted.length > 0 ? targeted.slice(0, 3) : monthRows.slice(0, 3);
+	const missingMonthsText = missing.map((row) => row.month).join("、");
+	const pairedVerdict = scopeEval
+		? scopeEval.paired_post_filter_month_count === 0
+			? `${scopeEval.paired_post_filter_month_count}/${scopeEval.included_count} 可配对，无法计算同月改善差值`
+			: scopeEval.paired_post_filter_month_count < scopeEval.included_count
+				? `仅 ${scopeEval.paired_post_filter_month_count}/${scopeEval.included_count} 可配对，${missing.length > 0 ? `缺 ${missingMonthsText}，` : ""}不能判断整体改善`
+				: `已全部配对 ${scopeEval.paired_post_filter_month_count}/${scopeEval.included_count}`
+		: null;
 	const question = activeDraft ? studyQuestion(activeDraft) : "研究草稿";
 
 	return (
@@ -220,11 +230,27 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 			className="space-y-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
 		>
 			<header className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
-				<div className="space-y-0.5">
+				<div className="space-y-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<h2 className="text-sm font-semibold text-(--text-primary)">
 							{question} · {activeDraft ? STUDY_SCOPE_LABELS[activeDraft.validation_scope] : "验证范围"}
 						</h2>
+						{binding && (
+							<span
+								data-testid="study-binding-partition-badge"
+								className={`rounded-(--radius-2) border px-2 py-0.5 text-xs font-medium ${
+									binding.kind === "bound" && !differentStrategy
+										? "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)"
+										: "border-dashed border-(--border-default) bg-(--surface-canvas) text-(--text-secondary)"
+								}`}
+							>
+								{binding.kind === "bound"
+									? differentStrategy
+										? "已绑定历史版本"
+										: "已绑定 / 已激活版本"
+									: "未绑定研究"}
+							</span>
+						)}
 						{activeDraft && (
 							<span
 								data-testid="study-scope-ratio-badge"
@@ -266,6 +292,67 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 							</span>
 						)}
 					</div>
+
+					{/* Lead upfront with the paired verdict BEFORE secondary context details */}
+					{scopeEval && pairedVerdict && (
+						<p
+							data-testid="study-paired-verdict"
+							className={`rounded-(--radius-2) border px-2.5 py-1 font-medium ${
+								scopeEval.paired_post_filter_month_count < scopeEval.included_count
+									? "border-(--status-warn-fg)/40 bg-(--status-warn-bg) text-(--status-warn-fg)"
+									: "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)"
+							}`}
+						>
+							{pairedVerdict}
+							{scopeEval.paired_post_filter_month_count > 0 && scopeEval.mean_ic_delta != null
+								? ` · 同月配对 IC 变化 ${formatSignedIc(scopeEval.mean_ic_delta)}`
+								: " · 缺同月有效对照，无法判断改善"}
+							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
+								<>
+									{" · "}
+									<button
+										className="text-(--text-link) underline"
+										type="button"
+										onClick={() => {
+											if (timelineDisclosureRef.current) timelineDisclosureRef.current.open = true;
+											pairedRow.current?.focus();
+										}}
+									>
+										定位配对月 {onlyPair.month}
+									</button>{" "}
+									<span className="font-data tabular-nums">
+										{formatSignedIc(onlyPair.raw_ic)} → {formatSignedIc(onlyPair.post_filter_ic)}
+									</span>
+								</>
+							)}
+							{missing.length > 0 && <span className="font-normal"> · 缺同月对照 {missingMonthsText}</span>}
+						</p>
+					)}
+
+					{activeDraft && (
+						<div className="flex flex-wrap items-center gap-1.5">
+							{savedMonth && (
+								<span
+									data-testid="study-saved-month-badge"
+									className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)"
+								>
+									保存时 {savedMonth}
+								</span>
+							)}
+							{selectedMonth && (
+								<span
+									data-testid="study-preview-month-badge"
+									className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs text-(--text-secondary)"
+								>
+									{selectedMonth !== savedMonth ? `预览 ${selectedMonth}` : `观察 ${selectedMonth}`}
+								</span>
+							)}
+							<span className="text-(--text-secondary)">
+								保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · {studyPinLabel(source)}
+							</span>
+						</div>
+					)}
+
 					{activeDraft && <StudyWindow {...props} draft={activeDraft} />}
 					{binding && binding.kind !== "bound" && (
 						<p role="status" className="text-(--text-secondary)">
@@ -280,28 +367,6 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 					{activeDraft && activeDraft.ablated_months.length > 0 && (
 						<p className="text-(--text-secondary)">
 							原压力试算 · 收益置零 {activeDraft.ablated_months.join("、")} · 验证范围不变
-						</p>
-					)}
-					{scopeEval && (
-						<p className="text-(--text-secondary)">
-							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · {studyPinLabel(source)} ·{" "}
-							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
-								<>
-									仅一个月，无法判断整体改善 ·{" "}
-									<button
-										className="text-(--text-link) underline"
-										type="button"
-										onClick={() => pairedRow.current?.focus()}
-									>
-										定位配对月 {onlyPair.month}
-									</button>{" "}
-									{formatSignedIc(onlyPair.raw_ic)} → {formatSignedIc(onlyPair.post_filter_ic)} ·{" "}
-								</>
-							)}
-							{scopeEval.paired_post_filter_month_count > 0 && scopeEval.mean_ic_delta != null
-								? `同月配对 IC 变化 ${formatSignedIc(scopeEval.mean_ic_delta)}`
-								: "缺同月有效对照，无法判断改善"}
-							{missing.length > 0 && <span> · 缺同月对照 {missing.map((row) => row.month).join("、")}</span>}
 						</p>
 					)}
 				</div>
@@ -456,62 +521,98 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 					)}
 
 					{scopeEval && scopeEval.rows.length > 0 && (
-						<div className="overflow-x-auto rounded-(--radius-3) border border-(--border-subtle)">
-							<table className="w-full border-collapse text-xs">
-								<thead>
-									<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
-										<th className="px-2.5 py-1.5 text-left font-medium">观察月</th>
-										<th className="px-2 py-1.5 text-left font-medium">环境</th>
-										<th className="px-2 py-1.5 text-right font-medium">原始 Rank IC</th>
-										<th className="px-2 py-1.5 text-right font-medium">过滤后 IC</th>
-										<th className="px-2.5 py-1.5 text-left font-medium">纳入状态与口径说明</th>
-									</tr>
-								</thead>
-								<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
-									{monthRows.map((row) => (
-										<tr
-											key={row.month}
-											ref={row === onlyPair ? pairedRow : undefined}
-											tabIndex={row === onlyPair ? -1 : undefined}
-											data-testid={`study-scope-row-${row.month}`}
-											aria-selected={selectedMonth === row.month}
-											data-included={row.included ? "true" : "false"}
-											className={
-												selectedMonth === row.month
-													? "bg-(--interaction-selected-bg)"
-													: row.included
-														? "bg-(--surface-panel-base)"
-														: "bg-(--surface-canvas) text-(--text-primary)"
-											}
-										>
-											<td className="px-2.5 py-1.5 font-medium text-(--text-primary)">
-												{row.month}
-												{selectedMonth === row.month ? " · 观察" : ""}
-											</td>
-											<td className="px-2 py-1.5 font-sans">{toDisplayRegime(row.regime)}</td>
-											<td className="px-2 py-1.5 text-right">
-												{row.raw_ic === null ? "—" : formatSignedIc(row.raw_ic)}
-											</td>
-											<td className="px-2 py-1.5 text-right">
-												{row.post_filter_ic === null ? (
-													<span className="font-sans text-(--text-tertiary)">待对照</span>
-												) : (
-													formatSignedIc(row.post_filter_ic)
-												)}
-											</td>
-											<td className="px-2.5 py-1.5 font-sans">
-												{row.included ? (
-													<span className="text-(--text-secondary)">已纳入验证范围</span>
-												) : (
-													<span className="rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) px-1.5 py-0.5 text-xs text-(--text-secondary)">
-														{row.exclusion_reason || "未纳入，原因待核"}
-													</span>
-												)}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
+						<div className="space-y-2">
+							{/* Upfront summary strip showing up to 3 target/highlighted months */}
+							<div data-testid="study-target-months-summary" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+								{upfrontTargetRows.map((row) => (
+									<div
+										key={row.month}
+										data-testid={`study-target-month-${row.month}`}
+										className={`rounded-(--radius-3) border px-2.5 py-2 font-data text-xs tabular-nums ${
+											selectedMonth === row.month
+												? "border-(--brand-accent) bg-(--interaction-selected-bg)"
+												: "border-(--border-subtle) bg-(--surface-canvas)"
+										}`}
+									>
+										<div className="flex items-center justify-between gap-1">
+											<span className="font-semibold text-(--text-primary)">{row.month}</span>
+											<span className="font-sans text-(--text-tertiary)">{toDisplayRegime(row.regime)}</span>
+										</div>
+										<div className="mt-1 flex items-center justify-between gap-2 text-(--text-secondary)">
+											<span>原 {row.raw_ic === null ? "—" : formatSignedIc(row.raw_ic)}</span>
+											<span>滤 {row.post_filter_ic === null ? "待对照" : formatSignedIc(row.post_filter_ic)}</span>
+										</div>
+									</div>
+								))}
+							</div>
+
+							<details
+								ref={timelineDisclosureRef}
+								open={monthRows.length <= 6}
+								data-testid="study-full-timeline-disclosure"
+								className="rounded-(--radius-3) border border-(--border-subtle)"
+							>
+								<summary className="cursor-pointer select-none bg-(--surface-canvas) px-2.5 py-1.5 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary)">
+									展开全部 {monthRows.length} 个月时间轴
+								</summary>
+								<div className="overflow-x-auto border-t border-(--border-subtle)">
+									<table className="w-full table-fixed border-collapse text-xs">
+										<thead>
+											<tr className="border-b border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)">
+												<th className="w-32 px-2.5 py-1.5 text-left font-medium">观察月</th>
+												<th className="w-20 px-2 py-1.5 text-left font-medium">环境</th>
+												<th className="w-28 px-2 py-1.5 text-right font-medium">原始 Rank IC</th>
+												<th className="w-24 px-2 py-1.5 text-right font-medium">过滤后 IC</th>
+												<th className="px-2.5 py-1.5 text-left font-medium">纳入状态与口径说明</th>
+											</tr>
+										</thead>
+										<tbody className="divide-y divide-(--border-subtle) font-data tabular-nums">
+											{monthRows.map((row) => (
+												<tr
+													key={row.month}
+													ref={row === onlyPair ? pairedRow : undefined}
+													tabIndex={row === onlyPair ? -1 : undefined}
+													data-testid={`study-scope-row-${row.month}`}
+													aria-selected={selectedMonth === row.month}
+													data-included={row.included ? "true" : "false"}
+													className={`h-8 ${
+														selectedMonth === row.month
+															? "bg-(--interaction-selected-bg)"
+															: row.included
+																? "bg-(--surface-panel-base)"
+																: "bg-(--surface-canvas) text-(--text-primary)"
+													}`}
+												>
+													<td className="truncate px-2.5 py-1.5 font-medium text-(--text-primary)">
+														{row.month}
+														{selectedMonth === row.month ? " · 观察" : ""}
+													</td>
+													<td className="truncate px-2 py-1.5 font-sans">{toDisplayRegime(row.regime)}</td>
+													<td className="px-2 py-1.5 text-right">
+														{row.raw_ic === null ? "—" : formatSignedIc(row.raw_ic)}
+													</td>
+													<td className="px-2 py-1.5 text-right">
+														{row.post_filter_ic === null ? (
+															<span className="font-sans text-(--text-tertiary)">待对照</span>
+														) : (
+															formatSignedIc(row.post_filter_ic)
+														)}
+													</td>
+													<td className="truncate px-2.5 py-1.5 font-sans">
+														{row.included ? (
+															<span className="text-(--text-secondary)">已纳入验证范围</span>
+														) : (
+															<span className="rounded-(--radius-2) border border-(--border-default) bg-(--surface-panel-base) px-1.5 py-0.5 text-xs text-(--text-secondary)">
+																{row.exclusion_reason || "未纳入，原因待核"}
+															</span>
+														)}
+													</td>
+												</tr>
+											))}
+										</tbody>
+									</table>
+								</div>
+							</details>
 						</div>
 					)}
 				</div>

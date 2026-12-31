@@ -44,6 +44,49 @@ export function runLineStyle(index: number): CockpitLineStyle {
 	return RUN_LINE_STYLES[index % RUN_LINE_STYLES.length] ?? RUN_LINE_STYLES[0];
 }
 
+/** Stable shape marker bound strictly to run slot index so swapping/removing never mutates it. */
+export function runSlotMarker(slot: number): "○" | "□" | "△" {
+	return slot < 3 ? "○" : slot < 6 ? "□" : "△";
+}
+
+/** Raw-precision fee delta for comparison headers (shows small amounts like −0.078 元 verbatim). */
+export function formatRawFeeDelta(value: number | null | undefined): string | null {
+	if (value === null || value === undefined || !Number.isFinite(value)) return null;
+	if (value === 0) return "0 元";
+	const abs = Math.abs(value);
+	const sign = value > 0 ? "+" : "−";
+	const digits = abs < 1 ? 6 : 2;
+	const formatted = Number(abs.toFixed(digits)).toString();
+	return `${sign}${formatted} 元`;
+}
+
+export interface DrawdownConflictInfo {
+	readonly reportedPct: number;
+	readonly curvePct: number;
+	readonly diffPp: number;
+}
+
+/**
+ * Pure honest conflict check comparing published summary drawdown against realized curve drawdown.
+ * Never derives, back-solves, or applies `Math.abs()` to force equality.
+ */
+export function checkDrawdownConflict(
+	reportedDrawdownPct: number | null | undefined,
+	curveDeepestPct: number | null | undefined,
+): DrawdownConflictInfo | null {
+	if (
+		reportedDrawdownPct == null ||
+		curveDeepestPct == null ||
+		!Number.isFinite(reportedDrawdownPct) ||
+		!Number.isFinite(curveDeepestPct)
+	) {
+		return null;
+	}
+	const diffPp = reportedDrawdownPct - curveDeepestPct;
+	if (Math.abs(diffPp) <= 1e-6) return null;
+	return { reportedPct: reportedDrawdownPct, curvePct: curveDeepestPct, diffPp };
+}
+
 export type RunNavInput = {
 	readonly runId: string;
 	readonly label?: string;

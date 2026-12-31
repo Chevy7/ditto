@@ -73,8 +73,24 @@ export function StudyMonthTable({
 				{scope.mean_ic_delta == null ? "配对变化未知，无法判断改善" : `配对变化 ${signed(scope.mean_ic_delta)}`}
 				{missing.length > 0 && <> · 缺同月对照 {missing.map((row) => row.month).join("、")}</>}
 			</p>
-			<p>
-				当前观察 {month ?? "—"} · {studyPinLabel(draft.origin_snapshot)} · 高亮 {draft.regime_highlight ?? "无"}
+			<p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+				{draft.active_month && (
+					<span
+						data-testid="study-saved-month-badge"
+						className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)"
+					>
+						保存时 {draft.active_month}
+					</span>
+				)}
+				<span
+					data-testid="study-preview-month-badge"
+					className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs text-(--text-secondary)"
+				>
+					{month && month !== draft.active_month ? `预览 ${month}` : `当前观察 ${month ?? "—"}`}
+				</span>
+				<span>
+					{studyPinLabel(draft.origin_snapshot)} · 高亮 {draft.regime_highlight ?? "无"}
+				</span>
 			</p>
 			{current < 0 && <p role="status">{rows.length === 0 ? "暂无有效月份" : "原表没有所选月份"}</p>}
 			{draft.ablated_months.length > 0 && !pressure.data && (
