@@ -164,7 +164,7 @@ async function recordDecisionState(page: Page, name: string) {
 					const selectors: Record<string, string> = {
 						confirmed: '[data-testid="signal-quantity-headline"]',
 						c4: '[data-testid="study-scope-row-2026-09"] td:nth-child(3)',
-						c3: '[data-testid="study-scope-row-2026-09"] td:first-child',
+						c3: '[data-testid="study-target-month-2026-09"] span',
 					};
 					const selector = selectors[name];
 					if (selector && test.info().project.name === "chromium") await recordRenderedType(page, name, selector);
