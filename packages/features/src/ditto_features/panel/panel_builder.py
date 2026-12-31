@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 import polars as pl
+from ditto_kernel.etf_taxonomy import evaluate_etf_master_eligibility
 from ditto_kernel.lake_alignment import (
     EvaluationSpine,
     EventWindowSpec,
@@ -879,6 +880,51 @@ class FactorPanelBuilder:
         if etf.is_empty():
             return etf
         etf = self._attach_etf_static_profile(etf.sort(["instrument_id", "trade_date"]))
+        instruments = self._reference_store.list_instruments(asset_class="etf")
+        eligible_ids: list[int] = []
+        lifecycle_by_id: dict[int, tuple[date | None, date | None]] = {}
+        for inst in instruments:
+            verdict = evaluate_etf_master_eligibility(
+                ticker=inst.vendor_code,
+                name=inst.name,
+                asset_class=inst.asset_class,
+                exchange=inst.exchange,
+                etf_category=inst.etf_category,
+                list_date=inst.list_date,
+                delist_date=inst.delist_date,
+            )
+            if verdict.eligible:
+                eligible_ids.append(inst.instrument_id)
+                lifecycle_by_id[inst.instrument_id] = (inst.list_date, inst.delist_date)
+        if not eligible_ids:
+            return etf.head(0)
+        etf = etf.filter(pl.col("instrument_id").is_in(eligible_ids))
+        if not etf.is_empty():
+            life_df = pl.DataFrame(
+                [
+                    {"instrument_id": iid, "_elig_list_d": ld, "_elig_delist_d": dd}
+                    for iid, (ld, dd) in lifecycle_by_id.items()
+                ],
+                schema={
+                    "instrument_id": pl.Int64,
+                    "_elig_list_d": pl.Date,
+                    "_elig_delist_d": pl.Date,
+                },
+            )
+            etf = (
+                etf.join(life_df, on="instrument_id", how="inner")
+                .filter(
+                    pl.col("_elig_list_d").is_not_null()
+                    & (pl.col("trade_date") >= pl.col("_elig_list_d"))
+                    & (
+                        pl.col("_elig_delist_d").is_null()
+                        | (pl.col("trade_date") < pl.col("_elig_delist_d"))
+                    )
+                )
+                .drop(["_elig_list_d", "_elig_delist_d"])
+            )
+        if etf.is_empty():
+            return etf
         nav_aligned = self._lake.query_aligned(
             "etf_nav_daily",
             spine=self._panel_spine(etf),

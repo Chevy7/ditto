@@ -41,6 +41,7 @@ __all__ = [
 
 type ScreenerChangeKind = Literal["added", "exited"]
 type ScreenerChangeStatus = Literal[
+    "no_watched_rules",
     "waiting_close",
     "no_comparable_prior",
     "no_changes",
@@ -566,12 +567,22 @@ class ScreenerBlockRunner:
 
         Each tuple is ``(current_run, prior_same_spec_run)``.
         Honest status states:
-        - ``waiting_close``: no current post-close run on ``observation_date``
+        - ``no_watched_rules``: zero watched screeners configured
+        - ``waiting_close``: watched rules exist without a run on ``observation_date``
         - ``no_comparable_prior``: current runs exist without a prior match
         - ``no_changes``: comparable pairs exist and added/exited set is empty
         - ``changes_found``: at least one added or exited instrument
         """
         watched_count = len(watched_pairs)
+        if watched_count == 0:
+            return ScreenerChangeList(
+                observation_date=observation_date,
+                status="no_watched_rules",
+                items=(),
+                comparable_screener_count=0,
+                watched_screener_count=0,
+                temporal_context=temporal_context,
+            )
         if not any(cur is not None for cur, _ in watched_pairs):
             return ScreenerChangeList(
                 observation_date=observation_date,

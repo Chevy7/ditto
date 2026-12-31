@@ -108,6 +108,9 @@ def test_first_divergence_day_strictly_separates_same_day_from_post_5d_impact() 
     assert res.is_coincident is False
     assert res.first_divergence_date == "2026-10-12"
     assert res.same_day_return_diff_pp == pytest.approx(1.980198, abs=1e-4)
+    # post_5d_cumulative_diff_pp = +3.00 pp; holding impact contributor = +2.40 pp
+    # -> residual unexplained_return_diff_pp = +0.60 pp.
+    assert res.unexplained_return_diff_pp == pytest.approx(0.60, abs=1e-4)
     assert res.post_5d_window_dates == (
         "2026-10-13",
         "2026-10-14",

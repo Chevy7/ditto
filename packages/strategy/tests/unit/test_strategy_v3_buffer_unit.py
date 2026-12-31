@@ -329,6 +329,10 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
 
     # Honest empty states
     assert (
+        runner.compute_change_list(observation_date=day2, watched_pairs=[]).status
+        == "no_watched_rules"
+    )
+    assert (
         runner.compute_change_list(
             observation_date=day2, watched_pairs=[(None, None)]
         ).status

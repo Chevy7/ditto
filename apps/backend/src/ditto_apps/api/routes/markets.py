@@ -32,6 +32,7 @@ from ditto_apps.models.markets import (
     CnUsSpreadQuadrantResponse,
     ErpBandPointResponse,
     ErpBandQuadrantResponse,
+    ETFExcludedItemResponse,
     ETFRotationGroupResponse,
     ETFRotationItemResponse,
     ETFRotationResponse,
@@ -383,6 +384,27 @@ def _to_etf_rotation_response(
         data_available=view.data_available,
         current_quote_count=view.current_quote_count,
         trade_date=_iso_opt(view.trade_date),
+        target_date=_iso_opt(view.target_date),
+        raw_candidate_count=view.raw_candidate_count,
+        category_eligible_count=view.category_eligible_count,
+        target_date_eligible_count=view.target_date_eligible_count,
+        ranked_count=view.ranked_count,
+        metric_eligible_counts=dict(view.metric_eligible_counts),
+        exclusion_counts=dict(view.exclusion_counts),
+        excluded_items=[
+            ETFExcludedItemResponse(
+                instrument_id=ex.instrument_id,
+                ticker=ex.ticker,
+                name=ex.name,
+                trade_date=_iso_opt(ex.trade_date),
+                close=ex.close,
+                change_rate=ex.change_rate,
+                return_20d=ex.return_20d,
+                first_exclusion_reason=ex.first_exclusion_reason,
+                exclusion_reasons=list(ex.exclusion_reasons),
+            )
+            for ex in view.excluded_items
+        ],
         groups=[
             ETFRotationGroupResponse(
                 asset_class_group=grp.asset_class_group,

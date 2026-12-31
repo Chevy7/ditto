@@ -104,6 +104,8 @@ class RepurchaseEventView:
     proc: str
     vol: float | None
     amount: float | None
+    event_key: str | None = None
+    disclosure_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -786,10 +788,20 @@ class InstrumentRiskProfileQueryService:
             end_d = row.get("cutoff_date")
             exp_d = row.get("expiration_date")
             stage = format_repurchase_stage(row.get("stage"))
+            raw_event_key = row.get("event_key")
+            event_key = (
+                str(raw_event_key)
+                if raw_event_key is not None and str(raw_event_key).strip()
+                else None
+            )
             if row["_ambiguous"]:
                 stage += " · 披露关系待核"
+                disclosure_status: str | None = "ambiguous"
             elif row["superseded_date"] and row["superseded_date"] <= clock.as_of_date:
                 stage += " · 原披露已更正"
+                disclosure_status = "superseded"
+            else:
+                disclosure_status = "effective"
             events.append(
                 RepurchaseEventView(
                     ann_date=ann_d,
@@ -798,6 +810,8 @@ class InstrumentRiskProfileQueryService:
                     proc=stage,
                     vol=safe_float(row.get("repurchased_shares")),
                     amount=safe_float(row.get("amount")),
+                    event_key=event_key,
+                    disclosure_status=disclosure_status,
                 )
             )
         return tuple(events)

@@ -133,6 +133,12 @@ class BacktestDivergenceAnalysis:
     common_date_count: int = 0
     post_window_observed_days: int = 0
     missing_trading_days: tuple[str, ...] = ()
+    unexplained_return_diff_pp: float | None = None
+    """Residual pp after subtracting holding-impact contributors from post_5d diff.
+
+    ``None`` when no comparable pp attribution basis exists (never invents an
+    attribution from raw CNY costs against normalized unit NAV).
+    """
 
 
 def _summarize_costs(trades: Sequence[TradeCostInput]) -> BacktestCostBreakdown:
@@ -445,6 +451,14 @@ def analyze_backtest_divergence(
             f"后续只有 {len(post_dates)}/{post_window_days} 个完整交易日。"
             "暂不计算五日收益差。"
         )
+    unexplained_return_diff_pp: float | None = (
+        round(
+            post_5d_cum_diff_pp - sum(c.impact_pp for c in contributors),
+            6,
+        )
+        if post_5d_cum_diff_pp is not None and contributors
+        else None
+    )
     return BacktestDivergenceAnalysis(
         is_coincident=False,
         summary_sentence=summary,
@@ -459,4 +473,5 @@ def analyze_backtest_divergence(
         common_date_count=len(common_dates),
         post_window_observed_days=len(post_dates),
         missing_trading_days=(),
+        unexplained_return_diff_pp=unexplained_return_diff_pp,
     )

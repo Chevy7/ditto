@@ -2,16 +2,38 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import polars as pl
-from ditto_kernel.etf_taxonomy import classify_etf_record, is_lof_instrument
+from ditto_kernel.etf_taxonomy import (
+    classify_etf_record,
+    evaluate_etf_master_eligibility,
+    is_lof_instrument,
+)
 
 __all__ = [
     "classify_etf_rules",
 ]
 
 
+def _parse_optional_date(raw: object) -> date | None:
+    if raw is None:
+        return None
+    if isinstance(raw, date):
+        return raw
+    text = str(raw).strip()
+    if len(text) == 8 and text.isdigit():
+        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    if len(text) >= 10:
+        try:
+            return date.fromisoformat(text[:10])
+        except ValueError:
+            return None
+    return None
+
+
 def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
-    """Filter LOFs and add etf_category, settlement_cycle, price_limit_rate & lag."""
+    """Filter non-ETFs and add category, settlement_cycle, price_limit_rate & lag."""
     if etf_basic.is_empty():
         return etf_basic.with_columns(
             pl.lit(None, dtype=pl.String).alias("etf_category"),
@@ -25,6 +47,9 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
     has_index_name = "index_name" in cols
     has_etf_type = "etf_type" in cols
     has_index_code = "index_code" in cols
+    has_exchange = "exchange" in cols
+    has_list_date = "list_date" in cols
+    has_delist_date = "delist_date" in cols
     pub_col = (
         "index_publisher"
         if "index_publisher" in cols
@@ -56,6 +81,13 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
         index_publisher = (
             str(row[pub_col]) if pub_col is not None and row.get(pub_col) else None
         )
+        exchange = (
+            str(row["exchange"]) if has_exchange and row.get("exchange") else None
+        )
+        list_d = _parse_optional_date(row.get("list_date")) if has_list_date else None
+        delist_d = (
+            _parse_optional_date(row.get("delist_date")) if has_delist_date else None
+        )
         if is_lof_instrument(ticker=code, name=name, fund_type=fund_type):
             keep_mask.append(False)
             continue
@@ -67,6 +99,23 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
             index_code=index_code,
             index_publisher=index_publisher,
         )
+        eligibility = evaluate_etf_master_eligibility(
+            ticker=code,
+            name=name,
+            asset_class="etf",
+            exchange=exchange,
+            etf_category=classified.etf_category,
+            fund_type=fund_type,
+            list_date=list_d,
+            delist_date=delist_d,
+        )
+        allowed_reasons = () if has_list_date else ("listing_date_unverified",)
+        blocking = [
+            r for r in eligibility.exclusion_reasons if r not in allowed_reasons
+        ]
+        if blocking:
+            keep_mask.append(False)
+            continue
         keep_mask.append(True)
         categories.append(classified.etf_category)
         cycles.append(classified.settlement_cycle)

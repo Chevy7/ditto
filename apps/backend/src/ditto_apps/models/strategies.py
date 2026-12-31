@@ -697,6 +697,7 @@ class ScreenerChangeListResponse(BaseModel):
 
     observation_date: date
     status: Literal[
+        "no_watched_rules",
         "waiting_close",
         "no_comparable_prior",
         "no_changes",

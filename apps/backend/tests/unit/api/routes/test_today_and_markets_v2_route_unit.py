@@ -166,6 +166,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 "沪深300ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="broad_equity",
                 settlement_cycle=1,
                 price_limit_rate=0.10,
