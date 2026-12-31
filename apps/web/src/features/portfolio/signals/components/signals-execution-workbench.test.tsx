@@ -884,11 +884,20 @@ describe("Reopening a dated signal", () => {
 		await waitFor(() => expect(posted).toMatchObject([{ account_id: origin.accountId }]));
 	});
 
-	it.each(["online", "paused"])(
+	it.each(["online", "paused", "virtual"])(
 		"always checks the latest plan after a second tab writes into a warm return (%s)",
 		async (mode) => {
 			const posted = observePrechecks();
-			server.use(today([BUY_SMIC_SIGNAL]));
+			const others =
+				mode === "virtual"
+					? Array.from({ length: 99 }, (_, index) => ({
+							...BUY_SMIC_SIGNAL,
+							signal_id: `other-${index}`,
+							instrument_id: 1010000 + index,
+							rank: index + 5,
+						}))
+					: [];
+			server.use(today([...others, BUY_SMIC_SIGNAL]));
 			const plan = {
 				plan_id: "warm",
 				signal_id: origin.signalId,
@@ -928,19 +937,29 @@ describe("Reopening a dated signal", () => {
 			const check = screen.getByTestId("signals-pre-open-check-btn");
 			expect.soft(check).toBeDisabled();
 
+			if (mode === "virtual") {
+				expect(document.querySelector('[data-row-key="sig-buy-smic"]')).toBeNull();
+				await userEvent.click(within(conflict).getByRole("button", { name: "重读原笔" }));
+				await waitFor(() => expect(document.querySelector('[data-row-key="sig-buy-smic"]')).toHaveFocus());
+				expect(screen.getByTestId("signal-receipt-changed")).toHaveTextContent("进入时 v1，当前 v2");
+				expect(check).toBeDisabled();
+			}
 			await upsertSignalPlan({ ...plan, planned_shares: 600 });
 			await userEvent.click(within(conflict).getByRole("button", { name: "重读原笔" }));
 			await waitFor(() => expect(screen.getByTestId("signal-receipt-changed")).toHaveTextContent("进入时 v1，当前 v3"));
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+			const row = await waitFor(() => {
+				const target = document.querySelector('[data-row-key="sig-buy-smic"]');
+				if (!target) throw new Error("missing updated signal");
+				expect(target).toHaveFocus();
+				return target;
+			});
 			expect(screen.getByTestId("signal-fill-btn-sig-buy-smic")).toBeDisabled();
 
 			expect.soft(check).toBeDisabled();
 			await userEvent.click(check);
 			expect(posted).toEqual([]);
 
-			const row = document.querySelector('[data-row-key="sig-buy-smic"]');
-			if (!row) throw new Error("missing updated signal");
-			expect(row).toHaveFocus();
 			expect(row).toHaveTextContent("新版 v3 · 按 Enter 核对");
 			expect(row).not.toHaveAttribute("data-selected", "true");
 			await userEvent.keyboard("{Enter}");
@@ -950,7 +969,15 @@ describe("Reopening a dated signal", () => {
 			expect(posted).toEqual([]);
 			await userEvent.click(check);
 			await waitFor(() =>
-				expect(posted).toMatchObject([{ account_id: origin.accountId, items: [{ planned_order_cny: 57_384 }] }]),
+				expect(posted).toMatchObject([
+					{
+						account_id: origin.accountId,
+						items:
+							mode === "virtual"
+								? others.slice(0, 50).map(({ instrument_id }) => ({ instrument_id }))
+								: [{ instrument_id: BUY_SMIC_SIGNAL.instrument_id, planned_order_cny: 57_384 }],
+					},
+				]),
 			);
 		},
 	);

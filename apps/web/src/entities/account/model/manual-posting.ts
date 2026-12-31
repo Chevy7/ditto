@@ -144,11 +144,15 @@ function units(input: string | number, scale: number, source: "request" | "recei
 }
 
 // Stored ledger quantities and prices are both precise to four decimals.
-export function positionValueCents(quantity: string, price: string) {
+export function matchesPositionValue(quantity: string, price: string, cents: bigint, accountCount: number) {
 	const shares = units(quantity, 4, "receipt");
 	const quote = units(price, 4, "receipt");
-	if (shares === null || quote === null || shares < 0n || quote <= 0n) return null;
-	return roundMagnitude(shares * quote, 1000000n);
+	if (shares === null || quote === null || shares < 0n || quote <= 0n || accountCount < 1) return false;
+	// The ledger rounds each nonnegative value half up, then sums the cents.
+	// Each account adds more than -0.5 and at most +0.5 cents of error.
+	const error = cents * 1_000_000n - shares * quote;
+	const bound = BigInt(accountCount) * 500_000n;
+	return error > -bound && error <= bound;
 }
 
 function sameOptional(

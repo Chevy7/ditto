@@ -1,7 +1,7 @@
 import {
 	mapPendingCorporateActionDtoToViewModel,
+	matchesPositionValue,
 	type PendingCorporateActionViewModel,
-	positionValueCents,
 } from "@/entities/account";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type {
@@ -121,10 +121,11 @@ function positionPricing(
 	snapshot: ManualAccountLedger["snapshot"],
 	prices: readonly EndingValuation[] | null,
 	difference: bigint,
+	manualCount: number,
 ): PositionPricing | null {
 	if (!prices?.length || prices.length !== snapshot.positions.length) return null;
 	const positions = new Map(snapshot.positions.map((p) => [p.instrument_id, p]));
-	const consolidated = isConsolidatedManualAccountId(snapshot.account_id);
+	const accountCount = isConsolidatedManualAccountId(snapshot.account_id) ? manualCount : 1;
 	const labels = new Map<number, string>();
 	const dates = new Set<string>();
 	let costCount = 0;
@@ -133,8 +134,7 @@ function positionPricing(
 		const value = readLedgerAmount(marketValue);
 		const holding = positions.get(instrumentId);
 		if (!holding || labels.has(instrumentId) || !value || value.cents < 0n) return null;
-		// Consolidation sums the cents already rounded in each individual account.
-		if (quote && !consolidated && positionValueCents(holding.quantity, quote.price) !== value.cents) return null;
+		if (quote && !matchesPositionValue(holding.quantity, quote.price, value.cents, accountCount)) return null;
 		if (!quote && (snapshot.valuation_complete || readLedgerAmount(holding.market_value)?.cents !== value.cents))
 			return null;
 		total += value.cents;
@@ -157,6 +157,7 @@ function positionPricing(
 export function manualEndingBalance(
 	snapshot: ManualAccountLedger["snapshot"],
 	summary: AccountPerformanceSummaryViewModel | undefined,
+	manualCount: number,
 ) {
 	const conservation = summary?.conservation;
 	if (!summary || !conservation?.isReconciled || snapshot.positions.length === 0) return null;
@@ -167,7 +168,7 @@ export function manualEndingBalance(
 		equity: formatNonnegativeCents(ending.cents),
 		cash: formatNonnegativeCents(cash.cents),
 		difference: formatNonnegativeCents(ending.cents - cash.cents),
-		pricing: positionPricing(snapshot, summary.endingValuations, ending.cents - cash.cents),
+		pricing: positionPricing(snapshot, summary.endingValuations, ending.cents - cash.cents, manualCount),
 	};
 }
 

@@ -33,7 +33,7 @@ export interface DittoTableColumn<T> {
 
 interface DittoTableHandle {
 	/** True schedules focus for a matching row in the current sort order. Missing keys leave selection unchanged. */
-	focusRow(key: string): boolean;
+	focusRow(key: string, mode?: "activate" | "focus-only"): boolean;
 }
 
 export interface DittoTableProps<T> {
@@ -408,14 +408,16 @@ export function DittoTable<T extends object>({
 	}, [tableId, internalActiveKey, scrollTop]);
 
 	const activateIndex = useCallback(
-		(nextIndex: number) => {
+		(nextIndex: number, mode: "activate" | "focus-only" = "activate") => {
 			if (sortedRows.length === 0) return;
 			const clamped = Math.max(0, Math.min(sortedRows.length - 1, nextIndex));
 			const row = sortedRows[clamped];
 			if (!row) return;
 			const key = getRowKey(row);
-			setInternalActiveKey(key);
-			onActiveRowChange?.(row, clamped);
+			if (mode === "activate") {
+				setInternalActiveKey(key);
+				onActiveRowChange?.(row, clamped);
+			}
 			if (shouldVirtualize) {
 				const container = scrollContainerRef.current;
 				const viewportHeight = container?.clientHeight || 540;
@@ -449,10 +451,10 @@ export function DittoTable<T extends object>({
 	useImperativeHandle(
 		ref,
 		() => ({
-			focusRow(key: string) {
+			focusRow(key, mode) {
 				const index = sortedRows.findIndex((row) => getRowKey(row) === key);
 				if (index < 0) return false;
-				activateIndex(index);
+				activateIndex(index, mode);
 				return true;
 			},
 		}),

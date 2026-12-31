@@ -6,11 +6,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
 import type { AccountPerformanceSummaryDto } from "../../api/account-trust";
-import { fetchManualAccountLedger } from "../../api/manual-accounts";
+import { CONSOLIDATED_MANUAL_ACCOUNT_ID, fetchManualAccountLedger } from "../../api/manual-accounts";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
 import { manualAccountChoice } from "../hooks/use-manual-account-choice";
+import { manualEndingBalance, mapAccountPerformanceDtoToViewModel } from "../model/account-trust-view-model";
 import { UnifiedAccountsPage } from "./unified-accounts-page";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -107,7 +108,7 @@ it("requires a choice with two accounts, including after Paper, and honors a lin
 	expect(await screen.findByText(/请先选择实盘账户/)).toBeVisible();
 });
 
-async function openUnpricedLedger(
+async function unpricedExample(
 	overrides: Partial<AccountPerformanceSummaryDto> = {},
 	endingAsOf = "2026-08-31",
 	priceOverride: Partial<AccountPerformanceSummaryDto["ending_valuations"][number]> = {},
@@ -149,6 +150,35 @@ async function openUnpricedLedger(
 		},
 		...overrides,
 	} satisfies AccountPerformanceSummaryDto;
+	return { ledger, cash, summary };
+}
+it("allows per-account half-cent rounding, but rejects an inconsistent consolidated quote", async () => {
+	const { ledger, cash, summary } = await unpricedExample({ account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID });
+	function price(quantity: string, close_price: string) {
+		const snapshot = {
+			...ledger.snapshot,
+			account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID,
+			cash: { ...ledger.snapshot.cash, available: cash },
+			positions: ledger.snapshot.positions.map((p) => ({ ...p, quantity })),
+		};
+		const view = mapAccountPerformanceDtoToViewModel({
+			...summary,
+			ending_valuations: summary.ending_valuations.map((p) => ({ ...p, close_price })),
+		});
+		return manualEndingBalance(snapshot, view, 2)?.pricing;
+	}
+	// Two accounts holding 50 shares each round 7,599.995 up to 7,600.
+	expect(price("100", "151.9999")?.basis).toContain("08-28");
+	expect(price("100", "152.0001")).toBeNull();
+	expect(price("400", "37.0000")).toBeNull();
+});
+
+async function openUnpricedLedger(
+	overrides: Partial<AccountPerformanceSummaryDto> = {},
+	endingAsOf = "2026-08-31",
+	priceOverride: Partial<AccountPerformanceSummaryDto["ending_valuations"][number]> = {},
+) {
+	const { ledger, cash, summary } = await unpricedExample(overrides, endingAsOf, priceOverride);
 	server.use(
 		http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
 			HttpResponse.json({

@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type { ComponentRef, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readFailure } from "@/api/operation-result";
 import {
@@ -124,8 +124,8 @@ function SignalsPageSession({
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const focusBatch = useRef(false);
-	const focusOriginal = useRef(false);
-	const signalList = useRef<HTMLElement>(null);
+	const focusOriginalAfter = useRef<number | null>(null);
+	const signalTable = useRef<ComponentRef<typeof DittoTable>>(null);
 	const planPanel = useRef<HTMLDivElement>(null);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
@@ -173,13 +173,13 @@ function SignalsPageSession({
 		!signalsQuery.isSuccess || signalsQuery.fetchStatus === "paused" || signalDate > wb.effectiveSimAsOfDate;
 	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
 	useEffect(() => {
-		if (!focusOriginal.current || wb.factsPending) return;
-		focusOriginal.current = false;
-		if (wb.factsError || !wb.conflict) return;
-		const original = signalList.current?.querySelector<HTMLElement>("[data-review-original]");
-		original?.focus();
-		original?.scrollIntoView?.({ block: "nearest" });
-	}, [wb.factsPending, wb.factsError, wb.conflict]);
+		if (focusOriginalAfter.current === null || wb.factsPending) return;
+		if (!wb.factsError && signalsQuery.dataUpdatedAt === focusOriginalAfter.current) return;
+		focusOriginalAfter.current = null;
+		if (wb.factsError || !wb.conflict || !wb.originalForReview) return;
+		// Selecting a signal accepts the latest plan. Re-reading must only reveal it.
+		signalTable.current?.focusRow(wb.originalForReview.signal_id, "focus-only");
+	}, [wb.factsPending, wb.factsError, wb.conflict, wb.originalForReview, signalsQuery.dataUpdatedAt]);
 
 	function selectRow(row: SignalQueueRow) {
 		wb.acceptLatest();
@@ -928,7 +928,7 @@ function SignalsPageSession({
 						<button
 							type="button"
 							onClick={() => {
-								focusOriginal.current = true;
+								focusOriginalAfter.current = signalsQuery.dataUpdatedAt;
 								wb.retryFacts();
 							}}
 							className="min-h-6 text-(--text-link)"
@@ -1018,7 +1018,7 @@ function SignalsPageSession({
 				</div>
 			)}
 
-			<section ref={signalList} aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
+			<section aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
 				{signalsQuery.isPending && signalsQuery.fetchStatus === "paused" ? (
 					<p className="p-3 text-sm">{signalDate} · 信号包尚未读取</p>
 				) : signalsQuery.isLoading ? (
@@ -1073,7 +1073,7 @@ function SignalsPageSession({
 						showPresetBar={false}
 						enableGlobalKeys
 						activeRowKey={selectedSignal?.signal_id ?? null}
-						getRowAttributes={(row) => ({ "data-review-original": row === wb.originalForReview ? true : undefined })}
+						ref={signalTable}
 						onActiveRowChange={selectRow}
 						{...(wb.originalForReview ? { onEnterRow: selectRow } : {})}
 						onToggleQuickChart={(row, rowEl) => {

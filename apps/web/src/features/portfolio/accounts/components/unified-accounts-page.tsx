@@ -608,7 +608,8 @@ export function UnifiedAccountsPage({
 					summary.endDate !== manualSnapshot.as_of ||
 					summary.valuationEndDate !== marketDay ||
 					(summary.conservation && summary.conservation.endingAsOf !== summary.endDate))));
-	const ending = !mismatch && manualSnapshot ? manualEndingBalance(manualSnapshot, summary) : null;
+	const ending =
+		!mismatch && manualSnapshot ? manualEndingBalance(manualSnapshot, summary, realManualAccounts.length) : null;
 	const headerEquity =
 		currentTab === "manual"
 			? manualSnapshot && !manualSnapshot.valuation_complete
