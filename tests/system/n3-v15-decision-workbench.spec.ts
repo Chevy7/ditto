@@ -1252,7 +1252,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await expect(page.getByTestId("screener-expanded-100001")).toBeVisible();
         await page.getByTestId(`screener-open-chart-${MAOTAI_ID}`).click();
 		await expect(page).toHaveURL(new RegExp(`/instruments/${MAOTAI_ID}.*source=screener`));
-		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toHaveCount(0);
+		await expect(page.getByTestId("chart-active-object-header")).toContainText("明日候选");
 
 		const rail = page.getByTestId("chart-decision-rail");
 		await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
@@ -1268,9 +1269,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 
 		const switchBtn = page.getByTestId("chart-dual-object-switch-btn");
-		await expect(switchBtn).toContainText("查看已有计划");
+		await expect(switchBtn).toContainText(/查看 .*已有计划/);
 		await switchBtn.click();
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(switchBtn).toContainText("切回明日候选");
@@ -1326,12 +1328,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(bar).toHaveAttribute("aria-pressed","true");
             await expect(chart).toHaveAttribute("data-chart-visible-range",zoom??"");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",pinned??"");
+            if(!(await clear.isVisible())) await toolsTrigger.click();
             await expect(clear).toContainText("清除(1)");
             expect(await drawing()).toBe(line);
+            if(await clear.isVisible()) await page.keyboard.press("Escape");
             await testInfo.attach(`dual-${period}`,{body:JSON.stringify({mode,period,pinned,zoom,line}),contentType:"application/json"});
             await chart.press("Escape");
             await expect(chart).not.toHaveAttribute("data-chart-pinned-time",/.+/);
+            if(!(await clear.isVisible())) await toolsTrigger.click();
             await clear.click();
+            if(await clear.isVisible()) await page.keyboard.press("Escape");
         }
 
 		const reviewLink = page.getByTestId("chart-review-plan");
