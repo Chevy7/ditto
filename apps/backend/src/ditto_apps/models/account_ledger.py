@@ -284,6 +284,10 @@ class PortfolioPositionSnapshotResponse(BaseModel):
     realized_pnl: Decimal
     unrealized_pnl: Decimal
     total_fees: Decimal
+    quote_date: str | None = None
+    valuation_status: str | None = None
+    reference_price: Decimal | None = None
+    reference_quote_date: str | None = None
 
 
 class PortfolioSnapshotResponse(BaseModel):
@@ -304,6 +308,8 @@ class PortfolioSnapshotResponse(BaseModel):
     event_count: int
     ledger_hash: str
     valuation_complete: bool
+    valuation_date: str | None = None
+    missing_price_instruments: tuple[InstrumentId, ...] = ()
 
 
 class CashFlowDecompositionResponse(BaseModel):
@@ -819,6 +825,9 @@ class SevenTermEquityConservationResponse(BaseModel):
     residual: Decimal
     is_reconciled: bool
     discrepancy_sources: tuple[str, ...] = ()
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    cash_reconciled: bool = True
 
 
 class OnboardingLotRequest(BaseModel):
@@ -935,14 +944,18 @@ class OnboardingCommitResponse(BaseModel):
 
 
 class EndingPositionValuationResponse(BaseModel):
-    """End position value. Missing close date and price indicate cost valuation."""
+    """End position value. Missing quote leaves market_value null and cost separate."""
 
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
     close_date: date | None
     close_price: Decimal | None
-    market_value: Decimal
+    market_value: Decimal | None
+    valuation_status: str = "missing_quote"
+    reference_price: Decimal | None = None
+    reference_quote_date: date | None = None
+    cost_basis_value: Decimal | None = None
 
 
 class AccountPerformanceSummaryResponse(BaseModel):
@@ -962,6 +975,13 @@ class AccountPerformanceSummaryResponse(BaseModel):
     twr_rate: float | None = None
     mwr_xirr_rate: float | None = None
     conservation: SevenTermEquityConservationResponse
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    missing_opening_instruments: tuple[int, ...] = ()
+    missing_ending_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True
+    valuation_status: str = "complete"
 
 
 class PendingCorporateActionResponse(BaseModel):

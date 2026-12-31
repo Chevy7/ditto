@@ -411,8 +411,11 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     )
     pnl_full = svc.get_summary(clock=QueryClock.post_close(d2)).account_pnl
     assert pnl_full is not None
+    # local-240 R01 / D01: >90d old quote must NOT carry forward onto open days.
+    assert pnl_full.valuation_complete is False
+    assert pnl_full.reconciles is False
+    assert pnl_full.missing_price_instruments == (1_000_001,)
     by_id = {c.instrument_id: c for c in pnl_full.contributions}
-    assert by_id[1_000_001].prev_price == Decimal("12.0")
     assert by_id[1_000_002].prev_price is None
 
     # Also test recent-window hit (no fallback) and _ingest_close_frame invalid rows
@@ -428,8 +431,13 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     )
     assert svc.get_summary(clock=QueryClock.post_close(d2)).account_pnl is not None
 
-    closes: dict[int, dict[date, float]] = {}
-    TodaySummaryQueryService._ingest_close_frame(
+    from ditto_application.queries.published_valuation import (
+        CloseQuoteRow,
+        _ingest_quote_frame,
+    )
+
+    closes: dict[int, dict[date, CloseQuoteRow]] = {}
+    _ingest_quote_frame(
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001],

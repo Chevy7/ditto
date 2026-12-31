@@ -1886,14 +1886,58 @@ def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
     summary = svc.get_summary(clock=QueryClock.post_close(d2), account_id="acct-susp")
     pnl = summary.account_pnl
     assert pnl is not None
-    assert pnl.valuation_complete is True
-    assert pnl.reconciles is True
-    assert pnl.missing_price_instruments == ()
-    # Prev (d1): 1000 cash + 100*14 + 100*30 = 5400
-    # Curr (d2): 1000 cash + 100*15 + 100*30 = 5500 -> +100 daily holding P&L!
-    assert pnl.prev_equity == Decimal("5400.00")
-    assert pnl.curr_equity == Decimal("5500.00")
-    assert pnl.gross_holding_pnl == Decimal("100.00")
+    # local-240 R01 / D01: open trading days exclude SUSPECT_JUMP rows and
+    # require explicit suspension valuation rows instead of silent carry-forward.
+    assert pnl.valuation_complete is False
+    assert pnl.reconciles is False
+    assert pnl.missing_price_instruments == (100001, 100002)
+
+    # Adding explicit suspension valuation rows for 100002 (and a normal bar for 100001)
+    # makes calendar-aware valuation complete again.
+    writer.write_partition(
+        "eq_bar_daily",
+        pl.DataFrame(
+            [
+                _eq_row(100001, d0, "000001.SZ", 14.0, 14.0),
+                _eq_row(100002, d0, "600519.SH", 30.0, 30.0),
+                _eq_row(100003, d0, "000002.SZ", 10.0, 10.0),
+                _eq_row(100001, d1, "000001.SZ", 14.0, 14.0),
+                _eq_row(
+                    100002,
+                    d1,
+                    "600519.SH",
+                    30.0,
+                    30.0,
+                    volume=0.0,
+                    is_suspended=True,
+                ),
+                _eq_row(100003, d1, "000002.SZ", 10.0, 10.0),
+                _eq_row(100001, d2, "000001.SZ", 15.0, 14.0),
+                _eq_row(
+                    100002,
+                    d2,
+                    "600519.SH",
+                    30.0,
+                    30.0,
+                    volume=0.0,
+                    is_suspended=True,
+                ),
+                _eq_row(100003, d2, "000002.SZ", 10.2, 10.0),
+            ]
+        ),
+        partition_key="2026",
+    )
+    summary_ok = svc.get_summary(
+        clock=QueryClock.post_close(d2), account_id="acct-susp"
+    )
+    pnl_ok = summary_ok.account_pnl
+    assert pnl_ok is not None
+    assert pnl_ok.valuation_complete is True
+    assert pnl_ok.reconciles is True
+    assert pnl_ok.missing_price_instruments == ()
+    assert pnl_ok.prev_equity == Decimal("5400.00")
+    assert pnl_ok.curr_equity == Decimal("5500.00")
+    assert pnl_ok.gross_holding_pnl == Decimal("100.00")
 
 
 @pytest.mark.unit

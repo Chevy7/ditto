@@ -228,6 +228,7 @@ def test_intraday_buy_dividend_and_missing_price_fail_closed() -> None:
         curr_prices={},
     )
     assert missing_rec.valuation_complete is False
+    assert missing_rec.reconciles is False
     assert missing_rec.missing_price_instruments == (inst_a,)
 
 

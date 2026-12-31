@@ -662,6 +662,9 @@ class SevenTermEquityConservation:
     residual: Decimal
     is_reconciled: bool
     discrepancy_sources: tuple[str, ...] = ()
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    cash_reconciled: bool = True
 
 
 class _CumulativeConservationState:
@@ -882,15 +885,24 @@ def reconcile_equity_snapshots(
         - trading_fees_and_charges
     )
     residual = _money(ending_equity - expected_ending)
+    cash_reconciled = residual == Decimal("0.00")
+    opening_valuation_complete = open_snap.valuation_complete
+    ending_valuation_complete = end_snap.valuation_complete
     discrepancy_sources: list[str] = []
-    if residual != Decimal("0.00"):
+    if not opening_valuation_complete:
+        discrepancy_sources.append(
+            "opening_quote_missing: 期初持仓缺失有效行情估值, 期初权益与区间损益待核"
+        )
+    if not ending_valuation_complete:
+        discrepancy_sources.append(
+            "ending_quote_missing: 期末持仓缺失有效行情估值, 期末权益与区间损益待核"
+        )
+    if not cash_reconciled:
         direction = "实际期末偏高" if residual > Decimal("0.00") else "实际期末偏低"
         discrepancy_sources.append(
             f"七项守恒残差 {residual:+.2f} CNY ({direction}, 零容差严禁抹平)"
         )
-        if not open_snap.valuation_complete or not end_snap.valuation_complete:
-            discrepancy_sources.append("存在缺失行情估值快照, 可能影响期初或期末权益")
-        else:
+        if opening_valuation_complete and ending_valuation_complete:
             discrepancy_sources.append(
                 "请核查未登记的交易手续费、红利税扣减、公司行为或期初现金差额"
             )
@@ -908,6 +920,11 @@ def reconcile_equity_snapshots(
         ending_equity=ending_equity,
         expected_ending_equity=expected_ending,
         residual=residual,
-        is_reconciled=(residual == Decimal("0.00")),
+        is_reconciled=(
+            cash_reconciled and opening_valuation_complete and ending_valuation_complete
+        ),
         discrepancy_sources=tuple(discrepancy_sources),
+        opening_valuation_complete=opening_valuation_complete,
+        ending_valuation_complete=ending_valuation_complete,
+        cash_reconciled=cash_reconciled,
     )

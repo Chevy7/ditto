@@ -2,25 +2,54 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from bisect import bisect_left, bisect_right
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from math import isfinite
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
-from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import PRE_OPEN, QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
 
 __all__ = [
+    "CalendarCloseSeries",
+    "CloseQuoteRow",
+    "InstrumentValuationMark",
     "PublishedValuation",
     "ValuationBar",
+    "ValuationDayStatus",
+    "ValuationResolution",
+    "ValuationStatus",
+    "load_calendar_close_series",
+    "resolve_calendar_valuation_date",
+    "resolve_instrument_valuations",
     "target_publication_version",
+]
+
+type ValuationStatus = Literal[
+    "exact_close",
+    "suspended_quote",
+    "closed_day_carry",
+    "missing_quote",
+    "calendar_unknown",
+    "session_not_closed",
+]
+type ValuationDayStatus = Literal[
+    "open_day",
+    "closed_day",
+    "calendar_unknown",
+    "session_not_closed",
 ]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -315,4 +344,456 @@ def _bar(
         suspended=suspended,
         valuation_date=valuation_day,
         delist_date=exit_day,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CloseQuoteRow:
+    """One non-quarantined published daily close or suspension valuation mark."""
+
+    trade_date: date
+    close: Decimal
+    suspended: bool
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentValuationMark:
+    """Calendar-aware PIT valuation outcome for one instrument on one date."""
+
+    instrument_id: int
+    valuation_status: ValuationStatus
+    valued_price: Decimal | None
+    quote_date: date | None
+    reference_price: Decimal | None = None
+    reference_quote_date: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ValuationResolution:
+    """Complete calendar-aware valuation result for a target date."""
+
+    target_date: date
+    effective_quote_date: date | None
+    day_status: ValuationDayStatus
+    marks: Mapping[int, InstrumentValuationMark]
+
+    @property
+    def priced_map(self) -> dict[InstrumentId, Decimal]:
+        """Return ONLY instruments backed by a valid calendar-eligible quote."""
+        return {
+            InstrumentId(iid): mark.valued_price
+            for iid, mark in self.marks.items()
+            if mark.valued_price is not None
+        }
+
+    def missing_ids(self, instrument_ids: Sequence[int]) -> tuple[int, ...]:
+        """Return sorted requested instrument IDs lacking a valid valuation mark."""
+        return tuple(
+            sorted(
+                {
+                    int(iid)
+                    for iid in instrument_ids
+                    if (mark := self.marks.get(int(iid))) is None
+                    or mark.valued_price is None
+                }
+            )
+        )
+
+
+def resolve_calendar_valuation_date(
+    reference_store: ReferenceReaderPort,
+    clock: QueryClock,
+) -> date | None:
+    """Return the last completed valuation date visible at ``clock``."""
+    if clock.phase != PRE_OPEN:
+        return clock.as_of_date
+    try:
+        return reference_store.prev_trading_day(clock.as_of_date)
+    except LookupError:
+        return None
+
+
+def _classify_target_day(
+    reference_store: ReferenceReaderPort,
+    target_date: date,
+    clock: QueryClock,
+) -> tuple[ValuationDayStatus, date | None]:
+    if clock.phase == PRE_OPEN and target_date == clock.as_of_date:
+        return "session_not_closed", None
+    try:
+        is_open = reference_store.is_trading_day(target_date)
+    except LookupError:
+        return "calendar_unknown", None
+    if is_open:
+        return "open_day", target_date
+    try:
+        prev_open = reference_store.prev_trading_day(target_date)
+    except LookupError:
+        return "calendar_unknown", None
+    return "closed_day", prev_open
+
+
+def _parse_close_decimal(raw_px: object) -> Decimal | None:
+    if raw_px is None or isinstance(raw_px, bool):
+        return None
+    try:
+        val_px = float(str(raw_px))
+    except (TypeError, ValueError):
+        return None
+    if not isfinite(val_px) or val_px <= 0.0:
+        return None
+    return Decimal(f"{val_px:.4f}")
+
+
+def _ingest_quote_frame(
+    df: pl.DataFrame,
+    out: dict[int, dict[date, CloseQuoteRow]],
+) -> None:
+    if df.is_empty() or "close" not in df.columns:
+        return
+    has_susp = "is_suspended" in df.columns
+    has_vol = "volume" in df.columns
+    cols = ["instrument_id", "trade_date", "close"]
+    if has_susp:
+        cols.append("is_suspended")
+    elif has_vol:
+        cols.append("volume")
+    for row in df.select(cols).iter_rows(named=True):
+        raw_iid = row.get("instrument_id")
+        raw_day = row.get("trade_date")
+        if raw_iid is None or raw_day is None:
+            continue
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        close_dec = _parse_close_decimal(row.get("close"))
+        if close_dec is None:
+            continue
+        if has_susp:
+            suspended = bool(row.get("is_suspended", False))
+        elif has_vol:
+            vol = row.get("volume")
+            suspended = vol is None or float(str(vol)) <= 0.0
+        else:
+            suspended = False
+        iid = int(raw_iid)
+        out.setdefault(iid, {})[day] = CloseQuoteRow(
+            trade_date=day,
+            close=close_dec,
+            suspended=suspended,
+        )
+
+
+def _load_quote_rows(
+    lake_query: LakeQueryService,
+    *,
+    clock: QueryClock,
+    start_date: date | None,
+    end_date: date,
+    instrument_ids: Sequence[int] | None,
+) -> dict[int, tuple[CloseQuoteRow, ...]]:
+    by_iid_day: dict[int, dict[date, CloseQuoteRow]] = {}
+    unique_ids = (
+        sorted({int(iid) for iid in instrument_ids})
+        if instrument_ids is not None
+        else None
+    )
+    if instrument_ids is not None and not unique_ids:
+        return {}
+    for dataset_key in ("eq_bar_daily", "etf_bar_daily", "cb_bar_daily"):
+        try:
+            frame = lake_query.query(
+                dataset_key,
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+                instrument_ids=unique_ids,
+                include_quarantined=False,
+            )
+        except FileNotFoundError:
+            if dataset_key == "cb_bar_daily":
+                continue
+            raise
+        _ingest_quote_frame(frame, by_iid_day)
+    return {
+        iid: tuple(day_map[d] for d in sorted(day_map))
+        for iid, day_map in by_iid_day.items()
+    }
+
+
+def _lookup_delist_dates(
+    reference_store: ReferenceReaderPort,
+    instrument_ids: Sequence[int],
+) -> dict[int, date | None]:
+    if not instrument_ids:
+        return {}
+    try:
+        rows = reference_store.list_instruments(instrument_ids=list(instrument_ids))
+    except (AttributeError, LookupError):
+        return {}
+    return {int(row.instrument_id): row.delist_date for row in rows}
+
+
+class CalendarCloseSeries:
+    """Batch-loaded calendar-aware non-quarantined close series under QueryClock."""
+
+    def __init__(
+        self,
+        *,
+        lake_query: LakeQueryService,
+        reference_store: ReferenceReaderPort,
+        clock: QueryClock,
+        quotes_by_iid: Mapping[int, tuple[CloseQuoteRow, ...]],
+        delist_dates: Mapping[int, date | None],
+    ) -> None:
+        self._lake_query = lake_query
+        self._reference_store = reference_store
+        self._clock = clock
+        self._quotes_by_iid: dict[int, tuple[CloseQuoteRow, ...]] = dict(quotes_by_iid)
+        self._delist_dates: dict[int, date | None] = dict(delist_dates)
+        self._ref_cache: dict[tuple[int, date], tuple[Decimal, date] | None] = {}
+
+    def _prior_reference(
+        self,
+        instrument_id: int,
+        before_date: date,
+    ) -> tuple[Decimal, date] | None:
+        series = self._quotes_by_iid.get(instrument_id, ())
+        idx = bisect_left(series, before_date, key=lambda r: r.trade_date) - 1
+        if idx >= 0:
+            row = series[idx]
+            return row.close, row.trade_date
+        if before_date <= date.min:
+            return None
+        cache_key = (instrument_id, before_date)
+        if cache_key in self._ref_cache:
+            return self._ref_cache[cache_key]
+        prior_end = before_date - timedelta(days=1)
+        prior_rows = _load_quote_rows(
+            self._lake_query,
+            clock=self._clock,
+            start_date=None,
+            end_date=prior_end,
+            instrument_ids=[instrument_id],
+        ).get(instrument_id, ())
+        result = (
+            (prior_rows[-1].close, prior_rows[-1].trade_date) if prior_rows else None
+        )
+        self._ref_cache[cache_key] = result
+        return result
+
+    def _mark_for_instrument(
+        self,
+        *,
+        iid: int,
+        day_status: ValuationDayStatus,
+        effective_day: date | None,
+        target_date: date,
+        include_reference: bool,
+    ) -> InstrumentValuationMark:
+        if day_status in ("calendar_unknown", "session_not_closed"):
+            ref = self._prior_reference(iid, target_date) if include_reference else None
+            return InstrumentValuationMark(
+                instrument_id=iid,
+                valuation_status=day_status,
+                valued_price=None,
+                quote_date=None,
+                reference_price=ref[0] if ref is not None else None,
+                reference_quote_date=ref[1] if ref is not None else None,
+            )
+        if effective_day is None:
+            ref = self._prior_reference(iid, target_date) if include_reference else None
+            return InstrumentValuationMark(
+                instrument_id=iid,
+                valuation_status="calendar_unknown",
+                valued_price=None,
+                quote_date=None,
+                reference_price=ref[0] if ref is not None else None,
+                reference_quote_date=ref[1] if ref is not None else None,
+            )
+
+        delist_d = self._delist_dates.get(iid)
+        if delist_d is not None and effective_day >= delist_d:
+            ref = (
+                self._prior_reference(iid, effective_day) if include_reference else None
+            )
+            return InstrumentValuationMark(
+                instrument_id=iid,
+                valuation_status="missing_quote",
+                valued_price=None,
+                quote_date=None,
+                reference_price=ref[0] if ref is not None else None,
+                reference_quote_date=ref[1] if ref is not None else None,
+            )
+
+        series = self._quotes_by_iid.get(iid, ())
+        idx = bisect_right(series, effective_day, key=lambda r: r.trade_date) - 1
+        if idx >= 0 and series[idx].trade_date == effective_day:
+            row = series[idx]
+            status: ValuationStatus
+            if day_status == "closed_day":
+                status = "closed_day_carry"
+            elif row.suspended:
+                status = "suspended_quote"
+            else:
+                status = "exact_close"
+            return InstrumentValuationMark(
+                instrument_id=iid,
+                valuation_status=status,
+                valued_price=row.close,
+                quote_date=effective_day,
+            )
+
+        ref = self._prior_reference(iid, effective_day) if include_reference else None
+        return InstrumentValuationMark(
+            instrument_id=iid,
+            valuation_status="missing_quote",
+            valued_price=None,
+            quote_date=None,
+            reference_price=ref[0] if ref is not None else None,
+            reference_quote_date=ref[1] if ref is not None else None,
+        )
+
+    def prices_on(
+        self,
+        target_date: date,
+        *,
+        instrument_ids: Sequence[int] | None = None,
+        include_reference: bool = True,
+    ) -> ValuationResolution:
+        """Resolve valid marks strictly by trading calendar for ``target_date``."""
+        day_status, effective_day = _classify_target_day(
+            self._reference_store, target_date, self._clock
+        )
+        req_ids = (
+            sorted({int(iid) for iid in instrument_ids})
+            if instrument_ids is not None
+            else sorted(self._quotes_by_iid)
+        )
+        marks = {
+            iid: self._mark_for_instrument(
+                iid=iid,
+                day_status=day_status,
+                effective_day=effective_day,
+                target_date=target_date,
+                include_reference=include_reference,
+            )
+            for iid in req_ids
+        }
+        return ValuationResolution(
+            target_date=target_date,
+            effective_quote_date=effective_day,
+            day_status=day_status,
+            marks=marks,
+        )
+
+    def raw_close_points(self) -> dict[int, tuple[tuple[date, Decimal], ...]]:
+        """Expose sorted ``(trade_date, close)`` points for legacy series consumers."""
+        return {
+            iid: tuple((r.trade_date, r.close) for r in rows)
+            for iid, rows in self._quotes_by_iid.items()
+        }
+
+
+def load_calendar_close_series(
+    lake_query: LakeQueryService,
+    reference_store: ReferenceReaderPort,
+    *,
+    clock: QueryClock,
+    start_date: date,
+    end_date: date,
+    instrument_ids: Sequence[int] | None,
+) -> CalendarCloseSeries:
+    """Batch-load calendar-eligible close quotes for ``[start_date, end_date]``."""
+    if start_date > end_date:
+        raise AppQueryError(
+            "valuation start_date must be <= end_date",
+            code="VALUATION_RANGE_INVALID",
+        )
+    if instrument_ids is not None and len(instrument_ids) == 0:
+        return CalendarCloseSeries(
+            lake_query=lake_query,
+            reference_store=reference_store,
+            clock=clock,
+            quotes_by_iid={},
+            delist_dates={},
+        )
+    try:
+        prev_open = reference_store.prev_trading_day(start_date)
+    except LookupError:
+        prev_open = shift_date_clamped(start_date, -10)
+    read_start = min(start_date, prev_open)
+    effective_end = min(end_date, clock.as_of_date)
+    quotes = _load_quote_rows(
+        lake_query,
+        clock=clock,
+        start_date=read_start,
+        end_date=effective_end,
+        instrument_ids=instrument_ids,
+    )
+    all_ids = (
+        sorted({int(iid) for iid in instrument_ids})
+        if instrument_ids is not None
+        else sorted(quotes)
+    )
+    delist_dates = _lookup_delist_dates(reference_store, all_ids)
+    return CalendarCloseSeries(
+        lake_query=lake_query,
+        reference_store=reference_store,
+        clock=clock,
+        quotes_by_iid=quotes,
+        delist_dates=delist_dates,
+    )
+
+
+def resolve_instrument_valuations(
+    lake_query: LakeQueryService,
+    reference_store: ReferenceReaderPort,
+    *,
+    clock: QueryClock,
+    target_date: date,
+    instrument_ids: Sequence[int],
+    include_reference: bool = True,
+) -> ValuationResolution:
+    """Resolve calendar-aware PIT marks for ``instrument_ids`` on ``target_date``."""
+    unique_ids = sorted({int(iid) for iid in instrument_ids})
+    day_status, effective_day = _classify_target_day(
+        reference_store, target_date, clock
+    )
+    if not unique_ids:
+        return ValuationResolution(
+            target_date=target_date,
+            effective_quote_date=effective_day,
+            day_status=day_status,
+            marks={},
+        )
+    if effective_day is None:
+        series = CalendarCloseSeries(
+            lake_query=lake_query,
+            reference_store=reference_store,
+            clock=clock,
+            quotes_by_iid={},
+            delist_dates=_lookup_delist_dates(reference_store, unique_ids),
+        )
+        return series.prices_on(
+            target_date,
+            instrument_ids=unique_ids,
+            include_reference=include_reference,
+        )
+    quotes = _load_quote_rows(
+        lake_query,
+        clock=clock,
+        start_date=effective_day,
+        end_date=effective_day,
+        instrument_ids=unique_ids,
+    )
+    series = CalendarCloseSeries(
+        lake_query=lake_query,
+        reference_store=reference_store,
+        clock=clock,
+        quotes_by_iid=quotes,
+        delist_dates=_lookup_delist_dates(reference_store, unique_ids),
+    )
+    return series.prices_on(
+        target_date,
+        instrument_ids=unique_ids,
+        include_reference=include_reference,
     )

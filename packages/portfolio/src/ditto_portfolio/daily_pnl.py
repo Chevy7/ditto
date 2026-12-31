@@ -494,7 +494,7 @@ def compute_daily_pnl_reconciliation(
         net_external_flow=flows.net_external_flow,
         net_security_transfers=flows.net_security_transfers,
         contributions=contributions,
-        reconciles=(reconciled_total == equity_change),
+        reconciles=(reconciled_total == equity_change) and valuation_complete,
         valuation_complete=valuation_complete,
         missing_price_instruments=missing_ids,
     )

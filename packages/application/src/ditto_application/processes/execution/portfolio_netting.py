@@ -674,14 +674,34 @@ class PortfolioNettingCoordinator:
             )
             if not events:
                 continue
-            close_prices = load_close_prices_on(self._lake_query, clock)
+            ref_store = self._lake_query.reference_store
+            eff_day: date | None = None
+            if ref_store is not None:
+                try:
+                    if clock.phase == "PRE_OPEN":
+                        eff_day = ref_store.prev_trading_day(clock.as_of_date)
+                    elif ref_store.is_trading_day(clock.as_of_date):
+                        eff_day = clock.as_of_date
+                    else:
+                        eff_day = ref_store.prev_trading_day(clock.as_of_date)
+                except LookupError:
+                    eff_day = None
+            close_prices = (
+                load_close_prices_on(
+                    self._lake_query,
+                    QueryClock.post_close(eff_day),
+                    lookback_days=0,
+                )
+                if eff_day is not None
+                else {}
+            )
             snap = self._rebuilder.rebuild(
                 account=acct,
                 events=events,
                 as_of=as_of_date.isoformat(),
-                valuation_prices=close_prices if close_prices else None,
+                valuation_prices=close_prices,
             )
-            if float(snap.total_value) > _EPS:
+            if snap.valuation_complete and float(snap.total_value) > _EPS:
                 total_eq += float(snap.total_value)
         return total_eq if total_eq > _EPS else 1_000_000.0
 

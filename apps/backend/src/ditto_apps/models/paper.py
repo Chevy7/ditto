@@ -287,6 +287,8 @@ class PaperPortfolioSnapshotResponse(BaseModel):
     event_count: int
     ledger_hash: str
     valuation_complete: bool
+    valuation_date: str | None = None
+    missing_price_instruments: tuple[InstrumentId, ...] = ()
 
 
 class PaperAccountLedgerResponse(BaseModel):
