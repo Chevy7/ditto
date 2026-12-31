@@ -214,6 +214,24 @@ def ingest_cn_rate_day(
     frame = result.frame
     provider_used = str(result.provider_used)
     degraded_reason = result.degraded_reason
+    # One watermarked batch can contain either a fully provisional curve
+    # or just a carried 10Y. Only the former may be discarded as a whole.
+    wm = (
+        ctx.catalog_store.get_watermark("rate_cn_yield_daily")
+        if ctx.catalog_store is not None
+        else None
+    )
+    replace_window = None
+    if wm and wm.latest_business_date == effective_target and wm.status == "degraded":
+        if wm.source.endswith("_carry_forward"):
+            replace_window = ("trade_date", effective_target, effective_target)
+        elif wm.source.endswith("+carry_forward_10y") and provider_used.endswith(
+            "_carry_forward"
+        ):
+            # A second outage must not turn the earlier genuine tenors into
+            # placeholders or add other carried keys to a mixed curve.
+            provider_used = wm.source
+            frame = frame.filter(pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
     shaped = shape_cn_bond_yield_to_rate_daily(
         frame, reference_store=ctx.reference_store
     )
@@ -222,6 +240,7 @@ def ingest_cn_rate_day(
         partition_key="all",
         source=provider_used,
         degraded_reason=degraded_reason,
+        replace_window=replace_window,
     )
 
 

@@ -1982,12 +1982,12 @@ class DataLakeWaveScheduler:
                 )
                 outcome = WaveTaskOutcome(
                     dataset_key=dataset_key,
-                    status="degraded" if gate_outcome.degraded_reason else "success",
+                    status="degraded" if commit.status == "degraded" else "success",
                     rows_fetched=payload.frame.height,
                     rows_written=gate_outcome.frame.height,
                     duration_ms=(time.monotonic() - started) * 1000.0,
                     generation_id=commit.lake_generation_id,
-                    error_message=gate_outcome.degraded_reason,
+                    error_message=commit.degraded_reason,
                 )
         except (HistoricalTamperError, LakeDQGateError) as exc:
             outcome = self._record_dq_or_tamper_failure(

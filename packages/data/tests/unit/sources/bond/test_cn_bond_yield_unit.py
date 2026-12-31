@@ -385,6 +385,90 @@ def test_cn_bond_yield_partial_10y_corruption_prior_filter_and_dedup(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("em_10y", "carried"), [(None, 0), (12.0, 5)])
+def test_auto_uses_same_day_chinabond_before_carrying_missing_tenors(
+    respx_mock, em_10y: float | None, carried: int
+) -> None:
+    day = date(2026, 12, 30)
+    primary = {
+        "SOLAR_DATE": day.isoformat(),
+        "EMM00588704": 1.3,
+        "EMM00166462": 1.7,
+        "EMM00166466": em_10y,
+    }
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(200, json={"result": {"data": [primary]}})
+    )
+    html = _chinabond_curve(
+        day.isoformat(),
+        "<tr><td>1.0y</td><td>1.1</td></tr>"
+        "<tr><td>2.0y</td><td>1.2</td></tr>"
+        "<tr><td>5.0y</td><td>1.6</td></tr>"
+        "<tr><td>10.0y</td><td>2.1</td></tr>"
+        "<tr><td>30.0y</td><td>2.4</td></tr>",
+    )
+    respx_mock.post("https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail").mock(
+        return_value=httpx.Response(200, text=html)
+    )
+    prior = pl.DataFrame(
+        {
+            "indicator_code": ["CN_BOND_YIELD_10Y"],
+            "obs_date": [date(2026, 12, 29)],
+            "value": [0.020],
+        }
+    )
+    result = CnBondYieldProvider(min_request_interval=0.0).fetch(
+        start_date=day, end_date=day, prior_frame=prior, carry_forward_days_used=carried
+    )
+    assert result.provider_used == "eastmoney+chinabond"
+    assert not result.degraded
+    assert result.carry_forward_days == 0
+    assert result.frame.height == 5
+    assert {
+        (row["indicator_code"], row["obs_date"], row["source"]): row["value"]
+        for row in result.frame.to_dicts()
+    } == pytest.approx(
+        {
+            ("CN_BOND_YIELD_1Y", day, "chinabond"): 0.011,
+            ("CN_BOND_YIELD_2Y", day, "eastmoney"): 0.013,
+            ("CN_BOND_YIELD_5Y", day, "eastmoney"): 0.017,
+            ("CN_BOND_YIELD_10Y", day, "chinabond"): 0.021,
+            ("CN_BOND_YIELD_30Y", day, "chinabond"): 0.024,
+        }
+    )
+
+
+@pytest.mark.unit
+def test_auto_complements_by_date_only_in_short_windows(respx_mock) -> None:
+    first, second = date(2026, 12, 29), date(2026, 12, 30)
+    rows = [
+        {"SOLAR_DATE": first.isoformat(), "EMM00166466": 2.0},
+        {"SOLAR_DATE": second.isoformat(), "EMM00588704": 1.3},
+    ]
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(200, json={"result": {"data": rows}})
+    )
+    html = "<tr><td>10.0y</td><td>2.1</td></tr><tr><td>30.0y</td><td>12.0</td></tr>"
+    china = respx_mock.post("https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail").mock(
+        side_effect=[
+            httpx.Response(200, text=_chinabond_curve(day.isoformat(), html))
+            for day in (first, second)
+        ]
+    )
+    provider = CnBondYieldProvider(min_request_interval=0.0)
+    long = provider.fetch(start_date=date(2026, 12, 22), end_date=second)
+    assert long.provider_used == "eastmoney"
+    assert not china.called
+
+    result = provider.fetch(start_date=first, end_date=second)
+    assert result.frame.height == 3
+    ten_y = result.frame.filter(pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
+    assert ten_y["obs_date"].to_list() == [first, second]
+    assert ten_y["value"].to_list() == pytest.approx([0.020, 0.021])
+    assert ten_y["source"].to_list() == ["eastmoney", "chinabond"]
+
+
+@pytest.mark.unit
 def test_cn_bond_yield_auto_complement_fallback_and_validation(respx_mock) -> None:
     """Cover auto mode 1Y complement, ChinaBond fallback, retries, and edge guards."""
     cb_html = _chinabond_curve(

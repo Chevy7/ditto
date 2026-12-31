@@ -4,7 +4,7 @@ China sovereign bond yield provider (Eastmoney / ChinaBond / Tushare yc_cb switc
 Solves the Tushare ``yc_cb`` privilege gap without adding third-party dependencies:
 - Primary historical + daily source: Eastmoney DataCenter ``RPTA_WEB_TREASURYYIELD``
   (2Y / 5Y / 10Y / 30Y back to 2002, exact verified column codes).
-- Official fallback & 1Y complement: ChinaBond ``POST /cbweb-mn/yc/ycDetail``
+- Official fallback & missing tenors: ChinaBond ``POST /cbweb-mn/yc/ycDetail``
   (1Y / 2Y / 5Y / 10Y / 30Y matching Eastmoney to 4 decimal places).
 - Optional switch: ``tushare_yc_cb`` via injected adapter Protocol.
 - All outputs normalized to decimal yields (e.g. 1.5173% -> 0.015173) with
@@ -408,22 +408,20 @@ class CnBondYieldProvider:
 
         valid_em, _ = self._filter_bounds(eastmoney_frame)
         if not valid_em.is_empty():
-            # Complement 1Y from ChinaBond for short windows (<= 7 calendar days)
+            # Fill only missing day/tenor pairs before considering carry-forward.
             if (end_date - start_date).days <= _CHINABOND_COMPLEMENT_MAX_DAYS:
                 try:
                     cb_frame = self._fetch_chinabond(start_date, end_date)
-                    cb_1y = cb_frame.filter(
-                        pl.col("indicator_code") == "CN_BOND_YIELD_1Y"
+                    valid_cb, _ = self._filter_bounds(cb_frame)
+                    missing = valid_cb.join(
+                        valid_em, on=["obs_date", "indicator_code"], how="anti"
                     )
-                    if not cb_1y.is_empty():
-                        merged = pl.concat([valid_em, cb_1y], how="vertical")
-                        return merged.unique(
-                            subset=["indicator_code", "obs_date"], keep="first"
-                        ), "eastmoney+chinabond"
+                    if not missing.is_empty():
+                        return pl.concat([valid_em, missing]), "eastmoney+chinabond"
                 except Exception as exc:
                     logger.debug(
-                        "ChinaBond 1Y complement skipped",
-                        event="cn_bond_1y_complement_skipped",
+                        "ChinaBond tenor complement skipped",
+                        event="cn_bond_tenor_complement_skipped",
                         error=str(exc),
                     )
             return valid_em, "eastmoney"

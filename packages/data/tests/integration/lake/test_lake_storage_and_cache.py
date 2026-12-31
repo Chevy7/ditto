@@ -13,6 +13,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow, LakeCatalogStore
+from ditto_data.ingestion.wave_scheduler import DataLakeWaveScheduler, WaveTaskPayload
 from ditto_data.lake import _partition_integrity
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.contracts import (
@@ -484,6 +485,63 @@ def test_unlock_review_degrades_clean_refresh_until_explicit_clear(
     assert ready is not None
     assert ready.status == "ready"
     assert ready.degraded_reason is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("quantity", [100.0, 120.0], ids=["unchanged", "updated"])
+def test_wave2_discloses_unlock_review_to_eod_despite_clean_batch(
+    tmp_path: Path, quantity: float
+) -> None:
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
+    initial = writer.write_partition(
+        _UNLOCK, _unlock(100), options=LakeWriteOptions(unlock_review=_pending_review())
+    )
+    emitted: list[tuple[str, ...]] = []
+
+    def fetch(_day: date) -> WaveTaskPayload:
+        return WaveTaskPayload(frame=_unlock(quantity), partition_key="all")
+
+    def emit(_day: date, *, degraded_datasets: tuple[str, ...]) -> None:
+        emitted.append(degraded_datasets)
+
+    scheduler = DataLakeWaveScheduler(
+        reference_store=ReferenceStore(tmp_path / "state"),
+        catalog_store=store,
+        lake_writer=writer,
+        task_handlers={_UNLOCK: fetch},
+        on_eod_signal_ready=emit,
+    )
+    report = scheduler.run_wave(
+        "wave2", target_date=date(2026, 12, 17), only_datasets=(_UNLOCK,)
+    )
+    (outcome,) = report.outcomes
+    watermark = store.get_watermark(_UNLOCK)
+    assert watermark is not None
+    assert watermark.status == "degraded"
+    assert outcome.generation_id == watermark.lake_generation_id
+    if quantity == 100.0:
+        assert outcome.generation_id == initial.lake_generation_id
+    else:
+        assert outcome.generation_id > initial.lake_generation_id
+    assert outcome.status == "degraded"
+    assert outcome.error_message == "部分解禁股数或占比待核。"
+    assert report.degraded_signal_datasets == (_UNLOCK,)
+    assert emitted == [(_UNLOCK,)]
+
+    writer.write_partition(
+        _UNLOCK,
+        _unlock(quantity),
+        options=LakeWriteOptions(unlock_review=UnlockReview(holds=())),
+    )
+    cleared = scheduler.run_wave(
+        "wave2", target_date=date(2026, 12, 18), only_datasets=(_UNLOCK,)
+    )
+    (ready,) = cleared.outcomes
+    assert ready.status == "success"
+    assert ready.error_message is None
+    assert cleared.degraded_signal_datasets == ()
+    assert emitted == [(_UNLOCK,), ()]
 
 
 @pytest.mark.integration

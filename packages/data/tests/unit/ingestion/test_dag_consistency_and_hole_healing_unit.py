@@ -29,6 +29,8 @@ from ditto_data.quality.lake_dq_gate import (
     LakeDQGateService,
 )
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_runtime import build_lake_wave3_handlers
+from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_kernel.reference import InstrumentMasterRow
 
 
@@ -989,45 +991,89 @@ def test_wave4_preopen_retry_upstream_recovery_empty_retry_and_etf_qdii_lag(
     assert nav_outcome.status == "ready"
 
 
-def test_night_wave_replaces_only_same_day_carried_bond_yields(tmp_path: Path) -> None:
-    """A 17:30 placeholder must not count as a final curve after publication."""
+@pytest.mark.parametrize(
+    ("source", "expected_ids"),
+    [
+        ("eastmoney_carry_forward", [2, 5, 10, 30]),
+        ("eastmoney+carry_forward_10y", [1, 2, 5, 10, 30]),
+    ],
+)
+def test_night_wave_replaces_only_same_day_carried_bond_yields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    expected_ids: list[int],
+) -> None:
+    """Four real tenors replace five placeholders but must preserve a real 1Y."""
     store = ReferenceStore(tmp_path)
     catalog = LakeCatalogStore(tmp_path)
     day, tomorrow = date(2026, 6, 4), date(2026, 6, 5)
     _seed_weekdays(store, day, tomorrow)
+    terms = [1, 2, 5, 10, 30]
     store.upsert_instruments(
         [
             InstrumentMasterRow(
-                instrument_id=1,
-                vendor_code="CN10Y",
-                ticker="CN10Y",
-                name="国债十年",
+                instrument_id=i,
+                vendor_code=f"CN{i}Y",
+                ticker=f"CN{i}Y",
+                name=f"国债{i}年",
                 asset_class="rate",
                 exchange="CHINABOND",
                 is_active=True,
             )
+            for i in terms
         ]
     )
     reader = LakePartitionReader(tmp_path / "lake")
     calls: list[date] = []
+    key = "rate_cn_yield_daily"
+    provider = CnBondYieldProvider(provider_mode="eastmoney")
+
+    def published(start_date: date, end_date: date) -> pl.DataFrame:
+        assert start_date == end_date == day
+        if len(calls) == 2:
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {
+                "indicator_code": [f"CN_BOND_YIELD_{i}Y" for i in terms[1:]],
+                "obs_date": [day] * 4,
+                "value": [0.019] * 4,
+            }
+        )
+
+    monkeypatch.setattr(provider, "_fetch_eastmoney", published)
+    night = build_lake_wave3_handlers(
+        cn_bond_provider=provider,
+        reference_store=store,
+        catalog_store=catalog,
+        lake_reader=reader,
+    )[key]
 
     def fetch(target: date) -> WaveTaskPayload:
         calls.append(target)
-        carried = len(calls) == 1
+        if len(calls) == 1:
+            return WaveTaskPayload(
+                frame=pl.DataFrame(
+                    {
+                        "instrument_id": terms,
+                        "trade_date": [day] * 5,
+                        "yield_rate": [0.021] * 5,
+                    }
+                ),
+                partition_key="all",
+                source=source,
+                degraded_reason="curve not published",
+            )
+        batch = night(target)
         return WaveTaskPayload(
-            frame=pl.DataFrame(
-                {
-                    "instrument_id": [1],
-                    "trade_date": [target],
-                    "yield_rate": [0.021 if carried else 0.019],
-                }
-            ),
-            partition_key="all",
-            source="chinabond_carry_forward" if carried else "eastmoney",
-            degraded_reason="curve not published" if carried else None,
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=batch.optional_skip,
+            replace_window=batch.replace_window,
         )
 
-    key = "rate_cn_yield_daily"
     scheduler = DataLakeWaveScheduler(
         reference_store=store,
         catalog_store=catalog,
@@ -1042,13 +1088,18 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(tmp_path: Path) -
     scheduler.run_wave("wave3", target_date=tomorrow)
     assert calls == [day]
     scheduler.run_wave("wave3", target_date=day)
-    assert calls == [day, day]
-    assert reader.read_partition(key, "all").select(
-        "trade_date", "yield_rate"
-    ).rows() == [(day, 0.019)]
+    after_outage = catalog.get_watermark(key)
+    assert after_outage is not None
+    assert after_outage.status == "degraded"
+    assert after_outage.source == source
+    scheduler.run_wave("wave3", target_date=day)
+    assert calls == [day, day, day]
+    assert reader.read_partition(key, "all").sort("instrument_id").select(
+        "instrument_id", "trade_date", "yield_rate"
+    ).rows() == [(i, day, 0.021 if i == 1 else 0.019) for i in expected_ids]
     wm = catalog.get_watermark(key)
     assert wm is not None
     assert wm.status == "ready"
     assert wm.source == "eastmoney"
     scheduler.run_wave("wave3", target_date=day)
-    assert calls == [day, day]
+    assert calls == [day, day, day]

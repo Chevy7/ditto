@@ -162,7 +162,7 @@ class LakeWriteOptions:
 
 @dataclass(frozen=True, slots=True)
 class LakeWriteReceipt:
-    """Immutable commit receipt emitted after atomic partition swap."""
+    """Generation and effective watermark of a committed or reused partition."""
 
     dataset_key: str
     partition_key: str
@@ -175,6 +175,8 @@ class LakeWriteReceipt:
     rows_removed: int
     rows_modified: int
     source: str
+    status: WatermarkStatus
+    degraded_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -695,6 +697,8 @@ class LakePartitionWriter:
             rows_removed=0,
             rows_modified=0,
             source=eff_source,
+            status=wm.status,
+            degraded_reason=wm.degraded_reason,
         )
 
     @staticmethod
@@ -978,6 +982,8 @@ class LakePartitionWriter:
             rows_removed=removed,
             rows_modified=modified,
             source=eff_source,
+            status=opts.status,
+            degraded_reason=opts.degraded_reason,
         )
 
     def write_yearly_frame(
