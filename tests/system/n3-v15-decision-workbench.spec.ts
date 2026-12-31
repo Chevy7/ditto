@@ -323,15 +323,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
 			else await expect(batch).toContainText(`预览暂不计入余 ${700 - qty} 股`);
-			const whole = axis.getByTestId("shared-zero-row-focus-whole");
-            await expect(whole).toContainText("韦尔");
-            await expect(whole).toContainText("327,868.00");
-            await expect(axis.getByTestId("shared-zero-row-buys-first")).toContainText(fmt(first));
-            await expect(axis.getByTestId("shared-zero-row-full-batch")).toContainText("72,520.00");
-            if (qty === 300 && !book) {
-                await expect(batch).toContainText("32,070.00");
-                await expect(axis.getByTestId("shared-zero-row-focus-leg")).toContainText("285,108.00");
-            }
+			const singleFill = page.getByTestId("batch-single-fill-strip");
+			const whole = singleFill.getByTestId("batch-single-focus-whole");
+			await expect(whole).toContainText("韦尔");
+			await expect(whole).toContainText("327,868.00");
+			await expect(axis.getByTestId("shared-zero-row-buys-first")).toContainText(fmt(first));
+			await expect(axis.getByTestId("shared-zero-row-full-batch")).toContainText("72,520.00");
+			if (qty === 300 && !book) {
+				await expect(batch).toContainText("32,070.00");
+				await expect(singleFill.getByTestId("batch-single-focus-leg")).toContainText("285,108.00");
+			}
 			const zero = await axis
 				.locator("[data-zero-x]")
 				.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
@@ -2235,13 +2236,23 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const panel = page.getByTestId("strategy-study-draft-panel");
 		const badge = panel.getByTestId("study-scope-ratio-badge");
 		const row = panel.getByTestId("study-scope-row-2026-09");
-		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		const fullTimeline = panel.getByTestId("study-full-timeline-disclosure");
+		const ensureFullTimelineOpen = async () => {
+			if ((await fullTimeline.count()) > 0 && (await fullTimeline.getAttribute("open")) === null) {
+				await fullTimeline.locator("summary").click();
+			}
+		};
 		await expect(panel.getByTestId("study-scope-coverage-badge")).toContainText("3 / 18");
 		await expect(badge).toContainText("3 / 3");
 		await expect(row).toHaveAttribute("data-included", "true");
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await expect(row).toContainText("+0.100");
 		await expect(row).toBeInViewport({ ratio: 1 });
+		await ensureFullTimelineOpen();
+		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		if ((await fullTimeline.count()) > 0 && (await fullTimeline.getAttribute("open")) !== null) {
+			await fullTimeline.locator("summary").click();
+		}
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const first = await row.boundingBox();
 		await recordDecisionState(page, "c3");
@@ -2264,6 +2275,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await panel.getByTestId("study-scope-toggle-all_target_regime").click();
 		await expect(badge).toContainText("3 / 3");
 		await expect(row).toHaveAttribute("data-included", "true");
+		await ensureFullTimelineOpen();
 		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
 	});
 });

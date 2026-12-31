@@ -1,4 +1,4 @@
-import { type Ref, useId, useMemo } from "react";
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +37,7 @@ export interface MacroMiniChartProps {
 }
 
 const VIEW_WIDTH = 520;
+const MIN_VIEW_WIDTH = 280;
 const PAD_LEFT = 52;
 const PAD_RIGHT = 112;
 const PAD_TOP = 16;
@@ -155,7 +156,10 @@ export function MacroMiniChart({
 	className,
 }: MacroMiniChartProps) {
 	const titleId = useId();
-	const plotW = VIEW_WIDTH - PAD_LEFT - PAD_RIGHT;
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [containerWidth, setContainerWidth] = useState(VIEW_WIDTH);
+	const viewWidth = Math.max(MIN_VIEW_WIDTH, containerWidth);
+	const plotW = viewWidth - PAD_LEFT - PAD_RIGHT;
 	const plotH = Math.max(80, height - PAD_TOP - PAD_BOTTOM);
 
 	const computed = useMemo(() => {
@@ -193,6 +197,22 @@ export function MacroMiniChart({
 		};
 	}, [series, dates.length, zeroLine, band, plotW, plotH]);
 
+	const hasPlot = computed !== null && computed.renderedSeries.length > 0;
+	useEffect(() => {
+		if (!hasPlot) return;
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 180) setContainerWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [hasPlot]);
+
 	if (!computed || computed.renderedSeries.length === 0) {
 		return (
 			<div
@@ -221,12 +241,14 @@ export function MacroMiniChart({
 	);
 
 	return (
-		<div data-slot="macro-mini-chart" className={cn("w-full", className)}>
+		<div ref={containerRef} data-slot="macro-mini-chart" className={cn("w-full min-w-0", className)}>
 			<svg
 				role="img"
 				aria-label={ariaLabel}
-				viewBox={`0 0 ${VIEW_WIDTH} ${height}`}
-				className="block h-auto w-full overflow-visible"
+				width={viewWidth}
+				height={height}
+				viewBox={`0 0 ${viewWidth} ${height}`}
+				className="block overflow-visible"
 			>
 				<title id={titleId}>{title}</title>
 

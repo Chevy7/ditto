@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveRovingChartIndex } from "./roving-focus";
 import { buildLinePath, computeZeroAlignedExtent, createBandScale, createLinearScale } from "./scales";
 
@@ -24,6 +24,9 @@ function formatCapitalLabel(capitalCny: number): string {
 	return `${Math.round(capitalCny / 10_000).toLocaleString("zh-CN")}万`;
 }
 
+const DEFAULT_WIDTH = 520;
+const MIN_WIDTH = 280;
+
 /**
  * Non-time-axis AUM capacity decay curve built on d3-scale.
  * X-axis: discrete capital tiers (e.g. 50万 / 500万 / 2,000万);
@@ -32,17 +35,35 @@ function formatCapitalLabel(capitalCny: number): string {
  */
 export function CapacityDecayChart({ points, height = 188, testId = "capacity-decay-chart" }: CapacityDecayChartProps) {
 	const [activeIndex, setActiveIndex] = useState<number>(0);
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [containerWidth, setContainerWidth] = useState<number>(DEFAULT_WIDTH);
 
 	const sorted = useMemo(() => [...points].sort((a, b) => a.capitalCny - b.capitalCny), [points]);
+	const hasPoints = sorted.length > 0;
 
-	const width = 520;
+	useEffect(() => {
+		if (!hasPoints) return;
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 160) setContainerWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [hasPoints]);
+
+	const width = Math.max(MIN_WIDTH, containerWidth);
 	const padLeft = 48;
 	const padRight = 24;
 	const padTop = 20;
 	const padBottom = 34;
 
 	const labels = useMemo(() => sorted.map((p) => formatCapitalLabel(p.capitalCny)), [sorted]);
-	const xBand = useMemo(() => createBandScale(labels, [padLeft, width - padRight], 0.32), [labels]);
+	const xBand = useMemo(() => createBandScale(labels, [padLeft, width - padRight], 0.32), [labels, width]);
 
 	const yExtent = useMemo(() => {
 		const vals = sorted.flatMap((p) => [p.annualReturnPct, -Math.abs(p.costDragPct)]);
@@ -73,10 +94,10 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 	const ticks = yScale.ticks(4);
 
 	return (
-		<div data-testid={testId} className="space-y-1.5">
+		<div ref={containerRef} data-testid={testId} className="min-w-0 space-y-1.5">
 			<div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
 				<span className="font-medium text-(--text-primary)">资金容量衰减曲线（AUM → 净年化 / 费滑拖累）</span>
-				<span className="font-data tabular-nums text-(--text-secondary)">
+				<span className="whitespace-nowrap font-data tabular-nums text-(--text-secondary)">
 					聚焦 {formatCapitalLabel(focused.capitalCny)}：年化 {focused.annualReturnPct >= 0 ? "+" : "−"}
 					{Math.abs(focused.annualReturnPct).toFixed(2)}% · 夏普 {focused.sharpe.toFixed(2)} · 拖累{" "}
 					{focused.costDragPct.toFixed(2)}%
@@ -104,9 +125,15 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 						if (Number.isInteger(idx) && idx >= 0 && idx < sorted.length) setActiveIndex(idx);
 					}
 				}}
-				className="focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+				className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
-				<svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="w-full overflow-visible">
+				<svg
+					width={width}
+					height={height}
+					viewBox={`0 0 ${width} ${height}`}
+					aria-hidden="true"
+					className="block overflow-visible"
+				>
 					{ticks.map((tick) => {
 						const ty = yScale(tick);
 						return (
@@ -120,7 +147,13 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									strokeDasharray={tick === 0 ? undefined : "2 3"}
 									strokeWidth={1}
 								/>
-								<text x={padLeft - 6} y={ty + 3} textAnchor="end" className="fill-(--text-tertiary) font-data text-xs">
+								<text
+									x={padLeft - 6}
+									y={ty + 4}
+									textAnchor="end"
+									fontSize={12}
+									className="fill-(--text-tertiary) font-data"
+								>
 									{tick.toFixed(0)}%
 								</text>
 							</g>
@@ -160,7 +193,8 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									x={cx}
 									y={cy - 9}
 									textAnchor="middle"
-									className="fill-(--text-primary) font-data text-xs font-medium"
+									fontSize={12}
+									className="fill-(--text-primary) font-data font-medium"
 								>
 									SR {pt.sharpe.toFixed(2)}
 								</text>
@@ -168,7 +202,8 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									x={cx}
 									y={height - 10}
 									textAnchor="middle"
-									className={`font-data text-xs ${isFocused ? "fill-(--text-primary) font-semibold" : "fill-(--text-secondary)"}`}
+									fontSize={12}
+									className={`font-data ${isFocused ? "fill-(--text-primary) font-semibold" : "fill-(--text-secondary)"}`}
 								>
 									{label}
 								</text>

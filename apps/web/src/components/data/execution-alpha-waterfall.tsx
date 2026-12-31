@@ -1,4 +1,4 @@
-import { type Ref, useId, useMemo, useState } from "react";
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createLinearScale } from "./vis-primitives/scales";
 
 export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
@@ -88,6 +88,7 @@ function formatSignedBps(fraction: number): string {
 }
 
 const CHART_WIDTH = 760;
+const MIN_CHART_WIDTH = 640;
 const CHART_HEIGHT = 240;
 const PAD_TOP = 32;
 const PAD_BOTTOM = 48;
@@ -138,8 +139,24 @@ export function ExecutionAlphaWaterfall({
 	testId = "execution-alpha-waterfall",
 }: ExecutionAlphaWaterfallProps) {
 	const headingId = useId();
+	const svgHostRef = useRef<HTMLDivElement | null>(null);
+	const [containerWidth, setContainerWidth] = useState(CHART_WIDTH);
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
 	const [internalStepIndex, setInternalStepIndex] = useState(0);
+
+	useEffect(() => {
+		const el = svgHostRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 240) setContainerWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
 
 	const bridgeBars = useMemo<readonly BridgeBar[]>(() => {
 		const legById = new Map(legs.map((leg) => [leg.legId, leg]));
@@ -262,9 +279,10 @@ export function ExecutionAlphaWaterfall({
 		() => createLinearScale({ domain: [minVal, maxVal], range: [PAD_TOP + PLOT_HEIGHT, PAD_TOP] }),
 		[minVal, maxVal],
 	);
+	const viewWidth = Math.max(MIN_CHART_WIDTH, containerWidth);
 	const toY = (val: number) => yScale(val);
 	const zeroY = toY(0);
-	const slotWidth = (CHART_WIDTH - PAD_X * 2) / Math.max(bridgeBars.length, 1);
+	const slotWidth = (viewWidth - PAD_X * 2) / Math.max(bridgeBars.length, 1);
 	const barWidth = Math.min(68, slotWidth * 0.62);
 
 	const resolvedStepIndex = useMemo(() => {
@@ -402,137 +420,141 @@ export function ExecutionAlphaWaterfall({
 				onMouseLeave={() => setHoveredId(null)}
 				className="mt-2 overflow-x-auto rounded-(--radius-sm) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
-				<svg
-					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-					className="h-56 w-full min-w-[520px]"
-					data-testid={`${testId}-svg`}
-					aria-hidden="true"
-				>
-					<title>8 步闭合执行 Alpha 瀑布图</title>
-					<line
-						x1={PAD_X}
-						x2={CHART_WIDTH - PAD_X}
-						y1={zeroY}
-						y2={zeroY}
-						stroke="var(--chart-zero-line)"
-						strokeWidth={1}
-						strokeDasharray="3 3"
-					/>
-					{bridgeBars.map((bar, index) => {
-						const slotX = PAD_X + slotWidth * index;
-						const centerX = slotX + slotWidth / 2;
-						const x = centerX - barWidth / 2;
-						const y1 = toY(bar.startVal);
-						const y2 = toY(bar.endVal);
-						const rectY = Math.min(y1, y2);
-						const rectH = Math.max(4, Math.abs(y2 - y1));
-						const isNegativeBar = bar.displayValue < 0 || bar.endVal < bar.startVal;
-						const valueLabelY = isNegativeBar
-							? Math.min(CHART_HEIGHT - 28, rectY + rectH + 14)
-							: Math.max(14, rectY - 6);
-						const leg = bar.interactiveLeg;
-						const isSelected = leg !== undefined && selectedLegId === leg.legId;
-						const isHovered = hoveredId === bar.id;
-						const nextBar = bridgeBars[index + 1];
-						const connectorY = toY(bar.endVal);
-						const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
-						const canInteract = Boolean(leg && onSelectLeg);
+				<div ref={svgHostRef} className="w-full min-w-0">
+					<svg
+						width={viewWidth}
+						height={CHART_HEIGHT}
+						viewBox={`0 0 ${viewWidth} ${CHART_HEIGHT}`}
+						className="block"
+						data-testid={`${testId}-svg`}
+						aria-hidden="true"
+					>
+						<title>8 步闭合执行 Alpha 瀑布图</title>
+						<line
+							x1={PAD_X}
+							x2={viewWidth - PAD_X}
+							y1={zeroY}
+							y2={zeroY}
+							stroke="var(--chart-zero-line)"
+							strokeWidth={1}
+							strokeDasharray="3 3"
+						/>
+						{bridgeBars.map((bar, index) => {
+							const slotX = PAD_X + slotWidth * index;
+							const centerX = slotX + slotWidth / 2;
+							const x = centerX - barWidth / 2;
+							const y1 = toY(bar.startVal);
+							const y2 = toY(bar.endVal);
+							const rectY = Math.min(y1, y2);
+							const rectH = Math.max(4, Math.abs(y2 - y1));
+							const isNegativeBar = bar.displayValue < 0 || bar.endVal < bar.startVal;
+							const valueLabelY = isNegativeBar
+								? Math.min(CHART_HEIGHT - 28, rectY + rectH + 14)
+								: Math.max(14, rectY - 6);
+							const leg = bar.interactiveLeg;
+							const isSelected = leg !== undefined && selectedLegId === leg.legId;
+							const isHovered = hoveredId === bar.id;
+							const nextBar = bridgeBars[index + 1];
+							const connectorY = toY(bar.endVal);
+							const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
+							const canInteract = Boolean(leg && onSelectLeg);
 
-						return (
-							<g key={bar.id}>
-								{nextBar && !nextBar.isAnchor && (
-									<line
-										x1={x + barWidth}
-										x2={nextCenterX - barWidth / 2}
-										y1={connectorY}
-										y2={connectorY}
-										stroke="var(--chart-axis-line)"
-										strokeWidth={1}
-										strokeDasharray="2 2"
-									/>
-								)}
-								{canInteract && leg ? (
-									<g data-testid={`${testId}-svg-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
-										<rect
-											x={x}
-											y={rectY}
-											width={barWidth}
-											height={rectH}
-											rx={2}
-											fill={bar.fillToken}
-											fillOpacity={isSelected || isHovered ? 1 : 0.86}
-											stroke={isSelected ? "var(--border-focus)" : "none"}
-											strokeWidth={isSelected ? 2 : 0}
+							return (
+								<g key={bar.id}>
+									{nextBar && !nextBar.isAnchor && (
+										<line
+											x1={x + barWidth}
+											x2={nextCenterX - barWidth / 2}
+											y1={connectorY}
+											y2={connectorY}
+											stroke="var(--chart-axis-line)"
+											strokeWidth={1}
+											strokeDasharray="2 2"
 										/>
-										<text
-											x={centerX}
-											y={valueLabelY}
-											textAnchor="middle"
-											fill="var(--text-primary)"
-											fontSize={12}
-											className="font-data tabular-nums"
-										>
-											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
-										</text>
-										<text
-											x={centerX}
-											y={CHART_HEIGHT - 10}
-											textAnchor="middle"
-											fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
-											fontSize={12}
-											fontWeight={isSelected ? 600 : 400}
-										>
-											{bar.axisLabel}
-										</text>
-										<rect
-											x={slotX}
-											y={0}
-											width={slotWidth}
-											height={CHART_HEIGHT}
-											fill="transparent"
-											data-leg-id={leg.legId}
-											data-testid={`${testId}-svg-hit-${leg.legId}`}
-											className="cursor-pointer"
-										/>
-									</g>
-								) : (
-									<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
-										<rect
-											x={x}
-											y={rectY}
-											width={barWidth}
-											height={rectH}
-											rx={2}
-											fill={bar.fillToken}
-											fillOpacity={0.9}
-										/>
-										<text
-											x={centerX}
-											y={valueLabelY}
-											textAnchor="middle"
-											fill="var(--text-primary)"
-											fontSize={12}
-											className="font-data tabular-nums"
-										>
-											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
-										</text>
-										<text
-											x={centerX}
-											y={CHART_HEIGHT - 10}
-											textAnchor="middle"
-											fill="var(--text-secondary)"
-											fontSize={12}
-										>
-											{bar.axisLabel}
-										</text>
-									</g>
-								)}
-							</g>
-						);
-					})}
-				</svg>
+									)}
+									{canInteract && leg ? (
+										<g data-testid={`${testId}-svg-${bar.id}`}>
+											<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
+											<rect
+												x={x}
+												y={rectY}
+												width={barWidth}
+												height={rectH}
+												rx={2}
+												fill={bar.fillToken}
+												fillOpacity={isSelected || isHovered ? 1 : 0.86}
+												stroke={isSelected ? "var(--border-focus)" : "none"}
+												strokeWidth={isSelected ? 2 : 0}
+											/>
+											<text
+												x={centerX}
+												y={valueLabelY}
+												textAnchor="middle"
+												fill="var(--text-primary)"
+												fontSize={12}
+												className="font-data tabular-nums"
+											>
+												{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
+											</text>
+											<text
+												x={centerX}
+												y={CHART_HEIGHT - 10}
+												textAnchor="middle"
+												fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
+												fontSize={12}
+												fontWeight={isSelected ? 600 : 400}
+											>
+												{bar.axisLabel}
+											</text>
+											<rect
+												x={slotX}
+												y={0}
+												width={slotWidth}
+												height={CHART_HEIGHT}
+												fill="transparent"
+												data-leg-id={leg.legId}
+												data-testid={`${testId}-svg-hit-${leg.legId}`}
+												className="cursor-pointer"
+											/>
+										</g>
+									) : (
+										<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
+											<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
+											<rect
+												x={x}
+												y={rectY}
+												width={barWidth}
+												height={rectH}
+												rx={2}
+												fill={bar.fillToken}
+												fillOpacity={0.9}
+											/>
+											<text
+												x={centerX}
+												y={valueLabelY}
+												textAnchor="middle"
+												fill="var(--text-primary)"
+												fontSize={12}
+												className="font-data tabular-nums"
+											>
+												{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
+											</text>
+											<text
+												x={centerX}
+												y={CHART_HEIGHT - 10}
+												textAnchor="middle"
+												fill="var(--text-secondary)"
+												fontSize={12}
+											>
+												{bar.axisLabel}
+											</text>
+										</g>
+									)}
+								</g>
+							);
+						})}
+					</svg>
+				</div>
 			</div>
 
 			{vetoCounterfactualRule && (
@@ -584,8 +606,10 @@ export function ExecutionAlphaWaterfall({
 									: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
 							}`}
 						>
-							<span className="font-medium text-(--color-foreground)">{leg.label}</span>
-							<span className="font-data tabular-nums">{formatSignedPct(leg.deltaReturn, " pp")}</span>
+							<span className="min-w-0 truncate font-medium text-(--color-foreground)">{leg.label}</span>
+							<span className="shrink-0 whitespace-nowrap font-data tabular-nums">
+								{formatSignedPct(leg.deltaReturn, " pp")}
+							</span>
 						</button>
 					);
 				})}

@@ -110,6 +110,57 @@ export interface TypographyStats {
 	readonly sampleSmall: readonly string[];
 }
 
+export interface SvgTextFontSizeViolation {
+	readonly text: string;
+	readonly fontSizePx: number;
+	readonly scaleX: number;
+	readonly scaleY: number;
+	readonly effectivePx: number;
+	readonly svgLabel: string;
+}
+
+export interface SvgFontSizeAuditReport {
+	readonly checkedCount: number;
+	readonly minEffectivePx: number | null;
+	readonly violations: readonly SvgTextFontSizeViolation[];
+	readonly passed: boolean;
+	readonly reason: string;
+}
+
+export interface ValuationHonestyInput {
+	readonly missingQuoteCount: number;
+	readonly marketValueUsesCost: boolean;
+	readonly displayedResidual: number;
+	readonly showsReconciledBadge: boolean;
+	readonly tolerance?: number;
+}
+
+export interface EtfTopNRowInput {
+	readonly symbol: string;
+	readonly isStale: boolean;
+	readonly assetKind: string;
+	readonly observedDate: string;
+}
+
+export interface EtfTopNRankingInput {
+	readonly rows: readonly EtfTopNRowInput[];
+	readonly expectedDate: string;
+	readonly maxRows: number;
+}
+
+export interface HistogramTailBinFocusInput {
+	readonly totalBins: number;
+	readonly zeroCountBucketIndices: readonly number[];
+	readonly reachableIndices: readonly number[];
+	readonly focusableIndices: readonly number[];
+}
+
+export interface ReplayHighlightSyncInput {
+	readonly activeCaseId: string | null;
+	readonly highlightedTableRowIds: readonly string[];
+	readonly replayTargetOccluded: boolean;
+}
+
 export interface PageCraftEvaluation {
 	readonly h1Count: number;
 	readonly titlePx: number;
@@ -126,6 +177,7 @@ export interface PageCraftEvaluation {
 	readonly scrollPanels: readonly InnerScrollPanelReport[];
 	readonly maxPrimaryPanelRatio: number;
 	readonly typography: TypographyStats;
+	readonly svgTextFont: SvgFontSizeAuditReport;
 }
 
 type RgbTuple = readonly [number, number, number];
@@ -785,6 +837,196 @@ export function validateExplicitPlanIdentity(input: ExplicitPlanIdentityInput): 
 }
 
 /**
+ * #47 Fault validator: rejects missing-quote cost-as-MV masking as zero residual / reconciled green badge.
+ */
+export function validateValuationHonesty(input: ValuationHonestyInput): DomainAuditReport {
+	const tol = input.tolerance ?? 0.01;
+	if (!Number.isFinite(input.missingQuoteCount) || input.missingQuoteCount < 0) {
+		return { passed: false, reason: `invalid missingQuoteCount: ${String(input.missingQuoteCount)}` };
+	}
+	if (!Number.isFinite(input.displayedResidual) || !Number.isFinite(tol)) {
+		return { passed: false, reason: `non-finite valuation residual: ${String(input.displayedResidual)}` };
+	}
+	if (input.missingQuoteCount > 0) {
+		if (input.marketValueUsesCost) {
+			return {
+				passed: false,
+				reason: `cost-as-MV deception: ${input.missingQuoteCount} missing quote(s) substituted with cost basis`,
+			};
+		}
+		if (input.showsReconciledBadge) {
+			return {
+				passed: false,
+				reason: `valuation deception: reconciled badge shown while ${input.missingQuoteCount} quote(s) are missing`,
+			};
+		}
+		if (Math.abs(input.displayedResidual) <= tol) {
+			return {
+				passed: false,
+				reason: `valuation deception: missing quote masked as ${input.displayedResidual.toFixed(2)} residual`,
+			};
+		}
+		return { passed: true, reason: `missing quotes (${input.missingQuoteCount}) honestly flagged unvalued` };
+	}
+	if (input.marketValueUsesCost) {
+		return { passed: false, reason: "unexpected cost-as-MV flag when all quotes are present" };
+	}
+	return { passed: true, reason: "all quotes present and valuation honesty preserved" };
+}
+
+/**
+ * #47 Fault validator: rejects stale rows, non-ETF rows (e.g. REIT), wrong dates, or >maxRows in ETF top-N ranking.
+ */
+export function validateEtfTopNRankingPurity(input: EtfTopNRankingInput): DomainAuditReport {
+	if (input.rows.length > input.maxRows) {
+		return {
+			passed: false,
+			reason: `ETF top-N overflow: ${input.rows.length} rows exceed maxRows=${input.maxRows}`,
+		};
+	}
+	for (const row of input.rows) {
+		if (row.isStale) {
+			return { passed: false, reason: `stale row leaked into ETF top-N ranking: ${row.symbol}` };
+		}
+		if (row.assetKind.trim().toLowerCase() !== "etf") {
+			return {
+				passed: false,
+				reason: `non-ETF row (${row.assetKind}) leaked into ETF top-N ranking: ${row.symbol}`,
+			};
+		}
+		if (row.observedDate !== input.expectedDate) {
+			return {
+				passed: false,
+				reason: `out-of-date row (${row.observedDate} != ${input.expectedDate}) leaked into ETF top-N: ${row.symbol}`,
+			};
+		}
+	}
+	return { passed: true, reason: `${input.rows.length} ETF top-N row(s) verified fresh and pure` };
+}
+
+/**
+ * #47 Fault validator: rejects unreachable or unfocusable zero-count tail bins in histograms.
+ */
+export function validateHistogramTailBinFocus(input: HistogramTailBinFocusInput): DomainAuditReport {
+	if (input.totalBins <= 0) {
+		return { passed: false, reason: `invalid totalBins: ${input.totalBins}` };
+	}
+	for (const idx of input.zeroCountBucketIndices) {
+		if (idx < 0 || idx >= input.totalBins) {
+			return { passed: false, reason: `tail-bin index out of range: ${idx}` };
+		}
+		if (!input.reachableIndices.includes(idx)) {
+			return { passed: false, reason: `tail-bin focus loss: zero-count bucket #${idx} is not pointer/DOM reachable` };
+		}
+		if (!input.focusableIndices.includes(idx)) {
+			return { passed: false, reason: `tail-bin focus loss: zero-count bucket #${idx} is not keyboard focusable` };
+		}
+	}
+	return {
+		passed: true,
+		reason: `${input.zeroCountBucketIndices.length} zero-count tail bin(s) verified reachable and focusable`,
+	};
+}
+
+/**
+ * #47 Fault validator: rejects replay occlusion or active case / linked table highlight mismatch.
+ */
+export function validateReplayHighlightSync(input: ReplayHighlightSyncInput): DomainAuditReport {
+	if (input.replayTargetOccluded) {
+		return { passed: false, reason: "step 6 occlusion: replay target is covered by an occluding layer" };
+	}
+	if (input.activeCaseId === null) {
+		if (input.highlightedTableRowIds.length > 0) {
+			return {
+				passed: false,
+				reason: `highlight mismatch: no active case but table highlights [${input.highlightedTableRowIds.join(",")}]`,
+			};
+		}
+		return { passed: true, reason: "no active case and no stray highlights" };
+	}
+	if (input.highlightedTableRowIds.length !== 1 || input.highlightedTableRowIds[0] !== input.activeCaseId) {
+		return {
+			passed: false,
+			reason: `highlight mismatch: active case '${input.activeCaseId}' vs table rows [${input.highlightedTableRowIds.join(",")}]`,
+		};
+	}
+	return { passed: true, reason: `replay highlight synchronized on '${input.activeCaseId}'` };
+}
+
+/**
+ * Self-contained browser SVG CTM effective font-size audit executed via `page.evaluate(...)`.
+ * Flags any visible non-aria-hidden SVG `<text>` whose rendered CSS font size drops below `minEffectivePx` (default 11.95px).
+ */
+export function runSvgTextFontSizeAudit(minEffectivePx = 11.95): SvgFontSizeAuditReport {
+	const root = document.querySelector("main") ?? document.body;
+	const isVisible = (el: Element): boolean => {
+		const box = el.getBoundingClientRect();
+		if (box.width <= 0 || box.height <= 0) return false;
+		let cur: Element | null = el;
+		while (cur && cur !== document.documentElement) {
+			const style = window.getComputedStyle(cur);
+			if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity || "1") === 0) {
+				return false;
+			}
+			cur = cur.parentElement;
+		}
+		return true;
+	};
+
+	const violations: SvgTextFontSizeViolation[] = [];
+	let checkedCount = 0;
+	let minFound = Number.POSITIVE_INFINITY;
+
+	for (const node of root.querySelectorAll("svg text")) {
+		if (node.closest("[aria-hidden='true']")) continue;
+		const text = (node.textContent ?? "").trim();
+		if (!text) continue;
+		if (!isVisible(node)) continue;
+		const svgEl = node as SVGTextElement;
+		if (typeof svgEl.getScreenCTM !== "function") continue;
+		const ctm = svgEl.getScreenCTM();
+		if (!ctm) continue;
+		const fontSizePx = Number.parseFloat(window.getComputedStyle(svgEl).fontSize || "0");
+		if (!Number.isFinite(fontSizePx) || fontSizePx <= 0) continue;
+		const scaleX = Math.hypot(ctm.a, ctm.b);
+		const scaleY = Math.hypot(ctm.c, ctm.d);
+		const effectivePx = Number((fontSizePx * Math.min(scaleX, scaleY)).toFixed(2));
+		checkedCount += 1;
+		if (effectivePx < minFound) minFound = effectivePx;
+		if (effectivePx < minEffectivePx) {
+			const svg = svgEl.closest("svg");
+			const svgLabel =
+				svg?.getAttribute("data-testid") || svg?.getAttribute("aria-label") || svg?.getAttribute("role") || "svg";
+			violations.push({
+				text: text.slice(0, 24),
+				fontSizePx: Number(fontSizePx.toFixed(2)),
+				scaleX: Number(scaleX.toFixed(3)),
+				scaleY: Number(scaleY.toFixed(3)),
+				effectivePx,
+				svgLabel,
+			});
+		}
+	}
+
+	const minEffective = Number.isFinite(minFound) ? minFound : null;
+	const passed = violations.length === 0;
+	return {
+		checkedCount,
+		minEffectivePx: minEffective,
+		violations,
+		passed,
+		reason: passed
+			? checkedCount === 0
+				? "no visible non-aria-hidden SVG text elements found"
+				: `${checkedCount} SVG text element(s) verified >= ${minEffectivePx}px (min=${minEffective}px)`
+			: `${violations.length} SVG text element(s) below ${minEffectivePx}px: ${violations
+					.slice(0, 4)
+					.map((v) => `${v.svgLabel}:"${v.text}"=${v.effectivePx}px`)
+					.join(", ")}`,
+	};
+}
+
+/**
  * Self-contained browser DOM audit executed via `page.evaluate(...)`.
  * Keep zero outer-scope imports inside this function body so Playwright can serialize it cleanly.
  */
@@ -966,6 +1208,56 @@ export function runDomVisualCraftAudit(viewportMaxBottom: number): PageCraftEval
 		}
 	}
 
+	// Visible SVG <text> CTM effective font-size gate (02.4 / V03: >= 11.95 CSS px)
+	const svgViolations: SvgTextFontSizeViolation[] = [];
+	let svgCheckedCount = 0;
+	let svgMinPx = Number.POSITIVE_INFINITY;
+	for (const node of main.querySelectorAll("svg text")) {
+		if (node.closest("[aria-hidden='true']")) continue;
+		const text = (node.textContent ?? "").trim();
+		if (!text || !isVisible(node)) continue;
+		const svgEl = node as SVGTextElement;
+		if (typeof svgEl.getScreenCTM !== "function") continue;
+		const ctm = svgEl.getScreenCTM();
+		if (!ctm) continue;
+		const fontSizePx = Number.parseFloat(window.getComputedStyle(svgEl).fontSize || "0");
+		if (!Number.isFinite(fontSizePx) || fontSizePx <= 0) continue;
+		const scaleX = Math.hypot(ctm.a, ctm.b);
+		const scaleY = Math.hypot(ctm.c, ctm.d);
+		const effectivePx = Number((fontSizePx * Math.min(scaleX, scaleY)).toFixed(2));
+		svgCheckedCount += 1;
+		if (effectivePx < svgMinPx) svgMinPx = effectivePx;
+		if (effectivePx < 11.95) {
+			const svg = svgEl.closest("svg");
+			const svgLabel =
+				svg?.getAttribute("data-testid") || svg?.getAttribute("aria-label") || svg?.getAttribute("role") || "svg";
+			svgViolations.push({
+				text: text.slice(0, 24),
+				fontSizePx: Number(fontSizePx.toFixed(2)),
+				scaleX: Number(scaleX.toFixed(3)),
+				scaleY: Number(scaleY.toFixed(3)),
+				effectivePx,
+				svgLabel,
+			});
+		}
+	}
+	const svgMinEffective = Number.isFinite(svgMinPx) ? svgMinPx : null;
+	const svgTextFont: SvgFontSizeAuditReport = {
+		checkedCount: svgCheckedCount,
+		minEffectivePx: svgMinEffective,
+		violations: svgViolations,
+		passed: svgViolations.length === 0,
+		reason:
+			svgViolations.length === 0
+				? svgCheckedCount === 0
+					? "no visible non-aria-hidden SVG text elements found"
+					: `${svgCheckedCount} SVG text element(s) verified >= 11.95px (min=${svgMinEffective}px)`
+				: `${svgViolations.length} SVG text element(s) below 11.95px: ${svgViolations
+						.slice(0, 4)
+						.map((v) => `${v.svgLabel}:"${v.text}"=${v.effectivePx}px`)
+						.join(", ")}`,
+	};
+
 	return {
 		h1Count,
 		titlePx,
@@ -987,5 +1279,6 @@ export function runDomVisualCraftAudit(viewportMaxBottom: number): PageCraftEval
 			ratio: totalCount > 0 ? Number((smallCount / totalCount).toFixed(4)) : 0,
 			sampleSmall,
 		},
+		svgTextFont,
 	};
 }
