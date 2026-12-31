@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CorrelationMatrixGrid } from "@/components/data";
 import { describeApiError } from "@/lib/api-error-text";
 import type {
@@ -23,14 +23,30 @@ export function formatSignedPct(val: number, digits = 1): string {
 }
 
 function RollingCorrelationChart({ points }: { readonly points: readonly RollingCorrelationResponse[] }) {
-	const W = 520;
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [chartWidth, setChartWidth] = useState(520);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.getBoundingClientRect().width;
+			if (w > 120) setChartWidth(Math.max(240, Math.round(w)));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
 	const H = 148;
 	const PAD_L = 36;
 	const PAD_R = 14;
 	const PAD_T = 16;
 	const PAD_B = 22;
 
-	const plotW = W - PAD_L - PAD_R;
+	const plotW = chartWidth - PAD_L - PAD_R;
 	const plotH = H - PAD_T - PAD_B;
 	const toY = (v: number) => PAD_T + ((1 - Math.max(-1, Math.min(1, v))) / 2) * plotH;
 
@@ -64,6 +80,7 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 
 	return (
 		<div
+			ref={containerRef}
 			data-testid="portfolio-rolling-corr-chart"
 			className="space-y-1.5 border-t border-(--border-subtle) pt-2 text-xs"
 		>
@@ -75,21 +92,34 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 					</span>
 				)}
 			</div>
-			<svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="策略组合滚动相关性曲线">
+			<svg
+				viewBox={`0 0 ${chartWidth} ${H}`}
+				width="100%"
+				height={H}
+				className="block w-full"
+				role="img"
+				aria-label="策略组合滚动相关性曲线"
+			>
 				{[-1, 0, 0.5, 1].map((tick) => {
 					const y = toY(tick);
 					return (
 						<g key={tick}>
 							<line
 								x1={PAD_L}
-								x2={W - PAD_R}
+								x2={chartWidth - PAD_R}
 								y1={y}
 								y2={y}
 								stroke={tick === 0 ? "var(--border-strong)" : "var(--border-subtle)"}
 								strokeDasharray={tick === 0 ? undefined : "2 3"}
 								strokeWidth={1}
 							/>
-							<text x={PAD_L - 6} y={y + 3} textAnchor="end" className="fill-(--text-tertiary) font-data text-xs">
+							<text
+								x={PAD_L - 6}
+								y={y + 4}
+								fontSize={12}
+								textAnchor="end"
+								className="fill-(--text-tertiary) font-data text-xs"
+							>
 								{tick.toFixed(1)}
 							</text>
 						</g>

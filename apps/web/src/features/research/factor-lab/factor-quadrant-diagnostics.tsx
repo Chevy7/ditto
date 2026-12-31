@@ -11,16 +11,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ConcentrationAblationResponse, StudyValidationScopeLiteral } from "@/entities/query-clock";
-import type {
-	AnnualIcRow,
-	CombineMethodParam,
-	DropOneContribution,
-	FactorCombineResult,
-	FactorCorrelationResult,
-	FactorCrossSectionEntry,
-	FactorEvaluateResult,
-	MacroRegimeDimensionParam,
-	StrategyBlock2Draft,
+import {
+	type AnnualIcRow,
+	type CombineMethodParam,
+	type DropOneContribution,
+	EVALUATION_COST_BPS,
+	type FactorCombineResult,
+	type FactorCorrelationResult,
+	type FactorCrossSectionEntry,
+	type FactorEvaluateResult,
+	type MacroRegimeDimensionParam,
+	type StrategyBlock2Draft,
 } from "../api/factor-lab";
 import { FactorMonthlyIcSlider } from "./factor-monthly-ic-slider";
 import { FactorResearchQuestionsPanel } from "./factor-research-questions-panel";
@@ -634,8 +635,18 @@ export function FactorQuadrantDiagnostics({
 
 			{diagnosticsTab === "primary" && (
 				<div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
-					{/* Left 62%: 3 Core First-Screen Charts (Q1-Q5 NAV + Monthly Rank IC Slider + Holding Decay) */}
+					{/* Left 62%: Adjacent context strip + 3 Core First-Screen Charts (Q1-Q5 NAV + Monthly Rank IC Slider + Holding Decay) */}
 					<div className="space-y-1.5">
+						<div
+							data-testid="factor-chart-adjacent-context"
+							className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1 text-xs text-(--text-secondary)"
+						>
+							<span className="font-medium text-(--text-primary)">问题：{validationTarget}时失效月数</span>
+							<span className="font-data">池 {universeScope}</span>
+							<span>方向：高分做多 Q5</span>
+							<span className="font-data tabular-nums">成本 {EVALUATION_COST_BPS} bps</span>
+							<span className="text-(--text-tertiary)">图例：Q1–Q5 分位 · 虚线扣费净超额 · 实线纯多头超额</span>
+						</div>
 						<ChartCockpit
 							chartId="factor-lab-quantiles"
 							rangeId="factor-lab-shared"

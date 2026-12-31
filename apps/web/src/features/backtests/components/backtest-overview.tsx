@@ -494,15 +494,43 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 								{lastBenchmarkNav !== null ? lastBenchmarkNav.toFixed(4) : "未发布"}
 							</dd>
 							<dt className="text-(--color-foreground-secondary)">基准收益</dt>
-							<dd className="font-data text-(--color-foreground) tabular-nums">
-								{hasExcess && checked.periodPct != null
-									? `${checked.periodPct.toFixed(2)}% · 复算`
-									: reported != null
-										? `摘要 ${reported.toFixed(2)}% · 待核`
-										: "未发布"}
+							<dd data-testid="overview-benchmark-state" className="font-data text-(--color-foreground) tabular-nums">
+								{(() => {
+									const curveLen = benchmark?.navs.length ?? 0;
+									const missingCloseDays = report?.benchmarkGap?.missingDates.length ?? 0;
+									if (report?.benchmarkStatus === "not_configured" || benchmarkUnconfigured) {
+										return "未配置基准";
+									}
+									if (missingCloseDays > 0) {
+										return `缺基准收盘价 ${missingCloseDays} 日`;
+									}
+									if (hasExcess && checked.periodPct != null && curveLen > 0) {
+										return `${checked.periodPct.toFixed(2)}% · ${curveLen} 点可复算`;
+									}
+									if (reported != null && curveLen === 0) {
+										return `摘要 ${reported.toFixed(2)}% · 0 点待核`;
+									}
+									if (reported != null) {
+										return `摘要 ${reported.toFixed(2)}% · 待核`;
+									}
+									if (curveLen > 0 && benchmarkGaps > 0) {
+										return `缺基准收盘价 ${benchmarkGaps} 日`;
+									}
+									return "未发布";
+								})()}
 							</dd>
 							<dt className="text-(--color-foreground-secondary)">基准点数</dt>
-							<dd className="font-data text-(--color-foreground) tabular-nums">{benchmark?.navs.length ?? "未发布"}</dd>
+							<dd className="font-data text-(--color-foreground) tabular-nums">
+								{(() => {
+									const curveLen = benchmark?.navs.length;
+									const missingCloseDays = report?.benchmarkGap?.missingDates.length ?? 0;
+									if (report?.benchmarkStatus === "not_configured" || benchmarkUnconfigured) return "未配置基准";
+									if (missingCloseDays > 0) return `缺基准收盘价 ${missingCloseDays} 日`;
+									if (curveLen == null) return "未发布";
+									if (curveLen === 0) return "0 点待核";
+									return hasExcess && benchmarkGaps === 0 ? `${curveLen} 点可复算` : `${curveLen} 点`;
+								})()}
+							</dd>
 							<dt className="text-(--color-foreground-secondary)">最深回撤（水下曲线）</dt>
 							<dd className="font-data text-(--color-foreground) tabular-nums">
 								{basis.deepestPct !== null ? formatSignedPercent(basis.deepestPct / 100) : "—"}

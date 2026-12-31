@@ -369,7 +369,12 @@ export function StrategyListPage() {
 							>
 								<header className="flex flex-wrap items-baseline justify-between gap-2">
 									<div>
-										<h2 className="text-sm font-semibold text-(--text-primary)">按课题继续研究</h2>
+										<div className="flex flex-wrap items-center gap-2">
+											<h2 className="text-sm font-semibold text-(--text-primary)">按课题继续研究</h2>
+											<span className="rounded-(--radius-2) border border-dashed border-(--border-default) bg-(--surface-canvas) px-1.5 py-0.5 text-xs text-(--text-secondary)">
+												未绑定研究
+											</span>
+										</div>
 										<p className="mt-0.5 text-(--text-secondary)">
 											<label>
 												续研策略{" "}
@@ -490,7 +495,13 @@ export function StrategyListPage() {
 							</section>
 						)}
 
-						<section aria-label="策略目录">
+						<section aria-label="策略目录" className="space-y-2">
+							<header className="flex flex-wrap items-center gap-2">
+								<h2 className="text-sm font-semibold text-(--text-primary)">策略版本目录</h2>
+								<span className="rounded-(--radius-2) border border-(--model-stable-fg)/40 bg-(--model-stable-bg) px-1.5 py-0.5 text-xs text-(--model-stable-fg)">
+									已绑定 / 已激活版本
+								</span>
+							</header>
 							{strategiesQuery.isLoading ? (
 								<div className="py-6 text-center text-xs text-(--text-secondary)">正在加载 5 积木策略库…</div>
 							) : strategiesQuery.isError ? (

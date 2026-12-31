@@ -327,7 +327,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		await user.click(screen.getByTestId("factor-eval-run"));
 		await user.click(await screen.findByTestId("factor-axis-scope-failed_only"));
 		const panel = screen.getByTestId("factor-research-questions");
-		expect(panel).toHaveTextContent("末月预览 2026-10");
+		expect(panel).toHaveTextContent("预览 2026-10");
 		expect(panel).toHaveTextContent("急跌时，因子有几个月失效？");
 		expect(panel).toHaveTextContent("过滤后 IC 待对照");
 		expect(panel).toHaveTextContent("基准缺测");
@@ -822,7 +822,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		renderWithQuery(<FactorLabPage />);
 		await user.click(screen.getByTestId("factor-eval-run"));
 		const current = await screen.findByTestId("factor-monthly-ic-readout");
-		expect(current).toHaveTextContent("末月预览 2026-10");
+		expect(current).toHaveTextContent("预览 2026-10");
 		await user.click(screen.getByRole("button", { name: "固定 2026-10" }));
 		const slider = screen.getByTestId("factor-monthly-ic-slider");
 		fireEvent.keyDown(slider, { key: "Home" });
