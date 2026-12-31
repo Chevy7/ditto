@@ -26,6 +26,7 @@ __all__ = [
     "CreateManualAccountRequest",
     "CsvImportErrorRowResponse",
     "CsvImportResponse",
+    "EndingPositionValuationResponse",
     "HistoryPointResponse",
     "HistoryQualityResponse",
     "HistorySegmentResponse",
@@ -933,6 +934,17 @@ class OnboardingCommitResponse(BaseModel):
     replayed: bool
 
 
+class EndingPositionValuationResponse(BaseModel):
+    """End position value. Missing close date and price indicate cost valuation."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    close_date: date | None
+    close_price: Decimal | None
+    market_value: Decimal
+
+
 class AccountPerformanceSummaryResponse(BaseModel):
     """Dual return metrics (TWR + XIRR, 0..1) and 7-term equity conservation."""
 
@@ -943,6 +955,8 @@ class AccountPerformanceSummaryResponse(BaseModel):
     start_date: date
     end_date: date
     valuation_end_date: date
+    ending_ledger_hash: str
+    ending_valuations: tuple[EndingPositionValuationResponse, ...]
     data_generation: int
     ledger_hash: str
     twr_rate: float | None = None

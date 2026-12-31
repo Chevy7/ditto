@@ -233,15 +233,20 @@ class ReferenceStore:
             self._master_cache_sig = None
             self._master_snapshot = None
 
+    def _current_master_snapshot_locked(self) -> ReferenceMasterSnapshot | None:
+        """Validate the existing snapshot under _master_lock without loading it."""
+        if self._master_snapshot is not None and self._master_cache_sig == (
+            self._db_file_signature(),
+            self._master_local_writes,
+        ):
+            return self._master_snapshot
+        return None
+
     def _get_master_snapshot(self) -> ReferenceMasterSnapshot:
         """Return an mtime/write-counter-validated O(1) in-memory master snapshot."""
         with self._master_lock:
-            sig_before = (self._db_file_signature(), self._master_local_writes)
-            if (
-                self._master_snapshot is not None
-                and self._master_cache_sig == sig_before
-            ):
-                return self._master_snapshot
+            if (current := self._current_master_snapshot_locked()) is not None:
+                return current
             sig_before = (self._db_file_signature(), self._master_local_writes)
             with self._connect(readonly=True) as conn:
                 snap = load_master_snapshot(conn)
@@ -791,6 +796,24 @@ class ReferenceStore:
         offset: int = 0,
     ) -> list[InstrumentMasterRow]:
         """Query ``instrument`` (joined with ``etf_profile``) with optional filters."""
+        if (
+            asset_class == "etf"
+            and exchange is None
+            and is_active is None
+            and search is None
+            and instrument_ids is None
+            and limit is None
+        ):
+            # Rotation reads the full ETF universe. The existing master includes
+            # profiles in instrument_id order. Keep cold reads on the smaller SQL join.
+            with self._master_lock:
+                current = self._current_master_snapshot_locked()
+            if current is not None:
+                return [
+                    row
+                    for row in current.instruments.values()
+                    if row.asset_class == "etf"
+                ]
         if limit is None:
             limit_val = -1
             offset_val = 0

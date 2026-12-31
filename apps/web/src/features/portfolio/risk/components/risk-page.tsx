@@ -37,6 +37,7 @@ import {
 	RISK_SCENARIO_OPTIONS,
 	type RiskScenarioMode,
 	riskEvidence,
+	riskPlanQuantity,
 	riskPlanTrade,
 } from "../model/risk-view-model";
 import { HistoricalRiskMismatch, riskQueries } from "../queries/risk-queries";
@@ -785,7 +786,7 @@ function RiskWorkspace({
 							{!restored &&
 								activePlans.map((plan) => (
 									<button type="button" key={plan.plan_id} onClick={() => selectPlan(plan)}>
-										{plan.signal_date} · #{plan.instrument_id} · {plan.side === "buy" ? "买入" : "卖出"}
+										{plan.signal_date} · #{plan.instrument_id} · {riskPlanQuantity(plan)}
 									</button>
 								))}
 						</div>
@@ -858,11 +859,11 @@ function RiskWorkspace({
 											{verifiedSignal
 												? `${verifiedSignal.name} ${verifiedSignal.ticker}`
 												: `证券待解析 #${focusedPlan.instrument_id}`}{" "}
-											· {focusedPlan.side === "buy" ? "买入" : "卖出"} {focusedPlan.planned_shares} 股
+											· {riskPlanQuantity(focusedPlan)}
 										</span>
 									</h2>
 									<p className="font-tabular text-(--text-tertiary)">
-										{focusedPlan.signal_date} · 计划 v{focusedPlan.plan_version} ·{" "}
+										{focusedPlan.signal_date} · 原计划 {focusedPlan.planned_shares} 股 · v{focusedPlan.plan_version} ·{" "}
 										{formatPlanProgressShort(focusedPlan.progress)}
 									</p>
 								</div>
@@ -881,7 +882,7 @@ function RiskWorkspace({
 												}`}
 											>
 												{sourcePlanNames?.get(plan.plan_id)?.name ?? `#${plan.instrument_id}`} ·{" "}
-												{plan.side === "buy" ? "买入" : "卖出"} {plan.planned_shares} 股
+												{riskPlanQuantity(plan)}
 											</button>
 										))}
 								</div>

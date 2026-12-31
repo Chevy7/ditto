@@ -49,21 +49,28 @@ export function useLiveMarketOverview(enabled = true) {
 	);
 }
 
-// Keep the global board and market context live. Only the three overview scans
-// wait one interaction budget, so a direct drill-down never queues them first.
 const OVERVIEW_DWELL_MS = 100;
+
+function useOverviewBudget(clock: QueryClockKey, active: boolean) {
+	const [elapsed, setElapsed] = useState<QueryClockKey>();
+	useEffect(() => {
+		if (!active) return;
+		const timer = window.setTimeout(() => setElapsed(clock), OVERVIEW_DWELL_MS);
+		return () => window.clearTimeout(timer);
+	}, [clock, active]);
+	return active && elapsed === clock;
+}
 
 export function useMarketOverviewQueries(lookbackYears: number) {
 	const clock = useActiveClockKey();
-	const [settled, setSettled] = useState<QueryClockKey>();
-	useEffect(() => {
-		if (!clock.asOfDate) return;
-		const timer = window.setTimeout(() => setSettled(clock), OVERVIEW_DWELL_MS);
-		return () => window.clearTimeout(timer);
-	}, [clock]);
-	const enabled = settled === clock;
+	const visible = useDocumentVisible();
+	const settled = useOverviewBudget(clock, visible && !!clock.asOfDate);
+	// Breadth drives the verdict. Let it render before the two independent scans,
+	// but never let a stalled breadth request hold them past one interaction budget.
+	const industryQuery = useQuery(marketsQueries.industry(clock, settled, "overview"));
+	const stalled = useOverviewBudget(clock, settled && industryQuery.isPending);
+	const enabled = settled && (!industryQuery.isPending || stalled);
 	const macroQuery = useQuery(marketsQueries.macroOverview(lookbackYears, clock, enabled));
-	const industryQuery = useQuery(marketsQueries.industry(clock, enabled, "overview"));
 	const etfQuery = useQuery(marketsQueries.etf(clock, enabled, "overview"));
 	return { hasClock: !!clock.asOfDate, macroQuery, industryQuery, etfQuery };
 }

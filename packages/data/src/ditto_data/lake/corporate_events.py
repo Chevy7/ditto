@@ -13,6 +13,7 @@ from ditto_data.lake.holder_trade import classify_holder_trade_stage
 
 __all__ = [
     "OPEN_ENDED_EVENT_SENTINEL",
+    "UNLOCK_DAY_DISPUTED",
     "active_event_versions",
     "active_unlock_versions",
     "aggregate_share_float_by_unlock_date",
@@ -29,6 +30,10 @@ __all__ = [
 ]
 
 OPEN_ENDED_EVENT_SENTINEL: Final[date] = date(9999, 12, 31)
+
+# Nullable, query-only. A withheld ratio cannot distinguish a valid amount
+# from a known conflict. Null means use the ordinary raw disclosure checks.
+UNLOCK_DAY_DISPUTED: Final = "_unlock_day_disputed"
 
 _REPURCHASE_PLAN_STAGES: Final[frozenset[str]] = frozenset(
     {"预案", "董事会预案", "股东大会通过"}
@@ -219,8 +224,11 @@ def aggregate_share_float_by_unlock_date(frame: pl.DataFrame) -> pl.DataFrame:
     )
     # Only inspect versions visible and active at the decision clock. Retain
     # the original batches for drill-down, but never value a disputed total.
+    overlap = _ambiguous_unlock_lots(cols)
+    if UNLOCK_DAY_DISPUTED in cols:
+        overlap = pl.coalesce(UNLOCK_DAY_DISPUTED, overlap)
     daily = (
-        frame.with_columns(_ambiguous_unlock_lots(cols).alias("_overlap"))
+        frame.with_columns(overlap.alias("_overlap"))
         .sort(sort_cols, maintain_order=True)
         .group_by(["instrument_id", "unlock_date"], maintain_order=True)
         .agg(*aggs, pl.col("_overlap").any(), over_limit.alias("_over_limit"))

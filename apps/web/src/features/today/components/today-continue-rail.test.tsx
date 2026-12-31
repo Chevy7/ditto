@@ -46,6 +46,32 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 		window.sessionStorage.clear();
 	});
 
+	it("keeps data readiness first and focused when research arrives late", () => {
+		const readiness = <button type="button">数据用途</button>;
+		const view = render(<TodayContinueRail readiness={readiness} />);
+		const control = screen.getByRole("button", { name: "数据用途" });
+		control.focus();
+		view.rerender(
+			<TodayContinueRail
+				readiness={readiness}
+				snapshot={{
+					title: "晚到的因子研究",
+					baselineLabel: "基线",
+					variantLabel: "变体",
+					kind: "factor",
+					href: "/research/factors",
+					dateRange: "2024-10-08 → 2024-11-15",
+					dates: [],
+					baselineValues: [],
+					variantValues: [],
+				}}
+			/>,
+		);
+		expect(control).toHaveFocus();
+		const resume = screen.getByRole("link", { name: "一键续研" });
+		expect(control.compareDocumentPosition(resume)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+
 	it("preserves compare tab, runs, date range, and pinnedDate query params on 一键续研", () => {
 		const href =
 			"/research/backtests/run-base?tab=compare&runs=run-base,run-var&baseline=run-base&variant=run-var&from=2024-10-08&to=2024-11-15&pinnedDate=2024-11-09";

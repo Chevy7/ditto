@@ -12,12 +12,15 @@ import {
 	confirmSignalPlanLeg,
 	deleteSignalPlan,
 	formatPlanProgressShort,
+	ledgerCashCents,
 	type ManualAccountEvent,
+	matchesPostingAmounts,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
 	signalsKeys,
 	stopSignalPlanRemaining,
 	type SignalQueueRow as TodaySignalRowResponse,
+	tradeCashChangeCents,
 	undoLastSignalPlanLeg,
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
@@ -73,6 +76,7 @@ export interface SignalPlanExecutionPanelProps {
 	readonly writesUnavailable: boolean;
 	readonly awaitingFacts?: boolean;
 	readonly manualLedgerEvents?: readonly ManualAccountEvent[] | undefined;
+	readonly ledgerCash?: { readonly day: string; readonly availableCents: bigint } | null;
 	readonly onOpenVeto: () => void;
 	readonly onOpen1RResize: () => void;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
@@ -83,6 +87,12 @@ const INPUT_CLASS =
 
 function fmtMoney(val: number): string {
 	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+}
+
+function formatCash(cents: bigint, signed = false) {
+	const magnitude = cents < 0n ? -cents : cents;
+	const sign = cents < 0n ? "−" : signed && cents > 0n ? "+" : "";
+	return `${sign}¥${(magnitude / 100n).toLocaleString("zh-CN")}.${String(magnitude % 100n).padStart(2, "0")}`;
 }
 
 /**
@@ -117,6 +127,7 @@ export function SignalPlanExecutionPanel({
 	writesUnavailable,
 	awaitingFacts = false,
 	manualLedgerEvents,
+	ledgerCash,
 	onOpenVeto,
 	onOpen1RResize,
 	onFeedback: publishFeedback,
@@ -204,6 +215,34 @@ export function SignalPlanExecutionPanel({
 		Math.max(0, plannedShares - bookedShares - confirmedPendingShares - (plan?.stopped_remaining_shares ?? 0));
 	const remainingBeforeConfirm = remainingAfterConfirm + confirmedPendingShares;
 	const activeLegs = useMemo(() => (plan?.legs ?? []).filter((leg) => leg.status === "active"), [plan?.legs]);
+	const lastActiveLeg = activeLegs.at(-1);
+	const lastBooking = useMemo(() => {
+		if (!plan || !lastActiveLeg || !manualLedgerEvents || plan.account_id !== accountId) return null;
+		const entries = manualLedgerEvents.filter((entry) => entry.event_id === lastActiveLeg.manual_entry_id);
+		const entry = entries.length === 1 ? entries[0] : null;
+		if (
+			!entry ||
+			entry.account_id !== accountId ||
+			entry.account_kind !== "manual" ||
+			entry.signal_id !== signal.signal_id ||
+			entry.instrument_id !== plan.instrument_id ||
+			entry.event_type !== plan.side ||
+			entry.currency !== "CNY" ||
+			entry.trade_date !== plan.earliest_executable_date ||
+			entry.settlement_date !== plan.earliest_executable_date ||
+			entry.executed_at !== lastActiveLeg.executed_at ||
+			!matchesPostingAmounts(entry, {
+				event_type: plan.side,
+				quantity: lastActiveLeg.shares,
+				price: lastActiveLeg.price,
+				gross_amount: 0,
+				fees: entry.fees,
+				tax: entry.tax,
+			})
+		)
+			return null;
+		return entry;
+	}, [accountId, lastActiveLeg, manualLedgerEvents, plan, signal.signal_id]);
 	const hasConfirmedPending = confirmedPending !== null;
 
 	const planPriceNum = plan ? Number(plan.plan_price) : signal.reference_price;
@@ -475,6 +514,23 @@ export function SignalPlanExecutionPanel({
 
 	const [conflict, setConflict] = useState<{ signalId: string; account: string; input: string } | null>(null);
 	const blocked = conflict?.signalId === signal.signal_id && conflict.account === accountId;
+	const nextDraft = !blocked && !unverified && bookedShares > 0 && !hasConfirmedPending && canEnterFill;
+	const netCents =
+		confirmedPending && booking.valid && confirmedPending.shares === confirmedPendingShares
+			? tradeCashChangeCents({
+					event_type: side,
+					quantity: confirmedPending.shares,
+					price: confirmedPending.price,
+					fees: booking.fees,
+					tax: booking.tax,
+				})
+			: null;
+	const lastNetCents = lastBooking ? ledgerCashCents(lastBooking.net_cash) : null;
+	const showBooking = plan && hasConfirmedPending && !blocked && !unverified && !writesUnavailable;
+	const projectedCash =
+		showBooking && ledgerCash && netCents !== null && plan.earliest_executable_date <= ledgerCash.day
+			? ledgerCash.availableCents + netCents
+			: null;
 	const preserveOnConflict = (error: unknown) => {
 		if (error instanceof ApiError && error.status === 409) {
 			setConflict({
@@ -878,9 +934,9 @@ export function SignalPlanExecutionPanel({
 		<section
 			aria-label="分批执行计划与守恒控制"
 			data-testid="signal-plan-execution-panel"
-			className="space-y-1.5 bg-(--surface-canvas) px-4 py-2 text-sm"
+			className="space-y-1 bg-(--surface-canvas) px-4 py-1 text-sm"
 		>
-			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-1.5">
+			<div className="grid grid-cols-[1fr_auto] items-start gap-x-2 gap-y-1 border-b border-(--border-subtle) pb-1">
 				<h2 className="contents">
 					<span className="flex items-center gap-2 text-sm font-medium text-(--text-primary)">
 						<TriStateDecisionGlyph state={glyphState} label="单笔核对" />
@@ -906,7 +962,7 @@ export function SignalPlanExecutionPanel({
 											: bookedShares > 0
 												? remainingBeforeConfirm === 0
 													? `已全部登记 ${bookedShares} 股`
-													: `已登记 ${bookedShares} 股，当前剩余 ${remainingBeforeConfirm} 股`
+													: `当前剩余 ${remainingBeforeConfirm} 股未确认，已登记 ${bookedShares} 股`
 												: !plan
 													? "待建计划"
 													: `当前剩余 ${remainingBeforeConfirm} 股`}
@@ -915,7 +971,6 @@ export function SignalPlanExecutionPanel({
 				<p className="col-span-2 row-start-3 text-sm text-(--text-secondary)">
 					{plan && `依据 ${plan.basis_close_date} 收盘 · `}信号 {signal.signal_date} · 最早执行{" "}
 					{plan?.earliest_executable_date ?? signal.intended_trade_date}
-					{bookedShares > 0 && <span> · {progressText}</span>}
 				</p>
 				{!accountId ? (
 					<span className="col-start-2 row-start-1 text-sm text-(--text-secondary)">选择手工账户后可查看组合风险</span>
@@ -1025,8 +1080,14 @@ export function SignalPlanExecutionPanel({
 					<strong className="whitespace-nowrap">
 						本批计入 {confirmedPendingShares + (batchLine.excluded ? 0 : batchLine.availableShares)} 股
 					</strong>
-					{batchLine.excluded && <span className="whitespace-nowrap">暂不计入 {batchLine.availableShares} 股</span>}
-					{!hasConfirmedPending && canEnterFill && trialShares !== null && (
+					{batchLine.excluded ? (
+						<span>暂不计入 {batchLine.availableShares} 股 · 只影响本批试算</span>
+					) : hasConfirmedPending && batchLine.availableShares > 0 ? (
+						<span>
+							待登记 {confirmedPendingShares} 股 + 试算 {batchLine.availableShares} 股
+						</span>
+					) : null}
+					{!hasConfirmedPending && !nextDraft && canEnterFill && trialShares !== null && (
 						<span className="text-(--text-secondary)">本笔草稿 {trialShares} 股，未确认</span>
 					)}
 					{onShowBatch && (
@@ -1041,10 +1102,43 @@ export function SignalPlanExecutionPanel({
 					无可新报数量。如已实际成交，请按成交回执填写，仅供登记。
 				</p>
 			)}
+			{lastActiveLeg && !blocked && !unverified && (
+				<fieldset
+					aria-label="上一笔登记回执"
+					className="flex min-w-0 flex-wrap items-baseline gap-x-3 border-b border-(--border-subtle) pb-1 font-tabular"
+				>
+					<strong>上笔已登记 {lastActiveLeg.shares} 股</strong>
+					<span className="wrap-anywhere">
+						{accountName || accountId} · 当前计划 v{plan?.plan_version}
+					</span>
+					{lastBooking && lastNetCents !== null ? (
+						<>
+							<span>
+								{lastBooking.trade_date} {lastBooking.executed_at}
+							</span>
+							<strong>净额 {formatCash(lastNetCents)}</strong>
+							{ledgerCash && (
+								<span>
+									{ledgerCash.day} 账本可用 {formatCash(ledgerCash.availableCents)}
+								</span>
+							)}
+						</>
+					) : (
+						<span>{lastActiveLeg.executed_at} · 账本净额待核</span>
+					)}
+				</fieldset>
+			)}
 			{/* Quantity & Price inputs (fixed geometry: 0px jump when crossing 1.00% 1R line) */}
 			<div className="grid gap-2 sm:grid-cols-2">
 				<label className="grid gap-1 text-(--text-secondary)">
-					本笔成交股数
+					<span>
+						本笔成交股数
+						{nextDraft && (
+							<strong id="next-fill-draft" className="ml-2 text-(--text-primary)">
+								下一笔草稿 · 未确认
+							</strong>
+						)}
+					</span>
 					<input
 						aria-label="本笔成交股数"
 						data-testid="plan-draft-shares-input"
@@ -1052,7 +1146,7 @@ export function SignalPlanExecutionPanel({
 						step="1"
 						min="1"
 						aria-invalid={Boolean(quantityError)}
-						aria-describedby="plan-fill-quantity-hint"
+						aria-describedby={nextDraft ? "next-fill-draft plan-fill-quantity-hint" : "plan-fill-quantity-hint"}
 						max={recordingWithoutAllocation ? undefined : remainingBeforeConfirm}
 						disabled={
 							hasConfirmedPending ||
@@ -1090,6 +1184,7 @@ export function SignalPlanExecutionPanel({
 					本笔成交价
 					<input
 						aria-label="本笔成交价"
+						aria-describedby={nextDraft ? "next-fill-draft" : undefined}
 						data-testid="plan-draft-price-input"
 						type="number"
 						step={priceIncrement}
@@ -1221,9 +1316,9 @@ export function SignalPlanExecutionPanel({
 				</div>
 			)}
 			{comparisonMatrix && (
-				<div className="space-y-1.5 border-b border-(--border-subtle) pb-1.5">
+				<div className="space-y-1.5 border-b border-(--border-subtle) pb-1">
 					<div className="overflow-x-auto">
-						<table className="w-full border-collapse font-tabular text-sm">
+						<table className="w-full border-collapse font-tabular text-sm [&_td]:py-0.5 [&_th]:py-0.5">
 							<thead>
 								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
 									<th className="py-1 pr-2 text-left font-normal">核对项</th>
@@ -1296,7 +1391,16 @@ export function SignalPlanExecutionPanel({
 			{/* Muscle-Memory Keyboard Flow Strip:
 			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
 			    Zero stray focusable elements inserted between these three controls! */}
-			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1.5">
+			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1">
+				{showBooking && (
+					<div id="booking-target" className="flex flex-wrap items-baseline justify-between gap-x-2 font-tabular">
+						<strong className="wrap-anywhere">
+							{accountName || accountId} · {signal.name} {signal.ticker} · 成交日 {plan.earliest_executable_date} · v
+							{plan.plan_version}
+						</strong>{" "}
+						{ledgerCash && <span>账本日 {ledgerCash.day}</span>}
+					</div>
+				)}
 				{hasConfirmedPending && (
 					<div className="grid grid-cols-2 gap-2 text-(--text-secondary)">
 						{(["fees", "tax"] as const).map((field) => (
@@ -1330,6 +1434,24 @@ export function SignalPlanExecutionPanel({
 						)}
 					</div>
 				)}
+				{showBooking && (
+					<div id="booking-impact" className="flex flex-wrap justify-between gap-x-2 font-tabular">
+						<span>{ledgerCash ? `账本可用 ${formatCash(ledgerCash.availableCents)}` : "账本可用现金待核"}</span>{" "}
+						{netCents === null ? (
+							"本笔净额待核"
+						) : (
+							<>
+								<span>本笔净额 {formatCash(netCents, true)}</span>{" "}
+								{projectedCash !== null &&
+									(projectedCash < 0n ? (
+										<strong className="text-(--status-danger-fg)">本笔缺口 {formatCash(-projectedCash)}</strong>
+									) : (
+										<strong>若登记后 {formatCash(projectedCash)}</strong>
+									))}
+							</>
+						)}
+					</div>
+				)}
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
 					<div ref={confirmAnchor} className="inline-flex h-8 items-center font-medium text-(--text-primary)">
 						<DittoCheckbox
@@ -1350,13 +1472,21 @@ export function SignalPlanExecutionPanel({
 						/>
 					</div>
 
-					<label className="grid gap-0.5 text-(--text-secondary)">
-						<span>成交时刻（HH:MM:SS）</span>
+					<label className="flex min-w-0 items-center gap-2 text-(--text-secondary)">
+						<span className="shrink-0">{nextDraft ? "下一笔草稿时刻" : "成交时刻"}</span>
 						<input
 							aria-label="分笔成交时刻"
 							ref={timeInputRef}
 							aria-invalid={timeInvalid}
-							aria-describedby={timeInvalid ? "execution-time-error" : undefined}
+							aria-describedby={
+								timeInvalid
+									? "execution-time-error"
+									: nextDraft
+										? "next-fill-draft"
+										: showBooking
+											? "booking-target booking-impact"
+											: undefined
+							}
 							onKeyDown={(event) => {
 								if (
 									event.key !== "Enter" ||
@@ -1388,7 +1518,7 @@ export function SignalPlanExecutionPanel({
 								setExecutedAtStr(next);
 								persistDraft(draftSharesStr, draftPriceStr, next);
 							}}
-							className={INPUT_CLASS}
+							className={`${INPUT_CLASS} min-w-0`}
 						/>
 					</label>
 
@@ -1397,6 +1527,7 @@ export function SignalPlanExecutionPanel({
 						size="sm"
 						variant="default"
 						data-testid="plan-book-leg-btn"
+						aria-describedby={showBooking ? "booking-target booking-impact" : undefined}
 						disabled={!hasConfirmedPending || writesUnavailable || busy || !booking.valid}
 						onClick={() => bookMutation.mutate()}
 					>
@@ -1411,7 +1542,7 @@ export function SignalPlanExecutionPanel({
 				)}
 
 				{/* Secondary actions: strictly separated draft withdraw vs immutable reversal undo */}
-				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-1.5">
+				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-1">
 					<div className="flex flex-wrap items-center gap-1.5">
 						{hasConfirmedPending ? (
 							<Button
@@ -1532,12 +1663,14 @@ export function SignalPlanExecutionPanel({
 			</div>
 
 			{/* Active & Reversed Booked Legs Audit Trail (target-fill reversal sits inline next to last active leg) */}
-			{(plan?.legs?.length ?? 0) > 0 && (
-				<div className="space-y-1 border-t border-(--border-subtle) pt-2">
-					<p className="font-medium text-(--text-secondary)">已登记分笔流水（不可变账本溯源）</p>
+			{plan && plan.legs.length > 0 && (
+				<details className="space-y-1 border-t border-(--border-subtle)">
+					<summary className="min-h-6 cursor-pointer font-medium text-(--text-secondary)">
+						分笔流水 · {progressText}
+						{plan.legs.length > activeLegs.length && ` · 已冲正 ${plan.legs.length - activeLegs.length} 笔`}
+					</summary>
 					<ul className="divide-y divide-(--border-subtle) rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas)">
-						{(plan?.legs ?? []).map((leg) => {
-							const lastActiveLeg = activeLegs[activeLegs.length - 1];
+						{plan.legs.map((leg) => {
 							const isLastActive = lastActiveLeg?.leg_id === leg.leg_id;
 							const cumAfterUndo = Math.max(0, bookedShares - leg.shares);
 							return (
@@ -1573,7 +1706,7 @@ export function SignalPlanExecutionPanel({
 							);
 						})}
 					</ul>
-				</div>
+				</details>
 			)}
 		</section>
 	);

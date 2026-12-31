@@ -592,6 +592,8 @@ describe("StrategyStudioPage Stage N1C Trust Fixes", () => {
 		const status = await screen.findByTestId("studio-validation-run");
 		await waitFor(() => expect(status).toHaveTextContent("15 / 30 交易日"));
 		expect(status).toHaveTextContent("阶段未记录");
+		// Status and submission must remain together when the editor scrolls.
+		expect(screen.getByTestId("strategy-v3-full-backtest").closest("header")).toContainElement(status);
 		expect(within(status).getByRole("link")).toHaveAttribute("href", "/research/backtests/bt-run-track2-999");
 		expect(reports).not.toHaveBeenCalled();
 		first.unmount();

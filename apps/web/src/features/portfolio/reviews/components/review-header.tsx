@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
+import { type RefObject, useEffect, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { stepSelect } from "@/components/ui/select-navigation";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { splitCurrencyParts } from "@/lib/format-market";
 import { ConservationDetail } from "../../accounts/components/account-performance-strip";
@@ -34,6 +36,8 @@ const SELECT_CLASS =
 
 export interface ReviewHeaderProps {
 	readonly cockpit: ReviewCockpitResponse | undefined;
+	readonly accountRef?: RefObject<HTMLSelectElement | null>;
+	readonly onFocusWaterfall?: (() => void) | undefined;
 	readonly activeAccountKind: "manual" | "paper";
 	readonly effectiveAccountId: string;
 	readonly allAccountOptions: readonly {
@@ -75,6 +79,8 @@ export interface ReviewHeaderProps {
  */
 export function ReviewHeader({
 	cockpit,
+	accountRef,
+	onFocusWaterfall,
 	activeAccountKind,
 	effectiveAccountId,
 	allAccountOptions,
@@ -104,9 +110,14 @@ export function ReviewHeader({
 	onOpenMarkdownModal,
 	onOpenBlindReplay,
 }: ReviewHeaderProps) {
+	const comparisonHelp = useId();
 	const conclusion = buildReviewConclusionHeadline(cockpit);
 	const performanceMetrics = mapReviewPerformanceMetrics(cockpit);
 	const cash = cockpit?.cash_identity;
+	useEffect(() => {
+		if (useNavigationTrailStore.getState().pendingRestore) return;
+		accountRef?.current?.focus({ preventScroll: true });
+	}, [accountRef]);
 
 	const pushReviewTrail = (selectionKey: string, focusSelector: string) => {
 		useNavigationTrailStore.getState().pushFrame({
@@ -250,9 +261,13 @@ export function ReviewHeader({
 
 			{/* Row 2: Unified Scope & 3-Track Comparator Control Strip (zero duplicate comparator dropdowns) */}
 			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-sm">
-				<div className="flex flex-wrap items-center gap-1.5">
+				<div className="group/compare flex min-w-0 flex-wrap items-center gap-1.5">
+					<span className="text-(--text-tertiary)">三轨对照</span>
 					<select
+						ref={accountRef}
 						aria-label="复盘账户"
+						aria-describedby={comparisonHelp}
+						onKeyDown={(event) => stepSelect(event, onAccountChange)}
 						value={effectiveAccountId}
 						onChange={(e) => onAccountChange(e.currentTarget.value)}
 						className={SELECT_CLASS}
@@ -270,6 +285,50 @@ export function ReviewHeader({
 						))}
 					</select>
 
+					<select
+						aria-label="对照 Paper 账户"
+						aria-describedby={comparisonHelp}
+						onKeyDown={(event) => stepSelect(event, onComparePaperChange)}
+						value={comparePaperAccountId}
+						onChange={(e) => onComparePaperChange(e.currentTarget.value)}
+						className={SELECT_CLASS}
+					>
+						<option value="">未指定 Paper 账户</option>
+						{paperAccountOptions.map((acc) => (
+							<option key={acc.account_id} value={acc.account_id}>
+								Paper · {acc.account_name}
+							</option>
+						))}
+					</select>
+					<select
+						aria-label="对照 Model 策略"
+						aria-describedby={comparisonHelp}
+						onKeyDown={(event) => stepSelect(event, onCompareStrategyChange)}
+						value={compareStrategyId}
+						onChange={(e) => onCompareStrategyChange(e.currentTarget.value)}
+						className={SELECT_CLASS}
+					>
+						<option value="">未指定 Model 策略</option>
+						{selectableStrategyOptions.map((opt) => (
+							<option key={opt.strategyId} value={opt.strategyId}>
+								Model · {opt.name}
+							</option>
+						))}
+					</select>
+					{activeTab === "attribution" && (
+						<Button size="sm" variant="outline" disabled={!onFocusWaterfall} onClick={onFocusWaterfall}>
+							直达归因图
+						</Button>
+					)}
+					<span
+						id={comparisonHelp}
+						className="text-sm text-(--text-secondary) sr-only group-focus-within/compare:not-sr-only"
+					>
+						↑↓ 切换账户或策略{onFocusWaterfall && activeTab === "attribution" && " · ←→ 逐步读图"}
+					</span>
+				</div>
+
+				<div className="flex flex-wrap items-center gap-1.5">
 					<div className="inline-flex overflow-hidden rounded-(--radius-3) border border-(--border-subtle)">
 						{(
 							[
@@ -308,36 +367,6 @@ export function ReviewHeader({
 						onChange={onEndDateChange}
 					/>
 					<span className="text-xs text-(--text-secondary)">按交易日复盘，包含事后补录与更正</span>
-				</div>
-
-				<div className="flex flex-wrap items-center gap-1.5">
-					<span className="text-(--text-tertiary)">三轨对照：</span>
-					<select
-						aria-label="对照 Paper 账户"
-						value={comparePaperAccountId}
-						onChange={(e) => onComparePaperChange(e.currentTarget.value)}
-						className={SELECT_CLASS}
-					>
-						<option value="">对照 Paper：未指定</option>
-						{paperAccountOptions.map((acc) => (
-							<option key={acc.account_id} value={acc.account_id}>
-								Paper · {acc.account_name}
-							</option>
-						))}
-					</select>
-					<select
-						aria-label="对照 Model 策略"
-						value={compareStrategyId}
-						onChange={(e) => onCompareStrategyChange(e.currentTarget.value)}
-						className={SELECT_CLASS}
-					>
-						<option value="">对照策略：未指定</option>
-						{selectableStrategyOptions.map((opt) => (
-							<option key={opt.strategyId} value={opt.strategyId}>
-								Model · {opt.name}
-							</option>
-						))}
-					</select>
 					<select
 						aria-label="Brinson 基准指数"
 						value={benchmarkIndexCode}

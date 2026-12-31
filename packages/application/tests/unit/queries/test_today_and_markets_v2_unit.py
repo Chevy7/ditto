@@ -997,7 +997,18 @@ def test_industry_overview_keeps_full_denominators_and_ties_at_24(
     svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
-    overview = svc.get_industry_heatmap(clock=QueryClock.post_close(day), overview=True)
+    clock = QueryClock.post_close(day)
+    with patch.object(
+        svc, "_build_heatmap_constituent", wraps=svc._build_heatmap_constituent
+    ) as build:
+        overview = svc.get_industry_heatmap(clock=clock, overview=True)
+        detail = svc.get_industry_heatmap(clock=clock)
+    # Overview and detail need the same 28 valuations, not two passes or
+    # a detail assembled from just the leading 24 industries.
+    assert len(detail.industries) == 27
+    assert sum(len(g.constituents) for g in detail.industries) == 27
+    assert all(not g.constituents for g in overview.industries)
+    assert build.call_count == 28
     assert overview.formal_industry_count == 27
     assert overview.effective_formal_count == 26
     assert overview.advancing_formal_count == 1
@@ -1009,6 +1020,33 @@ def test_industry_overview_keeps_full_denominators_and_ties_at_24(
     ]
     assert overview.top_formal_pct_change == pytest.approx(0.10)
     assert overview.total_amount == sum(range(1, 27)) * 1e6 + 28e6
+
+    # A warm projection must still reject publication during a read.
+    generation = lake_query.latest_generation_id()
+    with (
+        patch.object(
+            lake_query, "latest_generation_id", side_effect=[generation, generation + 1]
+        ),
+        pytest.raises(AppConflictError, match="代际已更新"),
+    ):
+        svc.get_industry_heatmap(clock=clock)
+
+    # The next opening has the same visible rows but a different query clock.
+    next_open = QueryClock.pre_open(day + timedelta(days=1))
+    at_open = svc.get_industry_heatmap(clock=next_open)
+    assert at_open.clock == next_open
+    assert at_open.industries == detail.industries
+    writer.write_partition(
+        "eq_bar_daily",
+        pl.DataFrame([_eq_row(1, day, "600001.SH", 9.0, 10.0)]),
+        partition_key="2026",
+        merge_existing=True,
+    )
+    corrected = svc.get_industry_heatmap(clock=next_open, overview=True)
+    assert (
+        corrected.lake_generation_id == lake_query.latest_generation_id() > generation
+    )
+    assert corrected.advancing_formal_count == 0
 
 
 @pytest.mark.unit

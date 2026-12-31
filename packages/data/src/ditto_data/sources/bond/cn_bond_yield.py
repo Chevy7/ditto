@@ -4,7 +4,7 @@ China sovereign bond yield provider (Eastmoney / ChinaBond / Tushare yc_cb switc
 Solves the Tushare ``yc_cb`` privilege gap without adding third-party dependencies:
 - Primary historical + daily source: Eastmoney DataCenter ``RPTA_WEB_TREASURYYIELD``
   (2Y / 5Y / 10Y / 30Y back to 2002, exact verified column codes).
-- Official fallback & 1Y complement: ChinaBond ``POST /cbweb-mn/yc/ycDetail``
+- Official fallback & missing tenors: ChinaBond ``POST /cbweb-mn/yc/ycDetail``
   (1Y / 2Y / 5Y / 10Y / 30Y matching Eastmoney to 4 decimal places).
 - Optional switch: ``tushare_yc_cb`` via injected adapter Protocol.
 - All outputs normalized to decimal yields (e.g. 1.5173% -> 0.015173) with
@@ -18,7 +18,9 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import date, timedelta
+from html import unescape
 from typing import Final, Literal, Protocol, cast
+from urllib.parse import parse_qs
 
 import httpx
 import polars as pl
@@ -58,12 +60,12 @@ _EASTMONEY_COLUMN_MAP: Final[dict[str, str]] = {
     "EMM00166469": "CN_BOND_YIELD_30Y",
 }
 
-_CHINABOND_TERM_MAP: Final[dict[float, str]] = {
-    1.0: "CN_BOND_YIELD_1Y",
-    2.0: "CN_BOND_YIELD_2Y",
-    5.0: "CN_BOND_YIELD_5Y",
-    10.0: "CN_BOND_YIELD_10Y",
-    30.0: "CN_BOND_YIELD_30Y",
+_CHINABOND_TERM_MAP: Final[dict[str, str]] = {
+    "1": "CN_BOND_YIELD_1Y",
+    "2": "CN_BOND_YIELD_2Y",
+    "5": "CN_BOND_YIELD_5Y",
+    "10": "CN_BOND_YIELD_10Y",
+    "30": "CN_BOND_YIELD_30Y",
 }
 
 _EASTMONEY_ENDPOINT: Final[str] = "https://datacenter-web.eastmoney.com/api/data/v1/get"
@@ -75,7 +77,6 @@ _MAX_VALID_YIELD_DECIMAL: Final[float] = 0.08  # 8.0%
 MAX_CARRY_FORWARD_TRADING_DAYS: Final[int] = 5
 _PERCENT_INPUT_THRESHOLD: Final[float] = 0.25
 _ISO_DATE_LEN: Final[int] = 10
-_MIN_HTML_CELLS: Final[int] = 2
 _CHINABOND_COMPLEMENT_MAX_DAYS: Final[int] = 7
 _WEEKDAY_LIMIT: Final[int] = 5
 _EASTMONEY_COLUMNS: Final[str] = (
@@ -161,41 +162,62 @@ def _parse_iso_date(raw: object) -> date | None:
     return None
 
 
+def _chinabond_quote_table(html: str, obs_date: date) -> str:
+    # ycDetail identifies the returned curve and date in the download link.
+    tables = re.findall(r"<table\b[^>]*>(.*?)</table>", html, re.IGNORECASE | re.DOTALL)
+    if len(tables) != 2:
+        return ""
+    title, quotes = tables
+    links = re.findall(r"""href=["']/cbweb-mn/yc/downBzqxDetail\?([^"']+)["']""", title)
+    if len(links) != 1 or ">中债国债收益率曲线(到期)<" not in title:
+        return ""
+    query = parse_qs(unescape(links[0]), keep_blank_values=True)
+    if (
+        query.get("ycDefIds") != [_CHINABOND_GOV_CURVE_ID]
+        or query.get("zblx") != ["txy"]
+        or query.get("workTime") != [obs_date.isoformat()]
+    ):
+        return ""
+    return quotes
+
+
 def _parse_chinabond_html(html: str, obs_date: date) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    seen_codes: set[str] = set()
-    for tr_match in _TR_PATTERN.finditer(html):
+    yields: dict[str, float] = {}
+    quotes = _chinabond_quote_table(html, obs_date)
+    for index, tr_match in enumerate(_TR_PATTERN.finditer(quotes)):
         cells = [
             _TAG_STRIP_PATTERN.sub("", td_match.group(1)).strip()
             for td_match in _TD_PATTERN.finditer(tr_match.group(1))
         ]
-        if len(cells) < _MIN_HTML_CELLS:
+        if index == 0:
+            if cells != ["标准期限", "收益率(%)"]:
+                return []
             continue
-        term_text = cells[0].replace("年", "").strip()
-        try:
-            term = float(term_text)
-        except ValueError:
+        if len(cells) != 2:
             continue
-        indicator_code = _CHINABOND_TERM_MAP.get(term)
-        if indicator_code is None or indicator_code in seen_codes:
+        term = re.fullmatch(r"([0-9]+)(?:\.0+)?(?:[yY]|年)?", cells[0])
+        if term is None:
             continue
-        decimal_val = _to_decimal_yield(cells[1])
-        if decimal_val is None:
+        indicator_code = _CHINABOND_TERM_MAP.get(term[1])
+        if indicator_code is None or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", cells[1]):
             continue
-        seen_codes.add(indicator_code)
-        rows.append(
-            {
-                "indicator_code": indicator_code,
-                "obs_date": obs_date,
-                "period_end": obs_date,
-                "available_date": obs_date,
-                "value": decimal_val,
-                "frequency": "daily",
-                "unit": "decimal_rate",
-                "source": "chinabond",
-            }
-        )
-    return rows
+        decimal_val = float(cells[1]) / 100.0
+        if yields.setdefault(indicator_code, decimal_val) != decimal_val:
+            # Conflicting quotes invalidate this day's curve regardless of row order.
+            return []
+    return [
+        {
+            "indicator_code": code,
+            "obs_date": obs_date,
+            "period_end": obs_date,
+            "available_date": obs_date,
+            "value": value,
+            "frequency": "daily",
+            "unit": "decimal_rate",
+            "source": "chinabond",
+        }
+        for code, value in yields.items()
+    ]
 
 
 def cross_check_with_fred_monthly(
@@ -386,22 +408,20 @@ class CnBondYieldProvider:
 
         valid_em, _ = self._filter_bounds(eastmoney_frame)
         if not valid_em.is_empty():
-            # Complement 1Y from ChinaBond for short windows (<= 7 calendar days)
+            # Fill only missing day/tenor pairs before considering carry-forward.
             if (end_date - start_date).days <= _CHINABOND_COMPLEMENT_MAX_DAYS:
                 try:
                     cb_frame = self._fetch_chinabond(start_date, end_date)
-                    cb_1y = cb_frame.filter(
-                        pl.col("indicator_code") == "CN_BOND_YIELD_1Y"
+                    valid_cb, _ = self._filter_bounds(cb_frame)
+                    missing = valid_cb.join(
+                        valid_em, on=["obs_date", "indicator_code"], how="anti"
                     )
-                    if not cb_1y.is_empty():
-                        merged = pl.concat([valid_em, cb_1y], how="vertical")
-                        return merged.unique(
-                            subset=["indicator_code", "obs_date"], keep="first"
-                        ), "eastmoney+chinabond"
+                    if not missing.is_empty():
+                        return pl.concat([valid_em, missing]), "eastmoney+chinabond"
                 except Exception as exc:
                     logger.debug(
-                        "ChinaBond 1Y complement skipped",
-                        event="cn_bond_1y_complement_skipped",
+                        "ChinaBond tenor complement skipped",
+                        event="cn_bond_tenor_complement_skipped",
                         error=str(exc),
                     )
             return valid_em, "eastmoney"

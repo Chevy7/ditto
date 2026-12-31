@@ -608,7 +608,13 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		expect(topicGroup).toHaveTextContent("保存 2026-10-01 00:00");
 		expect(topicGroup).toHaveTextContent("急跌");
 		expect(screen.queryByRole("link", { name: "在 Studio 续研" })).not.toBeInTheDocument();
-		expect(screen.getByRole("combobox", { name: "续研策略" })).toHaveValue("");
+		const choice = screen.getByRole("combobox", { name: "续研策略" });
+		expect(choice).toHaveValue("");
+		fireEvent.keyDown(choice, { key: "ArrowDown" });
+		expect(choice).toHaveValue("strat-n3c");
+		fireEvent.keyDown(choice, { key: "ArrowUp" });
+		expect(choice).toHaveValue("");
+		expect(screen.queryByRole("link", { name: /在 小市值质量反转研究策略 v1 续研/ })).not.toBeInTheDocument();
 		fireEvent.change(screen.getByRole("combobox", { name: "续研策略" }), { target: { value: "strat-n3c" } });
 		expect(screen.getAllByRole("link", { name: /在 小市值质量反转研究策略 v1 续研/ })).toHaveLength(2);
 		expect(topicGroup).toHaveTextContent("仅验证失效月");

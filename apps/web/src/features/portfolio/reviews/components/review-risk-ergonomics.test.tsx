@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -382,6 +382,13 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 			// When incomparable: waterfall hidden, missing-comparator banner shown, cash identity & contributors kept
 			const banner = await screen.findByTestId("execution-alpha-waterfall-incomparable");
 			expect(banner).toHaveTextContent("选择独立的 Paper 账户");
+			if (source === "equal") {
+				const play = await screen.findByTestId("review-replay-btn-trd-1");
+				act(() => play.focus());
+				fireEvent.keyDown(play, { key: "Escape" });
+				expect(screen.getByLabelText("复盘账户")).toHaveFocus();
+				expect(screen.getByRole("button", { name: "直达归因图" })).toBeDisabled();
+			}
 			expect(screen.queryByTestId("execution-alpha-waterfall")).not.toBeInTheDocument();
 			expect(screen.getByTestId("review-cash-identity")).toBeInTheDocument();
 			expect(screen.getByTestId("review-cash-identity")).not.toHaveTextContent("周复盘 B");

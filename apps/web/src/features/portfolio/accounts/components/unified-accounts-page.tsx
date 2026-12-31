@@ -6,7 +6,7 @@ import type { InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
-import { paperBindingKeys, usePaperBindingWriter } from "@/entities/account";
+import { ledgerDay, paperBindingKeys, usePaperBindingWriter } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
@@ -21,6 +21,7 @@ import {
 import type { PortfolioComparisonIdentity } from "../../api/portfolio-comparison";
 import { tradingKeys } from "../../api/query-keys";
 import { useManualAccountChoice } from "../hooks/use-manual-account-choice";
+import { manualEndingBalance } from "../model/account-trust-view-model";
 import {
 	bindingMatches,
 	bindingReference,
@@ -585,15 +586,35 @@ export function UnifiedAccountsPage({
 		actionItems.some(
 			(item) => item.accountId !== activeManualId || !currentRevision || item.ledgerHash !== currentRevision,
 		);
-	const summary = performanceSummaryQuery.data;
+	const summary =
+		performanceSummaryQuery.isSuccess && !performanceSummaryQuery.isFetching && (currentTab !== "manual" || manualReady)
+			? performanceSummaryQuery.data
+			: undefined;
+	const marketDay = ledgerDay(effectiveAsOf, clockPhase === "PRE_OPEN");
 	const mismatch =
 		summary &&
-		!performanceSummaryQuery.isFetching &&
 		(summary.accountId !== activePerformanceAccountId ||
-			(currentTab === "manual" && manualReady && (!currentRevision || summary.ledgerHash !== currentRevision)));
+			summary.accountKind !== currentTab ||
+			(manualSnapshot &&
+				(!currentRevision ||
+					summary.ledgerHash !== currentRevision ||
+					!summary.endingLedgerHash ||
+					summary.endingLedgerHash !== manualSnapshot.ledger_hash ||
+					manualSummaryLedger.data?.account.account_id !== activeManualId ||
+					manualSummaryLedger.data.account.kind !== "manual" ||
+					manualSnapshot.account_id !== activeManualId ||
+					manualSnapshot.account_kind !== "manual" ||
+					manualSnapshot.as_of !== (ledgerView === "historical" ? marketDay : effectiveAsOf) ||
+					summary.endDate !== manualSnapshot.as_of ||
+					summary.valuationEndDate !== marketDay ||
+					(summary.conservation && summary.conservation.endingAsOf !== summary.endDate))));
+	const ending =
+		!mismatch && manualSnapshot ? manualEndingBalance(manualSnapshot, summary, realManualAccounts.length) : null;
 	const headerEquity =
 		currentTab === "manual"
-			? formatCnyFigure(manualSnapshot?.total_value)
+			? manualSnapshot && !manualSnapshot.valuation_complete
+				? `可用现金 ${formatCnyFigure(manualSnapshot.cash.available)}`
+				: formatCnyFigure(manualSnapshot?.total_value)
 			: currentTab === "paper"
 				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
 				: manualAccountsQuery.isSuccess && paperAccountsQuery.isSuccess
@@ -603,7 +624,7 @@ export function UnifiedAccountsPage({
 	const headerSubtext =
 		currentTab === "manual"
 			? manualReady && manualSummaryLedger.data
-				? `${manualSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(manualSummaryLedger.data.snapshot.cash.available)}`
+				? manualSummaryLedger.data.account.name
 				: manualAccountsQuery.isSuccess
 					? `已建 ${realManualAccounts.length} 个实盘账本`
 					: "实盘户数待核实"
@@ -655,21 +676,36 @@ export function UnifiedAccountsPage({
 				data-info-unit="portfolio-accounts-header"
 				className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5"
 			>
-				<div className="flex flex-wrap items-baseline gap-3">
+				<div className="flex flex-wrap items-center gap-3">
 					<h1 className="ditto-page-title font-medium text-(--text-secondary)">三账户账本</h1>
-					<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
-						{headerEquity}
-						{manualSnapshot && (
-							<span className="ml-2 text-sm text-(--text-secondary)">
-								账本截至 {manualSnapshot.as_of}
-								{!manualSnapshot.valuation_complete && (
-									<strong className="text-(--status-warn-fg)"> · 成本占位 · 未按行情估值</strong>
-								)}
+					{ending && manualSnapshot ? (
+						<p className="flex flex-wrap items-center gap-x-2 text-sm font-tabular" data-testid="accounts-hero-equity">
+							七项期末净值 <strong className="ditto-figure">{ending.equity}</strong>{" "}
+							<span>
+								= 可用现金 {ending.cash} + {ending.pricing ? "持仓估值" : "倒算差额"} {ending.difference}
+								<span className="block text-xs text-(--text-secondary)">
+									账本截至 {manualSnapshot.as_of} · {ending.pricing?.basis ?? "持仓取价待核"}
+								</span>
 							</span>
-						)}
-					</p>
+						</p>
+					) : (
+						<p className="ditto-figure text-(--text-primary)" data-testid="accounts-hero-equity">
+							{headerEquity}
+							{manualSnapshot && (
+								<span className="ml-2 text-sm text-(--text-secondary)">
+									账本截至 {manualSnapshot.as_of}
+									{!manualSnapshot.valuation_complete && (
+										<strong className="text-(--status-warn-fg)"> · 持仓按成本占位 · 未按行情估值</strong>
+									)}
+								</span>
+							)}
+						</p>
+					)}
 					<span className="text-xs text-(--text-secondary)">
 						{headerSubtext}
+						{!ending &&
+							manualSnapshot?.valuation_complete &&
+							` · 可用现金 ${formatCnyFigure(manualSnapshot.cash.available)}`}
 						{manualSnapshot && (
 							<>
 								{" "}
@@ -735,7 +771,8 @@ export function UnifiedAccountsPage({
 
 			{performanceSummaryQuery.isError || mismatch ? (
 				<div role="alert" className="flex items-center gap-2 px-4 py-1 text-xs text-(--status-warn-fg)">
-					业绩汇总未更新 · {mismatch ? "账本版本已变化，请重新核对" : describeApiError(performanceSummaryQuery.error)}
+					业绩汇总未更新 ·{" "}
+					{mismatch ? "账户、日期或账本版本不一致，请重新核对" : describeApiError(performanceSummaryQuery.error)}
 					<Button
 						size="xs"
 						variant="outline"
@@ -749,11 +786,7 @@ export function UnifiedAccountsPage({
 					</Button>
 				</div>
 			) : (
-				<AccountPerformanceStrip
-					summary={
-						performanceSummaryQuery.isFetching || (currentTab === "manual" && !manualReady) ? undefined : summary
-					}
-				/>
+				<AccountPerformanceStrip summary={summary} />
 			)}
 
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`} className="min-h-0 flex-1 overflow-y-auto">
@@ -822,6 +855,9 @@ export function UnifiedAccountsPage({
 								</>
 							)}
 							<LazyManualAccountWorkspace
+								pricedSnapshot={
+									manualSnapshot && ending?.pricing ? { snapshot: manualSnapshot, pricing: ending.pricing } : undefined
+								}
 								accountId={selectedManualAccountId ?? undefined}
 								asOf={effectiveAsOf}
 								initialOnboarding={initialOnboarding}

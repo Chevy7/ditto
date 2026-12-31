@@ -22,11 +22,22 @@ const formatCny = new Intl.NumberFormat("zh-CN", {
 	maximumFractionDigits: 2,
 }).format;
 
-export function ConservationDetail({ conservation: c }: { readonly conservation: SevenTermConservationViewModel }) {
+export function ConservationDetail({
+	conservation: c,
+	showPricing = false,
+}: {
+	readonly conservation: SevenTermConservationViewModel;
+	readonly showPricing?: boolean;
+}) {
 	return (
 		<div data-testid="account-perf-conservation-detail" className="space-y-1 font-tabular text-(--text-secondary)">
 			<p>
 				期初截至 {c.openingAsOf} · 期末截至 {c.endingAsOf}
+				{showPricing && (
+					<span className="ml-3 text-xs">
+						持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。
+					</span>
+				)}
 			</p>
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 				<span>期初 ¥{formatCny(c.openingEquity)}</span>
@@ -135,11 +146,8 @@ export function AccountPerformanceStrip({
 			</div>
 
 			{expanded && c && (
-				<div className="mt-1.5 border-t border-(--border-subtle) pt-1.5">
-					<ConservationDetail conservation={c} />
-					<p className="mt-1 text-xs text-(--text-secondary)">
-						持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。
-					</p>
+				<div className="mt-0.5 border-t border-(--border-subtle) pt-0.5">
+					<ConservationDetail conservation={c} showPricing />
 				</div>
 			)}
 		</section>

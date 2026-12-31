@@ -2,6 +2,7 @@ import { type RefObject, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { stepSelect } from "@/components/ui/select-navigation";
 import { formatNavPointDiff, formatSignedPct4, formatSignedPp } from "../lib/multi-run-mapping";
 import { strategyRevision } from "../lib/run-display";
 import type { BacktestRun } from "../types";
@@ -15,6 +16,7 @@ export interface BacktestCompareIntervalAsideProps {
 	readonly pinnedDate: string | null;
 	readonly pinnedNotice: string | null;
 	readonly tradesDrawerOpen: boolean;
+	readonly missingSelectRef: RefObject<HTMLSelectElement | null>;
 	readonly tradesTriggerRef: RefObject<HTMLButtonElement | null>;
 	readonly intervalComparison: {
 		readonly diffPp: number | null;
@@ -40,6 +42,7 @@ export function BacktestCompareIntervalAside({
 	pinnedDate,
 	pinnedNotice,
 	tradesDrawerOpen,
+	missingSelectRef,
 	tradesTriggerRef,
 	intervalComparison,
 	onBaselineChange,
@@ -61,9 +64,11 @@ export function BacktestCompareIntervalAside({
 					<span className="text-(--text-secondary)">基线运行</span>
 					<select
 						aria-label="选择基线运行"
+						ref={effectiveBaselineId ? null : missingSelectRef}
 						data-testid="compare-baseline-select"
 						value={effectiveBaselineId ?? ""}
 						onChange={(e) => onBaselineChange(e.currentTarget.value)}
+						onKeyDown={(event) => stepSelect(event, onBaselineChange)}
 						className="h-7 w-full rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 font-data text-xs"
 					>
 						{!effectiveBaselineId && (
@@ -82,9 +87,11 @@ export function BacktestCompareIntervalAside({
 					<span className="text-(--text-secondary)">变体运行</span>
 					<select
 						aria-label="选择变体运行"
+						ref={effectiveBaselineId && !effectiveVariantId ? missingSelectRef : null}
 						data-testid="compare-variant-select"
 						value={effectiveVariantId ?? ""}
 						onChange={(e) => onVariantChange(e.currentTarget.value)}
+						onKeyDown={(event) => stepSelect(event, onVariantChange)}
 						className="h-7 w-full rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-1.5 font-data text-xs"
 					>
 						{!effectiveVariantId && (

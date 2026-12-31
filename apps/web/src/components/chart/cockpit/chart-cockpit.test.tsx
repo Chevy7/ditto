@@ -381,6 +381,7 @@ describe("ChartCockpit DOM 合同", () => {
 		expect(document.querySelector("[data-testid=stale-indicator]")).not.toBeNull();
 		cleanup();
 		renderCockpit({ asOf: staleCutoff, asOfIsDecisionClock: true });
+		expect(screen.getByText(/业务钟 2020-01-01/).parentElement).toContainElement(screen.getByText("键盘与鼠标"));
 		expect(document.querySelector("[data-testid=stale-indicator]")).toBeNull();
 	});
 
@@ -960,6 +961,7 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 		expect(dataWindow).toHaveTextContent("+5.00%");
 		expect(dataWindow).toHaveTextContent("额 3.20亿");
 		expect(dataWindow).toHaveTextContent("量比 1.80x");
+		expect(dataWindow.parentElement).toHaveClass("flex-wrap");
 		expect(dataWindow).toHaveTextContent("主力 −850.0万");
 
 		// Click t1 to pin it

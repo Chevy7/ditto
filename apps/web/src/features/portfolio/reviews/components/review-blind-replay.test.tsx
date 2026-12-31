@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlindReplayCanvasStore, useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { getStatusHint } from "@/lib/status-hint-bus";
 import { server } from "@/test/setup-msw";
 import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
@@ -149,6 +150,83 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(slider).toHaveAttribute("aria-valuenow", "3");
 	});
 
+	it("第六步清除筛选后，↓ 定位同股逐笔行，回放和原柱各用一次 Esc", async () => {
+		const user = userEvent.setup();
+		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+		const trades = [{ ...replayTrade, trade_id: "second", quantity: 300 }, replayTrade];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({ data: { ...range, trades, overlays_by_instrument: [] } }),
+			),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialAccountId={range.account_id}
+				initialStartDate={range.start_date}
+				initialEndDate={range.end_date}
+			/>,
+		);
+		const slider = await screen.findByTestId("execution-alpha-waterfall-kbd-track");
+		act(() => slider.focus());
+		for (let i = 0; i < 5; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+		const item = await screen.findByTestId("waterfall-evidence-case-trd-1");
+		const section = screen.getByRole("region", { name: "周期逐笔交易复盘表" });
+		fireEvent.click(within(section).getByRole("button", { name: /清除/ }));
+		act(() => slider.focus());
+		await user.tab();
+		expect(item).toHaveFocus();
+		expect(item).toHaveAttribute("aria-keyshortcuts", "ArrowDown");
+		expect(screen.getByTestId("review-waterfall-evidence-rail")).toHaveTextContent("↓ 逐笔定位");
+		expect(getStatusHint()).toContain("↓ 定位逐笔表本笔");
+		expect(fireEvent.keyDown(item, { key: "ArrowDown", isComposing: true })).toBe(true);
+		expect(fireEvent.keyDown(item, { key: "ArrowDown", altKey: true })).toBe(true);
+		expect(item).toHaveFocus();
+		const second = screen.getByTestId("review-replay-btn-trd-1").closest("tr");
+		const first = screen.getByTestId("review-replay-btn-second").closest("tr");
+		if (!first) throw new Error("第一笔回放按钮缺少对应的逐笔行");
+		await user.keyboard("{ArrowDown}");
+		await waitFor(() => expect(second).toHaveFocus());
+		expect(second).toHaveAttribute("tabindex", "0");
+		await user.keyboard("{ArrowUp}");
+		await waitFor(() => expect(first).toHaveFocus());
+		await user.keyboard("{Enter}");
+		const replay = await screen.findByTestId("review-trade-replay-drawer");
+		await waitFor(() => expect(replay).toHaveFocus());
+		expect(replay).toHaveAttribute("data-trade-id", "second");
+		await user.keyboard("{Escape}");
+		expect(first).toHaveFocus();
+		const back = vi.fn(() => true);
+		const detach = attachGlobalShortcuts({ priority: "fallback", onEscape: back });
+		try {
+			fireEvent.keyDown(first, { key: "Escape", repeat: true });
+			fireEvent.keyDown(first, { key: "Escape", isComposing: true });
+			fireEvent.keyDown(first, { key: "Escape", keyCode: 229 });
+			expect(first).toHaveFocus();
+			const rowHint = getStatusHint();
+			const closeModal = vi.fn(() => true);
+			const detachModal = attachGlobalShortcuts({ priority: "modal", onEscape: closeModal });
+			try {
+				await user.keyboard("{Escape}");
+				expect(closeModal).toHaveBeenCalledOnce();
+				expect(first).toHaveFocus();
+			} finally {
+				detachModal();
+			}
+			await user.keyboard("{Escape}");
+			expect(slider).toHaveFocus();
+			expect(rowHint).toContain("Esc 回图");
+			expect(slider).toHaveAttribute("aria-valuenow", "5");
+			expect(within(section).queryByRole("button", { name: /清除/ })).toBeNull();
+			expect(back).not.toHaveBeenCalled();
+			await user.keyboard("{ArrowLeft}");
+			expect(slider).toHaveAttribute("aria-valuenow", "4");
+			await user.keyboard("{Escape}");
+			expect(back).toHaveBeenCalledTimes(1);
+		} finally {
+			detach();
+		}
+	});
+
 	it("逐笔表方向键切换同股两笔，Enter 回放当前行，Esc 分别回原行和原按钮", async () => {
 		const user = userEvent.setup();
 		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
@@ -173,7 +251,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await waitFor(() => expect(second).toHaveFocus());
 		expect(getStatusHint()).toContain("Enter 回放");
 		expect(getStatusHint()).not.toContain("个案中 Esc");
-		expect(second).toHaveAttribute("aria-keyshortcuts", "Enter");
+		expect(second).toHaveAttribute("aria-keyshortcuts", "Enter Escape");
 		expect(fireEvent.keyDown(second, { key: "Enter", isComposing: true })).toBe(true);
 		expect(fireEvent.keyDown(second, { key: "Enter", keyCode: 229 })).toBe(true);
 		expect(fireEvent.keyDown(second, { key: "Enter", ctrlKey: true })).toBe(true);
@@ -201,6 +279,8 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await waitFor(() => expect(previous).toHaveFocus());
 		await user.keyboard("{Escape}");
 		expect(play).toHaveFocus();
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("slider", { name: /归因瀑布/ })).toHaveFocus();
 	});
 
 	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(

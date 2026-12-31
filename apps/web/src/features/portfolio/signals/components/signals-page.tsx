@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type { ComponentRef, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readFailure } from "@/api/operation-result";
 import {
@@ -124,6 +124,8 @@ function SignalsPageSession({
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const focusBatch = useRef(false);
+	const focusOriginalAfter = useRef<number | null>(null);
+	const signalTable = useRef<ComponentRef<typeof DittoTable>>(null);
 	const planPanel = useRef<HTMLDivElement>(null);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
@@ -170,6 +172,21 @@ function SignalsPageSession({
 	const countsUnknown =
 		!signalsQuery.isSuccess || signalsQuery.fetchStatus === "paused" || signalDate > wb.effectiveSimAsOfDate;
 	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
+	useEffect(() => {
+		if (focusOriginalAfter.current === null || wb.factsPending) return;
+		if (!wb.factsError && signalsQuery.dataUpdatedAt === focusOriginalAfter.current) return;
+		focusOriginalAfter.current = null;
+		if (wb.factsError || !wb.conflict || !wb.originalForReview) return;
+		// Selecting a signal accepts the latest plan. Re-reading must only reveal it.
+		signalTable.current?.focusRow(wb.originalForReview.signal_id, "focus-only");
+	}, [wb.factsPending, wb.factsError, wb.conflict, wb.originalForReview, signalsQuery.dataUpdatedAt]);
+
+	function selectRow(row: SignalQueueRow) {
+		wb.acceptLatest();
+		wb.setSelectedSignalId(row.signal_id);
+		wb.clearServerSizeResult();
+		if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) wb.setFillDraft(null);
+	}
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
@@ -453,6 +470,9 @@ function SignalsPageSession({
 												{part}
 											</span>
 										))}
+										{row === wb.originalForReview && (
+											<strong className="block whitespace-nowrap">新版 v{plan.plan_version} · 按 Enter 核对</strong>
+										)}
 										{batchLine?.excluded && (
 											<strong className="block whitespace-nowrap">本批暂不计入 {batchLine.availableShares} 股</strong>
 										)}
@@ -692,6 +712,7 @@ function SignalsPageSession({
 			isHistoricalReadOnly,
 			writesUnavailable,
 			wb.hasPendingReceipt,
+			wb.originalForReview,
 			wb.rowWriteBlocked,
 			wb.setFillDraft,
 			wb.clearVetoDraft,
@@ -904,7 +925,14 @@ function SignalsPageSession({
 				wb.conflict && (
 					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
 						{wb.conflict}。重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。
-						<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
+						<button
+							type="button"
+							onClick={() => {
+								focusOriginalAfter.current = signalsQuery.dataUpdatedAt;
+								wb.retryFacts();
+							}}
+							className="min-h-6 text-(--text-link)"
+						>
 							重读原笔
 						</button>
 					</p>
@@ -914,7 +942,7 @@ function SignalsPageSession({
 				<div className="flex items-center justify-between gap-2 px-2 text-sm">
 					<span>今日待办 · {signalDate} · 仅待核对</span>
 					<button className="min-h-6 text-(--text-link)" type="button" onClick={wb.showAllRows}>
-						查看全部信号
+						查看当日全部信号
 					</button>
 				</div>
 			)}
@@ -1045,14 +1073,9 @@ function SignalsPageSession({
 						showPresetBar={false}
 						enableGlobalKeys
 						activeRowKey={selectedSignal?.signal_id ?? null}
-						onActiveRowChange={(row) => {
-							wb.acceptLatest();
-							wb.setSelectedSignalId(row.signal_id);
-							wb.clearServerSizeResult();
-							if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) {
-								wb.setFillDraft(null);
-							}
-						}}
+						ref={signalTable}
+						onActiveRowChange={selectRow}
+						{...(wb.originalForReview ? { onEnterRow: selectRow } : {})}
 						onToggleQuickChart={(row, rowEl) => {
 							wb.setReturnFocusEl(rowEl);
 							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
@@ -1176,6 +1199,7 @@ function SignalsPageSession({
 							onSaveReview={wb.saveReview}
 							key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
 							manualLedgerEvents={wb.manualLedgerEvents}
+							ledgerCash={wb.ledgerCash}
 							awaitingFacts={wb.factsPending || !!wb.factsError}
 							valuationDate={wb.effectiveSimAsOfDate}
 							valuationPhase={wb.effectiveSimPhase}

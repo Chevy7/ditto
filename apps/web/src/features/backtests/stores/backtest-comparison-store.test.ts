@@ -64,6 +64,44 @@ describe("backtest comparison session", () => {
 		expect(restored.getState()).toMatchObject({ pair: ["C", "B"], pinnedDate: null });
 	});
 
+	it("restores a window only for the same two reports, including reverse direction", async () => {
+		const { useBacktestComparison: store } = await import("./backtest-comparison-store");
+		const interval = { from: "2026-05-11", to: "2026-05-18" };
+		for (const id of ["A", "B", "C"]) store.getState().setIncluded(id, true);
+		store.getState().selectPair("C", "B", null, interval);
+		store.getState().selectPair("B", "C", "2026-05-11");
+		store.getState().setIncluded("A", false);
+		vi.resetModules();
+		const { useBacktestComparison: restored } = await import("./backtest-comparison-store");
+		expect(restored.getState()).toMatchObject({ interval, pair: ["B", "C"], pinnedDate: "2026-05-11" });
+		restored.getState().setIncluded("A", true);
+		expect(restored.getState().interval).toEqual(interval);
+		restored.getState().selectPair("A", "B");
+		expect(restored.getState().interval).toBeNull();
+		restored.getState().selectPair("A", "B", null, interval);
+		restored.getState().setIncluded("B", false);
+		restored.getState().setIncluded("B", true);
+		expect(restored.getState()).toMatchObject({ pair: ["A", "B"], interval: null });
+	});
+
+	it("keeps an incomplete draft but rejects a corrupt date without extending it to a default boundary", async () => {
+		const selection = { runIds: ["A", "B"], pair: ["B", "A"], pinnedDate: "2026-05-11" };
+		sessionStorage.setItem(key, JSON.stringify({ ...selection, interval: { from: "2026-02-30", to: "2026-05-18" } }));
+		const { useBacktestComparison: store } = await import("./backtest-comparison-store");
+		expect(store.getState()).toMatchObject({
+			...selection,
+			interval: null,
+			error: expect.stringContaining("区间未恢复"),
+		});
+		const partial = { from: "2026-05-11", to: "" };
+		store.getState().selectPair("B", "A", null, partial);
+		vi.resetModules();
+		const { useBacktestComparison: restored } = await import("./backtest-comparison-store");
+		expect(restored.getState()).toMatchObject({ interval: partial, error: null });
+		restored.getState().selectPair("B", "A", null, { from: "", to: "" });
+		expect(restored.getState().interval).toBeNull();
+	});
+
 	it.each(["2026-02-30", 0, ["2026-01-01"]])(
 		"drops an invalid stored pin %j without losing direction",
 		async (pinnedDate) => {

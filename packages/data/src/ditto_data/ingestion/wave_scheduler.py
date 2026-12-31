@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal, Protocol, Self
@@ -24,6 +24,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 )
 
 from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
     DQAnomalyInput,
     IngestionRunInput,
     LakeCatalogStore,
@@ -747,6 +748,21 @@ class DataLakeWaveScheduler:
         partition_key: str,
         options: LakeWriteOptions,
     ) -> LakeWriteReceipt:
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        if spec.wave3_retry_source_suffixes:
+            # Manual weekend pulls can resolve to the preceding open. Both
+            # changed and no-op writes must retire that session's placeholders.
+            days = frame.get_column(spec.date_column).unique()
+            business_day = days.item() if len(days) == 1 else None
+            if (
+                type(business_day) is not date
+                or options.target_date is None
+                or business_day > options.target_date
+            ):
+                raise ValueError(
+                    "Expected one non-future session for a provisional daily batch"
+                )
+            options = replace(options, target_date=business_day)
         return self._writer.write_dataset_frame(
             dataset_key,
             frame,
@@ -790,18 +806,35 @@ class DataLakeWaveScheduler:
         *,
         wave: WaveName,
         target_date: date | None,
-        watermarks: Mapping[str, object],
+        watermarks: Mapping[str, DatasetWatermarkRow],
     ) -> None:
         for ds_key, wm in watermarks.items():
-            wm_status = getattr(wm, "status", None)
-            wm_date = getattr(wm, "latest_business_date", None)
-            if (
-                wm_status in {"failed", "empty_suspect"}
-                and ds_key in self._handlers
-                and ds_key not in target_datasets
-                and (target_date is None or wm_date is None or wm_date < target_date)
-            ):
+            if ds_key not in self._handlers or ds_key in target_datasets:
+                continue
+            wm_date = wm.latest_business_date
+            failed = wm.status in {"failed", "empty_suspect"} and (
+                target_date is None or wm_date is None or wm_date < target_date
+            )
+            spec = LAKE_DATASET_SPECS.get(ds_key)
+            if failed:
                 target_datasets.append(ds_key)
+                continue
+            # A backfill can change the table's last source without changing
+            # its maximum date. Only the target day's receipt can request a retry.
+            if (
+                wave == "wave3"
+                and target_date is not None
+                and spec is not None
+                and spec.wave3_retry_source_suffixes
+                and wm_date == target_date
+            ):
+                run = self._catalog_store.latest_day_write(ds_key, target_date)
+                if (
+                    run
+                    and run.status == "degraded"
+                    and run.source.endswith(spec.wave3_retry_source_suffixes)
+                ):
+                    target_datasets.append(ds_key)
         if target_date is not None:
             self._append_upstream_blocked_retry_datasets(
                 target_datasets, wave=wave, target_date=target_date
@@ -1973,12 +2006,12 @@ class DataLakeWaveScheduler:
                 )
                 outcome = WaveTaskOutcome(
                     dataset_key=dataset_key,
-                    status="degraded" if gate_outcome.degraded_reason else "success",
+                    status="degraded" if commit.status == "degraded" else "success",
                     rows_fetched=payload.frame.height,
                     rows_written=gate_outcome.frame.height,
                     duration_ms=(time.monotonic() - started) * 1000.0,
                     generation_id=commit.lake_generation_id,
-                    error_message=gate_outcome.degraded_reason,
+                    error_message=commit.degraded_reason,
                 )
         except (HistoricalTamperError, LakeDQGateError) as exc:
             outcome = self._record_dq_or_tamper_failure(

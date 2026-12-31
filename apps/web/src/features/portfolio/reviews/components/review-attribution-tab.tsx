@@ -1,4 +1,13 @@
-import { type KeyboardEvent, lazy, Suspense, useRef, useState } from "react";
+import {
+	type ComponentRef,
+	type KeyboardEvent,
+	lazy,
+	type RefObject,
+	Suspense,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	BrinsonAttributionChart,
 	DittoTable,
@@ -12,6 +21,7 @@ import {
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { publishStatusHint } from "@/lib/status-hint-bus";
 import type {
 	CalendarDayCellResponse,
@@ -45,6 +55,9 @@ const LazyLiveBacktestDriftPanel = lazy(() =>
 
 export interface ReviewAttributionTabProps {
 	readonly cockpit: ReviewCockpitResponse;
+	readonly accountRef: RefObject<HTMLSelectElement | null>;
+	readonly trackRef: RefObject<HTMLDivElement | null>;
+	readonly replayOpen: boolean;
 	readonly isComparable: boolean;
 	readonly vetoCoverageText: string | undefined;
 	readonly selectedLegId: ExecutionAlphaLegId | null;
@@ -96,6 +109,9 @@ export interface ReviewAttributionTabProps {
  */
 export function ReviewAttributionTab({
 	cockpit,
+	accountRef,
+	trackRef,
+	replayOpen,
 	isComparable,
 	vetoCoverageText,
 	selectedLegId,
@@ -133,15 +149,46 @@ export function ReviewAttributionTab({
 	onOpenBlindReplay,
 }: ReviewAttributionTabProps) {
 	const [expandedVeto, setExpandedVeto] = useState<string | null>(null);
-	const trackRef = useRef<HTMLDivElement>(null);
+	const rightRef = useRef<HTMLDivElement>(null);
 	const evidenceRef = useRef<HTMLElement>(null);
+	const tradeTableRef = useRef<ComponentRef<typeof DittoTable>>(null);
 	const firstCase = () => evidenceRef.current?.querySelector<HTMLElement>("[data-linked-case]");
-	const returnToTrack = (event: KeyboardEvent<HTMLElement>) => {
-		if (event.key !== "Escape" && !(event.key === "Tab" && event.shiftKey && event.currentTarget === firstCase()))
+	// Let overlays and the replay drawer unwind before returning from a case or trade.
+	useEffect(() => {
+		if (replayOpen) return;
+		return attachGlobalShortcuts({
+			onEscape: () => {
+				const source = document.activeElement?.closest('[data-linked-case], tr[aria-keyshortcuts~="Enter"]');
+				const target = trackRef.current ?? accountRef.current;
+				if (!source || !rightRef.current?.contains(source) || !target) return false;
+				setExpandedVeto(null);
+				target.focus();
+				return true;
+			},
+		});
+	}, [accountRef, trackRef, replayOpen]);
+	const navigateCase = (event: KeyboardEvent<HTMLElement>) => {
+		const tradeId = event.currentTarget.getAttribute("data-linked-case");
+		if (event.key === "ArrowDown" && tradeId) {
+			if (
+				event.defaultPrevented ||
+				event.nativeEvent.isComposing ||
+				event.nativeEvent.keyCode === 229 ||
+				event.ctrlKey ||
+				event.altKey ||
+				event.metaKey ||
+				event.shiftKey
+			)
+				return;
+			event.preventDefault();
+			if (!tradeTableRef.current?.focusRow(tradeId)) {
+				publishStatusHint("当前逐笔表中未找到这笔成交，请核对筛选条件");
+			}
 			return;
+		}
+		if (event.key !== "Tab" || !event.shiftKey || event.currentTarget !== firstCase()) return;
 		if (!trackRef.current) return;
 		event.preventDefault();
-		if (event.key === "Escape") setExpandedVeto(null);
 		trackRef.current.focus();
 	};
 	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
@@ -363,12 +410,15 @@ export function ReviewAttributionTab({
 
 	const rightPane = (
 		<div
+			ref={rightRef}
 			className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)"
 			onFocusCapture={({ target }) => {
 				if (target.hasAttribute("data-linked-case")) {
-					publishStatusHint(`${caseActions} · 个案中 Esc 返回当前步骤`);
-				} else if (target.closest('tr[aria-keyshortcuts="Enter"]')) {
-					publishStatusHint("↑↓ 切换成交 · Enter 回放");
+					publishStatusHint(
+						`${caseActions}${target.getAttribute("data-linked-case") ? " · ↓ 定位逐笔表本笔" : ""} · 个案中 Esc 返回当前步骤`,
+					);
+				} else if (target.closest('tr[aria-keyshortcuts~="Enter"]')) {
+					publishStatusHint(`↑↓ 切换成交 · Enter 回放 · Esc ${isComparable ? "回图" : "回到账户选择"}`);
 				}
 			}}
 			onBlurCapture={() => publishStatusHint(null)}
@@ -411,7 +461,7 @@ export function ReviewAttributionTab({
 										aria-expanded={expandedVeto === id}
 										onClick={() => setExpandedVeto(expandedVeto === id ? null : id)}
 										data-linked-case=""
-										onKeyDown={returnToTrack}
+										onKeyDown={navigateCase}
 										className="w-full text-left cursor-pointer py-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 									>
 										{row ? (
@@ -460,8 +510,9 @@ export function ReviewAttributionTab({
 							<li key={tr.trade_id}>
 								<button
 									type="button"
-									data-linked-case=""
-									onKeyDown={returnToTrack}
+									data-linked-case={tr.trade_id}
+									aria-keyshortcuts="ArrowDown"
+									onKeyDown={navigateCase}
 									data-testid={`waterfall-evidence-case-${tr.trade_id}`}
 									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
 									className="flex w-full items-center justify-between gap-2 py-1 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
@@ -496,7 +547,9 @@ export function ReviewAttributionTab({
 				)}
 				<div className="flex flex-wrap items-center justify-end gap-2 text-(--text-tertiary)">
 					{caseActions && (
-						<span className="mr-auto text-xs text-(--text-secondary)">Tab 进入个案 · Esc 返回当前步骤</span>
+						<span className="mr-auto text-xs text-(--text-secondary)">
+							Tab 个案{evidenceRailTrades.length > 0 && " · ↓ 逐笔定位"} · Esc 回图
+						</span>
 					)}
 					<button
 						type="button"
@@ -527,6 +580,7 @@ export function ReviewAttributionTab({
 					)}
 				</div>
 				<DittoTable
+					ref={tradeTableRef}
 					tableId="review-trades-table"
 					className="[--density-cell-padding-x:4px]"
 					caption="周期逐笔交易复盘表"
@@ -535,7 +589,7 @@ export function ReviewAttributionTab({
 					columns={tradeColumns}
 					getRowKey={(t) => t.trade_id}
 					onEnterRow={(trade, row) => onOpenTradeReplay(trade.trade_id, row)}
-					getRowAttributes={() => ({ "aria-keyshortcuts": "Enter" })}
+					getRowAttributes={() => ({ "aria-keyshortcuts": "Enter Escape" })}
 					getRowClassName={() =>
 						"focus-visible:-outline-offset-2! [&:focus-visible>td:first-child]:outline-2 [&:focus-visible>td:first-child]:-outline-offset-2 [&:focus-visible>td:first-child]:outline-(--border-focus)"
 					}

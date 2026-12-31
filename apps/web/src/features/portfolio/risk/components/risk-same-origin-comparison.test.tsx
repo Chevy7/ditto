@@ -67,6 +67,10 @@ describe("RiskPage Stage N3A — Same-Starting-Point Mutually Exclusive Comparis
 		expect(health).not.toBeVisible();
 		// 7-view synced live progress label
 		expect(section).toHaveTextContent("已登记 400 / 700 股 · 余 300 股");
+		expect(screen.getByTestId("risk-focus")).toHaveTextContent("卖出 · 余 300 股");
+		expect(screen.getByTestId("risk-focus")).not.toHaveTextContent("700 股");
+		expect(screen.getByRole("button", { pressed: true, name: /卖出 · 余 300 股/ })).toBeVisible();
+		expect(section).toHaveTextContent("原计划 700 股");
 
 		// Starting cash explicitly marked "含已登记" after booking
 		await waitFor(() => {
@@ -470,6 +474,8 @@ it("requires explicit selection after a stale list, retries failed comparisons a
 		expect(screen.getByRole("button", { name: /#620002 ·/ })).toHaveAttribute("aria-pressed", "true"),
 	);
 	expect(await screen.findByTestId("risk-same-origin-section")).toHaveTextContent("待登记 300 股");
+	expect(screen.getByTestId("risk-focus")).toHaveTextContent("买入 · 待登记 300 股");
+	expect(screen.getByTestId("risk-focus")).not.toHaveTextContent("700 股");
 	expect(await screen.findByTestId("risk-scenario-this-leg")).toBeVisible();
 });
 

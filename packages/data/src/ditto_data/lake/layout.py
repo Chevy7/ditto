@@ -103,6 +103,7 @@ class LakeDatasetSpec:
     companion_coverage_anchor: tuple[str, float] | None = None
     require_non_empty_on_open_day: bool = False
     wave4_reread_sessions: int = 0
+    wave3_retry_source_suffixes: tuple[str, ...] = ()
 
     @property
     def criticality_tier_rank(self) -> int:
@@ -507,6 +508,8 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         entity_columns=("instrument_id",),
         criticality_tier="C1",
         authority_tier="official_macro",
+        # A provisional 17:30 rate can be replaced after evening publication.
+        wave3_retry_source_suffixes=("_carry_forward", "+carry_forward_10y"),
         require_non_empty_on_open_day=True,
     ),
     LakeDatasetSpec(

@@ -1,14 +1,33 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	RouterContextProvider,
+	RouterProvider,
+} from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUIPreferences } from "@/features/shell";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/test/setup-msw";
 import { useUnconfirmedWaveStore, useWaveTargetStore } from "../stores/wave-inspection-store";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
+
+function inspectionRouter() {
+	const root = createRootRoute();
+	return createRouter({
+		routeTree: root.addChildren([
+			createRoute({ getParentRoute: () => root, path: "/system/settings", component: () => <SystemSettingsPage /> }),
+			createRoute({ getParentRoute: () => root, path: "/system", component: () => <SystemPage /> }),
+		]),
+		history: createMemoryHistory({ initialEntries: ["/system/settings"] }),
+	});
+}
 
 function createWrapper() {
 	const queryClient = new QueryClient({
@@ -17,8 +36,13 @@ function createWrapper() {
 			mutations: { retry: false },
 		},
 	});
+	const router = inspectionRouter();
 	return function Wrapper({ children }: { children: ReactNode }) {
-		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		return (
+			<QueryClientProvider client={queryClient}>
+				<RouterContextProvider router={router}>{children}</RouterContextProvider>
+			</QueryClientProvider>
+		);
 	};
 }
 
@@ -98,6 +122,7 @@ describe("SystemPage v2", () => {
 		expect(inspection).toHaveTextContent("ETF 净值");
 		expect(inspection).toHaveTextContent("etf_nav_daily");
 		expect(inspection).toHaveTextContent("调度已停止");
+		expect(inspection).toHaveTextContent("最近启动 2026-06-29 20:15");
 		expect(inspection).toHaveTextContent("末次心跳 2026-06-30 20:18");
 		expect(inspection).not.toHaveTextContent(/fred|2026-07-01 20:15/i);
 		fireEvent.click(screen.getByRole("button", { name: /定位 1 项连接异常/ }));
@@ -117,6 +142,112 @@ describe("SystemPage v2", () => {
 		expect(screen.queryByTestId("system-wave-inspector")).toBeNull();
 		fireEvent.click(screen.getByTestId("system-wave-wave2"));
 		expect(screen.getByTestId("system-wave-inspector")).toHaveTextContent("2026-07-01");
+		expect(writes).toBe(0);
+	});
+
+	it("opens the inspected wave read-only and keeps it when another alert takes priority", async () => {
+		let writes = 0;
+		let anotherAlert = false;
+		let next = "2026-06-30T00:45:00Z";
+		let heartbeat = "2026-06-30T00:48:00Z";
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: "degraded",
+						current_clock: { as_of_date: "2026-06-30", phase: "POST_CLOSE" },
+						upstream_sources: [
+							{ provider: "fred", role: "secondary", status: "unconfigured", active: false, detail: "凭据未配置" },
+						],
+						scheduler: anotherAlert
+							? { running: true, alive: true, timezone: "Asia/Shanghai", heartbeat_at: heartbeat }
+							: null,
+						anomalies: [],
+						drift_logs: [],
+						datasets: [],
+						use_readiness: [
+							{
+								use_key: "market_watch",
+								label: "看盘",
+								status: "not_initialized",
+								missing_datasets: ["macro_cn_indicator_vintages"],
+							},
+						],
+						sqlite_size_bytes: 1,
+						sqlite_budget_bytes: 100,
+						sqlite_within_budget: true,
+						waves: [
+							{
+								wave: "wave1",
+								label: "盘后行情",
+								schedule_time_shanghai: "17:30",
+								cutoff_status: anotherAlert ? "overdue" : "ready",
+								expected_business_date: "2026-06-30",
+								latest_status: "idle",
+								ready_datasets: 1,
+								total_datasets: 2,
+								cron: "30 17 * * 1-5",
+							},
+							{
+								wave: "wave4",
+								label: "盘前参考",
+								schedule_time_shanghai: "08:45",
+								next_run_at: next,
+								cutoff_status: "overdue",
+								expected_business_date: "2026-06-29",
+								latest_status: "idle",
+								ready_datasets: 0,
+								total_datasets: 10,
+								cron: "45 8 * * 1-5",
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/system/actions/*", () => {
+				writes++;
+				return HttpResponse.json({ data: {} });
+			}),
+		);
+		const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+		onTestFinished(() => scroll.mockRestore());
+		const router = inspectionRouter();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<RouterProvider router={router} />
+			</QueryClientProvider>,
+		);
+		const summary = await screen.findByRole("region", { name: "波次核对" });
+		expect(summary).toHaveTextContent("盘前参考");
+		expect(summary).toHaveTextContent("未列出失败表，原因待核");
+		expect(summary).toHaveTextContent("用途另核 · 看盘 截止待核");
+		expect(summary).toHaveTextContent("表最后成功 暂无记录");
+		expect(summary).toHaveTextContent("未返回调度状态");
+		expect(summary).toHaveTextContent("末次心跳 待核");
+		expect(summary).toHaveTextContent("未取得下次运行时间");
+		expect(summary).not.toHaveTextContent(/fred|下次目标/i);
+		expect(screen.getByText(/计划 08:45 · 目标数据日/)).toBeVisible();
+		const inspect = screen.getByRole("button", { name: "只读查看波次详情" });
+		anotherAlert = true;
+		fireEvent.click(inspect);
+		const panel = await screen.findByTestId("system-wave-inspector");
+		expect(panel).toHaveTextContent("盘前参考");
+		expect(panel).toHaveTextContent("未返回调度状态");
+		expect(panel).toHaveTextContent("未列出失败表，原因待核");
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		await waitFor(() => expect(screen.getByTestId("system-wave-wave1")).toHaveTextContent("到期未就绪"));
+		expect(panel).toHaveTextContent("目标数据日 2026-06-29");
+		expect(panel).toHaveTextContent("末次心跳 2026-06-30 08:48");
+		expect(panel).not.toHaveTextContent("下次目标");
+		next = "2026-07-01T08:45:00+08:00";
+		heartbeat = "2026-06-30";
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		await waitFor(() => expect(panel).toHaveTextContent("调度心跳待核"));
+		expect(panel).not.toHaveTextContent("下次目标");
+		heartbeat = "2026-06-30T00:49:00Z";
+		fireEvent.click(screen.getByTestId("system-refresh"));
+		await waitFor(() => expect(panel).toHaveTextContent("下次目标 2026-07-01 08:45"));
+		expect(panel).toHaveTextContent("目标数据日 2026-06-29");
 		expect(writes).toBe(0);
 	});
 
@@ -233,6 +364,7 @@ describe("SystemPage v2", () => {
 				expect(panel).not.toHaveTextContent("计划时刻已过");
 				expect(panel).toHaveTextContent("未取得下次运行时间");
 				expect(panel).toHaveTextContent("调度运行中");
+				expect(panel).toHaveTextContent("本波次未返回有效安排");
 			} else {
 				expect(panel).not.toHaveTextContent("已到期，尚未就绪");
 			}

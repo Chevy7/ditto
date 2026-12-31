@@ -366,7 +366,13 @@ def test_old_unlock_units_cannot_be_quoted_or_relabelled_by_incremental_writes(
         reader.scan_dataset(dataset).collect(),
     ):
         assert frame.item(0, "unlock_shares") is None
-        assert frame.item(0, "unlock_share_ratio") == 0.025
+        assert frame.item(0, "unlock_share_ratio") is None
+        assert frame.item(0, "unlock_date") == day
+    # A ratio-only consumer must not inherit an unresolved lot's 5% signal.
+    cols = ["unlock_share_ratio"]
+    assert reader.read_partition(dataset, columns=cols).rows() == [(None,)]
+    assert reader.scan_dataset(dataset, columns=cols).collect().rows() == [(None,)]
+    assert reader.read_partition(dataset, columns=["holder_name"]).rows() == [("甲",)]
     assert reader.inspect_lake_files().schema_errors
     corrected = row.with_columns(pl.lit(50.0).alias("unlock_shares"))
     with pytest.raises(DittoError, match="unlock_shares"):
@@ -376,6 +382,8 @@ def test_old_unlock_units_cannot_be_quoted_or_relabelled_by_incremental_writes(
     writer.write_partition(dataset, corrected)
     writer.write_partition(dataset, corrected, merge_existing=True)
     assert reader.read_partition(dataset).item(0, "unlock_shares") == 50
+    assert reader.read_partition(dataset, columns=cols).item() == 0.025
+    assert reader.scan_dataset(dataset, columns=cols).collect().item() == 0.025
     assert not reader.inspect_lake_files().schema_errors
 
     # A restore can replace a path between planning a lazy scan and collection.

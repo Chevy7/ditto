@@ -205,6 +205,8 @@ describe("C3.3 & C3.4 Day-0 Onboarding Wizard & 7-term mismatch auto-expand", ()
 					startDate: "2026-05-01",
 					endDate: "2026-05-15",
 					valuationEndDate: "2026-05-14",
+					endingLedgerHash: "visible",
+					endingValuations: [],
 					dataGeneration: 2,
 					ledgerHash: "rev",
 					twrRate: 0.01,

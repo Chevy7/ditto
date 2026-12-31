@@ -5,11 +5,13 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { fetchManualAccountLedger } from "../../api/manual-accounts";
+import type { AccountPerformanceSummaryDto } from "../../api/account-trust";
+import { CONSOLIDATED_MANUAL_ACCOUNT_ID, fetchManualAccountLedger } from "../../api/manual-accounts";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { RiskPage } from "../../risk/components/risk-page";
 import { SignalsPage } from "../../signals/components/signals-page";
 import { manualAccountChoice } from "../hooks/use-manual-account-choice";
+import { manualEndingBalance, mapAccountPerformanceDtoToViewModel } from "../model/account-trust-view-model";
 import { UnifiedAccountsPage } from "./unified-accounts-page";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -106,6 +108,169 @@ it("requires a choice with two accounts, including after Paper, and honors a lin
 	expect(await screen.findByText(/请先选择实盘账户/)).toBeVisible();
 });
 
+async function unpricedExample(
+	overrides: Partial<AccountPerformanceSummaryDto> = {},
+	endingAsOf = "2026-08-31",
+	priceOverride: Partial<AccountPerformanceSummaryDto["ending_valuations"][number]> = {},
+) {
+	const ledger = await fetchManualAccountLedger("manual-a", "2026-08-31");
+	const cash = "285108.00";
+	const date = "2026-08-31";
+	const summary = {
+		account_id: "manual-a",
+		account_kind: "manual",
+		ledger_hash: ledger.ledger_revision.ledger_hash,
+		ending_ledger_hash: ledger.snapshot.ledger_hash,
+		start_date: "2026-05-29",
+		end_date: date,
+		valuation_end_date: date,
+		ending_valuations: ledger.snapshot.positions.map((position) => ({
+			instrument_id: position.instrument_id,
+			close_date: "2026-08-28",
+			close_price: "38.0000",
+			market_value: "15200.00",
+			...priceOverride,
+		})),
+		data_generation: 18,
+		conservation: {
+			opening_as_of: "2026-05-28",
+			ending_as_of: endingAsOf,
+			opening_equity: "0.00",
+			net_external_inflow: "327868.00",
+			realized_price_pnl: "0.00",
+			unrealized_pnl_delta: "-27560.00",
+			pretax_cash_dividends: "0.00",
+			dividend_and_withholding_taxes: "0.00",
+			trading_fees_and_charges: "0.00",
+			ending_equity: "300308.00",
+			expected_ending_equity: "300308.00",
+			residual: "0.00",
+			is_reconciled: true,
+			discrepancy_sources: [],
+		},
+		...overrides,
+	} satisfies AccountPerformanceSummaryDto;
+	return { ledger, cash, summary };
+}
+it("allows per-account half-cent rounding, but rejects an inconsistent consolidated quote", async () => {
+	const { ledger, cash, summary } = await unpricedExample({ account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID });
+	function price(quantity: string, close_price: string) {
+		const snapshot = {
+			...ledger.snapshot,
+			account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID,
+			cash: { ...ledger.snapshot.cash, available: cash },
+			positions: ledger.snapshot.positions.map((p) => ({ ...p, quantity })),
+		};
+		const view = mapAccountPerformanceDtoToViewModel({
+			...summary,
+			ending_valuations: summary.ending_valuations.map((p) => ({ ...p, close_price })),
+		});
+		return manualEndingBalance(snapshot, view, 2)?.pricing;
+	}
+	// Two accounts holding 50 shares each round 7,599.995 up to 7,600.
+	expect(price("100", "151.9999")?.basis).toContain("08-28");
+	expect(price("100", "152.0001")).toBeNull();
+	expect(price("400", "37.0000")).toBeNull();
+});
+
+async function openUnpricedLedger(
+	overrides: Partial<AccountPerformanceSummaryDto> = {},
+	endingAsOf = "2026-08-31",
+	priceOverride: Partial<AccountPerformanceSummaryDto["ending_valuations"][number]> = {},
+) {
+	const { ledger, cash, summary } = await unpricedExample(overrides, endingAsOf, priceOverride);
+	server.use(
+		http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+			HttpResponse.json({
+				data: {
+					...ledger,
+					snapshot: {
+						...ledger.snapshot,
+						cash: { available: cash, frozen: "0.00", settled: cash, total: cash },
+						positions: ledger.snapshot.positions.map((position) => ({
+							...position,
+							quantity: "400",
+							available_quantity: "400",
+							average_cost: "106.9000",
+							last_price: "106.9000",
+							market_value: "42760.00",
+						})),
+						total_value: "327868.00",
+						valuation_complete: false,
+					},
+				},
+			}),
+		),
+		http.get("/api/v1/portfolio/accounts/manual-a/performance-summary", () => HttpResponse.json({ data: summary })),
+	);
+	useQueryClockStore.getState().setLiveBoundary("2026-12-26", "POST_CLOSE");
+	useQueryClockStore.getState().enterHistorical("2026-09-01", "PRE_OPEN");
+	portfolio(["manual-b", "manual-a"]);
+	fireEvent.click(await screen.findByRole("button", { name: "打开 乙" }));
+	await screen.findByTestId("manual-valuation-incomplete-banner");
+	return screen.getByTestId("accounts-hero-equity");
+}
+
+it("leads with the reconciled seven-term balance and shows the prior close actually used", async () => {
+	try {
+		const hero = await openUnpricedLedger();
+		await screen.findByTestId("account-perf-conservation-badge");
+		expect(hero).toHaveTextContent("七项期末净值 ¥300,308.00 = 可用现金 ¥285,108.00 + 持仓估值 ¥15,200.00");
+		expect(hero).toHaveTextContent("沿用 2026-08-28 收盘");
+		expect(await screen.findByText("历史持仓")).toBeVisible();
+		expect(screen.getByText(/交易截至 2026-08-31.*2026-09-01 盘前 已登记/)).toHaveTextContent("复盘按最新修订");
+		expect(screen.getByText(/08-28 收盘 38.0000/)).toHaveTextContent("¥15,200.00");
+		expect(hero).not.toHaveTextContent("327,868.00");
+		expect(screen.getByTestId("manual-valuation-incomplete-banner")).toHaveTextContent(
+			"可用现金 ¥285,108.00 + 持仓成本 ¥42,760.00 = 成本合计 ¥327,868.00",
+		);
+		expect(screen.getByRole("region", { name: "账户快照" })).toHaveTextContent("成本合计327,868.00");
+	} finally {
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it.each([
+	["future date", { close_date: "2026-09-01" }],
+	["unknown price with a date", { close_price: null }],
+	["wrong holding", { instrument_id: 123456789 }],
+	["inconsistent value", { market_value: "15199.99" }],
+	["inconsistent closing quote", { close_price: "37.0000" }],
+	["inconsistent cost placeholder", { close_price: null, close_date: null }],
+] as const)("does not attribute a reconciled balance to a quote with %s", async (_, price) => {
+	try {
+		const hero = await openUnpricedLedger({}, undefined, price);
+		await screen.findByTestId("account-perf-conservation-badge");
+		expect(hero).toHaveTextContent("倒算差额 ¥15,200.00");
+		expect(hero).toHaveTextContent("持仓取价待核");
+		expect(hero).not.toHaveTextContent("沿用");
+		expect(screen.queryByText(/收盘 38.0000/)).toBeNull();
+	} finally {
+		useQueryClockStore.getState().reset();
+	}
+});
+
+it.each([
+	["account", { account_id: "manual-b" }],
+	["kind", { account_kind: "paper" }],
+	["revision", { ledger_hash: "late" }],
+	["visible journal", { ending_ledger_hash: "other-visibility" }],
+	["summary day", { end_date: "2026-09-01" }],
+	["market cutoff", { valuation_end_date: "2026-09-01" }],
+	["balance day", {}, "2026-09-01"],
+] as const)("withholds the seven-term balance across a different %s", async (_, overrides, endingAsOf?: string) => {
+	try {
+		const hero = await openUnpricedLedger(overrides, endingAsOf);
+		expect(hero).not.toHaveTextContent("300,308.00");
+		expect(hero).not.toHaveTextContent("15,200.00");
+		expect(hero).toHaveTextContent("可用现金 ¥285,108.00");
+		expect(await screen.findByRole("button", { name: "重试业绩汇总" })).toBeEnabled();
+		expect(screen.queryByTestId("account-perf-conservation-badge")).toBeNull();
+	} finally {
+		useQueryClockStore.getState().reset();
+	}
+});
+
 it.each([false, true])(
 	"distinguishes cost placeholders from a genuine zero unrealized gain (complete=%s)",
 	async (complete) => {
@@ -179,7 +344,8 @@ it("keeps a cash-only historical ledger free of valuation warnings", async () =>
 		await waitFor(() => expect(total).toHaveTextContent("账本截至 2026-08-31"));
 		expect(total).toHaveTextContent("100,000.00");
 		expect(total).not.toHaveTextContent("成本占位");
-		expect(await screen.findByText(/暂无持仓；/)).toBeVisible();
+		expect(await screen.findByText("此时点未见持仓。")).toBeVisible();
+		expect(screen.queryByText(/可在右侧登记/)).toBeNull();
 		expect(screen.queryByTestId("manual-valuation-incomplete-banner")).toBeNull();
 	} finally {
 		useQueryClockStore.getState().reset();

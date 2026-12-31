@@ -935,6 +935,19 @@ export function StrategyStudioPage({
 						</Button>
 					)}
 				</fieldset>
+				{(validation.notice || runningKind !== null) && (
+					<div className="max-h-[20vh] w-full overflow-y-auto">
+						{validation.notice}
+						{runningKind !== null && (
+							<div role="status" className="flex items-center gap-2 px-3 py-1.5 text-sm">
+								{runningKind === "fast" ? "正在准备并等待 Track 1 初筛" : "正在准备 Track 2 终验"}
+								<Button size="xs" variant="outline" onClick={() => abortRef.current?.abort()}>
+									停止等待
+								</Button>
+							</div>
+						)}
+					</div>
+				)}
 			</header>
 			{readFailure}
 
@@ -1035,16 +1048,6 @@ export function StrategyStudioPage({
 							</div>
 						</div>
 					</section>
-				)}
-
-				{validation.notice}
-				{runningKind !== null && (
-					<div role="status" className="flex items-center gap-2 px-3 py-1.5 text-sm">
-						{runningKind === "fast" ? "正在准备并等待 Track 1 初筛" : "正在准备 Track 2 终验"}
-						<Button size="xs" variant="outline" onClick={() => abortRef.current?.abort()}>
-							停止等待
-						</Button>
-					</div>
 				)}
 
 				{feedback && (feedback.kind !== "result" || (selected && !isResultStale)) && (

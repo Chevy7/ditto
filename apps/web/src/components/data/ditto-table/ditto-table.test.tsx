@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type ComponentRef, createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cycleSortState, DITTO_TABLE_PRESETS, DittoTable, type DittoTableColumn, loadTableColumnPrefs } from "./index";
 
@@ -337,6 +338,35 @@ describe("DittoTable", () => {
 		const table = screen.getByRole("table", { name: "大表" });
 		expect(within(table).getByText(/样本股1$/)).toBeInTheDocument();
 		expect(within(table).queryByText(/样本股200$/)).toBeNull();
+	});
+
+	it("按键定位排序后处在虚拟窗口外的第 100 行，缺失键不跳到首行", async () => {
+		const ref = createRef<ComponentRef<typeof DittoTable>>();
+		const rows = Array.from({ length: 100 }, (_, index) => ({ id: `trade-${index}`, qty: 100 - index }));
+		const onActiveRowChange = vi.fn();
+		render(
+			<DittoTable
+				ref={ref}
+				tableId="focus-trade"
+				caption="逐笔成交"
+				rows={rows}
+				columns={[{ id: "qty", header: "数量", sortKey: "qty", render: (row) => `${row.qty} 股` }]}
+				getRowKey={(row) => row.id}
+				onActiveRowChange={onActiveRowChange}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /数量/ }));
+		expect(screen.queryByText("100 股")).toBeNull();
+		act(() => {
+			expect(ref.current?.focusRow("trade-0")).toBe(true);
+		});
+		const target = (await screen.findByText("100 股")).closest("tr");
+		await waitFor(() => expect(target).toHaveFocus());
+		expect(target).toHaveAttribute("tabindex", "0");
+		expect(onActiveRowChange).toHaveBeenCalledWith(rows[0], 99);
+		expect(ref.current?.focusRow("missing")).toBe(false);
+		expect(onActiveRowChange).toHaveBeenCalledTimes(1);
+		expect(target).toHaveFocus();
 	});
 
 	it("handles corrupted localStorage, reset-to-preset, and global keyboard navigation", () => {

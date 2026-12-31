@@ -89,7 +89,7 @@ export interface TodayContinueRailProps {
 	) => void;
 }
 
-/** Research and watchlist evidence, followed by data readiness for the active clock. */
+/** Late research and watchlist results must not move the data readiness control. */
 export function TodayContinueRail({
 	historical = false,
 	snapshot,
@@ -141,6 +141,7 @@ export function TodayContinueRail({
 			data-info-unit="today-continue-research"
 			className="flex h-full min-h-0 flex-col bg-(--surface-canvas) text-xs"
 		>
+			{readiness && <div className="shrink-0 border-b border-(--border-subtle)">{readiness}</div>}
 			{historical ? (
 				<section className="space-y-1 border-b border-(--border-subtle) px-4 py-3.5">
 					<h2 className="ditto-sec-title text-(--text-primary)">研究书签 · 历史只读</h2>
@@ -301,7 +302,6 @@ export function TodayContinueRail({
 				)}
 			</section>
 
-			{readiness}
 			{/* Bottom-anchored Wave status bar */}
 			<div className="mt-auto flex items-center justify-between gap-2 border-t border-(--border-subtle) px-4 py-2.5 text-xs">
 				<span className="inline-flex items-center gap-1.5 text-(--text-secondary)">

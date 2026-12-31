@@ -904,6 +904,18 @@ class LakeCatalogStore:
             ).fetchall()
         return self._ingestion_runs(rows)
 
+    def latest_day_write(self, dataset_key: str, day: date) -> IngestionRunRow | None:
+        """Latest completed receipt for this exact day, including unchanged pulls."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """SELECT * FROM ingestion_run
+                WHERE dataset_key=? AND target_date=? AND finished_at IS NOT NULL
+                  AND status IN ('success','degraded') AND rows_fetched > 0
+                ORDER BY finished_at DESC, started_at DESC LIMIT 1""",
+                (dataset_key, day.isoformat()),
+            ).fetchall()
+        return self._ingestion_runs(rows)[0] if rows else None
+
     def signal_day_runs(self, day: date) -> list[IngestionRunRow]:
         """Read all dispatch evidence for a single day, outside the recent-run page."""
         with self._connect(readonly=True) as conn:

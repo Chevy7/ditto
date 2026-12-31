@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatLevelPrice } from "@/lib/format-market";
-import { FRESHNESS_THRESHOLDS, mergedGapRanges } from "./chart-data";
+import { FRESHNESS_THRESHOLDS, formatReadoutTime, mergedGapRanges } from "./chart-data";
 import { useChartTheme } from "./chart-theme";
 import { exportCockpitCsv, exportCockpitPng, exportIfAllowed } from "./cockpit-export";
 import { deriveActiveCandleWindow } from "./cockpit-readout";
@@ -142,7 +142,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				</p>
 			)}
 			<CockpitReadoutToolbar
-				wrapReadouts={pinnedTime !== null || (showRightEndLabels && !showCandleDataWindow)}
+				wrapReadouts={pinnedTime !== null || showRightEndLabels || showCandleDataWindow}
 				chartId={chartId}
 				theme={theme}
 				candleDataWindow={
@@ -168,8 +168,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				subPanes={subPanes}
 				activeReadout={activeReadout}
 				activePriceBar={activePriceBar}
-				asOf={asOf}
-				asOfIsDecisionClock={asOfIsDecisionClock}
+				asOf={asOfIsDecisionClock ? undefined : asOf}
 				stale={stale}
 				gaps={gaps}
 				effectiveScaleMode={effectiveScaleMode}
@@ -291,7 +290,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						);
 					})}
 			</div>
-			<div className="mt-0.5 flex flex-nowrap items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
+			<div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 whitespace-nowrap text-sm text-[var(--color-foreground-secondary)]">
 				<details className="min-w-0 overflow-x-auto">
 					<summary className="cursor-pointer">键盘与鼠标</summary>
 					<p className="whitespace-normal">
@@ -299,6 +298,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 						{onRangeSelect ? "Shift + 拖拽框选区间" : "Shift + 拖拽缩放"} · 双击复位 · 断口表示缺失
 					</p>
 				</details>
+				{asOfIsDecisionClock && asOf && <span className="tabular-nums">业务钟 {formatReadoutTime(asOf.time)}</span>}
 				<a
 					href="https://www.tradingview.com/"
 					target="_blank"

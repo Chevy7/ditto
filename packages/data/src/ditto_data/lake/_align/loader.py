@@ -9,10 +9,12 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.lake_alignment import EventWindowSpec, VintageAlignSpec
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LakeDatasetSpec
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
+from ditto_data.lake.unlock_review import UnlockReview
 
 __all__ = [
     "AlignmentLoadRequest",
@@ -28,6 +30,7 @@ class AlignmentLoadRequest:
 
     years: tuple[int, ...] | None
     target_partitions: Sequence[str]
+    clock: QueryClock
     start_date: date | None = None
     end_date: date | None = None
     instrument_ids: Sequence[int] | None = None
@@ -226,25 +229,27 @@ def load_raw_for_alignment(
     cache: LakeHotCache,
     spec: LakeDatasetSpec,
     req: AlignmentLoadRequest,
-) -> pl.DataFrame:
+) -> tuple[pl.DataFrame, UnlockReview | None]:
     """Load raw partitions via cold projection pushdown or locked hot cache."""
     hot_partitions = set(cache.hot_partition_keys(spec.dataset_key))
     touches_cold = spec.partitioned_by_year and any(
         part not in hot_partitions for part in req.target_partitions
     )
     if touches_cold:
-        return _scan_cold_partitions(cache, spec, req)
+        return _scan_cold_partitions(cache, spec, req), None
 
-    frame = cache.get_dataset(spec.dataset_key, years=req.years)
+    frame, review = cache.read_snapshot(
+        spec.dataset_key, years=req.years, clock=req.clock
+    )
     if frame.is_empty():
-        return frame
+        return frame, review
     if req.instrument_ids is not None and "instrument_id" in frame.columns:
         valid_ids = _valid_instrument_ids(req.instrument_ids)
         if not valid_ids:
-            return frame.head(0)
+            return frame.head(0), None
         frame = frame.filter(pl.col("instrument_id").is_in(valid_ids))
         if frame.is_empty():
-            return frame
+            return frame, review
     if (
         spec.quarantine_column is not None
         and not req.include_quarantined
@@ -254,4 +259,4 @@ def load_raw_for_alignment(
             pl.col(spec.quarantine_column).is_null()
             | (pl.col(spec.quarantine_column) != "SUSPECT_JUMP")
         )
-    return frame
+    return frame, review

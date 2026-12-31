@@ -47,6 +47,18 @@ function wrapper(client = new QueryClient({ defaultOptions: { queries: { retry: 
 	);
 }
 
+function recordOverviewAndHeatmap() {
+	const calls: string[] = [];
+	const record = ({ request }: { request: Request }) => {
+		const url = new URL(request.url);
+		if (url.searchParams.has("projection") || url.pathname.endsWith("/industry-heatmap")) {
+			calls.push(`${url.pathname.split("/").at(-1)}/${url.searchParams.get("projection") ?? "full"}`);
+		}
+	};
+	server.events.on("request:start", record);
+	return { calls, stop: () => server.events.removeListener("request:start", record) };
+}
+
 describe("MarketsPage v2 three views, public evidence boundary & server-side catalog summary", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -251,14 +263,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		expect(screen.queryByText(/共 2 个行业/)).toBeNull();
 	});
 	it("skips abandoned overview work on immediate drill-down and still reads the selected detail", async () => {
-		const calls: string[] = [];
-		const record = ({ request }: { request: Request }) => {
-			const url = new URL(request.url);
-			if (url.searchParams.has("projection") || url.pathname.endsWith("/industry-heatmap")) {
-				calls.push(`${url.pathname.split("/").at(-1)}/${url.searchParams.get("projection") ?? "full"}`);
-			}
-		};
-		server.events.on("request:start", record);
+		const { calls, stop } = recordOverviewAndHeatmap();
 		vi.useFakeTimers();
 		try {
 			render(<MarketsPage />, { wrapper: wrapper() });
@@ -270,7 +275,66 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			expect(calls).toEqual(["industry-heatmap/full"]);
 		} finally {
 			vi.useRealTimers();
-			server.events.removeListener("request:start", record);
+			stop();
+		}
+	});
+	it.each(["industry", "overview"])("prioritizes the initial breadth read without blocking %s", async (view) => {
+		const { calls, stop } = recordOverviewAndHeatmap();
+		let release = () => {};
+		const hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		server.use(
+			http.get("/api/v1/markets/industry-heatmap", async ({ request }) => {
+				if (new URL(request.url).searchParams.get("projection") === "overview") await hold;
+			}),
+		);
+		vi.useFakeTimers();
+		try {
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await act(async () => vi.advanceTimersByTimeAsync(100));
+			expect(calls).toEqual(["industry-heatmap/overview"]);
+			if (view === "industry") fireEvent.click(screen.getByTestId("markets-view-tab-industry"));
+			await act(async () => vi.advanceTimersByTimeAsync(500));
+			if (view === "industry") {
+				expect(calls).toEqual(["industry-heatmap/overview", "industry-heatmap/full"]);
+				expect(screen.getByTestId("industry-area-amount")).toBeVisible();
+			} else {
+				expect(calls.toSorted()).toEqual([
+					"etf-rotation/overview",
+					"industry-heatmap/overview",
+					"macro-quadrants/overview",
+				]);
+			}
+		} finally {
+			release();
+			vi.useRealTimers();
+			stop();
+		}
+	});
+	it("starts overview scans only once the document becomes visible", async () => {
+		const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+		const { calls, stop } = recordOverviewAndHeatmap();
+		vi.useFakeTimers();
+		try {
+			render(<MarketsPage />, { wrapper: wrapper() });
+			await act(async () => vi.advanceTimersByTimeAsync(500));
+			expect(calls).toEqual([]);
+			visibility.mockReturnValue("visible");
+			act(() => {
+				document.dispatchEvent(new Event("visibilitychange"));
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(100));
+			await act(async () => vi.advanceTimersByTimeAsync(10));
+			expect(calls.toSorted()).toEqual([
+				"etf-rotation/overview",
+				"industry-heatmap/overview",
+				"macro-quadrants/overview",
+			]);
+		} finally {
+			visibility.mockRestore();
+			vi.useRealTimers();
+			stop();
 		}
 	});
 	it("opens only the three projections and caches each separately from its detail", async () => {
@@ -294,6 +358,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 			const user = userEvent.setup();
 			render(<MarketsPage />, { wrapper: wrapper() });
 			await screen.findByText(/共 2 个行业/);
+			expect(await screen.findByRole("link", { name: "沪深300ETF" })).toBeVisible();
 			const surfaces = ["macro-quadrants", "industry-heatmap", "etf-rotation"];
 			const summary = surfaces.map((s) => `${s}/overview/2026-12-25/POST_CLOSE`);
 			expect(calls.toSorted()).toEqual(summary.toSorted());

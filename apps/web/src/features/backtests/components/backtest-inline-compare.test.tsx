@@ -10,9 +10,11 @@ import { useInlineComparison } from "../hooks/use-report-comparison";
 import type { BacktestRun } from "../types";
 import { type BacktestInlineCompareProps, BacktestInlineCompare as InlineChart } from "./backtest-inline-compare";
 
-function BacktestInlineCompare(props: Omit<BacktestInlineCompareProps, "caliber">) {
+function BacktestInlineCompare(
+	props: Omit<BacktestInlineCompareProps, "caliber" | "slotOrder"> & { slotOrder?: readonly string[] },
+) {
 	const caliber = useInlineComparison(props.runs);
-	return <InlineChart {...props} caliber={caliber} />;
+	return <InlineChart {...props} slotOrder={props.slotOrder ?? props.runs.map((r) => r.runId)} caliber={caliber} />;
 }
 
 function makeWrapper() {
@@ -233,6 +235,7 @@ describe("BacktestInlineCompare", () => {
 		const runs = [RUN_A, RUN_B, { ...RUN_A, runId: "run-third" }];
 		const chart = (members: readonly string[]) => (
 			<InlineChart
+				slotOrder={runs.map((r) => r.runId)}
 				runs={runs}
 				caliber={{ state: "ready", members, notice: "" }}
 				pinnedDate={null}
@@ -277,6 +280,7 @@ describe("BacktestInlineCompare", () => {
 		const onPinnedDateChange = vi.fn();
 		const { rerender } = render(
 			<BacktestInlineCompare
+				slotOrder={[RUN_B.runId, RUN_A.runId]}
 				runs={[RUN_A, RUN_B]}
 				pinnedDate={null}
 				onPinnedDateChange={onPinnedDateChange}
@@ -287,6 +291,9 @@ describe("BacktestInlineCompare", () => {
 
 		const delta = await screen.findByTestId("backtest-inline-anchor-delta");
 		expect(delta).toHaveTextContent("2026-01-07");
+		const chart = screen.getByTestId("backtest-inline-compare");
+		expect(chart.querySelector('path[data-series-id="run-inline-a"]')).toHaveAttribute("stroke", "var(--chart-run-2)");
+		expect(chart.querySelector('path[data-series-id="run-inline-b"]')).toHaveAttribute("stroke", "var(--chart-run-1)");
 		expect(screen.queryByTestId("backtest-inline-caliber-warning")).toBeNull();
 		expect(screen.queryByTestId("backtest-inline-caliber-unknown")).toBeNull();
 

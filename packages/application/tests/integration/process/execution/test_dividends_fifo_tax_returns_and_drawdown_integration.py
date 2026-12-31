@@ -1179,6 +1179,23 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
     assert perf_m1.conservation.is_reconciled is True
     assert perf_m1.twr_rate is not None
     assert perf_m1.twr_rate > 0.0
+    (mark,) = perf_m1.ending_valuations
+    assert mark.instrument_id == 101
+    assert mark.close_date == date(2026, 5, 11)
+    assert mark.close_price == Decimal("22.0000")
+    for cutoff, used, price in (
+        (date(2026, 5, 10), date(2026, 5, 8), Decimal("21.0000")),
+        (date(2026, 5, 3), None, None),
+    ):
+        earlier = trust_svc.get_performance_summary(
+            account_id="manual-1",
+            start_date=date(2026, 5, 4),
+            end_date=date(2026, 5, 11),
+            valuation_end_date=cutoff,
+        )
+        (position,) = earlier.ending_valuations
+        assert (position.close_date, position.close_price) == (used, price)
+        assert position.market_value < mark.market_value
 
     # flow_position=None on m2 DEPOSIT MUST fail closed (twr_rate is None)
     perf_m2 = trust_svc.get_performance_summary(
@@ -1186,6 +1203,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
         start_date=date(2026, 5, 4),
         end_date=date(2026, 5, 11),
     )
+    assert perf_m2.ending_valuations == ()
     assert perf_m2.twr_rate is None
     assert perf_m2.conservation.is_reconciled is True
 
@@ -1195,6 +1213,7 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
         start_date=date(2026, 5, 4),
         end_date=date(2026, 5, 11),
     )
+    assert perf_all.ending_valuations == perf_m1.ending_valuations
     assert perf_all.account_id == "ALL_MANUAL"
     assert perf_all.conservation.is_reconciled is True
     assert perf_all.conservation.residual == Decimal("0.00")

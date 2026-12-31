@@ -6,7 +6,7 @@ import {
 	createRouter,
 	RouterProvider,
 } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -199,7 +199,7 @@ describe("BacktestPage governed workspace", () => {
 	beforeEach(() => {
 		registerHandlers();
 		sessionStorage.clear();
-		useBacktestComparison.setState({ runIds: [], pair: null, pinnedDate: null, error: null });
+		useBacktestComparison.setState({ runIds: [], pair: null, pinnedDate: null, interval: null, error: null });
 	});
 
 	it.each([
@@ -303,19 +303,82 @@ describe("BacktestPage governed workspace", () => {
 		expect(screen.getByTestId("backtest-temporal-layers-strip")).toHaveTextContent("未固定");
 	});
 
-	it("does not borrow a pin from another pair or an independently reopened judgment", async () => {
+	it("restores the selected six-day window, direction and pin after a historical visit", async () => {
+		const clock = useQueryClockStore.getState();
+		clock.setLiveBoundary("2026-06-05", "POST_CLOSE");
+		const history = comparisonStoreFor("2026-05-11:PRE_OPEN");
+		history.setState({ runIds: ["bt-a", "bt-b"], pair: null, pinnedDate: null, interval: null });
+		loadCatalogMembers();
+		// N3 的两条原序列各留一日边界，05-11 至 05-18 的收益差不能由全窗替代。
+		const days = ["08", "11", "12", "13", "14", "15", "18", "19"].map((d) => `2026-05-${d}`);
+		const coverage = {
+			actual_start_date: days[0],
+			actual_end_date: days.at(-1),
+			planned_sessions: days,
+			terminal_status: "completed",
+		};
+		server.use(
+			http.get("/api/v1/backtests/runs/:id/report", ({ params }) =>
+				HttpResponse.json({ data: { ...REPORT, run_id: params["id"], coverage } }),
+			),
+			http.get("/api/v1/backtests/runs/:id/nav", ({ params }) => {
+				const nav =
+					params["id"] === "bt-b"
+						? [1014070, 1022892, 1024631, 1029447, 1031197, 1036044, 1037805, 1040088]
+						: [1014070, 1016301, 1015488, 1017722, 1016908, 1019145, 1018330, 1020570];
+				return HttpResponse.json({ data: days.map((trade_date, i) => ({ trade_date, nav: nav[i] })) });
+			}),
+		);
+		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
+		const windowFields = () => within(screen.getByRole("region", { name: "共同区间收益" }));
+		try {
+			await screen.findByTestId("full-period-decision");
+			fireEvent.change(windowFields().getByLabelText("开始"), { target: { value: "2026-05-11" } });
+			fireEvent.change(windowFields().getByLabelText("结束"), { target: { value: "2026-05-18" } });
+			fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2026-05-11" } });
+			fireEvent.change(screen.getByTestId("compare-baseline-select"), { target: { value: "bt-b" } });
+			fireEvent.click(screen.getByRole("button", { name: "移出对比" }));
+			await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("−1.2583"));
+			expect(windowFields().getByText(/· 6 个交易日/)).toBeVisible();
+			act(() => clock.enterHistorical("2026-05-11", "PRE_OPEN"));
+			expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-b − bt-a");
+			expect(windowFields().getByLabelText("开始")).toHaveValue("");
+			fireEvent.change(windowFields().getByLabelText("结束"), { target: { value: "2026-05-12" } });
+			act(() => clock.returnToLive());
+			expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("bt-a − bt-b");
+			expect(screen.getByTestId("pinned-date-input")).toHaveValue("2026-05-11");
+			expect(windowFields().getByLabelText("开始")).toHaveValue("2026-05-11");
+			expect(windowFields().getByLabelText("结束")).toHaveValue("2026-05-18");
+			expect(windowFields().getByText(/· 6 个交易日/)).toBeVisible();
+			expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("−1.2583");
+			expect(screen.getByTestId("research-judgment-section")).toHaveTextContent("2026-05-11 → 2026-05-18");
+		} finally {
+			view.unmount();
+			history.setState({ runIds: [], pair: null, pinnedDate: null, interval: null });
+			clock.reset();
+		}
+	});
+
+	it("does not borrow dates from another pair, a stale catalog link or an independently reopened judgment", async () => {
 		const user = userEvent.setup();
 		loadCatalogMembers().selectPair("bt-live-001", "bt-b");
 		const view = render(<BacktestPage routeSearch={catalogRoute} />, { wrapper });
 		await screen.findByTestId("full-period-decision");
 		await user.click(screen.getByRole("button", { name: "下一交易日" }));
-		view.rerender(<BacktestPage routeSearch={{ ...catalogRoute, judgmentId: "j", pinnedDate: "2025-12-31" }} />);
+		fireEvent.change(screen.getByLabelText("开始"), { target: { value: "2025-01-02" } });
+		const saved = { ...catalogRoute, from: "2025-01-03", to: "2025-12-31", pinnedDate: "2025-12-31" };
+		view.rerender(<BacktestPage routeSearch={{ ...saved, judgmentId: "j" }} />);
 		expect(await screen.findByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-12-31");
+		expect(screen.getByLabelText("开始")).toHaveValue("2025-01-03");
+		fireEvent.change(screen.getByLabelText("开始"), { target: { value: "2025-01-06" } });
 		await user.click(screen.getByRole("button", { name: "清除" }));
-		view.rerender(<BacktestPage routeSearch={catalogRoute} />);
+		view.rerender(<BacktestPage routeSearch={saved} />);
 		expect(await screen.findByTestId("toggle-pinned-day-trades")).toHaveTextContent("2025-01-02");
+		expect(screen.getByLabelText("开始")).toHaveValue("2025-01-02");
+		expect(screen.getByLabelText("结束")).toHaveValue("");
 		await user.selectOptions(screen.getByTestId("compare-baseline-select"), "bt-a");
 		expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
+		expect(screen.getByLabelText("开始")).toHaveValue("");
 	});
 
 	it("blocks an automatic judgment until both reports are available and keeps the draft through retry", async () => {

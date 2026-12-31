@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: e0e772d3da2af6a4bcbfb4de762a49e49c32538cfad5d385207b7665cb63c6ba
+ * Schema SHA-256: 08029c283875736048f09bc2ea0fce56a47a0e6d2d2c4740461832d7c126068b
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6479,6 +6479,10 @@ export interface components {
              * Format: date
              */
             end_date: string;
+            /** Ending Ledger Hash */
+            ending_ledger_hash: string;
+            /** Ending Valuations */
+            ending_valuations: components["schemas"]["EndingPositionValuationResponse"][];
             /** Ledger Hash */
             ledger_hash: string;
             /** Mwr Xirr Rate */
@@ -11545,6 +11549,20 @@ export interface components {
             revenue?: number | null;
             /** Summary */
             summary?: string | null;
+        };
+        /**
+         * EndingPositionValuationResponse
+         * @description End position value. Missing close date and price indicate cost valuation.
+         */
+        EndingPositionValuationResponse: {
+            /** Close Date */
+            close_date: string | null;
+            /** Close Price */
+            close_price: string | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Market Value */
+            market_value: string;
         };
         /**
          * ErpBandPointResponse

@@ -37,6 +37,8 @@ class _FakeTrustService:
         eff_start = start_date or date(2026, 5, 1)
         return AccountPerformanceSummary(
             valuation_end_date=valuation_end_date,
+            ending_ledger_hash="b" * 64,
+            ending_valuations=(),
             data_generation=2,
             ledger_hash="a" * 64,
             account_id=account_id,
@@ -123,6 +125,8 @@ def test_account_performance_summary_and_pending_ca_routes() -> None:
         data = r_perf.json()["data"]
         assert data["twr_rate"] == pytest.approx(0.0842)
         assert data["mwr_xirr_rate"] == pytest.approx(0.215)
+        assert data["ending_ledger_hash"] == "b" * 64
+        assert data["ending_valuations"] == []
         assert data["conservation"]["residual"] == "0.00"
         assert data["conservation"]["is_reconciled"] is True
 

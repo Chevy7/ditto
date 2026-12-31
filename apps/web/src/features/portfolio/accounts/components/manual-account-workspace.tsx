@@ -26,6 +26,7 @@ import {
 	reverseManualAccountEvent,
 } from "../../api/manual-accounts";
 import { type ManualPostingOutcome, usePostingFeedback } from "../hooks/use-posting-feedback";
+import { manualCostEquation, type PositionPricing } from "../model/account-trust-view-model";
 import {
 	consolidatedManualRiskQueryOptions,
 	manualLedgerQueryOptions,
@@ -78,6 +79,9 @@ function newReversalIdempotencyKey(): string {
 }
 
 interface WorkspaceProps {
+	readonly pricedSnapshot?:
+		| { readonly snapshot: ManualAccountLedger["snapshot"]; readonly pricing: PositionPricing }
+		| undefined;
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
 	readonly initialOnboarding?: boolean | undefined;
@@ -107,6 +111,7 @@ export function ManualAccountWorkspace(props: WorkspaceProps) {
 }
 
 function AccountSession({
+	pricedSnapshot,
 	initialImport,
 	onOpenImport,
 	accountId,
@@ -589,9 +594,9 @@ function AccountSession({
 				<div
 					role="alert"
 					data-testid="manual-valuation-incomplete-banner"
-					className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
+					className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) px-3 py-1 text-sm font-tabular text-(--status-warn-fg)"
 				>
-					账本总额按持仓成本占位，未按行情估值。七项期末优先采用可得收盘价，金额可能不同。
+					<strong>{manualCostEquation(snapshot) ?? "持仓成本合计待核"}</strong> · 账本未按行情估值，七项期末优先用收盘价
 				</div>
 			)}
 
@@ -614,6 +619,8 @@ function AccountSession({
 				</p>
 			)}
 			<PositionsTable
+				historicalCutoff={historical ? `${effectiveAsOf} ${clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}` : null}
+				pricing={pricedSnapshot?.snapshot === snapshot ? pricedSnapshot.pricing : undefined}
 				labels={labels}
 				snapshot={snapshot}
 				liveQuotes={liveQuotes.quoteByInstrumentId}

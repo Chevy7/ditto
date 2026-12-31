@@ -106,6 +106,7 @@ export function SignalBatchSimulationPanel({
 		focusRows,
 		cashOrigin,
 		executionScope,
+		includedCount,
 		after,
 		scope,
 		rows,
@@ -417,7 +418,7 @@ export function SignalBatchSimulationPanel({
 								: []),
 							{
 								id: "full-batch",
-								label: `${executionScope} · ${selectedCount} 笔`,
+								label: `${executionScope} · 计入 ${includedCount} 笔`,
 								cashAfter: simulation.full_batch_cash,
 							},
 							...rows.map(({ signalId, ...row }) => ({

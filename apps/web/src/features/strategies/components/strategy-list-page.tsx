@@ -7,6 +7,7 @@ import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { stepSelect } from "@/components/ui/select-navigation";
 import {
 	type ResearchStudyDraftResponse,
 	STUDY_SCOPE_LABELS,
@@ -376,8 +377,9 @@ export function StrategyListPage() {
 													className="h-7 max-w-full rounded-(--radius-2) border border-(--border-default) bg-(--surface-canvas) px-2"
 													value={selectedStrategy?.strategy_id ?? ""}
 													onChange={(event) => setWorkspaceStrategyId(event.currentTarget.value)}
+													onKeyDown={(event) => stepSelect(event, setWorkspaceStrategyId)}
 												>
-													<option value="">选择工作室 · 可直接从月份回看</option>
+													<option value="">↑↓ 选择工作室 · 也可从月份回看</option>
 													{rows.map((row) => (
 														<option key={row.strategy_id} value={row.strategy_id}>
 															{row.name} v{row.version} · 前 {row.alpha.top_k} 名 · 进 {row.allocation.enter_rank} 退{" "}

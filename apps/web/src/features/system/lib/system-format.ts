@@ -1,16 +1,21 @@
 import { readDataHealthOutlook, type SystemDataHealth } from "../api/system";
 
-export function formatReadinessDetail(
+export function formatReadinessCutoff(
 	clock: SystemDataHealth["current_clock"],
 	item: NonNullable<SystemDataHealth["use_readiness"]>[number],
 ) {
 	const through = item.latest_available_date;
-	const cutoff =
-		through && (through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE"))
-			? `可用至 ${through}`
-			: "截止待核";
+	return through && (through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE"))
+		? `可用至 ${through}`
+		: "截止待核";
+}
+
+export function formatReadinessDetail(
+	clock: SystemDataHealth["current_clock"],
+	item: NonNullable<SystemDataHealth["use_readiness"]>[number],
+) {
 	return [
-		cutoff,
+		formatReadinessCutoff(clock, item),
 		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.join("、")}` : null,
 		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.join("、")}` : null,
 	]

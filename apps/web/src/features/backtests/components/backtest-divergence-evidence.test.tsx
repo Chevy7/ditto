@@ -51,6 +51,69 @@ describe("Stage N3C Backtest Compare Divergence, Real-Calendar Gap Breaking, Sav
 		expect(segments[2]).toBe("M 160 38 L 170 35");
 	});
 
+	it.each([
+		{ baseline: 1, variant: 4, first: "基线", fourth: "变体" },
+		{ baseline: 4, variant: 1, first: "变体", fourth: "基线" },
+	])("distinguishes both solid curves with #$baseline as baseline", async ({ baseline, variant, first, fourth }) => {
+		renderWithQuery(
+			<BacktestDivergencePanel
+				slots={{ baseline: baseline - 1, variant: variant - 1 }}
+				baselineRunId={`bt-${baseline}`}
+				variantRunId={`bt-${variant}`}
+				activeSubTab="compare"
+				cursorDate="2026-06-12"
+				zoomStart="2026-06-12"
+				zoomEnd="2026-06-15"
+				onJumpToDate={vi.fn()}
+				onApplyEvidence={vi.fn()}
+			/>,
+		);
+
+		await screen.findByTestId("divergence-same-day-diff");
+		expect(screen.getByText(`○ 实线 · ${first} bt-1`)).toBeVisible();
+		expect(screen.getByText(`□ 实线 · ${fourth} bt-4`)).toBeVisible();
+		for (const window of ["overview", "zoom"]) {
+			const plot = screen.getByTestId(`divergence-real-calendar-${window}`);
+			expect(plot.querySelector('circle[stroke="var(--chart-run-1)"]')).toBeVisible();
+			expect(plot.querySelector('rect[stroke="var(--chart-run-4)"]')).toBeVisible();
+			for (const slot of [1, 4]) {
+				const line = plot.querySelector(`path[stroke="var(--chart-run-${slot})"]`);
+				expect(line).toBeVisible();
+				expect(line).not.toHaveAttribute("stroke-dasharray");
+			}
+		}
+	});
+
+	it("marks the eighth slot even in a single-day zoom and preserves keyboard date selection", async () => {
+		const user = userEvent.setup();
+		const onJumpToDate = vi.fn();
+		renderWithQuery(
+			<BacktestDivergencePanel
+				slots={{ baseline: 4, variant: 7 }}
+				baselineRunId="bt-5"
+				variantRunId="bt-8"
+				activeSubTab="compare"
+				cursorDate="2026-06-12"
+				zoomStart="2026-06-12"
+				zoomEnd="2026-06-12"
+				onJumpToDate={onJumpToDate}
+				onApplyEvidence={vi.fn()}
+			/>,
+		);
+
+		expect(await screen.findByText("△ 虚线 · 变体 bt-8")).toBeVisible();
+		expect(screen.getByText("□ 虚线 · 基线 bt-5")).toBeVisible();
+		const zoom = screen.getByTestId("divergence-real-calendar-zoom");
+		expect(zoom.querySelectorAll('polygon[stroke="var(--chart-run-8)"]')).toHaveLength(1);
+		expect(zoom.querySelectorAll('rect[stroke="var(--chart-run-5)"]')).toHaveLength(1);
+		const overview = screen.getByRole("slider", { name: /全期真实历日/ });
+		expect(overview.querySelector('path[stroke="var(--chart-run-8)"]')).toHaveAttribute("stroke-dasharray", "5 2");
+		overview.focus();
+		await user.keyboard("{ArrowRight}");
+		expect(onJumpToDate).toHaveBeenCalledWith("2026-06-15");
+		expect(overview).toHaveFocus();
+	});
+
 	it("renders first divergence day separating D0 vs post-5d impact, 4-item cost table, hatched missing-benchmark regions & saves/reopens comparison evidence", async () => {
 		const user = userEvent.setup();
 		const onApplyEvidence = vi.fn();
@@ -92,6 +155,7 @@ describe("Stage N3C Backtest Compare Divergence, Real-Calendar Gap Breaking, Sav
 
 		renderWithQuery(
 			<BacktestDivergencePanel
+				slots={{ baseline: 2, variant: 0 }}
 				baselineRunId="bt-001"
 				variantRunId="bt-002"
 				activeSubTab="compare"
@@ -123,9 +187,16 @@ describe("Stage N3C Backtest Compare Divergence, Real-Calendar Gap Breaking, Sav
 		expect(costTable).toHaveTextContent("过户费");
 		expect(costTable).toHaveTextContent("滑点");
 
-		// Linked full-period overview + fixed zoom window + hatched missing-benchmark region
-		expect(screen.getByTestId("divergence-real-calendar-overview")).toBeInTheDocument();
-		expect(screen.getByTestId("divergence-real-calendar-zoom")).toBeInTheDocument();
+		// Swapping roles and a third run must not repaint either series in the local charts.
+		expect(screen.getByText("点线 · 基线 bt-001")).toBeVisible();
+		expect(screen.getByText("实线 · 变体 bt-002")).toBeVisible();
+		for (const window of ["overview", "zoom"]) {
+			const plot = screen.getByTestId(`divergence-real-calendar-${window}`);
+			expect(plot.querySelector('path[stroke="var(--chart-run-3)"]')).toHaveAttribute("stroke-dasharray", "1.5 2");
+			const variant = plot.querySelector('path[stroke="var(--chart-run-1)"]');
+			expect(variant).toBeInTheDocument();
+			expect(variant).not.toHaveAttribute("stroke-dasharray");
+		}
 		expect(screen.getByTestId("divergence-real-calendar-overview-hatch-0")).toBeInTheDocument();
 		expect(screen.getByTestId("divergence-real-calendar-zoom-hatch-0")).toBeInTheDocument();
 

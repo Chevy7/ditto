@@ -531,6 +531,40 @@ def test_partial_etf_upsert_preserves_existing_profile_and_nav_lag_days(
 
 
 @pytest.mark.integration
+def test_etf_rotation_reuses_current_master_rows_and_observes_external_writes(
+    tmp_path: Path,
+) -> None:
+    store = ReferenceStore(tmp_path)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                200003, "513101.SH", "513101", "旧ETF", "etf", "SSE", is_active=False
+            ),
+            InstrumentMasterRow(200002, "513100.SH", "513100", "纳指ETF", "etf", "SSE"),
+            InstrumentMasterRow(1, "600001.SH", "600001", "股票", "stock", "SSE"),
+        ]
+    )
+    store.upsert_etf_profiles([ETFProfileRow(200002, "qdii", 0, 0.20, 2)])
+    cold = store.list_instruments(asset_class="etf")
+    assert [row.instrument_id for row in cold] == [200002, 200003]
+    assert [row.nav_lag_days for row in cold] == [2, None]
+    first = store.get_instrument(200002)
+    warm = store.list_instruments(asset_class="etf")
+    assert warm == cold
+    assert warm[0] is first
+    assert store.list_instruments(asset_class="etf", is_active=True) == warm[:1]
+    assert store.list_instruments(asset_class="etf", limit=1, offset=1) == warm[1:]
+    assert store.list_instruments(asset_class="etf", instrument_ids=[]) == []
+    assert store.list_instruments(asset_class="etf", search="旧") == warm[1:]
+    assert store.list_instruments(asset_class="etf", exchange="SZSE") == []
+
+    ReferenceStore(tmp_path).upsert_etf_profiles(
+        [ETFProfileRow(200002, "qdii", 0, 0.20, 1)]
+    )
+    assert store.list_instruments(asset_class="etf")[0].nav_lag_days == 1
+
+
+@pytest.mark.integration
 def test_register_instruments_fails_closed_on_null_or_blank_fields(
     tmp_path: Path,
 ) -> None:

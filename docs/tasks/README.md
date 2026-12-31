@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列**　2026-12-30 复核。维护者只看 [local-227 统一签收](tickets/local-227.md#统一签收)，解禁单分区已于 05:21 临时止写，存量仍不可信。Codex 以 [local-240](tickets/local-240.md) 统筹 D7 后续，234、236、238、239 保留各自的证据，235 工具补验独立。历史工程证据按原版保留。
+- **当前队列**　2026-12-31 复核。维护者只看 [local-227 统一签收](tickets/local-227.md#统一签收)，旧根解禁保持止写，新根按本次授权修复、核对并切换。Codex 以 [local-240](tickets/local-240.md) 统筹 D7 后续，234、236、238、239 保留各自的证据，235 工具补验独立。历史工程证据按原版保留。
 - **编号水位**　已使用至 `local-240`，下一张从 **`local-241`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -10,9 +10,9 @@
 
 ## 一、当前活跃主线
 
-**Frontier**　[#193](https://github.com/Chevy7/ditto/pull/193) 已合入 `a4cec8a1f`。[local-240 剩余问题修复计划](tickets/local-240.md#剩余问题修复计划)承接[56 项复核](../runbooks/local-240/repair.md#逐项复核)。43 项通过，B08、B09、H51 失败，另 10 项待证。[后续代码修复与限制](../runbooks/local-240/focus.md)记录解禁新增 6 个暂停日、校验峰值、市场耗时和工作台复测。正式更正、旧报告修改、切版、跟跑与发布继续暂缓，分项由 [227](tickets/local-227.md#统一签收) 决定。
+**Frontier**　[#198](https://github.com/Chevy7/ditto/pull/198) 后的验证见[切换与复评](tickets/local-240.md#切换与复评)。以下为原始基线。[#193](https://github.com/Chevy7/ditto/pull/193) 已合入 `a4cec8a1f`。[local-240 剩余问题修复计划](tickets/local-240.md#剩余问题修复计划)承接[56 项复核](../runbooks/local-240/repair.md#逐项复核)。43 项通过，B08、B09、H51 失败，另 10 项待证。[后续代码修复与限制](../runbooks/local-240/focus.md)记录解禁新增 6 个暂停日、校验峰值、市场耗时和工作台复测。正式更正、旧报告修改、切版、跟跑与发布继续暂缓，分项由 [227](tickets/local-227.md#统一签收) 决定。
 
-**已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。未授权写正式库、改旧报告、切版、跟跑或发版。
+**已决**　优先查当前持仓、自选和仍在用的报告，同时只读盘点全历史影响，按[统一签收中的排查顺序](tickets/local-227.md#统一签收)分批处理。资金和回测一致性是硬要求。性能复验并行，2 秒和 200 毫秒按建议预算追踪，不增加跟跑门槛。ZCode、Antigravity 等自然使用时补验，不阻塞产品。已授权[正式解禁更正和本机部署](tickets/local-240.md#切换与复评)。旧报告、跟跑和发版另议。
 
 **#186 合入时的核对**　[#186](https://github.com/Chevy7/ditto/pull/186) 已将 [238](tickets/local-238.md) 和 [239](tickets/local-239.md) 合入 `fe8d6d52d`。送审提交 `0cb55605c` 和合入提交的文件树相同，主干 [CI](https://github.com/Chevy7/ditto/actions/runs/52398584085) 和 [Deep CI](https://github.com/Chevy7/ditto/actions/runs/52398584128) 通过。两项均完成程序修复及隔离验证。
 
@@ -25,8 +25,8 @@
 | 票号 | 工作 | 标签 / 当前状态 | 下一步或留证 |
 | --- | --- | --- | --- |
 | [local-227](tickets/local-227.md#统一签收) | **唯一维护者签收** | `ready-for-human` · 暂缓 | 条件满足时分阶段确认正式更正、切版、真实账户与策略、首见及最终裁决。发版另行决定。 |
-| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | [#194 后十三项复核](../runbooks/local-240/recheck.md)按[原验收表](tickets/local-240.md#十三项验收表)分列。正式更正键为零，解禁维持止写，暂无本人签收项。 |
-| [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。正式更正与重读待授权。 |
+| [local-240](tickets/local-240.md) | **D7 后的日用签收与六维满分** | `ready-for-agent` | [#194 后十三项复核](../runbooks/local-240/recheck.md)按[原验收表](tickets/local-240.md#十三项验收表)分列。[更正和部署](../runbooks/local-240/cutover.md)已获授权，旧根解禁保持保护，暂无本人签收项。 |
+| [local-239](tickets/local-239.md) | **解禁股数和风险画像** | `ready-for-agent` · 隔离重建仍降级 | 按 240 的 06–14 核[全历史隔离重建](../runbooks/local-236/reconstruction.md)及[恢复](../runbooks/share-unlock-recovery.md)。必要的正式更正及上线读回已授权，旧报告重算与另项复验仍待授权。 |
 | [local-238](tickets/local-238.md) | **同一终验报告的试验次数** | `ready-for-agent` · 交错与统计复算通过 | D7 同版交错及复读已验，两段共用单次登记结果。240 的 41–42 随计时复核试验次数。 |
 | [local-236](tickets/local-236.md#主干复验) | **V15 首屏、证据与恢复** | `ready-for-agent` · #185 已合入 | [D7 差异复验](../runbooks/local-236/README.md)未达线，原题继续适用。240 的 15–39 补缺口，47–52 做同版独立复评。 |
 | [local-234](tickets/local-234.md#并行复验) | **性能、异常恢复与来源** | `ready-for-agent` · 不单独阻塞跟跑 | #180、#181、#183、#184 合入，已复核 [32 项交接](../runbooks/local-234/matrix.md)。按[分段复验](../runbooks/local-236/performance.md)和 240 的 40–46 追终验等待、ETF 中止、重载与来源差异。 |

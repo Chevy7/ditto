@@ -7,8 +7,8 @@ import {
 	useTable,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -31,7 +31,13 @@ export interface DittoTableColumn<T> {
 	readonly render: (row: T, index: number) => ReactNode;
 }
 
+interface DittoTableHandle {
+	/** True schedules focus for a matching row in the current sort order. Missing keys leave selection unchanged. */
+	focusRow(key: string, mode?: "activate" | "focus-only"): boolean;
+}
+
 export interface DittoTableProps<T> {
+	readonly ref?: Ref<DittoTableHandle> | undefined;
 	readonly tableId: string;
 	readonly caption: string;
 	readonly rows: readonly T[];
@@ -161,6 +167,7 @@ function isInteractiveElement(target: EventTarget | null): boolean {
  * and `sessionStorage` active-row/scroll restoration.
  */
 export function DittoTable<T extends object>({
+	ref,
 	tableId,
 	caption,
 	rows,
@@ -401,14 +408,16 @@ export function DittoTable<T extends object>({
 	}, [tableId, internalActiveKey, scrollTop]);
 
 	const activateIndex = useCallback(
-		(nextIndex: number) => {
+		(nextIndex: number, mode: "activate" | "focus-only" = "activate") => {
 			if (sortedRows.length === 0) return;
 			const clamped = Math.max(0, Math.min(sortedRows.length - 1, nextIndex));
 			const row = sortedRows[clamped];
 			if (!row) return;
 			const key = getRowKey(row);
-			setInternalActiveKey(key);
-			onActiveRowChange?.(row, clamped);
+			if (mode === "activate") {
+				setInternalActiveKey(key);
+				onActiveRowChange?.(row, clamped);
+			}
 			if (shouldVirtualize) {
 				const container = scrollContainerRef.current;
 				const viewportHeight = container?.clientHeight || 540;
@@ -437,6 +446,19 @@ export function DittoTable<T extends object>({
 			});
 		},
 		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, virtualizer, liveRowHeightPx, scrollTop],
+	);
+
+	useImperativeHandle(
+		ref,
+		() => ({
+			focusRow(key, mode) {
+				const index = sortedRows.findIndex((row) => getRowKey(row) === key);
+				if (index < 0) return false;
+				activateIndex(index, mode);
+				return true;
+			},
+		}),
+		[sortedRows, getRowKey, activateIndex],
 	);
 
 	const toggleExpand = useCallback((rowKey: string) => {

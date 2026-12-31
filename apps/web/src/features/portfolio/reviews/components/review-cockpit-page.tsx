@@ -187,6 +187,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			: null;
 
 	const isComparable = Boolean(cockpit?.comparability?.is_comparable && cockpit?.alpha_waterfall);
+	const accountRef = useRef<HTMLSelectElement>(null);
+	const trackRef = useRef<HTMLDivElement>(null);
 	const vetoCoverageText =
 		cockpit?.comparability && cockpit.comparability.veto_total_count > 0
 			? `否决反事实覆盖 ${cockpit.comparability.veto_evaluated_count} / ${cockpit.comparability.veto_total_count}`
@@ -416,6 +418,8 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 
 			<ReviewHeader
 				cockpit={cockpit}
+				accountRef={accountRef}
+				onFocusWaterfall={isComparable && cash ? () => trackRef.current?.focus() : undefined}
 				activeAccountKind={rc.activeAccountKind}
 				effectiveAccountId={rc.effectiveAccountId}
 				allAccountOptions={rc.allAccountOptions}
@@ -537,6 +541,9 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				) : rc.activeTab === "attribution" ? (
 					<ReviewAttributionTab
 						cockpit={cockpit}
+						accountRef={accountRef}
+						trackRef={trackRef}
+						replayOpen={rc.selectedTradeId !== null}
 						isComparable={isComparable}
 						vetoCoverageText={vetoCoverageText}
 						selectedLegId={rc.selectedLegId}

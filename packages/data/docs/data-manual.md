@@ -44,7 +44,9 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **证券身份与上游字段溯源** | **`instrument_id: Int64` + Arrow Field Metadata（`reference.instrument` 唯一主档）** | 所有摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`）并解析 `reference.instrument` 分配的全局唯一 `instrument_id: Int64`；展示用 `ticker` / `name` 由应用与 DTO 边界经 `ReferenceStore` 内存 `O(1)` 快照拼装；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% 血缘 |
 | **板块枚举（`board`）** | **`"main" \| "chinext" \| "star" \| "bse"`** | Tushare `stock_basic.market` 返回中文（`主板`/`中小板`/`创业板`/`科创板`/`CDR`/`北交所`），入湖必须转换为规范英文枚举（含 `300/301/302 → chinext`、`688/689 → star`、`.BJ → bse`） |
 
-**解禁披露**　[`share_float` 来源定义](https://tushare.pro/document/2?doc_id=160)中 `float_share` 已是股，`float_ratio` 乘 0.01。解禁日与公告日两个入口共用字段契约。原字段缺失或空值保留未知，布尔值、无法解析的数值及非有限数拒收。按公告后的下一交易日生效，同一证券、解禁日、持有人和股份类型组成版本链。同一开盘日生效取最新公告，剔除已替代版本后再排撤销。摄取时按证券、公告日、解禁日、持有人和股份类型归组。来源没有独立批次号，同键有多行股数或占比为正时，保留该事件，股数和占比均置为未知。原授予量和当期解除量可能在同键下并列，量不同也无法证明可加。其他户单独保留。按证券和解禁日分别求和，股数或占比任一分量缺失时该项总数未知，合法零保留。大额提示只比较该日占比与 5%，持仓提醒独立。旧来源尺度未经核验时股数和估值不可用，增量混写受阻。见[存量核对与恢复](../../../docs/runbooks/share-unlock-recovery.md)。
+**解禁披露**　[`share_float` 来源定义](https://tushare.pro/document/2?doc_id=160)中 `float_share` 已是股，`float_ratio` 乘 0.01。解禁日与公告日两个入口共用字段契约。原字段缺失或空值保留未知，布尔值、无法解析的数值及非有限数拒收。按公告后的下一交易日生效，同一证券、解禁日、持有人和股份类型组成版本链。同一开盘日生效取最新公告，剔除已替代版本后再排撤销。摄取时按证券、公告日、解禁日、持有人和股份类型归组。来源没有独立批次号，同键有多行股数或占比为正时，保留该事件，股数和占比均置为未知。原授予量和当期解除量可能在同键下并列，量不同也无法证明可加。其他户单独保留。按证券和解禁日分别求和，股数或占比任一分量缺失时该项总数未知，合法零保留。大额提示只比较该日占比与 5%，持仓提醒独立。旧来源尺度未经核验时股数、估值及比例均不可用，增量混写受阻。
+
+对另有来源冲突的证券日，分区回执的 SHA-256 同时覆盖 Parquet 页脚 `ditto.unlock_review`。原始披露数值留在物理分区用于查源。决策查询自复核材料可用且判定生效的业务钟起，量未决时扣留股数和比例，仅分母未决时扣留比例，事件保留。跨期窗口逐决策日生效。日汇总先用该钟可见且活跃的原始记录检查跨公告拆行、原始缺值和合计超限，再隐藏未决数值。日汇总用完整查询结果，含仅在查询时派生的冲突标记 `_unlock_day_disputed`，不可先裁列。例行补拉保留限制和待核水位，只有据实完整重建才可更换复核记录。见[存量核对与恢复](../../../docs/runbooks/share-unlock-recovery.md)。
 
 ---
 
@@ -168,7 +170,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 | `fut_global_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | 非空 `available_date`（`strict > trade_date`）100%，全球 8 连续主力期货（`ES/NQ/YM/GC/SI/HG/CL/BZ`，Yahoo v8），`close` $\ge 99.5\%$ |
 | `fut_index_basis_daily` | 单文件 | `(instrument_id, trade_date)` | `wave1` | 硬依赖 `idx_bar_daily` + `fut_cn_bar_daily` 零重拉派生；`IF/IC/IM/IH` `basis`/`days_to_expiry` 100%（`2010-04-16` 起） |
 | `crypto_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | 非空 `available_date`（`strict > trade_date`）100%，白名单 `BTCUSDT/ETHUSDT/SOLUSDT`（Binance Vision UTC 1d，7d 时效窗，`2017-08-17` 起），`close` 100% |
-| `rate_cn_yield_daily` | 单文件 | `(instrument_id, trade_date)` | `wave1` | 中债 `CN1Y/CN2Y/CN5Y/CN10Y/CN30Y` `yield_rate`（`0..1` 小数）100% |
+| `rate_cn_yield_daily` | 单文件 | `(instrument_id, trade_date)` | `wave1`，同日递补值在 `wave3` 复取 | 中债 `CN1Y/CN2Y/CN5Y/CN10Y/CN30Y` `yield_rate`（`0..1` 小数）100% |
 | `rate_us_yield_daily` | 单文件 | `(instrument_id, trade_date)` | `wave4` | 非空 `available_date` 100%，美债 H.15 `US3M/US2Y/US5Y/US10Y/US30Y` `yield_rate`（`0..1` 小数）100% |
 | `fx_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | 非空 `available_date` 100%，`DXY` + 7 货币对（`TwelveData` 主源 → `Tushare fx_daily` 中间价 → `Yahoo v8` 禁 `CNH=X`），零周末杂波，`close` 100% |
 | `commodity_spot_bar_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | 非空 `available_date` 100%，伦敦金银（`XAUUSD/XAGUSD`）+ 上金所 `sge_daily`（`Au99.99/Au(T+D)/Ag(T+D)`），零周末杂波，`close` 100% |
