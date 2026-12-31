@@ -2032,7 +2032,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const executions = rail.locator('[data-testid^="waterfall-evidence-case-"]');
 		await expect(executions).toHaveCount(2);
 		for (const execution of await executions.all()) {
-			await expect(execution).toContainText(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
+			await expect(execution).toContainText(/\d+ 股 · 买价 ¥[\d.,]+ · (卖价 (¥[\d.,]+|待核)|持仓未平).*回放/);
 			await expect(execution).toBeInViewport({ ratio: 1 });
 		}
 		// A visible replay button alone can hide the bottom of the second trade behind the status bar.
