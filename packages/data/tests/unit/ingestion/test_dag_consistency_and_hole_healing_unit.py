@@ -991,26 +991,12 @@ def test_wave4_preopen_retry_upstream_recovery_empty_retry_and_etf_qdii_lag(
     assert nav_outcome.status == "ready"
 
 
-@pytest.mark.parametrize(
-    ("source", "expected_ids"),
-    [
-        ("eastmoney_carry_forward", [2, 5, 10, 30]),
-        ("chinabond", [1, 2, 5, 10, 30]),
-        ("eastmoney+carry_forward_10y", [1, 2, 5, 10, 30]),
-    ],
-)
-def test_night_wave_replaces_only_same_day_carried_bond_yields(
+def _curve_environment(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    source: str,
-    expected_ids: list[int],
-) -> None:
-    """Four real tenors replace five placeholders but must preserve a real 1Y."""
+) -> tuple[ReferenceStore, LakeCatalogStore, LakePartitionReader, list[int]]:
     store = ReferenceStore(tmp_path)
     catalog = LakeCatalogStore(tmp_path)
-    day, tomorrow = date(2026, 6, 4), date(2026, 6, 5)
-    previous = day - timedelta(days=1)
-    _seed_weekdays(store, previous, tomorrow)
+    _seed_weekdays(store, date(2026, 6, 3), date(2026, 6, 7))
     terms = [1, 2, 5, 10, 30]
     store.upsert_instruments(
         [
@@ -1027,6 +1013,27 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
         ]
     )
     reader = LakePartitionReader(tmp_path / "lake")
+    return store, catalog, reader, terms
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_ids"),
+    [
+        ("eastmoney_carry_forward", [2, 5, 10, 30]),
+        ("chinabond", [1, 2, 5, 10, 30]),
+        ("eastmoney+carry_forward_10y", [1, 2, 5, 10, 30]),
+    ],
+)
+def test_night_wave_replaces_only_same_day_carried_bond_yields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    expected_ids: list[int],
+) -> None:
+    """Four real tenors replace five placeholders but must preserve a real 1Y."""
+    day, tomorrow = date(2026, 6, 4), date(2026, 6, 5)
+    previous = day - timedelta(days=1)
+    store, catalog, reader, terms = _curve_environment(tmp_path)
     calls: list[date] = []
     key = "rate_cn_yield_daily"
     provider = CnBondYieldProvider(provider_mode="eastmoney")
@@ -1122,3 +1129,118 @@ def test_night_wave_replaces_only_same_day_carried_bond_yields(
     assert wm.source == "eastmoney"
     scheduler.run_wave("wave3", target_date=day)
     assert calls == ([day, previous, day, day] if real else [day, day, day])
+
+
+def test_weekend_refresh_retires_fridays_provisional_curve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, catalog, reader, terms = _curve_environment(tmp_path)
+    key = "rate_cn_yield_daily"
+    friday, saturday, sunday = (date(2026, 6, n) for n in (5, 6, 7))
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog, reference_store=store
+    )
+    writer.write_partition(
+        key,
+        pl.DataFrame(
+            {
+                "instrument_id": terms,
+                "trade_date": [friday] * 5,
+                "yield_rate": [0.021] * 5,
+            }
+        ),
+        options=LakeWriteOptions(
+            source="chinabond_carry_forward",
+            run_id="friday",
+            target_date=friday,
+            status="degraded",
+            degraded_reason="no quotes",
+        ),
+    )
+    provider = CnBondYieldProvider(provider_mode="chinabond")
+
+    def published(start_date: date, end_date: date) -> pl.DataFrame:
+        assert start_date == end_date == friday
+        return pl.DataFrame(
+            {
+                "indicator_code": [f"CN_BOND_YIELD_{i}Y" for i in terms],
+                "obs_date": [friday] * len(terms),
+                "value": [0.019] * len(terms),
+            }
+        )
+
+    monkeypatch.setattr(provider, "_fetch_chinabond", published)
+    quotes = build_lake_wave3_handlers(
+        cn_bond_provider=provider,
+        reference_store=store,
+        catalog_store=catalog,
+        lake_reader=reader,
+    )[key]
+
+    def fetch(target: date) -> WaveTaskPayload:
+        batch = quotes(target)
+        return WaveTaskPayload(
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            replace_window=batch.replace_window,
+        )
+
+    scheduler = DataLakeWaveScheduler(
+        reference_store=store,
+        catalog_store=catalog,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={key: fetch},
+    )
+    for requested in (saturday, sunday):
+        result = scheduler.run_date_range(key, start_date=requested, end_date=requested)
+        assert result.status == "success"
+        terms = terms[1:]
+    assert reader.read_partition(key, "all").sort("instrument_id").select(
+        "instrument_id", "trade_date", "yield_rate"
+    ).rows() == [(i, friday, 0.019) for i in (1, 2, 5, 10, 30)]
+    receipt = catalog.latest_day_write(key, friday)
+    assert receipt is not None
+    assert receipt.status == "success"
+    assert catalog.latest_day_write(key, saturday) is None
+    assert catalog.latest_day_write(key, sunday) is None
+
+
+@pytest.mark.parametrize("offsets", [(1,), (-1, 0)])
+def test_curve_rejects_future_or_mixed_session_receipts(
+    tmp_path: Path,
+    offsets: tuple[int, ...],
+) -> None:
+    store, catalog, reader, _ = _curve_environment(tmp_path)
+    key = "rate_cn_yield_daily"
+    day = date(2026, 6, 4)
+
+    def fetch(target: date) -> WaveTaskPayload:
+        return WaveTaskPayload(
+            frame=pl.DataFrame(
+                {
+                    "instrument_id": [10] * len(offsets),
+                    "trade_date": [target + timedelta(days=i) for i in offsets],
+                    "yield_rate": [0.015] * len(offsets),
+                }
+            ),
+            partition_key="all",
+            source="chinabond",
+        )
+
+    scheduler = DataLakeWaveScheduler(
+        reference_store=store,
+        catalog_store=catalog,
+        lake_writer=LakePartitionWriter(
+            lake_root=tmp_path / "lake", catalog_store=catalog, reference_store=store
+        ),
+        lake_reader=reader,
+        task_handlers={key: fetch},
+    )
+    out = scheduler.run_single_dataset(key, target_date=day)
+    assert out.status == "failed"
+    assert "one non-future session" in (out.error_message or "")
+    assert catalog.latest_day_write(key, day) is None
+    assert not reader.list_partitions(key)

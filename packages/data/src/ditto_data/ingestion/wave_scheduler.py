@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal, Protocol, Self
@@ -748,6 +748,21 @@ class DataLakeWaveScheduler:
         partition_key: str,
         options: LakeWriteOptions,
     ) -> LakeWriteReceipt:
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        if spec.wave3_retry_source_suffixes:
+            # Manual weekend pulls can resolve to the preceding open. Both
+            # changed and no-op writes must retire that session's placeholders.
+            days = frame.get_column(spec.date_column).unique()
+            business_day = days.item() if len(days) == 1 else None
+            if (
+                type(business_day) is not date
+                or options.target_date is None
+                or business_day > options.target_date
+            ):
+                raise ValueError(
+                    "Expected one non-future session for a provisional daily batch"
+                )
+            options = replace(options, target_date=business_day)
         return self._writer.write_dataset_frame(
             dataset_key,
             frame,
