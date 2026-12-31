@@ -99,7 +99,7 @@ export function SystemOverviewRight({
 		<div className="flex flex-col divide-y divide-(--border-subtle) text-sm">
 			{/* 1. Selected Wave Inspector */}
 			{selectedWave && evidence && (
-				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-2">
+				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-1.5">
 					<div className="flex items-center justify-between gap-2">
 						<div className="flex items-center gap-2">
 							<h2 className="font-semibold text-(--text-primary)">{selectedWave.label}</h2>
@@ -159,15 +159,13 @@ export function SystemOverviewRight({
 								size="sm"
 							/>
 						</div>
-						<ul className="mt-1.5 space-y-1 font-data tabular-nums text-(--text-secondary)">
+						<ul className="mt-1 grid grid-cols-3 gap-x-2 gap-y-0.5 font-data tabular-nums text-(--text-secondary)">
 							{health.databases.map((db) => (
-								<li key={db.name} className="flex items-center justify-between gap-2">
-									<span className="text-(--text-primary)">
-										{db.name} (v{db.user_version})
+								<li key={db.name} className="flex min-w-0 items-center justify-between gap-1 whitespace-nowrap">
+									<span className="truncate text-(--text-primary)">
+										{db.name} v{db.user_version}
 									</span>
-									<span>
-										{formatMiB(db.size_bytes)} · {db.ok ? "ok" : "err"}
-									</span>
+									<span>{formatMiB(db.size_bytes)}</span>
 								</li>
 							))}
 						</ul>
@@ -176,8 +174,8 @@ export function SystemOverviewRight({
 								data-testid="system-core-backup-outlook"
 								className={
 									backupOutlook.free < backupOutlook.required
-										? "mt-1.5 font-data text-(--status-danger-fg)"
-										: "mt-1.5 font-data text-(--text-tertiary)"
+										? "mt-1 font-data text-(--status-danger-fg)"
+										: "mt-1 font-data text-(--text-tertiary)"
 								}
 							>
 								核心热备预估 {formatMiB(backupOutlook.estimated)} · 需空闲 {formatMiB(backupOutlook.required)} ·
@@ -316,7 +314,7 @@ export function SystemOverviewRight({
 
 			{/* 3. Intraday High-Speed Source & Tier-2 Cache */}
 			{intraday && (
-				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-2">
+				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-1.5">
 					<div className="flex items-center justify-between gap-2">
 						<h2 className="font-semibold text-(--text-primary)">日内通道与行情缓存</h2>
 						<Button
@@ -330,12 +328,12 @@ export function SystemOverviewRight({
 							{pruningCache ? "清理中…" : "清理日内缓存"}
 						</Button>
 					</div>
-					<div className="mt-2 space-y-1.5">
+					<div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
 						{[
 							{ role: "主源", source: intraday.primary_source },
 							{ role: "备源", source: intraday.fallback_source },
 						].map(({ role, source }) => (
-							<div key={source.provider} className="flex items-center justify-between gap-2 font-data tabular-nums">
+							<div key={source.provider} className="flex items-center justify-between gap-1 font-data tabular-nums">
 								<span className="min-w-0 truncate text-(--text-primary)">
 									{source.provider} ({role}) ·{" "}
 									{source.last_latency_ms != null ? `${Math.round(source.last_latency_ms)}ms` : "—"}
@@ -348,12 +346,12 @@ export function SystemOverviewRight({
 							</div>
 						))}
 						{intraday.primary_source.last_error && (
-							<p className="truncate font-data text-(--status-warn-fg)">
+							<p className="col-span-2 truncate font-data text-(--status-warn-fg)">
 								最近错误：{intraday.primary_source.last_error}
 							</p>
 						)}
 					</div>
-					<div className="mt-2">
+					<div className="mt-1">
 						<div className="flex items-center justify-between font-data tabular-nums text-(--text-secondary)">
 							<span>
 								缓存 {formatMiB(intraday.cache.total_bytes)} / {formatMiB(intraday.cache.max_total_bytes)} · 命中率{" "}
@@ -382,7 +380,7 @@ export function SystemOverviewRight({
 			)}
 
 			{/* 4. Cold-start history bootstrap */}
-			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-2">
+			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-1.5">
 				<div className="flex items-center justify-between gap-2">
 					<h2 className="font-semibold text-(--text-primary)">冷启动历史回补</h2>
 					<Button
@@ -396,8 +394,8 @@ export function SystemOverviewRight({
 						{bootstrapStatus?.status === "running" ? "回补中…" : bootstrapPending ? "启动中…" : "启动历史回补"}
 					</Button>
 				</div>
-				<div className="mt-2 grid grid-cols-2 gap-2">
-					<div className="space-y-1">
+				<div className="mt-1 grid grid-cols-2 gap-2">
+					<div className="space-y-0.5">
 						<span className="text-(--text-tertiary)">回补起始日</span>
 						<DittoDateInput
 							ariaLabel="回补起始日"
@@ -407,7 +405,7 @@ export function SystemOverviewRight({
 							onDraftReadyChange={setStartReady}
 						/>
 					</div>
-					<div className="space-y-1">
+					<div className="space-y-0.5">
 						<span className="text-(--text-tertiary)">回补截至日（留空至今日）</span>
 						<DittoDateInput
 							ariaLabel="回补截至日"
@@ -418,9 +416,9 @@ export function SystemOverviewRight({
 						/>
 					</div>
 				</div>
-				{invalidRange && <p className="mt-1 text-(--status-warn-fg)">请补全有效日期，起始日不能晚于截至日。</p>}
+				{invalidRange && <p className="mt-0.5 text-(--status-warn-fg)">请补全有效日期，起始日不能晚于截至日。</p>}
 				{bootstrapIssue ? (
-					<div className="mt-2 flex items-center gap-2">
+					<div className="mt-1 flex items-center gap-2">
 						<p role="alert" className="max-h-20 min-w-0 flex-1 overflow-y-auto text-(--status-warn-fg) wrap-anywhere">
 							{bootstrapIssue}
 						</p>
@@ -432,7 +430,7 @@ export function SystemOverviewRight({
 					<p role="status">正在核对历史回补进度…</p>
 				) : null}
 				{bootstrapStatus && (
-					<div className="mt-2 space-y-1">
+					<div className="mt-1 space-y-0.5">
 						<p data-testid="system-bootstrap-summary" className="font-data tabular-nums text-(--text-secondary)">
 							状态：{statusLabelZh(bootstrapStatus.status)} · {bootstrapStatus.completed_datasets}/
 							{bootstrapStatus.total_datasets} 表完成（{bootstrapStatus.progress_pct.toFixed(1)}%）

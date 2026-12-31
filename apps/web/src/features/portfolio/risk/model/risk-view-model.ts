@@ -235,7 +235,7 @@ export function buildRiskConstraintRows(params: {
 			currentText: "—",
 			scenarioText: "—",
 			status: "unknown",
-			verdictText: "待核",
+			verdictText: "估值待核",
 		}));
 	return rows;
 }

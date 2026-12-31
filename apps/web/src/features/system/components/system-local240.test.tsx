@@ -110,7 +110,7 @@ describe("local-240 System V03 / D03", () => {
 		const axis = screen.getByTestId("system-proportional-clock-axis");
 		const svg = axis.querySelector("svg");
 		expect(svg).toBeTruthy();
-		expect(svg?.getAttribute("viewBox")).toMatch(/^0 0 \d+ 66$/);
+		expect(svg?.getAttribute("viewBox")).toMatch(/^0 0 \d+ 56$/);
 		const texts = axis.querySelectorAll("svg text");
 		expect(texts.length).toBeGreaterThanOrEqual(8);
 		for (const t of texts) {

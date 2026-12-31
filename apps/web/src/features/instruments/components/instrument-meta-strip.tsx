@@ -524,7 +524,7 @@ export function InstrumentMetaStrip({
 								to="/system"
 								className="shrink-0 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
 							>
-								系统隔离表 →
+								查看系统隔离表 →
 							</Link>
 						</div>
 					</div>

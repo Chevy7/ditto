@@ -73,27 +73,27 @@ function ProportionalWaveClockAxis({
 			<div ref={containerRef} className="w-full">
 				<svg
 					width={axisWidth}
-					height={66}
-					viewBox={`0 0 ${axisWidth} 66`}
+					height={56}
+					viewBox={`0 0 ${axisWidth} 56`}
 					role="img"
 					aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
 					className="block max-w-full"
 					data-axis-width={axisWidth}
 				>
-					<rect x={0} y={28} width={axisWidth} height={3} rx={1.5} fill="var(--border-subtle)" />
+					<rect x={0} y={24} width={axisWidth} height={3} rx={1.5} fill="var(--border-subtle)" />
 					<rect
 						x={morningStart}
-						y={22}
+						y={18}
 						width={Math.max(1, morningEnd - morningStart)}
-						height={15}
+						height={14}
 						rx={2}
 						fill="var(--brand-accent-subtle)"
 					/>
 					<rect
 						x={afternoonStart}
-						y={22}
+						y={18}
 						width={Math.max(1, afternoonEnd - afternoonStart)}
-						height={15}
+						height={14}
 						rx={2}
 						fill="var(--brand-accent-subtle)"
 					/>
@@ -139,8 +139,8 @@ function ProportionalWaveClockAxis({
 						const labelX = tick.label === "22:15" ? x - 8 : x;
 						return (
 							<g key={tick.label}>
-								<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
-								<text x={labelX} y={58} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
+								<line x1={x} y1={30} x2={x} y2={36} stroke="var(--border-strong)" strokeWidth={1} />
+								<text x={labelX} y={50} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
 									{tick.label}
 								</text>
 							</g>
@@ -265,7 +265,7 @@ export function SystemOverviewLeft({
 							<div
 								key={useItem.use_key}
 								data-testid={`system-use-${useItem.use_key}`}
-								className="flex min-w-0 flex-col items-start gap-0.5 px-2.5 py-1.5"
+								className="flex min-w-0 flex-col items-start gap-0.5 px-2.5 py-1"
 							>
 								<div className="flex w-full items-center gap-1.5 whitespace-nowrap">
 									<span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
@@ -354,13 +354,13 @@ export function SystemOverviewLeft({
 												isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--interaction-hover-subtle-bg)"
 											}`}
 										>
-											<td className="py-1 pr-2 font-medium text-(--text-primary)">
-												<div className="flex flex-wrap items-center gap-1.5 leading-tight">
-													<span>{wave.label}</span>
+											<td className="py-0.5 pr-2 font-medium text-(--text-primary)">
+												<div className="flex items-center gap-1.5 leading-tight whitespace-nowrap">
+													<span className="max-w-[180px] truncate">{wave.label}</span>
 													{wave.target_date_executed === false && (
 														<span
 															data-testid={`system-wave-unexecuted-${wave.wave}`}
-															className="rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1 text-xs font-medium text-(--text-warning)"
+															className="shrink-0 rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1 text-xs font-medium text-(--text-warning)"
 														>
 															目标日未执行
 														</span>
