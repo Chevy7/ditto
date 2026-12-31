@@ -99,15 +99,15 @@ describe("Stage N1C Cross-Cutting Trust & UX Fixes (Macro, Account Colors, Domai
 
 	it("AccountIdentityStrip strictly locks Model/Paper/Manual to --chart-combo-{model,paper,manual} tokens", () => {
 		const { rerender } = render(<AccountIdentityStrip kind="model" />);
-		expect(screen.getByText("MODEL 目标组合").className).toContain("--chart-combo-model");
+		expect(screen.getByText("MODEL").className).toContain("--chart-combo-model");
 
 		rerender(<AccountIdentityStrip kind="paper" />);
-		const paperPill = screen.getByText("PAPER 模拟账户");
+		const paperPill = screen.getByText("PAPER");
 		expect(paperPill.className).toContain("--chart-combo-paper");
 		expect(paperPill.className).not.toContain("risk-warning");
 
 		rerender(<AccountIdentityStrip kind="manual" />);
-		const manualPill = screen.getByText("MANUAL 手工实际账户");
+		const manualPill = screen.getByText("MANUAL");
 		expect(manualPill.className).toContain("--chart-combo-manual");
 		expect(manualPill.className).not.toContain("status-healthy");
 	});
