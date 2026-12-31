@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	indexSignalPlans,
+	ledgerCashCents,
+	ledgerDay,
 	needsSignalReview,
 	type SignalPlanDetailResponse,
 	type SignalQueueRow,
@@ -17,6 +19,7 @@ import {
 import { useQueryClockStore } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { QuantDecimal } from "@/lib/quant-decimal";
 import { useManualTarget } from "../../accounts/hooks/use-manual-account-choice";
 import { type PreOpenCheckRequest, type PreOpenCheckResponse, runSignalsPreOpenCheck } from "../../api/signals";
@@ -397,6 +400,19 @@ export function useSignalsWorkbench(
 		: failedSource
 			? describeApiError(failedSource.error)
 			: null;
+	// The sizing calculator may contain hypothetical capital. Only the ledger snapshot
+	// paired with this plan list can supply the cash beside the booking action.
+	const availableCents =
+		settled &&
+		!conflict &&
+		snapshot?.account_id === effectiveManualId &&
+		snapshot.account_kind === "manual" &&
+		snapshot.currency === "CNY" &&
+		snapshot.ledger_hash?.trim() &&
+		isValidIsoCalendarDate(effectiveSimAsOfDate) &&
+		snapshot.as_of === ledgerDay(effectiveSimAsOfDate, effectiveSimPhase === "PRE_OPEN")
+			? ledgerCashCents(snapshot.cash?.available)
+			: null;
 	const retryFacts = () => {
 		for (const source of sources) void source.refetch();
 	};
@@ -650,6 +666,21 @@ export function useSignalsWorkbench(
 		queueChanged,
 		accountIssue: account.issue,
 		conflict,
+		originalForReview:
+			conflict &&
+			originalPlan &&
+			receipt?.version &&
+			originalPlan.plan_id === receipt.planId &&
+			originalPlan.plan_version !== receipt.version &&
+			!receiptConflict(
+				{ ...receipt, version: originalPlan.plan_version },
+				originalPlan,
+				signalsQuery.data?.lake_generation_id,
+			) &&
+			!generationMismatch &&
+			!account.issue
+				? original
+				: null,
 		acceptLatest: () => setReceiptChecked(true),
 		unresolved: planIndex.unresolved,
 		useReceiptClock,
@@ -742,6 +773,8 @@ export function useSignalsWorkbench(
 			!factsPending && !factsError && manualLedgerQuery.data?.snapshot.account_id === effectiveManualId
 				? manualLedgerQuery.data.events
 				: undefined,
+		ledgerCash:
+			snapshot && availableCents !== null && availableCents >= 0n ? { day: snapshot.as_of, availableCents } : null,
 		valuationComplete: manualLedgerQuery.data?.snapshot.valuation_complete === true,
 		activeManualAccountName,
 		availableCash: sizer.effectiveStartingCash,

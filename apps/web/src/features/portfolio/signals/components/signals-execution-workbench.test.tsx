@@ -116,6 +116,63 @@ describe("Reopening a dated signal", () => {
 			}),
 		);
 
+	it.each([
+		["zero", "2026-10-15", "0.00", "CNY", "manual-a"],
+		["future", "2026-10-16", "253038.00", "CNY", "manual-a"],
+		["wrong account", "2026-10-15", "253038.00", "CNY", "manual-b"],
+		["missing", "2026-10-15", "", "CNY", "manual-a"],
+		["sub-cent", "2026-10-15", "253038.001", "CNY", "manual-a"],
+		["wrong currency", "2026-10-15", "253038.00", "USD", "manual-a"],
+	])(
+		"keeps the pending buy independent of unavailable or foreign cash (%s)",
+		async (example, as_of, available, currency, account_id) => {
+			useQueryClockStore.getState().setLiveBoundary("2026-10-16", "PRE_OPEN");
+			onTestFinished(() => useQueryClockStore.getState().reset());
+			const plan = await upsertSignalPlan({
+				plan_id: "charge-precision",
+				signal_id: origin.signalId,
+				account_id: origin.accountId,
+				signal_date: origin.signalDate,
+				basis_close_date: "2026-10-14",
+				earliest_executable_date: origin.signalDate,
+				instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+				side: "buy",
+				planned_shares: 200,
+				plan_price: 1,
+			});
+			await confirmSignalPlanLeg(plan.plan_id, { shares: 1, price: "1.00495", executed_at: "10:10:00" });
+			server.use(
+				today([BUY_SMIC_SIGNAL]),
+				http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+					HttpResponse.json({
+						data: {
+							snapshot: {
+								account_id,
+								account_kind: "manual",
+								as_of,
+								currency,
+								ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
+								cash: { available },
+								valuation_complete: false,
+								positions: [],
+							},
+							events: [],
+						},
+					}),
+				),
+			);
+			render(<SignalsPage receipt={origin} />, { wrapper: createWrapper() });
+			const action = await screen.findByTestId("plan-book-leg-btn");
+			await waitFor(() => expect(action).toHaveAccessibleDescription(/本笔净额 −¥1.01/));
+			if (example === "zero") {
+				expect(action).toHaveAccessibleDescription(/账本日 2026-10-15.*账本可用 ¥0.00.*本笔缺口 ¥1.01/);
+			} else {
+				expect(action).toHaveAccessibleDescription(/账本可用现金待核/);
+				expect(action).not.toHaveAccessibleDescription(/若登记后|253,038/);
+			}
+		},
+	);
+
 	it.each(["direct", "plan", "tiny", "missing-price", "opposite", "replacement", "removed", "created"] as const)(
 		"binds veto evidence to the original trade and plan (%s)",
 		async (example) => {
@@ -883,7 +940,10 @@ describe("Reopening a dated signal", () => {
 
 			const row = document.querySelector('[data-row-key="sig-buy-smic"]');
 			if (!row) throw new Error("missing updated signal");
-			await userEvent.click(row);
+			expect(row).toHaveFocus();
+			expect(row).toHaveTextContent("新版 v3 · 按 Enter 核对");
+			expect(row).not.toHaveAttribute("data-selected", "true");
+			await userEvent.keyboard("{Enter}");
 			expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("600");
 			expect(screen.queryByTestId("signal-receipt-changed")).toBeNull();
 			expect(check).toBeEnabled();
@@ -1398,6 +1458,7 @@ describe("Reopening a dated signal", () => {
 		await screen.findByTestId("signal-receipt-changed");
 		const row = container.querySelector('[data-row-key="sig-exit-700"]');
 		if (!row) throw new Error("missing remaining signal");
+		expect(row).not.toHaveFocus();
 		await userEvent.click(row);
 		expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("600519");
 		expect(screen.queryByTestId("signal-receipt-changed")).toBeNull();
@@ -1426,6 +1487,7 @@ function serveFillLedger(
 	signal: typeof EXIT_SIGNAL,
 	fills: readonly { shares: number; time: string }[],
 	valuationComplete = true,
+	cashAfter = "80885.00",
 ) {
 	const events: Record<string, unknown>[] = [];
 	let index = 0;
@@ -1473,10 +1535,11 @@ function serveFillLedger(
 						account_id: "manual-a",
 						account_kind: "manual",
 						as_of: signal.signal_date,
+						currency: "CNY",
 						valuation_complete: valuationComplete,
 						total_value: "100000.00",
 						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
-						cash: { available: "80885.00" },
+						cash: { available: events.length ? cashAfter : "80885.00" },
 						positions: [],
 					},
 					events,
@@ -1490,7 +1553,8 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 	it("keeps invalid fill quantities editable without calculating or confirming them and rechecks the booked remainder", async () => {
 		const user = userEvent.setup();
 		const signal = { ...EXIT_SIGNAL, signal_id: "sell-quantity", instrument_id: 771008, reference_price: 106.9 };
-		serveFillLedger("p-quantity", signal, [{ shares: 300, time: "10:13:38" }]);
+		useQueryClockStore.getState().setLiveBoundary(signal.signal_date, "POST_CLOSE");
+		serveFillLedger("p-quantity", signal, [{ shares: 300, time: "10:13:38" }], false, "112955.99");
 		await upsertSignalPlan({
 			plan_id: "p-quantity",
 			account_id: "manual-a",
@@ -1537,6 +1601,19 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		fireEvent.change(time, { target: { value: "10:13:38" } });
 		await user.click(confirm);
 		await waitFor(() => expect(screen.getByTestId("plan-book-leg-btn")).toBeEnabled());
+		const action = within(panel).getByTestId("plan-book-leg-btn");
+		expect(action).toHaveAccessibleDescription(
+			/我的实盘记录.*600519.SH.*2026-10-15.*v1 .*账本可用 ¥80,885.00.*本笔净额 \+¥32,070.00.*若登记后 ¥112,955.00/,
+		);
+		const fees = within(panel).getByLabelText("本笔费用（元）");
+		const tax = within(panel).getByLabelText("本笔税额（元）");
+		fireEvent.change(fees, { target: { value: "" } });
+		expect(action).not.toHaveAccessibleDescription(/若登记后/);
+		fireEvent.change(fees, { target: { value: "5.00" } });
+		fireEvent.change(tax, { target: { value: "16.04" } });
+		expect(action).toHaveAccessibleDescription(/本笔净额 \+¥32,048.96.*若登记后 ¥112,933.96/);
+		fireEvent.change(fees, { target: { value: "0" } });
+		fireEvent.change(tax, { target: { value: "0" } });
 		server.use(
 			http.get(
 				"/api/v1/portfolio/accounts/manual-a/ledger",
@@ -1550,10 +1627,13 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("signals-feedback")).not.toHaveTextContent("已同步");
 		expect(panel).not.toBeVisible();
 		await user.click(retry);
-		await waitFor(() => expect(panel).toHaveTextContent("已登记 300 股，当前剩余 400 股"));
+		await waitFor(() => expect(panel).toHaveTextContent("当前剩余 400 股未确认，已登记 300 股"));
 		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("已核对登记回执"));
 		const receipt = within(panel).getByRole("group", { name: "上一笔登记回执" });
 		expect(receipt).toHaveTextContent(/已登记 300 股.*2026-10-15 10:13:38.*净额 ¥32,070.00/);
+		// The re-read includes a separate 99-cent adjustment. Never display the projection as cash.
+		expect(receipt).toHaveTextContent(/我的实盘记录.*v2.*账本可用 ¥112,955.99/);
+		expect(panel).not.toHaveTextContent("若登记后");
 		expect(input).toHaveValue(400);
 		expect(input).toHaveAccessibleDescription(/下一笔草稿 · 未确认/);
 		expect(time).toHaveValue("10:15:00");
@@ -1706,6 +1786,14 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(lastReceipt()).toHaveTextContent(/已登记 400 股.*10:15:00.*净额 ¥24,000.00/);
 		expect(within(execPanel).getByLabelText("分笔成交时刻")).toHaveValue("10:40:00");
 		expect(execPanel).toHaveTextContent("10:15:00");
+		const trail = within(execPanel).getByText(/分笔流水/);
+		expect(trail).toHaveTextContent("已冲正 1 笔");
+		const reversed = within(execPanel).getByText(/已冲正 \(rev-/);
+		expect(reversed).not.toBeVisible();
+		await user.click(trail);
+		expect(reversed).toBeVisible();
+		await user.click(trail);
+		expect(reversed).not.toBeVisible();
 		await user.click(within(execPanel).getByTestId("plan-confirm-checkbox"));
 		await waitFor(() => expect(within(execPanel).getByTestId("plan-book-leg-btn")).toBeEnabled());
 		await user.click(within(execPanel).getByTestId("plan-book-leg-btn"));
@@ -1836,10 +1924,12 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		// A checked row can still exclude its unconfirmed shares. Keep the distinction on return.
 		const execution = screen.getByTestId("signal-plan-execution-panel");
 		expect(execution).toHaveTextContent("本批计入 700 股");
+		expect(within(execution).getByTestId("plan-batch-scope")).toHaveTextContent("待登记 300 股 + 试算 400 股");
 		await user.keyboard("{Enter}");
 		await user.click(screen.getByRole("button", { name: "核对" }));
 		expect(exitBatchCb).toBeChecked();
 		expect(execution).toHaveTextContent(/本批计入 300 股.*暂不计入 400 股/);
+		expect(within(execution).getByTestId("plan-batch-scope")).toHaveTextContent("只影响本批试算");
 		expect(screen.getByTestId("signal-row-progress-1000001")).toHaveTextContent("本批暂不计入 400 股");
 		expect(execution).toHaveTextContent("本笔确认 300 股 · 尚未入账");
 		await user.click(within(execution).getByRole("button", { name: "查看批量范围" }));

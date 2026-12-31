@@ -142,6 +142,15 @@ function units(input: string | number, scale: number, source: "request" | "recei
 	const magnitude = shift >= 0 ? raw * factor : roundMagnitude(raw, factor);
 	return negative ? -magnitude : magnitude;
 }
+
+// Stored ledger quantities and prices are both precise to four decimals.
+export function positionValueCents(quantity: string, price: string) {
+	const shares = units(quantity, 4, "receipt");
+	const quote = units(price, 4, "receipt");
+	if (shares === null || quote === null || shares < 0n || quote <= 0n) return null;
+	return roundMagnitude(shares * quote, 1000000n);
+}
+
 function sameOptional(
 	received: string | null | undefined,
 	requested: number | string | null | undefined,
@@ -188,18 +197,39 @@ function postingAmounts(body: PostingAmounts) {
 	return { quantity, price, fees, tax, gross };
 }
 
+function postingCashCents(body: PostingAmounts, { gross, fees, tax }: NonNullable<ReturnType<typeof postingAmounts>>) {
+	if (body.net_cash != null) return units(body.net_cash, 2);
+	if (["opening_cash", "deposit", "interest", "dividend", "sell"].includes(body.event_type)) return gross - fees - tax;
+	if (["withdrawal", "fee", "tax", "buy"].includes(body.event_type)) return -gross - fees - tax;
+	return 0n;
+}
+
+export function ledgerCashCents(value: string) {
+	return units(value, 2, "receipt");
+}
+
+/** Use the same journal quantization for a confirmed fill and its subsequent receipt. */
+export function tradeCashChangeCents(trade: {
+	readonly event_type: "buy" | "sell";
+	readonly quantity: number;
+	readonly price: string;
+	readonly fees: string;
+	readonly tax: string;
+}) {
+	if (!Number.isSafeInteger(trade.quantity) || trade.quantity <= 0 || !positivePlanPrice(trade.price)) return null;
+	const body = { ...trade, gross_amount: 0, net_cash: null };
+	const amounts = postingAmounts(body);
+	return amounts && amounts.gross > 0n ? postingCashCents(body, amounts) : null;
+}
+
 export function matchesPostingAmounts(event: ManualAccountEvent, body: PostingAmounts) {
 	const amounts = postingAmounts(body);
 	if (!amounts) return false;
 	const { quantity, price, fees, tax, gross } = amounts;
-	let cash: bigint | null = 0n;
-	if (body.net_cash != null) cash = units(body.net_cash, 2);
-	else if (["opening_cash", "deposit", "interest", "dividend", "sell"].includes(body.event_type))
-		cash = gross - fees - tax;
-	else if (["withdrawal", "fee", "tax", "buy"].includes(body.event_type)) cash = -gross - fees - tax;
+	const cash = postingCashCents(body, amounts);
 	return (
 		cash !== null &&
-		cash === units(event.net_cash, 2, "receipt") &&
+		cash === ledgerCashCents(event.net_cash) &&
 		gross === units(event.gross_amount, 2, "receipt") &&
 		quantity === units(event.quantity, 4, "receipt") &&
 		price === units(event.price, 4, "receipt") &&

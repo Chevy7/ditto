@@ -124,6 +124,8 @@ function SignalsPageSession({
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const focusBatch = useRef(false);
+	const focusOriginal = useRef(false);
+	const signalList = useRef<HTMLElement>(null);
 	const planPanel = useRef<HTMLDivElement>(null);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
@@ -170,6 +172,21 @@ function SignalsPageSession({
 	const countsUnknown =
 		!signalsQuery.isSuccess || signalsQuery.fetchStatus === "paused" || signalDate > wb.effectiveSimAsOfDate;
 	const planCountsReady = !countsUnknown && !wb.factsPending && !wb.factsError && !wb.conflict;
+	useEffect(() => {
+		if (!focusOriginal.current || wb.factsPending) return;
+		focusOriginal.current = false;
+		if (wb.factsError || !wb.conflict) return;
+		const original = signalList.current?.querySelector<HTMLElement>("[data-review-original]");
+		original?.focus();
+		original?.scrollIntoView?.({ block: "nearest" });
+	}, [wb.factsPending, wb.factsError, wb.conflict]);
+
+	function selectRow(row: SignalQueueRow) {
+		wb.acceptLatest();
+		wb.setSelectedSignalId(row.signal_id);
+		wb.clearServerSizeResult();
+		if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) wb.setFillDraft(null);
+	}
 	const hasSignals = signalsQuery.isSuccess && baseSignals.length > 0;
 	const minefieldCount = baseSignals.filter(
 		(s) => s.is_one_word_limit || s.is_suspended || s.has_recent_unlock_30d,
@@ -453,6 +470,9 @@ function SignalsPageSession({
 												{part}
 											</span>
 										))}
+										{row === wb.originalForReview && (
+											<strong className="block whitespace-nowrap">新版 v{plan.plan_version} · 按 Enter 核对</strong>
+										)}
 										{batchLine?.excluded && (
 											<strong className="block whitespace-nowrap">本批暂不计入 {batchLine.availableShares} 股</strong>
 										)}
@@ -692,6 +712,7 @@ function SignalsPageSession({
 			isHistoricalReadOnly,
 			writesUnavailable,
 			wb.hasPendingReceipt,
+			wb.originalForReview,
 			wb.rowWriteBlocked,
 			wb.setFillDraft,
 			wb.clearVetoDraft,
@@ -904,7 +925,14 @@ function SignalsPageSession({
 				wb.conflict && (
 					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
 						{wb.conflict}。重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。
-						<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
+						<button
+							type="button"
+							onClick={() => {
+								focusOriginal.current = true;
+								wb.retryFacts();
+							}}
+							className="min-h-6 text-(--text-link)"
+						>
 							重读原笔
 						</button>
 					</p>
@@ -990,7 +1018,7 @@ function SignalsPageSession({
 				</div>
 			)}
 
-			<section aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
+			<section ref={signalList} aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
 				{signalsQuery.isPending && signalsQuery.fetchStatus === "paused" ? (
 					<p className="p-3 text-sm">{signalDate} · 信号包尚未读取</p>
 				) : signalsQuery.isLoading ? (
@@ -1045,14 +1073,9 @@ function SignalsPageSession({
 						showPresetBar={false}
 						enableGlobalKeys
 						activeRowKey={selectedSignal?.signal_id ?? null}
-						onActiveRowChange={(row) => {
-							wb.acceptLatest();
-							wb.setSelectedSignalId(row.signal_id);
-							wb.clearServerSizeResult();
-							if (wb.fillDraft && wb.fillDraft.row.signal_id !== row.signal_id) {
-								wb.setFillDraft(null);
-							}
-						}}
+						getRowAttributes={(row) => ({ "data-review-original": row === wb.originalForReview ? true : undefined })}
+						onActiveRowChange={selectRow}
+						{...(wb.originalForReview ? { onEnterRow: selectRow } : {})}
 						onToggleQuickChart={(row, rowEl) => {
 							wb.setReturnFocusEl(rowEl);
 							if (selectedSignalId !== row.signal_id) wb.clearServerSizeResult();
@@ -1176,6 +1199,7 @@ function SignalsPageSession({
 							onSaveReview={wb.saveReview}
 							key={JSON.stringify([effectiveManualId, selectedSignal.signal_id, selectedSignal.signal_date])}
 							manualLedgerEvents={wb.manualLedgerEvents}
+							ledgerCash={wb.ledgerCash}
 							awaitingFacts={wb.factsPending || !!wb.factsError}
 							valuationDate={wb.effectiveSimAsOfDate}
 							valuationPhase={wb.effectiveSimPhase}

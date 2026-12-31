@@ -598,6 +598,8 @@ export function UnifiedAccountsPage({
 			(manualSnapshot &&
 				(!currentRevision ||
 					summary.ledgerHash !== currentRevision ||
+					!summary.endingLedgerHash ||
+					summary.endingLedgerHash !== manualSnapshot.ledger_hash ||
 					manualSummaryLedger.data?.account.account_id !== activeManualId ||
 					manualSummaryLedger.data.account.kind !== "manual" ||
 					manualSnapshot.account_id !== activeManualId ||
@@ -606,7 +608,7 @@ export function UnifiedAccountsPage({
 					summary.endDate !== manualSnapshot.as_of ||
 					summary.valuationEndDate !== marketDay ||
 					(summary.conservation && summary.conservation.endingAsOf !== summary.endDate))));
-	const ending = !mismatch && manualSnapshot && manualEndingBalance(manualSnapshot, summary?.conservation);
+	const ending = !mismatch && manualSnapshot ? manualEndingBalance(manualSnapshot, summary) : null;
 	const headerEquity =
 		currentTab === "manual"
 			? manualSnapshot && !manualSnapshot.valuation_complete
@@ -675,13 +677,13 @@ export function UnifiedAccountsPage({
 			>
 				<div className="flex flex-wrap items-center gap-3">
 					<h1 className="ditto-page-title font-medium text-(--text-secondary)">三账户账本</h1>
-					{ending ? (
+					{ending && manualSnapshot ? (
 						<p className="flex flex-wrap items-center gap-x-2 text-sm font-tabular" data-testid="accounts-hero-equity">
 							七项期末净值 <strong className="ditto-figure">{ending.equity}</strong>{" "}
 							<span>
-								= 可用现金 {ending.cash} + 倒算差额 {ending.difference}
+								= 可用现金 {ending.cash} + {ending.pricing ? "持仓估值" : "倒算差额"} {ending.difference}
 								<span className="block text-xs text-(--text-secondary)">
-									账本截至 {manualSnapshot.as_of} · 取价日未知，缺价按成本占位
+									账本截至 {manualSnapshot.as_of} · {ending.pricing?.basis ?? "持仓取价待核"}
 								</span>
 							</span>
 						</p>
@@ -852,6 +854,9 @@ export function UnifiedAccountsPage({
 								</>
 							)}
 							<LazyManualAccountWorkspace
+								pricedSnapshot={
+									manualSnapshot && ending?.pricing ? { snapshot: manualSnapshot, pricing: ending.pricing } : undefined
+								}
 								accountId={selectedManualAccountId ?? undefined}
 								asOf={effectiveAsOf}
 								initialOnboarding={initialOnboarding}

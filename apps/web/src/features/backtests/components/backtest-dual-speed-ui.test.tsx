@@ -591,11 +591,15 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 				});
 				if (scenario === "reopen") {
 					await user.click(screen.getByRole("button", { name: "下一交易日" }));
+					fireEvent.change(screen.getByLabelText("开始"), { target: { value: "2024-10-08" } });
+					fireEvent.change(screen.getByLabelText("结束"), { target: { value: "2024-11-15" } });
 					await remove("run-base");
 					await user.keyboard("{Escape}");
 					expect(await open()).toHaveValue("run-c");
 					expect(screen.getByTestId("compare-variant-select")).toHaveValue("run-var");
 					expect(screen.getByTestId("toggle-pinned-day-trades")).toHaveTextContent("2024-10-08");
+					expect(screen.getByLabelText("开始")).toHaveValue("2024-10-08");
+					expect(screen.getByLabelText("结束")).toHaveValue("2024-11-15");
 					const links = screen.getAllByRole("link", { name: "run-c" });
 					expect(links).toHaveLength(2);
 					for (const row of links) {
@@ -603,6 +607,8 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 						expect(overview.searchParams.get("comparison")).toBe("session");
 						expect(overview.searchParams.get("tab")).toBe("overview");
 						expect(overview.searchParams.get("baseline")).toBe("run-c");
+						expect(overview.searchParams.get("from")).toBe("2024-10-08");
+						expect(overview.searchParams.get("to")).toBe("2024-11-15");
 					}
 					await user.keyboard("{Escape}");
 					expect(changes.at(-1)?.toSorted()).toEqual(["run-c", "run-var"]);

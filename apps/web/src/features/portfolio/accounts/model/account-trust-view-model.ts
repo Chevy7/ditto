@@ -1,10 +1,15 @@
-import { mapPendingCorporateActionDtoToViewModel, type PendingCorporateActionViewModel } from "@/entities/account";
+import {
+	mapPendingCorporateActionDtoToViewModel,
+	type PendingCorporateActionViewModel,
+	positionValueCents,
+} from "@/entities/account";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type {
 	AccountPerformanceSummaryDto,
 	PendingCorporateActionListDto,
 	SevenTermEquityConservationDto,
 } from "../../api/account-trust";
-import type { ManualAccountLedger } from "../../api/manual-accounts";
+import { isConsolidatedManualAccountId, type ManualAccountLedger } from "../../api/manual-accounts";
 
 export interface SevenTermConservationViewModel {
 	readonly openingAsOf: string;
@@ -23,7 +28,15 @@ export interface SevenTermConservationViewModel {
 	readonly discrepancySources: readonly string[];
 }
 
+interface EndingValuation {
+	readonly instrumentId: number;
+	readonly marketValue: string;
+	readonly quote: { readonly date: string; readonly price: string } | null;
+}
+
 export interface AccountPerformanceSummaryViewModel {
+	readonly endingLedgerHash: string;
+	readonly endingValuations: readonly EndingValuation[] | null;
 	readonly accountId: string;
 	readonly accountKind: string;
 	readonly startDate: string;
@@ -75,11 +88,78 @@ export function manualCostEquation(snapshot: ManualAccountLedger["snapshot"]) {
 	return `可用现金 ${formatNonnegativeCents(cash.cents)} + 持仓成本 ${formatNonnegativeCents(cost)} = 成本合计 ${formatNonnegativeCents(total.cents)}`;
 }
 
+function readEndingValuations(dto: AccountPerformanceSummaryDto): readonly EndingValuation[] | null {
+	if (!Array.isArray(dto.ending_valuations) || !isValidIsoCalendarDate(dto.valuation_end_date)) return null;
+	const rows: EndingValuation[] = [];
+	for (const point of dto.ending_valuations) {
+		if (!point || !Number.isSafeInteger(point.instrument_id) || point.instrument_id <= 0) return null;
+		const { instrument_id: instrumentId, market_value: marketValue, close_date: date, close_price: price } = point;
+		if (date === null && price === null) {
+			rows.push({ instrumentId, marketValue, quote: null });
+		} else if (
+			typeof date === "string" &&
+			isValidIsoCalendarDate(date) &&
+			date <= dto.valuation_end_date &&
+			date <= dto.end_date &&
+			typeof price === "string" &&
+			/^\d+(?:\.\d{1,4})?$/u.test(price) &&
+			Number.isFinite(Number(price)) &&
+			Number(price) > 0
+		) {
+			rows.push({ instrumentId, marketValue, quote: { date, price } });
+		} else return null;
+	}
+	return rows;
+}
+
+export interface PositionPricing {
+	readonly basis: string;
+	readonly labels: ReadonlyMap<number, string>;
+}
+
+function positionPricing(
+	snapshot: ManualAccountLedger["snapshot"],
+	prices: readonly EndingValuation[] | null,
+	difference: bigint,
+): PositionPricing | null {
+	if (!prices?.length || prices.length !== snapshot.positions.length) return null;
+	const positions = new Map(snapshot.positions.map((p) => [p.instrument_id, p]));
+	const consolidated = isConsolidatedManualAccountId(snapshot.account_id);
+	const labels = new Map<number, string>();
+	const dates = new Set<string>();
+	let costCount = 0;
+	let total = 0n;
+	for (const { instrumentId, marketValue, quote } of prices) {
+		const value = readLedgerAmount(marketValue);
+		const holding = positions.get(instrumentId);
+		if (!holding || labels.has(instrumentId) || !value || value.cents < 0n) return null;
+		// Consolidation sums the cents already rounded in each individual account.
+		if (quote && !consolidated && positionValueCents(holding.quantity, quote.price) !== value.cents) return null;
+		if (!quote && (snapshot.valuation_complete || readLedgerAmount(holding.market_value)?.cents !== value.cents))
+			return null;
+		total += value.cents;
+		if (quote) dates.add(quote.date);
+		else costCount++;
+		const basis = quote ? `${quote.date} 收盘 ${quote.price}` : "缺价按成本占位";
+		labels.set(instrumentId, `${basis} · ${formatNonnegativeCents(value.cents)}`);
+	}
+	if (total !== difference) return null;
+	const [date] = dates;
+	const basis =
+		dates.size === 1
+			? `${date === snapshot.as_of ? "" : "沿用 "}${date} 收盘`
+			: dates.size > 1
+				? `${dates.size} 个收盘日，见持仓`
+				: "";
+	return { basis: [basis, costCount ? `${costCount} 只缺价按成本占位` : ""].filter(Boolean).join(" · "), labels };
+}
+
 export function manualEndingBalance(
 	snapshot: ManualAccountLedger["snapshot"],
-	conservation: SevenTermConservationViewModel | null | undefined,
+	summary: AccountPerformanceSummaryViewModel | undefined,
 ) {
-	if (!conservation?.isReconciled || snapshot.positions.length === 0) return null;
+	const conservation = summary?.conservation;
+	if (!summary || !conservation?.isReconciled || snapshot.positions.length === 0) return null;
 	const cash = readLedgerAmount(snapshot.cash.available);
 	const ending = readLedgerAmount(conservation.endingEquity.toFixed(2));
 	if (!cash || cash.cents < 0n || !ending || ending.cents < cash.cents) return null;
@@ -87,6 +167,7 @@ export function manualEndingBalance(
 		equity: formatNonnegativeCents(ending.cents),
 		cash: formatNonnegativeCents(cash.cents),
 		difference: formatNonnegativeCents(ending.cents - cash.cents),
+		pricing: positionPricing(snapshot, summary.endingValuations, ending.cents - cash.cents),
 	};
 }
 
@@ -157,6 +238,8 @@ export function mapAccountPerformanceDtoToViewModel(
 		startDate: dto.start_date,
 		endDate: dto.end_date,
 		valuationEndDate: dto.valuation_end_date,
+		endingLedgerHash: dto.ending_ledger_hash,
+		endingValuations: readEndingValuations(dto),
 		dataGeneration: dto.data_generation,
 		ledgerHash: dto.ledger_hash,
 		twrRate: dto.twr_rate ?? null,

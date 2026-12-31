@@ -195,6 +195,7 @@ function ReportWorkspace({
 		runIds: sessionCompareIds,
 		pair,
 		pinnedDate: sessionDate,
+		interval,
 		selectPair,
 		error: compareError,
 		setIncluded,
@@ -226,6 +227,7 @@ function ReportWorkspace({
 	const baselineId = (sessionComparison ? pair?.[0] : routeSearch.baseline) ?? null;
 	const variantId = (sessionComparison ? pair?.[1] : routeSearch.variant) ?? null;
 	const comparisonDate = sessionComparison ? sessionDate : (routeSearch.pinnedDate ?? null);
+	const comparisonInterval = sessionComparison ? interval : routeSearch;
 	const [compareNotice, setCompareNotice] = useState("");
 	const [localTab, setLocalTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
 	const tab = onTabChange ? (routeSearch.tab ?? "overview") : localTab;
@@ -239,8 +241,8 @@ function ReportWorkspace({
 		selectionBlocked: true,
 		baselineRunId: baselineId,
 		variantRunId: variantId,
-		fromDate: routeSearch.from ?? "",
-		toDate: routeSearch.to ?? "",
+		fromDate: comparisonInterval?.from ?? "",
+		toDate: comparisonInterval?.to ?? "",
 		pinnedDate: comparisonDate,
 	});
 	// A standalone report can have its own cursor. A stale catalog link cannot
@@ -744,8 +746,8 @@ function ReportWorkspace({
 													initialBaselineId={baselineId}
 													initialVariantId={variantId}
 													onSelectPair={sessionComparison ? selectPair : undefined}
-													initialFromDate={routeSearch.from ?? null}
-													initialToDate={routeSearch.to ?? null}
+													initialFromDate={comparisonInterval?.from ?? null}
+													initialToDate={comparisonInterval?.to ?? null}
 													initialPinnedDate={comparisonDate}
 													activeSubTab={tab === "robustness" ? "compare" : tab}
 													suppressContinuePersist={isIndependentTab || isHistoricalMode}

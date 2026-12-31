@@ -1,6 +1,17 @@
 import type { SignalPlanDetailResponse } from "@/entities/account";
 import type { ExposureBarItemResponse, FactorHealthLightResponse, PortfolioRiskOverviewResponse } from "../../api/risk";
 
+export function riskPlanQuantity(plan: SignalPlanDetailResponse) {
+	const side = plan.side === "buy" ? "买入" : "卖出";
+	const { confirmed_pending_shares, actionable_remaining_shares, stopped_remaining_shares, booked_shares } =
+		plan.progress;
+	if (confirmed_pending_shares > 0) return `${side} · 待登记 ${confirmed_pending_shares} 股`;
+	if (stopped_remaining_shares > 0 && actionable_remaining_shares === 0) return `${side} · 余量已停止`;
+	if (booked_shares === plan.planned_shares) return `${side} · 已全部登记`;
+	if (booked_shares > 0 || stopped_remaining_shares > 0) return `${side} · 余 ${actionable_remaining_shares} 股`;
+	return `${side} ${plan.planned_shares} 股`;
+}
+
 export function riskPlanTrade(plan: SignalPlanDetailResponse, shares?: number, price?: number) {
 	if (plan.confirmed_pending)
 		return { shares: plan.confirmed_pending.shares, price: Number(plan.confirmed_pending.price), confirmed: true };

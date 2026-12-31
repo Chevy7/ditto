@@ -44,6 +44,7 @@ import {
 	backtestReportQueryOptions,
 	backtestTradesByDateQueryOptions,
 } from "../queries/backtest-queries";
+import type { ComparisonInterval, SelectComparisonPair } from "../stores/backtest-comparison-store";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 import {
 	BacktestCompareCommonWindow,
@@ -80,7 +81,7 @@ export interface BacktestCompareContextState {
 export interface BacktestMultiRunCompareProps {
 	readonly runs: readonly BacktestRun[];
 	readonly startWithFirstPair?: boolean;
-	readonly onSelectPair?: ((baseline: string, variant: string, pinnedDate: string | null) => boolean) | undefined;
+	readonly onSelectPair?: SelectComparisonPair | undefined;
 	readonly initialBaselineId?: string | null;
 	readonly initialVariantId?: string | null;
 	readonly initialFromDate?: string | null;
@@ -169,8 +170,6 @@ export function BacktestMultiRunCompare({
 	const resources = useRunResources(runs);
 	const retryRequiredReport = useRetryRequiredReport();
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
-	const [commonStart, setCommonStart] = useState(initialFromDate ?? "");
-	const [commonEnd, setCommonEnd] = useState(initialToDate ?? "");
 	// Membership changes must not overwrite a hand-picked direction or select a substitute.
 	const [openingIds] = useState(() => (startWithFirstPair ? runs.slice(0, 2).map((run) => run.runId) : []));
 	const initialBaselineId = routeBaselineId ?? openingIds[0] ?? null;
@@ -189,8 +188,6 @@ export function BacktestMultiRunCompare({
 
 	useEffect(() => setBaselineId(initialBaselineId), [initialBaselineId]);
 	useEffect(() => setVariantId(initialVariantId), [initialVariantId]);
-	useEffect(() => setCommonStart(initialFromDate ?? ""), [initialFromDate]);
-	useEffect(() => setCommonEnd(initialToDate ?? ""), [initialToDate]);
 	useEffect(() => {
 		if (!onSelectPair) setSnapshotDate(initialPinnedDate);
 	}, [initialPinnedDate, onSelectPair]);
@@ -227,10 +224,28 @@ export function BacktestMultiRunCompare({
 	// Returning from a report must restore the selection, even if it cannot be compared yet.
 	const selectedBaselineId = baselineId ?? effectiveBaselineId;
 	const selectedVariantId = variantId ?? effectiveVariantId;
+	// Only a complete pair can own a session window. A standalone snapshot or
+	// an unpaired inspection of the remaining reports keeps its own edits.
+	const canSaveInterval =
+		onSelectPair &&
+		selectedBaselineId &&
+		selectedVariantId &&
+		runs.some((r) => r.runId === selectedBaselineId) &&
+		runs.some((r) => r.runId === selectedVariantId);
+	const [localInterval, setLocalInterval] = useState<ComparisonInterval | null>(null);
+	const draft = canSaveInterval ? null : localInterval;
+	const commonStart = draft?.from ?? initialFromDate ?? "";
+	const commonEnd = draft?.to ?? initialToDate ?? "";
+	useEffect(() => {
+		setLocalInterval(canSaveInterval ? null : { from: initialFromDate ?? "", to: initialToDate ?? "" });
+	}, [canSaveInterval, initialFromDate, initialToDate]);
 	const choosePair = useCallback(
-		(baseline: string | null, variant: string | null, date: string | null) => {
-			if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant, date)) return false;
-			if (!onSelectPair) setSnapshotDate(date);
+		(baseline: string | null, variant: string | null, date: string | null, interval?: ComparisonInterval) => {
+			if (baseline && variant && onSelectPair && !onSelectPair(baseline, variant, date, interval)) return false;
+			if (!onSelectPair) {
+				setSnapshotDate(date);
+				if (interval) setLocalInterval(interval);
+			}
 			if (!date) setTradeSource(null);
 			setBaselineId(baseline);
 			setVariantId(variant);
@@ -242,6 +257,10 @@ export function BacktestMultiRunCompare({
 		(date: string | null) => choosePair(selectedBaselineId, selectedVariantId, date),
 		[choosePair, selectedBaselineId, selectedVariantId],
 	);
+	function selectInterval(from: string, to: string) {
+		if (canSaveInterval) onSelectPair(selectedBaselineId, selectedVariantId, pinnedDate, { from, to });
+		else setLocalInterval({ from, to });
+	}
 	const missingSelection =
 		(baselineId !== null && effectiveBaselineId === null) || (variantId !== null && effectiveVariantId === null);
 	const selectionBlocked = pendingSelection || missingSelection;
@@ -834,7 +853,9 @@ export function BacktestMultiRunCompare({
 			) : (
 				<div className="space-y-3">
 					<div className="flex flex-wrap items-center justify-between gap-2">
-						<span className="min-w-0 text-xs text-(--text-secondary) [overflow-wrap:anywhere]">{direction}</span>
+						<span className="min-w-0 text-xs text-(--text-secondary) [overflow-wrap:anywhere]">
+							{direction} · {commonStart || commonEnd ? "自选区间" : "默认全窗"}
+						</span>
 						<ChartLegend
 							ariaLabel="净值叠加序列显隐"
 							testId="multi-run-legend"
@@ -918,15 +939,9 @@ export function BacktestMultiRunCompare({
 										const to = commonEnd ? dateToUnix(commonEnd) : null;
 										return from !== null && to !== null ? { from, to } : null;
 									})()}
-									onRangeSelect={(range) => {
-										if (!range) {
-											setCommonStart("");
-											setCommonEnd("");
-										} else {
-											setCommonStart(unixToIso(range.from));
-											setCommonEnd(unixToIso(range.to));
-										}
-									}}
+									onRangeSelect={(range) =>
+										selectInterval(range ? unixToIso(range.from) : "", range ? unixToIso(range.to) : "")
+									}
 									subPanes={[
 										...(spreadBars.length > 0
 											? [
@@ -1028,9 +1043,13 @@ export function BacktestMultiRunCompare({
 								}
 								onJumpToDate={(iso) => setPinnedDate(iso)}
 								onApplyEvidence={(ev: SavedComparisonEvidenceResponse) => {
-									if (!choosePair(ev.baseline_run_id, ev.variant_run_id, ev.cursor_date ?? null)) return;
-									setCommonStart(ev.zoom_start ?? "");
-									setCommonEnd(ev.zoom_end ?? "");
+									if (
+										!choosePair(ev.baseline_run_id, ev.variant_run_id, ev.cursor_date ?? null, {
+											from: ev.zoom_start ?? "",
+											to: ev.zoom_end ?? "",
+										})
+									)
+										return;
 									if (ev.active_tab && onRestoreEvidenceTab) onRestoreEvidenceTab(ev.active_tab);
 								}}
 							/>
@@ -1062,8 +1081,8 @@ export function BacktestMultiRunCompare({
 				<BacktestCompareCommonWindow
 					commonStart={commonStart}
 					commonEnd={commonEnd}
-					onCommonStartChange={setCommonStart}
-					onCommonEndChange={setCommonEnd}
+					onCommonStartChange={(from) => selectInterval(from, commonEnd)}
+					onCommonEndChange={(to) => selectInterval(commonStart, to)}
 					commonRequested={commonRequested}
 					exportPending={exportPending}
 					commonWindow={commonWindow}

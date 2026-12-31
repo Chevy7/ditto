@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -676,6 +677,47 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 				},
 			}),
 		);
+
+	it("复盘入口从空白账户按方向键选择三轨，再用一次 Tab 直达归因图", async () => {
+		const user = userEvent.setup();
+		server.use(unboundPaperAccounts());
+		render(
+			<ReviewCockpitPage
+				initialAccountId=""
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		const account = screen.getByLabelText("复盘账户");
+		await within(account).findByRole("option", { name: /我的实盘记录/ });
+		expect(account).toHaveFocus();
+		expect(account).toHaveAccessibleDescription(/↑↓/);
+		fireEvent.keyDown(account, { key: "ArrowDown", altKey: true });
+		fireEvent.keyDown(account, { key: "ArrowDown", isComposing: true });
+		expect(account).toHaveValue("");
+		await user.keyboard("{ArrowDown}");
+		expect(account).toHaveValue("manual-a");
+		await user.tab();
+		const paper = screen.getByLabelText("对照 Paper 账户");
+		expect(paper).toHaveFocus();
+		await user.keyboard("{ArrowDown}");
+		expect(paper).toHaveValue("paper-1");
+		await user.tab();
+		const model = screen.getByLabelText("对照 Model 策略");
+		expect(model).toHaveFocus();
+		await user.keyboard("{ArrowDown}");
+		const chart = await screen.findByRole("slider", { name: /归因瀑布/ });
+		expect(model).toHaveValue("strat-v3-1");
+		expect(model).toHaveFocus();
+		await user.tab();
+		expect(screen.getByRole("button", { name: "直达归因图" })).toHaveFocus();
+		await user.keyboard("{Enter}{ArrowRight}");
+		expect(chart).toHaveFocus();
+		expect(chart).toHaveAttribute("aria-valuenow", "1");
+		expect(account).toHaveValue("manual-a");
+	});
 
 	it("keeps review unselected when the manual directory fails and retries it without opening Paper", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

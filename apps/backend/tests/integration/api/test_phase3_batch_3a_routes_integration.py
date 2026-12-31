@@ -989,6 +989,7 @@ def _check_pre_open_ledger_and_summary(client: TestClient, identity: str) -> Non
         assert result["valuation_end_date"] == "2026-12-24"
         assert isinstance(result["data_generation"], int)
         assert result["ledger_hash"] == ledger["ledger_revision"]["ledger_hash"]
+        assert result["ending_ledger_hash"] == ledger["snapshot"]["ledger_hash"]
         assert result["twr_rate"] in (None, 0.0)
         pending = client.get(
             f"{identity}/pending-corporate-actions",

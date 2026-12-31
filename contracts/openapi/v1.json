@@ -7375,6 +7375,17 @@
             "title": "End Date",
             "type": "string"
           },
+          "ending_ledger_hash": {
+            "title": "Ending Ledger Hash",
+            "type": "string"
+          },
+          "ending_valuations": {
+            "items": {
+              "$ref": "#/components/schemas/EndingPositionValuationResponse"
+            },
+            "title": "Ending Valuations",
+            "type": "array"
+          },
           "ledger_hash": {
             "title": "Ledger Hash",
             "type": "string"
@@ -7418,6 +7429,8 @@
           "start_date",
           "end_date",
           "valuation_end_date",
+          "ending_ledger_hash",
+          "ending_valuations",
           "data_generation",
           "ledger_hash",
           "conservation"
@@ -20832,6 +20845,52 @@
           "event_type"
         ],
         "title": "EarningsEventResponse",
+        "type": "object"
+      },
+      "EndingPositionValuationResponse": {
+        "description": "End position value. Missing close date and price indicate cost valuation.",
+        "properties": {
+          "close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Date"
+          },
+          "close_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Price"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "market_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Market Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "close_date",
+          "close_price",
+          "market_value"
+        ],
+        "title": "EndingPositionValuationResponse",
         "type": "object"
       },
       "ErpBandPointResponse": {

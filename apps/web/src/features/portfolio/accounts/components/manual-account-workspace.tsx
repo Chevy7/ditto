@@ -26,7 +26,7 @@ import {
 	reverseManualAccountEvent,
 } from "../../api/manual-accounts";
 import { type ManualPostingOutcome, usePostingFeedback } from "../hooks/use-posting-feedback";
-import { manualCostEquation } from "../model/account-trust-view-model";
+import { manualCostEquation, type PositionPricing } from "../model/account-trust-view-model";
 import {
 	consolidatedManualRiskQueryOptions,
 	manualLedgerQueryOptions,
@@ -79,6 +79,9 @@ function newReversalIdempotencyKey(): string {
 }
 
 interface WorkspaceProps {
+	readonly pricedSnapshot?:
+		| { readonly snapshot: ManualAccountLedger["snapshot"]; readonly pricing: PositionPricing }
+		| undefined;
 	readonly accountId?: string | undefined;
 	readonly asOf?: string | undefined;
 	readonly initialOnboarding?: boolean | undefined;
@@ -108,6 +111,7 @@ export function ManualAccountWorkspace(props: WorkspaceProps) {
 }
 
 function AccountSession({
+	pricedSnapshot,
 	initialImport,
 	onOpenImport,
 	accountId,
@@ -615,6 +619,8 @@ function AccountSession({
 				</p>
 			)}
 			<PositionsTable
+				historicalCutoff={historical ? `${effectiveAsOf} ${clockPhase === "PRE_OPEN" ? "盘前" : "盘后"}` : null}
+				pricing={pricedSnapshot?.snapshot === snapshot ? pricedSnapshot.pricing : undefined}
 				labels={labels}
 				snapshot={snapshot}
 				liveQuotes={liveQuotes.quoteByInstrumentId}

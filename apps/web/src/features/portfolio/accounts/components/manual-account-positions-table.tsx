@@ -4,6 +4,7 @@ import type { LiveQuoteItemResponse } from "@/entities/instrument";
 import { type InstrumentLabels, instrumentCaption } from "@/entities/instrument";
 import type { ManualAccountLedger } from "../../api/manual-accounts";
 import type { PortfolioRiskOverviewResponse } from "../../api/risk";
+import type { PositionPricing } from "../model/account-trust-view-model";
 
 export function formatMoney(value: string): string {
 	const parsed = Number(value);
@@ -112,6 +113,8 @@ export function ConsolidatedIndustryExposure({ risk }: { readonly risk: Portfoli
 }
 
 export function PositionsTable({
+	historicalCutoff,
+	pricing,
 	labels,
 	snapshot,
 	liveQuotes,
@@ -119,6 +122,8 @@ export function PositionsTable({
 	liveQuotesFetching,
 	planByInstrumentId,
 }: {
+	readonly historicalCutoff: string | null;
+	readonly pricing: PositionPricing | undefined;
 	readonly labels: InstrumentLabels;
 	readonly snapshot: ManualAccountLedger["snapshot"];
 	readonly liveQuotes: ReadonlyMap<number, LiveQuoteItemResponse>;
@@ -130,7 +135,12 @@ export function PositionsTable({
 		<section className="space-y-2">
 			<header className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
-					<h2 className="text-sm font-semibold text-(--text-primary)">当前持仓</h2>
+					<h2 className="text-sm font-semibold text-(--text-primary)">{historicalCutoff ? "历史持仓" : "当前持仓"}</h2>
+					{historicalCutoff && (
+						<span className="text-xs text-(--text-secondary)">
+							交易截至 {snapshot.as_of} · 仅计 {historicalCutoff} 已登记的流水 · 深度复盘按最新修订，可能含事后补录
+						</span>
+					)}
 					{liveQuotesActive && (
 						<span
 							data-testid="accounts-live-reference-badge"
@@ -175,7 +185,7 @@ export function PositionsTable({
 						},
 						{
 							id: "quantity",
-							header: "数量 / 可用",
+							header: historicalCutoff ? "当时数量 / 可用" : "数量 / 可用",
 							numeric: true,
 							accessor: (p) => Number(p.quantity),
 							render: (p) => `${formatQuantity(p.quantity)} / ${formatQuantity(p.available_quantity)}`,
@@ -207,7 +217,16 @@ export function PositionsTable({
 							numeric: true,
 							sortable: true,
 							accessor: (p) => Number(p.market_value),
-							render: (p) => formatMoney(p.market_value),
+							render: (p) => (
+								<div className="flex flex-col items-end">
+									{formatMoney(p.market_value)}
+									{pricing && (
+										<span className="text-xs text-(--text-secondary)">
+											七项期末 · {pricing.labels.get(p.instrument_id)}
+										</span>
+									)}
+								</div>
+							),
 						},
 						{
 							id: "pnl",
@@ -227,7 +246,7 @@ export function PositionsTable({
 				}
 				getRowKey={(p) => String(p.instrument_id)}
 				showPresetBar={false}
-				emptyMessage="暂无持仓；可在右侧登记期初持仓或买入成交。"
+				emptyMessage={historicalCutoff ? "此时点未见持仓。" : "暂无持仓；可在右侧登记期初持仓或买入成交。"}
 			/>
 		</section>
 	);

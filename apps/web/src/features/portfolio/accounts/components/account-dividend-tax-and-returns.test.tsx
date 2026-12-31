@@ -46,6 +46,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 						account_kind: "manual",
 						start_date: "2026-05-01",
 						end_date: "2026-05-14",
+						ending_ledger_hash: "visible",
+						ending_valuations: [],
+						valuation_end_date: "2026-05-14",
 						twr_rate: 0.0842,
 						mwr_xirr_rate: 0.1925,
 						conservation: {
@@ -153,6 +156,8 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					startDate: "2026-05-01",
 					endDate: "2026-05-15",
 					valuationEndDate: "2026-05-14",
+					endingLedgerHash: "visible",
+					endingValuations: [],
 					dataGeneration: 2,
 					ledgerHash: "rev",
 					twrRate: -0.025,

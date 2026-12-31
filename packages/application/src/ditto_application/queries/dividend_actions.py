@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from math import isfinite
 from typing import Literal
 
 from ditto_data.lake.dividends import (
@@ -46,7 +47,7 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.account_returns import (
     SevenTermEquityConservation,
-    compute_seven_term_equity_conservation,
+    reconcile_equity_snapshots,
 )
 from ditto_portfolio.accounting.dividend_tax import (
     AssetTaxClass,
@@ -76,6 +77,7 @@ from ditto_application.queries.account_period_returns import (
 __all__ = [
     "AccountPerformanceSummary",
     "AccountTrustQueryService",
+    "EndingPositionValuation",
     "PendingCorporateActionItem",
     "PendingCorporateActionKind",
     "to_statutory_dividend_events",
@@ -138,6 +140,16 @@ class PendingCorporateActionItem:
 
 
 @dataclass(frozen=True, slots=True)
+class EndingPositionValuation:
+    """Actual closing quote, or a cost placeholder when both quote fields are null."""
+
+    instrument_id: int
+    close_date: date | None
+    close_price: Decimal | None
+    market_value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class AccountPerformanceSummary:
     """Dual return metrics (TWR + XIRR, 0..1) and exact 7-term equity conservation."""
 
@@ -146,6 +158,8 @@ class AccountPerformanceSummary:
     start_date: date
     end_date: date
     valuation_end_date: date
+    ending_ledger_hash: str
+    ending_valuations: tuple[EndingPositionValuation, ...]
     data_generation: int
     ledger_hash: str
     twr_rate: float | None
@@ -239,9 +253,11 @@ def _load_raw_closes_by_date(
             iid_raw = row.get("instrument_id")
             if (
                 not isinstance(td, date)
+                or not start_date <= td <= end_date
                 or iid_raw is None
                 or not isinstance(px, (int, float))
                 or isinstance(px, bool)
+                or not isfinite(px)
                 or px <= 0.0
             ):
                 continue
@@ -986,22 +1002,42 @@ class AccountTrustQueryService:
             {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
         )
         generation = self._lake_query.latest_generation_id()
-        valuation_end = valuation_end_date or end_date
+        valuation_end = min(valuation_end_date or end_date, end_date)
         raw_closes = _load_raw_closes_by_date(
             self._lake_query,
             instrument_ids=held_iids,
             start_date=prior_day - timedelta(days=15),
             end_date=valuation_end,
         )
-        conservation = compute_seven_term_equity_conservation(
+        # Closes are sorted, and bounded by the earlier of the ledger and market
+        # clocks. Use the same point for valuation and its displayed evidence.
+        quotes = {InstrumentId(iid): series[-1] for iid, series in raw_closes.items()}
+        opening = rebuilder.rebuild(
             account=acct,
             events=visible,
-            opening_as_of=prior_day.isoformat(),
-            ending_as_of=end_date.isoformat(),
-            opening_prices=prices_on_day(raw_closes, prior_day),
-            ending_prices=prices_on_day(raw_closes, end_date),
-            rebuilder=rebuilder,
+            as_of=prior_day.isoformat(),
+            valuation_prices=prices_on_day(raw_closes, prior_day),
         )
+        ending = rebuilder.rebuild(
+            account=acct,
+            events=visible,
+            as_of=end_date.isoformat(),
+            valuation_prices={iid: point[1] for iid, point in quotes.items()},
+        )
+        conservation = reconcile_equity_snapshots(
+            events=visible, open_snap=opening, end_snap=ending
+        )
+        valuations = []
+        for position in ending.positions:
+            quote = quotes.get(position.instrument_id)
+            valuations.append(
+                EndingPositionValuation(
+                    instrument_id=int(position.instrument_id),
+                    close_date=quote[0] if quote else None,
+                    close_price=quote[1] if quote else None,
+                    market_value=position.market_value,
+                )
+            )
         twr_rate, mwr_xirr_rate = period_returns(
             self._reference_store,
             PeriodReturnInputs(
@@ -1021,6 +1057,8 @@ class AccountTrustQueryService:
         require_lake_generation(self._lake_query.latest_generation_id(), generation)
         return AccountPerformanceSummary(
             valuation_end_date=valuation_end,
+            ending_ledger_hash=ending.ledger_hash,
+            ending_valuations=tuple(valuations),
             ledger_hash=revision,
             data_generation=generation,
             account_id=acct.account_id,
