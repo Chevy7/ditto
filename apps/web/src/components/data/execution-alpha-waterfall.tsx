@@ -75,7 +75,7 @@ function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
 	);
 }
 
-function formatSignedPct(fraction: number, unit: "%" | " 个百分点" = "%"): string {
+function formatSignedPct(fraction: number, unit: "%" | " pp" | " 个百分点" = "%"): string {
 	const pct = fraction * 100;
 	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
 	return `${sign}${Math.abs(pct).toFixed(2)}${unit}`;
@@ -453,7 +453,7 @@ export function ExecutionAlphaWaterfall({
 								)}
 								{canInteract && leg ? (
 									<g data-testid={`${testId}-svg-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue)}`}</title>
+										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
 										<rect
 											x={x}
 											y={rectY}
@@ -473,7 +473,7 @@ export function ExecutionAlphaWaterfall({
 											fontSize={12}
 											className="font-data tabular-nums"
 										>
-											{formatSignedPct(bar.displayValue)}
+											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
 										</text>
 										<text
 											x={centerX}
@@ -498,7 +498,7 @@ export function ExecutionAlphaWaterfall({
 									</g>
 								) : (
 									<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue)}`}</title>
+										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
 										<rect
 											x={x}
 											y={rectY}
@@ -516,7 +516,7 @@ export function ExecutionAlphaWaterfall({
 											fontSize={12}
 											className="font-data tabular-nums"
 										>
-											{formatSignedPct(bar.displayValue)}
+											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
 										</text>
 										<text
 											x={centerX}
@@ -585,7 +585,7 @@ export function ExecutionAlphaWaterfall({
 							}`}
 						>
 							<span className="font-medium text-(--color-foreground)">{leg.label}</span>
-							<span className="font-data tabular-nums">{formatSignedPct(leg.deltaReturn)}</span>
+							<span className="font-data tabular-nums">{formatSignedPct(leg.deltaReturn, " pp")}</span>
 						</button>
 					);
 				})}
@@ -597,7 +597,7 @@ export function ExecutionAlphaWaterfall({
 						<div className="flex flex-wrap items-center gap-2 text-(--color-foreground)">
 							<span className="font-semibold">{activeLeg.label}</span>
 							<span className="font-data tabular-nums text-(--color-foreground-secondary)">
-								{formatSignedPct(activeLeg.deltaReturn)} ({formatSignedBps(activeLeg.deltaReturn)})
+								{formatSignedPct(activeLeg.deltaReturn, " 个百分点")} ({formatSignedBps(activeLeg.deltaReturn)})
 							</span>
 							<span className="text-(--color-foreground-secondary)">
 								关联成交 {activeLeg.linkedTradeIds.length} 笔 · 否决 {activeLeg.linkedVetoIds.length} 条

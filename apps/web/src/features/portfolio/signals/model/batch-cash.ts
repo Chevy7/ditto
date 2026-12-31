@@ -59,7 +59,37 @@ export function batchCashView({
 		.join(" · ");
 	const executionScope = removed.length ? "按当前范围执行后" : "全选执行后";
 	const after = main?.can_remove ? main.cash_after_removing : simulation?.full_batch_cash;
-	const scope = batchItems.map((i) => `${i.name || i.ticker}${i.side === "sell" ? "卖出" : "买入"}`).join("、");
+	const scope = batchItems.map((item, index) => {
+		const option = options[index];
+		const line = batchLines[index];
+		const name = `${item.name || item.ticker}${item.side === "sell" ? "卖出" : "买入"}`;
+		// The server returns one option per request in order. Don't pair a
+		// receipt with another plan's price, even for the same instrument.
+		if (
+			!option ||
+			option.instrument_id !== item.instrument_id ||
+			option.side !== item.side ||
+			option.plan_id !== (item.plan_id ?? null)
+		)
+			return { name, legs: [] };
+		const legs = [];
+		if (option.fixed_confirmed_shares > 0)
+			legs.push({
+				label: "待登记",
+				shares: option.fixed_confirmed_shares,
+				price: item.confirmed_pending_price,
+				amount: Math.abs(option.fixed_cash_delta),
+			});
+		if (option.removable_shares > 0)
+			legs.push({
+				label: "试算",
+				shares: option.removable_shares,
+				price: item.plan_price,
+				amount: Math.abs(option.cash_delta_if_removed),
+			});
+		const repeated = (counts.get(option.instrument_id) ?? 0) > 1;
+		return { name: repeated && line ? `${name} · ${line.strategy}` : name, legs };
+	});
 
 	// The preview may still include a fixed, confirmed but unbooked sale.
 	const proceedsLabel = (cash: number | undefined) =>

@@ -620,6 +620,8 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					expect(screen.getByTestId("toggle-pinned-day-trades")).toBeDisabled();
 					return;
 				}
+				await user.click(screen.getByRole("button", { name: "下一交易日" }));
+				expect(screen.getByTestId("judgment-bound-pinned")).toHaveTextContent("2024-10-08");
 				await user.type(screen.getByTestId("judgment-text"), "原配对的判断");
 				expect(screen.getByRole("button", { name: "保存研究判断" })).toBeEnabled();
 				if (scenario === "failure") {
@@ -629,11 +631,18 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 					});
 					await screen.findByRole("button", { name: "重试 run-c" });
 				} else {
-					if (scenario === "single") await remove("run-base");
+					if (scenario === "single") {
+						await remove("run-base");
+						expect(screen.getByTestId("judgment-bound-pinned")).toHaveTextContent("2024-10-08");
+					}
 					await remove("run-c");
 				}
 				expect(screen.getByRole("button", { name: "保存研究判断" })).toBeDisabled();
 				expect(saves).not.toHaveBeenCalled();
+				const section = screen.getByTestId("research-judgment-section");
+				expect(section).toHaveTextContent(scenario === "single" ? /已选 1 份.*run-var.*再选一份/ : /当前对照尚不可用/);
+				expect(screen.queryByTestId("judgment-bound-pinned")).toBeNull();
+				expect(screen.getByTestId("judgment-text")).toHaveValue("原配对的判断");
 				if (scenario === "member") {
 					await user.keyboard("{Escape}");
 					expect(screen.queryByTestId("enter-compare-tab-link")).toBeNull();

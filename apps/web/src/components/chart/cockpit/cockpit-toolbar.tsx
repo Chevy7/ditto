@@ -53,11 +53,12 @@ export function CockpitCandleDataWindow(props: {
 			data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
 			className={
 				inline
-					? "inline-flex shrink-0 items-center gap-x-2 whitespace-nowrap font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
+					? "inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-2 whitespace-nowrap font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
 					: "mb-1 flex items-center gap-x-2 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1 font-data text-sm text-[var(--color-foreground-secondary)] tabular-nums"
 			}
 		>
 			<span className="font-medium text-[var(--color-foreground)]">
+				{pinnedTime !== null && pinnedTime !== activePriceBar.time && "光标 "}
 				{timeVisible ? formatBarTimestamp(activePriceBar.time, true) : formatDayLabel(activePriceBar.time)}
 			</span>
 			<span>O {(activePriceBar.open ?? closePrice).toFixed(dp)}</span>
@@ -83,7 +84,9 @@ export function CockpitCandleDataWindow(props: {
 			{activePriceBar.relativeVolume != null && <span>量比 {activePriceBar.relativeVolume.toFixed(2)}x</span>}
 			{activePriceBar.mainNetInflow != null && <span>主力 {formatSignedFlow(activePriceBar.mainNetInflow)}</span>}
 			{pinnedTime !== null && (
-				<span className={inline ? "inline-flex items-center gap-1.5" : "ml-auto inline-flex items-center gap-1.5"}>
+				<span
+					className={inline ? "inline-flex flex-wrap items-center gap-1.5" : "ml-auto inline-flex items-center gap-1.5"}
+				>
 					<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
 						已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 					</span>
@@ -220,6 +223,13 @@ export function CockpitReadoutToolbar(props: {
 					</button>
 				</span>
 			)}
+			{activeReadout && !candleDataWindow && (
+				<span className="tabular-nums">
+					{pinnedTime !== null && activeReadout.time !== pinnedTime && "光标 "}
+					{formatReadoutTime(activeReadout.time)}
+					{activeReadout.volume !== null && ` · vol ${activeReadout.volume}`}
+				</span>
+			)}
 			{effectiveSeries.map((spec, index) =>
 				candleDataWindow && index === 0 ? null : (
 					<span key={spec.id} className="inline-flex items-center gap-1.5">
@@ -278,12 +288,6 @@ export function CockpitReadoutToolbar(props: {
 					</span>
 				</span>
 			))}
-			{activeReadout && !candleDataWindow && (
-				<span className="tabular-nums">
-					{formatReadoutTime(activeReadout.time)}
-					{activeReadout.volume !== null && ` · vol ${activeReadout.volume}`}
-				</span>
-			)}
 			{activePriceBar?.firstTradeDate &&
 				activePriceBar.lastTradeDate &&
 				(!candleDataWindow ||

@@ -28,6 +28,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_features.market_context.etf_rotation import compute_etf_rotation_item_metrics
 from ditto_kernel.etf_taxonomy import CANONICAL_ETF_ASSET_CLASSES
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -1229,10 +1230,9 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 200015,
                 "510505.SH",
                 "510505",
-                "仅旧报价",
+                "仅旧报价国债ETF",
                 "etf",
                 "SSE",
-                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
                 200003,
@@ -1380,10 +1380,15 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
-    overview = svc.get_etf_rotation(
-        clock=QueryClock.post_close(last_day), overview=True
-    )
+    with patch(
+        "ditto_application.queries.markets.compute_etf_rotation_item_metrics",
+        wraps=compute_etf_rotation_item_metrics,
+    ) as metrics:
+        overview = svc.get_etf_rotation(
+            clock=QueryClock.post_close(last_day), overview=True
+        )
     assert [g.count for g in overview.groups] == [g.count for g in rot.groups]
+    assert next(g.count for g in overview.groups if g.asset_class_group == "bond") == 1
     assert overview.lake_generation_id == rot.lake_generation_id
     all_items = [item for grp in rot.groups for item in grp.items]
     top_items = sorted(
@@ -1407,6 +1412,11 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
     assert rot.data_available is True
     assert sum(group.count for group in rot.groups) == 12
     assert rot.current_quote_count == overview.current_quote_count == 9
+    # Seven tied leaders are eligible. Stale quotes, missing quotes and the
+    # two lower-ranked ETFs count in their groups without building metrics.
+    assessed = [call.kwargs["instrument_id"] for call in metrics.call_args_list]
+    assert set(assessed) <= {200001, *range(200004, 200010)}
+    assert len(assessed) <= 7 + len(winners)
     assert tuple(g.asset_class_group for g in rot.groups) == CANONICAL_ETF_ASSET_CLASSES
 
     items_by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}

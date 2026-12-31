@@ -27,12 +27,13 @@ const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 type Props = {
 	/** 会话比较集合（判断绑定的明确运行身份，选择序原样冻结）。 */
 	readonly runIds: readonly string[];
+	readonly selectionBlocked: boolean;
 	/** 已读取的比较成员 run（后续验证策略选项来源）。 */
 	readonly runs: readonly BacktestRun[];
 	/** 当前选中的基线 run ID */
-	readonly baselineRunId?: string | null;
+	readonly baselineRunId: string | null;
 	/** 当前选中的对比变体 run ID */
-	readonly variantRunId?: string | null;
+	readonly variantRunId: string | null;
 	/** 显式选中的对比区间起始日 */
 	readonly selectedStartDate?: string | null;
 	/** 显式选中的对比区间截止日 */
@@ -43,9 +44,10 @@ type Props = {
 
 export function BacktestJudgmentSection({
 	runIds,
+	selectionBlocked,
 	runs,
-	baselineRunId = null,
-	variantRunId = null,
+	baselineRunId,
+	variantRunId,
 	selectedStartDate = null,
 	selectedEndDate = null,
 	pinnedDate = null,
@@ -67,11 +69,11 @@ export function BacktestJudgmentSection({
 	}, [runs]);
 
 	const targetRunIds = useMemo(() => {
-		if ((baselineRunId && !runIds.includes(baselineRunId)) || (variantRunId && !runIds.includes(variantRunId)))
-			return [];
-		if (includeAllRuns || !baselineRunId || !variantRunId) return runIds;
-		return [baselineRunId, variantRunId];
-	}, [baselineRunId, includeAllRuns, runIds, variantRunId]);
+		if (selectionBlocked || runIds.length < 2 || runs.length !== runIds.length) return [];
+		if (!baselineRunId || !variantRunId || baselineRunId === variantRunId) return [];
+		if (!runIds.includes(baselineRunId) || !runIds.includes(variantRunId)) return [];
+		return includeAllRuns ? runIds : [baselineRunId, variantRunId];
+	}, [baselineRunId, includeAllRuns, runIds, runs.length, selectionBlocked, variantRunId]);
 
 	const selected = strategyOptions.find(([key]) => key === strategyKey);
 	const save = useMutation({
@@ -91,7 +93,8 @@ export function BacktestJudgmentSection({
 		},
 	});
 	const judgments = useQuery(backtestResearchJudgmentsQueryOptions(JUDGMENTS_LIMIT));
-	const canSave = targetRunIds.length > 0 && judgmentText.trim().length > 0 && !save.isPending;
+	const bound = targetRunIds.length >= 2;
+	const canSave = bound && judgmentText.trim().length > 0 && !save.isPending;
 
 	return (
 		<section
@@ -103,19 +106,27 @@ export function BacktestJudgmentSection({
 				研究判断（绑定有序运行、所选对比区间与固定日，保存后可原样重开）
 			</h4>
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-(--color-foreground-secondary)">
-				<span>运行集合：{targetRunIds.length > 0 ? targetRunIds.join(" · ") : "尚未选择运行"}</span>
-				{selectedStartDate && selectedEndDate && (
+				<span className="min-w-0 break-all">
+					{bound
+						? `运行集合：${targetRunIds.join(" · ")}`
+						: runIds.length === 0
+							? "尚未选择运行"
+							: runIds.length === 1
+								? `已选 1 份（${runIds[0]}），再选一份才能保存对比判断。`
+								: `已选 ${runIds.length} 份，当前对照尚不可用，暂不能保存判断。`}
+				</span>
+				{bound && selectedStartDate && selectedEndDate && (
 					<span data-testid="judgment-bound-interval" className="font-data tabular-nums">
 						区间：{selectedStartDate} → {selectedEndDate}
 					</span>
 				)}
-				{pinnedDate && (
+				{bound && pinnedDate && (
 					<span data-testid="judgment-bound-pinned" className="font-data tabular-nums">
 						固定日：{pinnedDate}
 					</span>
 				)}
 			</div>
-			{runIds.length > 2 && baselineRunId && variantRunId && (
+			{bound && runIds.length > 2 && baselineRunId && variantRunId && (
 				<DittoCheckbox
 					checked={includeAllRuns}
 					onCheckedChange={setIncludeAllRuns}

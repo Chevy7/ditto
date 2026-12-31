@@ -1295,12 +1295,16 @@ class ReviewCockpitQueryService:
         period_events: tuple[tuple[str, AccountEvent], ...],
     ) -> tuple[PlanDeviationItem, ...]:
         target_ids = self._resolve_target_account_ids(account_id)
-        events_by_acct_iid: dict[tuple[str, int], list[AccountEvent]] = {}
-        for _, ev in period_events:
-            if ev.instrument_id is not None:
-                events_by_acct_iid.setdefault(
-                    (ev.account_id, int(ev.instrument_id)), []
-                ).append(ev)
+        fills: dict[tuple[str, int], list[tuple[str, AccountEvent]]] = {}
+        for day, ev in period_events:
+            kind = ev.replacement_event_type or ev.event_type
+            if ev.instrument_id is not None and kind in (
+                AccountEventType.BUY,
+                AccountEventType.SELL,
+            ):
+                fills.setdefault((ev.account_id, int(ev.instrument_id)), []).append(
+                    (day, ev)
+                )
 
         items: list[PlanDeviationItem] = []
         inst_meta = {
@@ -1313,14 +1317,21 @@ class ReviewCockpitQueryService:
             # mixed into Paper or Manual account deviation reviews!
             if plan.account_id is None or plan.account_id not in target_ids:
                 continue
+            # The screener plan has no execution key. Only later trades can
+            # supply context, even if an earlier purchase settled after the plan.
+            observed = plan.observation_date.isoformat()
             for note in plan.candidate_notes:
                 iid = int(note.instrument_id)
-                matched = events_by_acct_iid.get((plan.account_id, iid), [])
+                matched = [
+                    ev
+                    for day, ev in fills.get((plan.account_id, iid), ())
+                    if day > observed
+                ]
                 if not matched:
                     status: Literal[
                         "confirmed_deviation", "waiting_as_planned", "unlinked_record"
                     ] = "unlinked_record"
-                    note_txt = "周期内未关联该标的成交流水(不臆断为偏差)"
+                    note_txt = "本期计划日后未见该标的买卖。无法判断是否执行"
                 else:
                     has_violation = any(
                         is_discipline_violation_tag(t)
@@ -1331,7 +1342,9 @@ class ReviewCockpitQueryService:
                         "confirmed_deviation" if has_violation else "waiting_as_planned"
                     )
                     note_txt = (
-                        "触发违纪标签偏差" if has_violation else "按计划执行或观察"
+                        "同标的成交带有违纪标签。请核实是否涉及本计划"
+                        if has_violation
+                        else "同标的成交未见违纪标签。执行关系待核"
                     )
                 meta = inst_meta.get(iid)
                 items.append(

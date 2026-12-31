@@ -445,7 +445,7 @@ def _render_checklist(
         elif dev.status == "unlinked_record":
             items.append(
                 f"- [ ] **未关联计划核查 ({obs_iso})**: 标的 `{dev.instrument_id}` "
-                "周期内无匹配成交, 确认是否主动放弃或漏记。"
+                "本期计划日后未见该标的买卖。核对是否有待登记的成交。"
             )
     for row in tag_stats:
         if row.is_discipline_violation:

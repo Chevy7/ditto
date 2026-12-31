@@ -2215,6 +2215,11 @@ async def test_one_terminal_winner_at_tearsheet_boundary(
             detail = (await client.get(path)).json()["data"]
             assert detail["status"] == "running"
             assert detail["progress_pct"] == 96
+            assert detail["current_step"] == (
+                "publishing_report"
+                if winner == "publication"
+                else "computing_tearsheet"
+            )
             receipt = await client.post(path + "/cancel")
         finally:
             release.set()
@@ -2229,8 +2234,10 @@ async def test_one_terminal_winner_at_tearsheet_boundary(
         try:
             db = pool.get_connection()
             stored = db.execute(
-                "SELECT status FROM backtest_run WHERE run_id=?", (run_id,)
-            ).fetchone()[0]
+                "SELECT status, progress_pct, current_step FROM backtest_run "
+                "WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
             trials = db.execute(
                 "SELECT COUNT(*) FROM strategy_trial_dedup WHERE strategy_family=?",
                 (strategy,),
@@ -2243,14 +2250,18 @@ async def test_one_terminal_winner_at_tearsheet_boundary(
         finally:
             pool.close_all()
         manifests = list(state.rglob(".completion.json"))
+        assert tuple(stored) == (
+            final["status"],
+            final["progress_pct"],
+            final["current_step"],
+        )
+        assert final["completed_days"] == detail["completed_days"]
+        assert final["total_days"] == detail["total_days"]
         if winner == "cancel":
             assert receipt.status_code == 200
-            assert (
-                stored
-                == final["status"]
-                == receipt.json()["data"]["status"]
-                == "cancelled"
-            )
+            assert final["status"] == receipt.json()["data"]["status"] == "cancelled"
+            assert final["progress_pct"] == 96
+            assert final["current_step"] == "computing_tearsheet"
             assert (trials, reports, len(manifests)) == (0, 0, 0)
             assert report.status_code == nav.status_code == 404
             assert (await client.get(path + "/nav")).json()["data"] == []
@@ -2258,7 +2269,9 @@ async def test_one_terminal_winner_at_tearsheet_boundary(
             assert repeated.json()["data"]["status"] == "cancelled"
         else:
             assert receipt.status_code == 409, receipt.text
-            assert stored == final["status"] == "completed"
+            assert final["status"] == "completed"
+            assert final["progress_pct"] == 100
+            assert final["current_step"] == "completed"
             assert (trials, reports, len(manifests)) == (1, 1, 1)
             installed = json.loads(manifests[0].read_text())
             assert installed["run_id"] == run_id

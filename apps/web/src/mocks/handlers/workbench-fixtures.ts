@@ -277,6 +277,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		};
 		const updated = recomputePlan({
 			...existing,
+			plan_version: existing.plan_version + 1,
 			confirmed_pending: null,
 			legs: [...existing.legs, bookedLeg],
 		});
@@ -302,6 +303,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		};
 		const updated = recomputePlan({
 			...existing,
+			plan_version: existing.plan_version + 1,
 			legs: existing.legs.map((leg) => (leg.leg_id === lastActive.leg_id ? reversedLeg : leg)),
 		});
 		planStore.set(planId, updated);

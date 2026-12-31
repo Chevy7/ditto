@@ -111,10 +111,16 @@ SET status = 'pending', started_at = ?, completed_at = NULL, error_message = NUL
 WHERE run_id = ? AND status = 'failed' AND current_step IS NOT ?
 """
 
+# Publish completion and its progress atomically. Failed installations
+# retain the publication step so recovery can reclaim their report.
 _UPDATE_TERMINAL_SQL = """
 UPDATE backtest_run
-SET status = ?, completed_at = ?, error_message = ?
-WHERE run_id = ? AND status NOT IN ('cancelled', 'completed', 'failed')
+SET status = :status, completed_at = :completed_at, error_message = :error_message,
+    progress_pct = CASE WHEN mode = 'backtest' AND :status = 'completed'
+                        THEN 100.0 ELSE progress_pct END,
+    current_step = CASE WHEN mode = 'backtest' AND :status = 'completed'
+                        THEN :status ELSE current_step END
+WHERE run_id = :run_id AND status NOT IN ('cancelled', 'completed', 'failed')
 """
 
 _UPDATE_PENDING_FAILED_SQL = """
@@ -476,7 +482,12 @@ class SQLiteStrategyRunWriter:
         elif status in ("completed", "failed"):
             cursor = conn.execute(
                 _UPDATE_TERMINAL_SQL,
-                (status, utc_now(), _opt_text(error_message), run_id),
+                {
+                    "status": status,
+                    "completed_at": utc_now(),
+                    "error_message": _opt_text(error_message),
+                    "run_id": run_id,
+                },
             )
         else:
             cursor = conn.execute(

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from typing import NamedTuple
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 import ditto_platform.services.notification.channels.email as email_module
 import polars as pl
@@ -28,7 +32,11 @@ from ditto_application.processes.alerts import (
 )
 from ditto_application.providers.lake import AppLakeProvider
 from ditto_application.providers.process import AppProcessProvider
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    AlertDispatchLogInput,
+    AlertDispatchLogRow,
+    LakeCatalogStore,
+)
 from ditto_data.config import DataStoreSettings
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -143,6 +151,89 @@ def test_unlock_dedup_read_failure_does_not_strand_the_first_channel(
     assert set(retry.channel_results) == {"macos", "email"}
 
 
+def test_unlock_read_failure_does_not_block_an_independent_holding(
+    tmp_path: Path,
+) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    day = date(2026, 6, 12)
+    unlock = date(2026, 6, 16)
+    events = [
+        UpcomingCorporateEvent("600519.SH", "贵州茅台", "share_unlock", unlock),
+        UpcomingCorporateEvent("603501.SH", "韦尔股份", "share_unlock", unlock),
+    ]
+    with (
+        patch.object(
+            store,
+            "has_alert_dispatched_for_day",
+            wraps=store.has_alert_dispatched_for_day,
+            side_effect=[sqlite3.OperationalError("read failed"), DEFAULT],
+        ),
+        pytest.raises(sqlite3.OperationalError, match="read failed"),
+    ):
+        service.notify_upcoming_corporate_events_3d(day, events)
+    assert len(calls) == 1
+    [receipt] = store.list_alert_dispatch_log()
+    assert receipt.subject_key == "603501.SH:share_unlock:2026-06-16"
+    reopened, _, repeated, _ = _make_service(tmp_path)
+    first, second = reopened.notify_upcoming_corporate_events_3d(day, events)
+    assert first.subject_key == "600519.SH:share_unlock:2026-06-16"
+    assert first.dispatched
+    assert second.suppressed_reason == "deduped_daily"
+    assert len(repeated) == 1
+
+
+def test_unlock_multiple_read_errors_are_reported_without_sending(
+    tmp_path: Path,
+) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    day = date(2026, 6, 12)
+    events = [
+        UpcomingCorporateEvent("600519.SH", "贵州茅台", "share_unlock", day),
+        UpcomingCorporateEvent("603501.SH", "韦尔股份", "share_unlock", day),
+    ]
+    errors = (sqlite3.OperationalError("read failed"), OSError("unavailable"))
+    with (
+        patch.object(store, "has_alert_dispatched_for_day", side_effect=errors),
+        pytest.raises(ExceptionGroup, match="Corporate event") as raised,
+    ):
+        service.notify_upcoming_corporate_events_3d(day, events)
+    assert raised.value.exceptions == errors
+    assert not calls
+    assert not store.list_alert_dispatch_log()
+
+
+def test_unlock_inflight_receipt_only_blocks_its_own_event(tmp_path: Path) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    day = date(2026, 6, 12)
+    pending = UpcomingCorporateEvent("600519.SH", "贵州茅台", "share_unlock", day)
+    other = UpcomingCorporateEvent("603501.SH", "韦尔股份", "share_unlock", day)
+    writing, release = Event(), Event()
+    commit = store.record_alert_dispatch
+
+    def hold_first(entry: AlertDispatchLogInput) -> AlertDispatchLogRow:
+        if entry.subject_key.startswith("600519.SH:"):
+            writing.set()
+            assert release.wait(timeout=5)
+        return commit(entry)
+
+    notify = service.notify_upcoming_corporate_events_3d
+    with (
+        patch.object(store, "record_alert_dispatch", side_effect=hold_first),
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        first = pool.submit(notify, day, [pending])
+        try:
+            assert writing.wait(timeout=5)
+            duplicate, independent = notify(day, [pending, other])
+            assert duplicate.suppressed_reason == "inflight_duplicate"
+            assert independent.dispatched
+        finally:
+            release.set()
+        assert first.result(timeout=5)[0].dispatched
+    assert len(calls) == 2
+    assert len(store.list_alert_dispatch_log()) == 2
+
+
 def test_unlock_restart_before_email_does_not_repeat_recorded_desktop_notice(
     tmp_path: Path,
 ) -> None:
@@ -163,18 +254,57 @@ def test_unlock_restart_before_email_does_not_repeat_recorded_desktop_notice(
     assert set(retry.channel_results) == {"email"}
 
 
-def test_unlock_log_failure_keeps_the_other_channel_independent(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", [OSError, sqlite3.OperationalError])
+def test_unlock_log_failure_keeps_the_other_channel_independent(
+    tmp_path: Path, failure: type[OSError | sqlite3.OperationalError]
+) -> None:
     service, store, calls, _ = _make_service(tmp_path)
     event = _dual_channel_unlock(service)
     day = date(2026, 6, 12)
     with patch.object(email_module.smtplib, "SMTP") as smtp:
         with patch.object(
-            store, "record_alert_dispatch", side_effect=[OSError("write"), None]
+            store, "record_alert_dispatch", side_effect=[failure("write"), None]
         ):
-            with pytest.raises(OSError, match="write"):
+            with pytest.raises(failure, match="write"):
                 service.notify_upcoming_corporate_events_3d(day, [event])
         smtp.return_value.__enter__.return_value.send_message.assert_called_once()
     assert len(calls) == 1
+
+
+def test_unlock_pending_smtp_receipt_survives_sqlite_interrupt_and_restart(
+    tmp_path: Path,
+) -> None:
+    service, store, calls, _ = _make_service(tmp_path)
+    event = _dual_channel_unlock(service)
+    day = date(2026, 6, 12)
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.set_progress_handler(lambda: 1, 1)
+        with pytest.raises(sqlite3.OperationalError) as interrupted:
+            connection.execute("SELECT 1")
+    assert interrupted.value.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT
+
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        submit = smtp.return_value.__enter__.return_value.send_message
+        submit.side_effect = TimeoutError("response lost after submission")
+        with patch.object(
+            store,
+            "record_alert_dispatch",
+            wraps=store.record_alert_dispatch,
+            side_effect=[DEFAULT, interrupted.value, DEFAULT],
+        ):
+            (first,) = service.notify_upcoming_corporate_events_3d(day, [event])
+        assert first.channel_results["email"].status == "pending_confirmation"
+        assert not first.channel_results["email"].ok
+        reopened, catalog, repeated, _ = _make_service(tmp_path)
+        (retry,) = reopened.notify_upcoming_corporate_events_3d(day, [event])
+        submit.assert_called_once()
+    assert len(calls) == 1
+    assert not repeated
+    assert retry.suppressed_reason == "deduped_daily"
+    assert [(row.channel, row.status) for row in catalog.list_alert_dispatch_log()] == [
+        ("email", "pending_confirmation"),
+        ("macos", "sent"),
+    ]
 
 
 def test_p0_ops_rules_default_to_dual_channel_with_cooldown_anti_storm(

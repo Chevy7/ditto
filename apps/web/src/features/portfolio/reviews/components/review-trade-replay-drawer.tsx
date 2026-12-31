@@ -479,7 +479,7 @@ export function TradeReplayDrawer({
 							</>
 						) : (
 							<>
-								入场 {fillDay} @{replayPrice(fillPrice)} ·{" "}
+								入场 {fillDay} @{replayPrice(fillPrice)} · {trade.quantity} 股 ·{" "}
 								{trade.is_closed
 									? exitDay
 										? `离场 ${exitDay} @${replayPrice(trade.exit_price)}`

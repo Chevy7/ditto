@@ -60,12 +60,12 @@ export function readScopedSessionDraft<T>(scope: DraftScopeKey): DraftReadResult
 	}
 	try {
 		const raw = storage.getItem(buildDraftTaskSlot(scope.task));
-		if (!raw) {
+		if (raw === null) {
 			return { draft: null, staleOriginNotice: null, storageUnprotected: false };
 		}
 		const parsed = JSON.parse(raw) as Partial<StoredDraftEnvelope<T>>;
 		if (!parsed || typeof parsed.scopeSignature !== "string" || parsed.payload === undefined) {
-			return { draft: null, staleOriginNotice: null, storageUnprotected: false };
+			return { draft: null, staleOriginNotice: null, storageUnprotected: true };
 		}
 		const expected = buildDraftScopeSignature(scope);
 		if (parsed.scopeSignature !== expected) {

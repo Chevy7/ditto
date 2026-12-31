@@ -36,6 +36,8 @@ export interface InstrumentChartDecisionRailProps {
 	readonly dualContext: InstrumentDualContextResponse | undefined;
 	readonly activeTodayPlanProgress: SignalPlanProgressResponse | DualContextPlanProgressResponse | null;
 	readonly activeTodayPlanMeta: {
+		readonly account_id: string | null;
+		readonly plan_version?: number;
 		readonly signal_date?: string | undefined;
 		readonly basis_close_date?: string | null | undefined;
 		readonly plan_price: number | string;
@@ -126,6 +128,13 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 		),
 	);
 	const capitalBasis = capitalBasisQuery.isError || capitalBasisQuery.isFetching ? undefined : capitalBasisQuery.data;
+	const planOwner = activeTodayPlanMeta?.account_id;
+	const planVersion = activeTodayPlanMeta?.plan_version;
+	const planDay = fmtMd(activeTodayPlanMeta?.signal_date ?? anchoredEndDate);
+	const ownerName =
+		clockMode === "live" && capitalBasis?.status === "manual" && capitalBasis.accountId === planOwner
+			? capitalBasis.accountName
+			: null;
 	const parsedHypothetical = Number(hypotheticalCapitalStr);
 	const hypotheticalCapital = Number.isFinite(parsedHypothetical) && parsedHypothetical > 0 ? parsedHypothetical : 0;
 	const isStaleAccount = capitalBasis?.status === "stale_account";
@@ -275,11 +284,22 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 					<>
 						<div className="space-y-1 border-b border-(--border-subtle) pb-2">
 							<div className="flex flex-wrap items-center justify-between gap-1.5">
-								<span className="text-sm font-semibold text-(--text-primary)">
-									{(() => {
-										const sigMd = fmtMd(activeTodayPlanMeta?.signal_date ?? anchoredEndDate);
-										return activeTodayPlanMeta ? (sigMd ? `${sigMd} 已有计划` : "已有计划") : "核对原计划";
-									})()}
+								<span className="min-w-0 wrap-anywhere text-sm font-semibold text-(--text-primary)">
+									{planOwner && planVersion !== undefined ? (
+										<span data-testid="chart-plan-owner">
+											账户 {ownerName && ownerName !== planOwner && `${ownerName} · `}
+											{planOwner}
+											<span className="whitespace-nowrap"> · v{planVersion}</span>
+										</span>
+									) : activeTodayPlanMeta ? (
+										planDay ? (
+											`${planDay} 已有计划`
+										) : (
+											"已有计划"
+										)
+									) : (
+										"核对原计划"
+									)}
 								</span>
 								<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-1.5 py-0.5 font-medium text-(--text-primary)">
 									{(() => {

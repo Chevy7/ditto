@@ -139,12 +139,68 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.keyboard("{Enter}");
 		const drawer = await screen.findByTestId("review-trade-replay-drawer");
 		await waitFor(() => expect(drawer).toHaveFocus());
+		expect(getStatusHint()).toBeNull();
 		await user.keyboard("{Escape}");
 		expect(drawer).not.toBeInTheDocument();
 		expect(caseLink).toHaveFocus();
+		expect(getStatusHint()).toContain("个案中 Esc");
 		await user.keyboard("{Escape}");
 		expect(slider).toHaveFocus();
 		expect(slider).toHaveAttribute("aria-valuenow", "3");
+	});
+
+	it("逐笔表方向键切换同股两笔，Enter 回放当前行，Esc 分别回原行和原按钮", async () => {
+		const user = userEvent.setup();
+		const range = { account_id: "manual-a", start_date: "2026-10-01", end_date: "2026-10-15" };
+		const trades = [replayTrade, { ...replayTrade, trade_id: "second", quantity: 300 }];
+		server.use(
+			http.get("/api/v1/portfolio/reviews/trades", () =>
+				HttpResponse.json({ data: { ...range, trades, overlays_by_instrument: [] } }),
+			),
+		);
+		renderWithQuery(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate={range.start_date}
+				initialEndDate={range.end_date}
+			/>,
+		);
+		const table = within(await screen.findByRole("table", { name: "周期逐笔交易复盘表" }));
+		const first = await table.findByRole("row", { name: /100 股/ });
+		const second = table.getByRole("row", { name: /300 股/ });
+		act(() => first.focus());
+		await user.keyboard("{ArrowDown}");
+		await waitFor(() => expect(second).toHaveFocus());
+		expect(getStatusHint()).toContain("Enter 回放");
+		expect(getStatusHint()).not.toContain("个案中 Esc");
+		expect(second).toHaveAttribute("aria-keyshortcuts", "Enter");
+		expect(fireEvent.keyDown(second, { key: "Enter", isComposing: true })).toBe(true);
+		expect(fireEvent.keyDown(second, { key: "Enter", keyCode: 229 })).toBe(true);
+		expect(fireEvent.keyDown(second, { key: "Enter", ctrlKey: true })).toBe(true);
+		expect(screen.queryByTestId("review-trade-replay-drawer")).toBeNull();
+		await user.keyboard("{Enter}");
+		const drawer = await screen.findByTestId("review-trade-replay-drawer");
+		expect(drawer).toHaveAttribute("data-trade-id", "second");
+		expect(within(drawer).getByTestId("review-replay-header-metrics")).toHaveTextContent("300 股");
+		await waitFor(() => expect(drawer).toHaveFocus());
+		expect(getStatusHint()).toBeNull();
+		await user.keyboard("{Escape}");
+		expect(second).toHaveFocus();
+		expect(getStatusHint()).toContain("Enter 回放");
+		await user.keyboard("{ArrowUp}");
+		await waitFor(() => expect(first).toHaveFocus());
+		await user.tab();
+		const play = within(first).getByRole("button", { name: /K 线回放/ });
+		expect(play).toHaveFocus();
+		expect(play).toHaveAccessibleName(/2026-10-08.*100 股/);
+		expect(within(second).getByRole("button", { name: /K 线回放/ })).toHaveAccessibleName(/2026-10-08.*300 股/);
+		await user.keyboard("{Enter}");
+		const previous = await screen.findByTestId("review-trade-replay-drawer");
+		expect(previous).toHaveAttribute("data-trade-id", "trd-1");
+		expect(within(previous).getByTestId("review-replay-header-metrics")).toHaveTextContent("100 股");
+		await waitFor(() => expect(previous).toHaveFocus());
+		await user.keyboard("{Escape}");
+		expect(play).toHaveFocus();
 	});
 
 	it.each(["exact", "other", "sell", "closed", "repriced", "day", "instrument", "historical"] as const)(

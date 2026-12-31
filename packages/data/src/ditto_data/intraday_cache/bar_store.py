@@ -37,6 +37,9 @@ from ditto_data.intraday_cache.protocols import (
     IntradayFreshnessSemantics,
     IntradayPeriod,
     align_5m_session_ends,
+    has_valid_turnover,
+    on_session_grid,
+    session_atoms,
 )
 from ditto_data.intraday_cache.resampler import (
     apply_qfq_adjustment,
@@ -107,8 +110,8 @@ def _read_parquet_if_exists(path: Path) -> pl.DataFrame | None:
 
 
 def _day_has_complete_close(cached: pl.DataFrame, target_day: date) -> bool:
-    day_rows = cached.filter(pl.col("trade_date") == target_day)
-    if day_rows.is_empty():
+    day_rows = cached.filter(pl.col("trade_date") == target_day, on_session_grid())
+    if day_rows.is_empty() or not day_rows.select(has_valid_turnover().all()).item():
         return False
     max_bar_end = day_rows.get_column("bar_end").max()
     if not isinstance(max_bar_end, datetime):
@@ -284,7 +287,7 @@ class IntradayBarCacheStore:
         truncated = _truncate_to_as_of_date(cached, as_of_date)
         if truncated.is_empty():
             return _empty_response_bars()
-        return truncated.sort("bar_end")
+        return session_atoms(truncated).sort("bar_end")
 
     def get_bars(
         self,

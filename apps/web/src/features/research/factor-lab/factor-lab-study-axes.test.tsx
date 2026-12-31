@@ -788,7 +788,10 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		const user = userEvent.setup();
 		renderWithQuery(<FactorLabPage initialMonth="2026-03" />);
 		await user.click(screen.getByTestId("factor-eval-run"));
-		await user.click(await screen.findByRole("button", { name: "固定 2026-03" }));
+		const pin = await screen.findByRole("button", { name: "固定 2026-03" });
+		const status = screen.getByText("未固定，Q4 / Q5 跟随当前月");
+		await user.click(pin);
+		expect(status).toHaveTextContent("已固定 2026-03 · IC −0.062");
 		const slider = screen.getByTestId("factor-monthly-ic-slider");
 		fireEvent.keyDown(slider, { key: "End" });
 		const readout = screen.getByTestId("factor-monthly-ic-readout");
@@ -807,6 +810,7 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(inset).toHaveTextContent("固定月 2026-03");
 		await user.click(screen.getByRole("button", { name: "取消固定 2026-03" }));
 		expect(inset).toHaveTextContent("当前月缺少");
+		expect(status).toHaveTextContent("未固定，Q4 / Q5 跟随当前月");
 	});
 
 	it("keeps an observation pinned while browsing, and refuses incomplete Q5 series", async () => {

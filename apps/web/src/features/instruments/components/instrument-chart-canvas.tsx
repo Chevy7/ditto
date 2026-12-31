@@ -130,8 +130,10 @@ export function InstrumentChartCanvas({
 		const measure = () => {
 			const rect = el.getBoundingClientRect();
 			if (rect.width === 0 && rect.height === 0) return;
-			// Reserve 28px StatusBar + 8px margin + ~58px ChartCockpit internal chrome (single-line toolbar/footer)
-			const available = Math.floor(window.innerHeight - 28 - 8 - rect.top - 58);
+			// In single mode the readout can wrap and keyboard help expands below the plot.
+			const plot = layoutMode === "single" && el.querySelector("[data-chart-interaction-contract]");
+			const chrome = plot ? rect.height - plot.getBoundingClientRect().height : 58;
+			const available = Math.floor(window.innerHeight - 28 - 8 - rect.top - chrome);
 			if (Number.isFinite(available)) {
 				setElasticHeight(Math.max(280, Math.min(720, available)));
 			}
@@ -145,7 +147,7 @@ export function InstrumentChartCanvas({
 			ro?.disconnect();
 			window.removeEventListener("resize", measure);
 		};
-	}, []);
+	}, [layoutMode]);
 
 	const resolvedHeight = layoutMode === "1+2" ? Math.min(elasticHeight, 440) : elasticHeight;
 

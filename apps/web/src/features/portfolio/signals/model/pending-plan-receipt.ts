@@ -1,4 +1,13 @@
-import type { ManualAccountEvent, SignalPlanDetailResponse } from "@/entities/account";
+import {
+	type ManualAccountEvent,
+	matchesPostingAmounts,
+	type SignalPlanDetailResponse,
+	samePlanPrice,
+} from "@/entities/account";
+
+export function isTradeCharge(value: unknown): value is string {
+	return typeof value === "string" && /^\d{1,12}(?:\.\d{1,2})?$/.test(value);
+}
 
 export type LedgerReceipt = {
 	readonly kind: "ledger";
@@ -13,6 +22,8 @@ export type LedgerReceipt = {
 			readonly legSequence: number;
 			readonly shares: number;
 			readonly price: string;
+			readonly fees: string;
+			readonly tax: string;
 			readonly executedAt: string;
 	  }
 );
@@ -45,7 +56,7 @@ export function matchesFillReceipt(receipt: FillReceipt, plan: SignalPlanDetailR
 	if (receipt.kind === "create") return !pending && !plan.legs.length;
 	return (
 		pending?.shares === receipt.shares &&
-		Number(pending.price) === receipt.price &&
+		samePlanPrice(pending.price, receipt.price) &&
 		pending.executed_at === receipt.executedAt
 	);
 }
@@ -78,17 +89,29 @@ export function matchLedgerReceipt(
 			return null;
 		return { event, leg };
 	}
-	if (event.event_type !== plan.side || event.instrument_id !== plan.instrument_id || event.signal_id !== signalId)
+	if (
+		event.event_type !== plan.side ||
+		event.instrument_id !== plan.instrument_id ||
+		event.signal_id !== signalId ||
+		event.currency !== "CNY" ||
+		event.settlement_date !== plan.earliest_executable_date
+	)
 		return null;
 	const leg = plan.legs.find((row) => row.manual_entry_id === event.event_id);
 	if (
 		!leg ||
 		leg.leg_seq !== receipt.legSequence ||
 		leg.shares !== receipt.shares ||
-		Number(leg.price) !== Number(receipt.price) ||
+		!samePlanPrice(leg.price, receipt.price) ||
 		leg.executed_at !== receipt.executedAt ||
-		leg.shares !== Number(event.quantity) ||
-		Number(leg.price) !== Number(event.price) ||
+		!matchesPostingAmounts(event, {
+			event_type: plan.side,
+			quantity: receipt.shares,
+			price: receipt.price,
+			gross_amount: 0,
+			fees: receipt.fees,
+			tax: receipt.tax,
+		}) ||
 		leg.executed_at !== event.executed_at
 	)
 		return null;

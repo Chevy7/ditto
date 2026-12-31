@@ -46,7 +46,13 @@ function wrapper() {
 
 function renderSection(runIds: readonly string[] = ["sys-fx-nav-001", "sys-fx-nav-002"]) {
 	return render(
-		<BacktestJudgmentSection runIds={runIds} runs={[run("sys-fx-nav-001"), run("sys-fx-nav-002", "2")]} />,
+		<BacktestJudgmentSection
+			selectionBlocked={false}
+			baselineRunId={runIds[0] ?? null}
+			variantRunId={runIds[1] ?? null}
+			runIds={runIds}
+			runs={[run("sys-fx-nav-001"), run("sys-fx-nav-002", "2")]}
+		/>,
 		{ wrapper: wrapper() },
 	);
 }

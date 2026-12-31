@@ -1,6 +1,12 @@
 import { create } from "zustand";
+import { positivePlanPrice } from "@/entities/account";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import type { FillReceipt, LedgerReceipt, PendingPlanReceipt } from "../model/pending-plan-receipt";
+import {
+	type FillReceipt,
+	isTradeCharge,
+	type LedgerReceipt,
+	type PendingPlanReceipt,
+} from "../model/pending-plan-receipt";
 
 const slot = "ditto.signal-plan.receipts.v1";
 type Receipts = ReadonlyMap<string, PendingPlanReceipt>;
@@ -38,6 +44,10 @@ function isReceipt(value: unknown): value is LedgerReceipt | FillReceipt {
 		if (
 			!("legSequence" in value) ||
 			!positiveInt(value.legSequence) ||
+			!("fees" in value) ||
+			!isTradeCharge(value.fees) ||
+			!("tax" in value) ||
+			!isTradeCharge(value.tax) ||
 			!("price" in value) ||
 			typeof value.price !== "string"
 		)
@@ -51,8 +61,7 @@ function isReceipt(value: unknown): value is LedgerReceipt | FillReceipt {
 	)
 		return false;
 	return (
-		Number.isFinite(Number(value.price)) &&
-		Number(value.price) > 0 &&
+		positivePlanPrice(value.price) !== null &&
 		"shares" in value &&
 		positiveInt(value.shares) &&
 		"executedAt" in value &&

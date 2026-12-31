@@ -157,6 +157,51 @@ def test_missing_atomic_close_cannot_finish_a_fifteen_minute_bar() -> None:
         assert result["is_complete"].to_list() == [True] * 15 + [False]
 
 
+def test_invalid_cached_turnover_does_not_complete_a_bucket(tmp_path: Path) -> None:
+    day = date(2026, 12, 25)
+    atoms = (
+        _full_day_5m_bars(day)
+        .head(9)
+        .with_columns(
+            pl.Series("volume", [100.0] * 6 + [None, -2.0, float("inf")]),
+            pl.Series(
+                "amount", [0.0, 50.0, None, 30.0, -1.0, float("nan"), 20.0, 2.0, 4.0]
+            ),
+        )
+    )
+    settings = IntradayCacheSettings(cache_dir=tmp_path)
+    settings.bars_dir.mkdir()
+    path = settings.bars_dir / "510300.parquet"
+    atoms.write_parquet(path)
+    original = path.read_bytes()
+
+    class NoNetwork:
+        def fetch_5m_bars(
+            self, symbol: str, *, count: int = 800, now_cst: datetime | None = None
+        ) -> IntradayBarFetchResult:
+            raise AssertionError(symbol)
+
+    store = IntradayBarCacheStore(
+        settings=settings,
+        primary_source=NoNetwork(),
+        cst_clock=lambda: datetime(2026, 12, 26, 8, tzinfo=CST),
+    )
+    cached = store.read_cached_5m_bars(instrument_id=510300, as_of_date=day)
+    assert cached["amount"].to_list() == [0.0, 50.0, 30.0]
+    result = store.get_bars(
+        instrument_id=510300,
+        symbol="510300.SH",
+        period="15m",
+        as_of_date=day,
+        refresh=False,
+    )
+    assert result.bars.select("volume", "amount", "is_complete").rows() == [
+        (200.0, 50.0, False),
+        (100.0, 30.0, False),
+    ]
+    assert path.read_bytes() == original
+
+
 def test_off_grid_atom_cannot_replace_a_missing_five_minute_close() -> None:
     atoms = (
         _full_day_5m_bars(date(2026, 12, 25))
@@ -828,8 +873,10 @@ def test_ephemeral_live_store_auction_freeze_and_aux_ttls(
     assert not cache_dir.exists()
 
 
+@pytest.mark.parametrize("damaged_minute", [None, (10, 0), (15, 0)])
 def test_bar_cache_partial_day_does_not_shadow_historical_full_session(
     tmp_path: Path,
+    damaged_minute: tuple[int, int] | None,
 ) -> None:
     """Regression (#11): partial morning cache for day D must refetch on D+3."""
     day_d = date(2026, 6, 5)
@@ -870,6 +917,24 @@ def test_bar_cache_partial_day_does_not_shadow_historical_full_session(
     )
     assert live_resp.bars.height == 6
     assert source.calls == 1
+
+    if damaged_minute:
+        bad_end = datetime(2026, 6, 5, *damaged_minute, tzinfo=CST)
+        damaged = full_day.with_columns(
+            pl.when(pl.col("bar_end") == bad_end)
+            .then(None)
+            .otherwise(pl.col("amount"))
+            .alias("amount")
+        )
+        # A raw off-grid sample can survive the merge by timestamp. It must
+        # neither count as the lost bar nor force every future read online.
+        stray = full_day.head(1).with_columns(
+            pl.lit(datetime(2026, 6, 5, 10, 2, tzinfo=CST))
+            .cast(BARS_5M_SCHEMA["bar_end"])
+            .alias("bar_end")
+        )
+        pl.concat([damaged, stray]).write_parquet(settings.bars_dir / "1.parquet")
+        assert store.read_cached_5m_bars(instrument_id=1, as_of_date=day_d).height == 47
 
     # Advance to D+3 and request historical day_d -> must MISS cache and fetch 48 bars
     clock[0] = datetime(2026, 6, 8, 16, 0, tzinfo=CST)
