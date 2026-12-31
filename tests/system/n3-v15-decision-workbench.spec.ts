@@ -2271,8 +2271,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(badge).toContainText("3 / 3");
 		await expect(panel.getByTestId("study-target-month-2026-09")).toBeVisible();
 		await expect(panel.getByTestId("study-target-month-2026-09")).toContainText("+0.100");
+		await expect(panel.getByTestId("study-target-month-2026-09")).toBeInViewport({ ratio: 1 });
 		await ensureFullTimelineOpen();
 		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		await row.scrollIntoViewIfNeeded();
 		await expect(row).toHaveAttribute("data-included", "true");
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await expect(row).toContainText("+0.100");
