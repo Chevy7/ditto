@@ -180,27 +180,28 @@ export function useSignals1RSizer({
 			setServerSizeResult(null);
 		}
 	}, [valuationKey]);
-	const activeSizing = useMemo(() => {
-		if (serverSizeResult) {
-			return serverSizeResult;
-		}
-		if (!selectedSignal) return null;
-		const riskPctNum = Number(riskPctStr) / 100;
-		const entryNum = Number(activePlan.entry);
-		const stopNum = Number(activePlan.stop);
-		const targetNum = activePlan.target.trim() ? Number(activePlan.target) : null;
-		const local = computeLocalPreTrade1R({
-			totalCapital: effectiveCapitalNum,
-			availableCash: effectiveStartingCash,
-			maxPositionWeight: 0.25,
-			riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
-			entryPrice: entryNum,
-			stopPrice: stopNum,
-			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
-			instrumentCode: selectedSignal.ticker,
-		});
-		return local.valid ? local : null;
-	}, [activePlan, effectiveStartingCash, effectiveCapitalNum, riskPctStr, selectedSignal, serverSizeResult]);
+	// Local sizing is also used for unselected rows in the pre-open check.
+	const sizedSignalId = serverSizeResult && valuationRef.current === valuationKey ? selectedSignal?.signal_id : null;
+	const sizingForRow = useCallback(
+		(row: SignalQueueRow) => {
+			if (serverSizeResult && row.signal_id === sizedSignalId) return serverSizeResult;
+			const plan = getPlanForRow(row);
+			const target = plan.target.trim() ? Number(plan.target) : null;
+			const local = computeLocalPreTrade1R({
+				totalCapital: effectiveCapitalNum,
+				availableCash: effectiveStartingCash,
+				maxPositionWeight: 0.25,
+				riskPct: Number(riskPctStr) / 100,
+				entryPrice: Number(plan.entry),
+				stopPrice: Number(plan.stop),
+				targetPrice: target !== null && Number.isFinite(target) ? target : null,
+				instrumentCode: row.ticker,
+			});
+			return local.valid ? local : null;
+		},
+		[effectiveCapitalNum, effectiveStartingCash, getPlanForRow, riskPctStr, serverSizeResult, sizedSignalId],
+	);
+	const activeSizing = useMemo(() => selectedSignal && sizingForRow(selectedSignal), [selectedSignal, sizingForRow]);
 
 	const updateActivePlanField = useCallback(
 		(field: keyof SignalPlanParams, value: string) => {
@@ -549,6 +550,7 @@ export function useSignals1RSizer({
 		setRiskPctStr,
 		getPlanForRow,
 		activePlan,
+		sizingForRow,
 		active1RNotional: activeSizing?.notionalAmount ?? null,
 		activeSuggestedShares: activeSizing?.suggestedShares ?? 0,
 		standalonePlan,

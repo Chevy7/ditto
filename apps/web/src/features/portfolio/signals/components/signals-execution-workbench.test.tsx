@@ -746,9 +746,38 @@ describe("Reopening a dated signal", () => {
 			onlineManager.setOnline(online);
 		}
 	});
+	function observePrechecks() {
+		const posted: unknown[] = [];
+		server.use(
+			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				posted.push(await request.clone().json());
+			}),
+		);
+		return posted;
+	}
+
+	it("blocks prechecks for a deleted receipt account until a manual account is chosen", async () => {
+		const posted = observePrechecks();
+		server.use(today([BUY_SMIC_SIGNAL]));
+		render(<SignalsPage receipt={{ ...origin, accountId: "manual-deleted" }} />, { wrapper: createWrapper() });
+		await screen.findByText(/原实盘账户已不可用/);
+		await screen.findByTestId("signal-fill-btn-sig-buy-smic");
+		const check = screen.getByTestId("signals-pre-open-check-btn");
+		expect.soft(check).toBeDisabled();
+		await userEvent.click(check);
+		expect(posted).toEqual([]);
+
+		await userEvent.selectOptions(screen.getByLabelText("对照 Manual 账户"), origin.accountId);
+		await waitFor(() => expect(check).toBeEnabled());
+		expect(posted).toEqual([]);
+		await userEvent.click(check);
+		await waitFor(() => expect(posted).toMatchObject([{ account_id: origin.accountId }]));
+	});
+
 	it.each(["online", "paused"])(
 		"always checks the latest plan after a second tab writes into a warm return (%s)",
 		async (mode) => {
+			const posted = observePrechecks();
 			server.use(today([BUY_SMIC_SIGNAL]));
 			const plan = {
 				plan_id: "warm",
@@ -786,6 +815,8 @@ describe("Reopening a dated signal", () => {
 			expect(conflict).toHaveTextContent("计划版本已变化（原回执 v1，当前 v2）");
 			expect(conflict).toHaveTextContent("重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。");
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+			const check = screen.getByTestId("signals-pre-open-check-btn");
+			expect.soft(check).toBeDisabled();
 
 			await upsertSignalPlan({ ...plan, planned_shares: 600 });
 			await userEvent.click(within(conflict).getByRole("button", { name: "重读原笔" }));
@@ -793,11 +824,21 @@ describe("Reopening a dated signal", () => {
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 			expect(screen.getByTestId("signal-fill-btn-sig-buy-smic")).toBeDisabled();
 
+			expect.soft(check).toBeDisabled();
+			await userEvent.click(check);
+			expect(posted).toEqual([]);
+
 			const row = document.querySelector('[data-row-key="sig-buy-smic"]');
 			if (!row) throw new Error("missing updated signal");
 			await userEvent.click(row);
 			expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("600");
 			expect(screen.queryByTestId("signal-receipt-changed")).toBeNull();
+			expect(check).toBeEnabled();
+			expect(posted).toEqual([]);
+			await userEvent.click(check);
+			await waitFor(() =>
+				expect(posted).toMatchObject([{ account_id: origin.accountId, items: [{ planned_order_cny: 57_384 }] }]),
+			);
 		},
 	);
 	it("never saves the visible subset when a selected row disappeared", async () => {

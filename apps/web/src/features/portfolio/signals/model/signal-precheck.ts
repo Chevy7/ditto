@@ -31,3 +31,15 @@ export function matchPreOpenChecks(
 	}
 	return matched;
 }
+
+// A halt covers every strategy. A price limit restricts only the blocked side.
+// Depth and stop warnings, in contrast, always belong to the exact order.
+export function orderRestriction(checks: ReadonlyMap<string, PreOpenCheckItemResponse> | undefined) {
+	const blocked = { buy: new Set<number>(), sell: new Set<number>() };
+	for (const item of checks?.values() ?? []) {
+		if (item.is_suspended || item.is_limit_up_blocked) blocked.buy.add(item.instrument_id);
+		if (item.is_suspended || item.is_limit_down_blocked) blocked.sell.add(item.instrument_id);
+		if (item.verdict === "halted_or_limit_blocked") blocked[item.side].add(item.instrument_id);
+	}
+	return (instrumentId: number, side: "buy" | "sell") => blocked[side].has(instrumentId);
+}

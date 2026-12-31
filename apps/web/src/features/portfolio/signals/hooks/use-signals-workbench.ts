@@ -1,6 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { computeLocalPreTrade1R } from "@/components/data";
 import {
 	indexSignalPlans,
 	needsSignalReview,
@@ -10,7 +9,7 @@ import {
 	useSignalPlansProgress,
 } from "@/entities/account";
 import {
-	fetchLiveMicrostructure,
+	instrumentEntityQueries,
 	type LiveMicrostructureItemResponse,
 	useLiveMicrostructure,
 	useLiveQuotes,
@@ -23,11 +22,9 @@ import { useManualTarget } from "../../accounts/hooks/use-manual-account-choice"
 import { type PreOpenCheckRequest, type PreOpenCheckResponse, runSignalsPreOpenCheck } from "../../api/signals";
 import { readBasketReview } from "../model/basket-review";
 import type { PendingPlanReceipt } from "../model/pending-plan-receipt";
-import { matchPreOpenChecks } from "../model/signal-precheck";
+import { matchPreOpenChecks, orderRestriction } from "../model/signal-precheck";
 import { receiptConflict, type SignalReceipt } from "../model/signal-receipt";
 import {
-	DEFAULT_1R_RISK_PCT,
-	DEFAULT_1R_STOP_RATIO,
 	isAuctionAnomaly,
 	isMorningAuctionWindow,
 	resolveSignalSide,
@@ -51,6 +48,7 @@ export function useSignalsWorkbench(
 	onViewModeChange?: (m: SignalsViewMode) => void,
 	receipt?: SignalReceipt,
 ) {
+	const queryClient = useQueryClient();
 	const currentMode = useQueryClockStore((s) => s.mode);
 	const currentDate = useQueryClockStore((s) => s.asOfDate);
 	const currentPhase = useQueryClockStore((s) => s.phase);
@@ -202,15 +200,6 @@ export function useSignalsWorkbench(
 		[strategyFilterOptions],
 	);
 
-	// Discard outstanding checks and cached warnings when either order input changes.
-	const previousInputs = useRef({ signals: signalsQuery.data?.signals, plans: plansProgress.query.data });
-	useLayoutEffect(() => {
-		const signals = signalsQuery.data?.signals;
-		const plans = plansProgress.query.data;
-		if (previousInputs.current.signals === signals && previousInputs.current.plans === plans) return;
-		previousInputs.current = { signals, plans };
-		clearPreOpen();
-	}, [signalsQuery.data?.signals, plansProgress.query.data, clearPreOpen]);
 	const preOpenBySignalId = precheck?.bySignal;
 	const planIndex = useMemo(
 		() => indexSignalPlans(signalsQuery.data?.signals ?? [], plansProgress.plans),
@@ -409,14 +398,26 @@ export function useSignalsWorkbench(
 	const retryFacts = () => {
 		for (const source of sources) void source.refetch();
 	};
+	// A replaced plan, signal package or sizing input invalidates in-flight and displayed checks.
+	const orderInputs = useMemo(
+		() => ({
+			signals: signalsQuery.data?.signals,
+			plans: plansProgress.query.data,
+			sizing: sizer.sizingForRow,
+		}),
+		[signalsQuery.data?.signals, plansProgress.query.data, sizer.sizingForRow],
+	);
+	const previousInputs = useRef(orderInputs);
+	useLayoutEffect(() => {
+		if (previousInputs.current === orderInputs) return;
+		previousInputs.current = orderInputs;
+		clearPreOpen();
+	}, [orderInputs, clearPreOpen]);
+	const isOrderBlocked = useMemo(() => orderRestriction(preOpenBySignalId), [preOpenBySignalId]);
 	const basket = useSignalsBatchBasket({
 		unresolved: planIndex.unresolved,
 		hasPendingReceipt,
-		blockedSignalIds: new Set(
-			[...(preOpenBySignalId ?? [])]
-				.filter(([, item]) => item.is_suspended || item.verdict === "halted_or_limit_blocked")
-				.map(([id]) => id),
-		),
+		isOrderBlocked,
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		initialSelection: receipt?.selectedIds,
@@ -484,7 +485,10 @@ export function useSignalsWorkbench(
 
 	const requestedRows = signals.slice(0, 50);
 	const canPreOpen =
-		settled && requestedRows.length > 0 && requestedRows.every((row) => !planIndex.unresolved.has(row.signal_id));
+		settled &&
+		!conflict &&
+		requestedRows.length > 0 &&
+		requestedRows.every((row) => !planIndex.unresolved.has(row.signal_id));
 	const canReadDepth = settled && selectedSignal !== null && !planIndex.unresolved.has(selectedSignal.signal_id);
 	const selectedOrder = selectedPlan ? executableOrder(selectedPlan) : null;
 	const selectedSide: "buy" | "sell" =
@@ -494,7 +498,7 @@ export function useSignalsWorkbench(
 	const selectedInstrumentIds = useMemo(() => (selectedSignal ? [selectedSignal.instrument_id] : []), [selectedSignal]);
 	const plannedOrderCnyById = useMemo(
 		() =>
-			selectedSignal && plannedOrderCny !== null
+			selectedSignal && plannedOrderCny !== null && plannedOrderCny > 0
 				? { [String(selectedSignal.instrument_id)]: plannedOrderCny }
 				: undefined,
 		[selectedSignal, plannedOrderCny],
@@ -536,26 +540,19 @@ export function useSignalsWorkbench(
 			if (isHistoricalReadOnly) throw new Error("历史快照只读模式下不执行盘前实时预检");
 			if (!canPreOpen) throw new Error("信号或计划尚未核实，请先核对后再预检。");
 			const reqSeq = preOpenSeqRef.current;
-			const riskPctNum = Number(sizer.riskPctStr) / 100;
 			const items = requestedRows.map((row) => {
 				const saved = getPlanForSignal(row);
 				if (saved) return executableOrder(saved);
 				const plan = sizer.getPlanForRow(row);
 				const entryNum = Number(plan.entry);
 				if (!Number.isFinite(entryNum) || entryNum <= 0) throw new Error(`${row.ticker} 缺少有效申报价，请先核对价格`);
-				const stopNum = Number(plan.stop) || entryNum * DEFAULT_1R_STOP_RATIO;
-				const local = computeLocalPreTrade1R({
-					totalCapital: sizer.effectiveCapitalNum,
-					riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
-					entryPrice: entryNum,
-					stopPrice: stopNum,
-					instrumentCode: row.ticker,
-				});
+				const stopNum = Number(plan.stop);
+				const size = sizer.sizingForRow(row);
 				const side = resolveSignalSide(row);
 				return {
 					instrument_id: row.instrument_id,
 					side,
-					...(local.valid && local.notionalAmount > 0 ? { planned_order_cny: local.notionalAmount } : {}),
+					...(size && size.notionalAmount > 0 ? { planned_order_cny: size.notionalAmount } : {}),
 					...(Number.isFinite(stopNum) && stopNum > 0 ? { stop_loss_price: stopNum } : {}),
 				};
 			});
@@ -580,12 +577,16 @@ export function useSignalsWorkbench(
 			let microItem: LiveMicrostructureItemResponse | null = null;
 			if (reqSeq === preOpenSeqRef.current && !res.short_circuited && canReadDepth && selectedSignal) {
 				try {
-					const microRes = await fetchLiveMicrostructure({
-						instrument_ids: [selectedSignal.instrument_id],
-						clock_mode: clockMode,
-						...(plannedOrderCnyById ? { planned_order_cny_by_id: plannedOrderCnyById } : {}),
-						...(sideById ? { side_by_id: sideById } : {}),
-					});
+					const microRes = await queryClient.fetchQuery(
+						instrumentEntityQueries.microstructure({
+							ids: [selectedSignal.instrument_id],
+							clockMode,
+							asOfDate: null,
+							plannedOrderCnyById,
+							sideById,
+							isActive: true,
+						}),
+					);
 					microItem = (microRes.items ?? []).find((it) => it.instrument_id === selectedSignal.instrument_id) ?? null;
 				} catch {
 					// Microstructure depth is best-effort enrichment

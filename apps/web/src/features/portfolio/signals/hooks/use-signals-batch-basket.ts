@@ -44,7 +44,7 @@ export interface UseSignalsBatchBasketOptions {
 	readonly scope?: string;
 	readonly unresolved?: ReadonlySet<string>;
 	readonly hasPendingReceipt: (signalId: string) => boolean;
-	readonly blockedSignalIds?: ReadonlySet<string>;
+	readonly isOrderBlocked?: (instrumentId: number, side: "buy" | "sell") => boolean;
 	readonly retryFacts: () => void;
 	readonly effectiveManualId: string;
 	readonly effectiveStartingCash: number;
@@ -76,7 +76,7 @@ export function useSignalsBatchBasket({
 	readOnly = false,
 	unresolved,
 	hasPendingReceipt,
-	blockedSignalIds,
+	isOrderBlocked,
 	scope,
 	retryFacts,
 	effectiveManualId,
@@ -420,7 +420,7 @@ export function useSignalsBatchBasket({
 			reason = "原计划已变化，请清除旧试算";
 		else if (row.is_vetoed || plan?.status === "vetoed" || row.direction === "hold") reason = "已否决或持有";
 		else if (
-			blockedSignalIds?.has(row.signal_id) ||
+			isOrderBlocked?.(row.instrument_id, plan?.side ?? resolveSignalSide(row)) ||
 			row.is_suspended ||
 			row.is_one_word_limit ||
 			plan?.status === "blocked"

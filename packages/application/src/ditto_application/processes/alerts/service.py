@@ -481,7 +481,11 @@ class TieredAlertService:
         return active, claimed, suppressed_reason
 
     def _record_receipt(
-        self, spec: AlertRuleSpec, entry: AlertDispatchLogInput
+        self,
+        spec: AlertRuleSpec,
+        entry: AlertDispatchLogInput,
+        *,
+        may_have_delivered: bool,
     ) -> None:
         try:
             self._store.record_alert_dispatch(entry)
@@ -489,7 +493,8 @@ class TieredAlertService:
             # Only daily rules have an unambiguous receipt key. Never resend
             # the notification to recover an interrupted local write.
             if (
-                spec.dedup_mode != "once_per_day"
+                not may_have_delivered
+                or spec.dedup_mode != "once_per_day"
                 or self._store.has_alert_dispatched_for_day(
                     rule_key=entry.rule_key,
                     subject_key=entry.subject_key,
@@ -568,7 +573,12 @@ class TieredAlertService:
                     dispatched_at=now_iso,
                 )
                 try:
-                    self._record_receipt(spec, entry)
+                    self._record_receipt(
+                        spec,
+                        entry,
+                        may_have_delivered=result.ok
+                        or result.status == "pending_confirmation",
+                    )
                 except Exception as exc:
                     # Notify the other channel before raising the audit error.
                     if audit_error is None:

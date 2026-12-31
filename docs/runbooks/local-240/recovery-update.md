@@ -15,7 +15,7 @@
 
 在八段之后单独核对[调度入口](../../../apps/backend/tests/unit/jobs/test_scheduler_unlock_alerts_unit.py)。用临时 SQLite 持仓、日历、目录和带版本的 Parquet，调用 08:55 对应的检查，所有发送在内存截获。06-12 首次只发 06-16 解禁 5%，同日重建调度器和服务再投没有重复。06-15 首笔撤销已生效，只发同证券 06-17 解禁 3%，再投仍去重。次日仍在第一笔的提醒窗口内，可以排除仅靠旧日回执挡住撤销的情况。此前[解禁修订](../../../apps/backend/tests/integration/api/test_n3bc_calendar_and_research_api.py#L2024)也核过 75 股、50 股和撤销。
 
-- 发送前异常没有回执，重开后可补发。发送成功后、落库前一次可捕获的 `InterruptedError` 曾导致重开后两次投递、仅一条回执。[通知服务](../../../packages/application/src/ditto_application/processes/alerts/service.py#L483)现在对按日去重的规则先查已投递回执，缺失时只补写一次，实测只投递一次。提交后响应中断仍报错，重开后读取原回执，不重发。
+- 发送前异常没有回执，重开后可补发。发送成功后、落库前一次可捕获的 `InterruptedError` 曾导致重开后两次投递、仅一条回执。[通知服务](../../../packages/application/src/ditto_application/processes/alerts/service.py#L483)现在对按日去重的规则先查已投递回执，仅对可能已经投递且缺少回执的通道补写一次，实测只投递一次。未启用通道的失败回执提交后中断不重复记账。提交后响应中断仍报错，重开后读取原回执，不重发。
 - [双通道](../../../packages/application/tests/unit/process/test_tiered_alert_service_unit.py#L128)改为全部去重读取成功才占用，逐通道发送并立即记录。第二通道读取失败可重试，邮件开始前中断后只补邮件。桌面回执存储失败仍尝试邮件，并报告存储错误。
 - 以上是异常注入与显式重投。若系统已经投递、回执落盘前进程被强杀或存储持续失败，重开时没有证据区分已发与未发，仍可能重发。未在发送前记成功，未验证实际渠道送达、定时自动补跑或多进程恰好一次。冻结八段本身没有派发，未用其证明通知行为。
 

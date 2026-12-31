@@ -219,6 +219,26 @@ async def test_unlock_interrupted_receipt_retries_only_the_write(
 
 
 @pytest.mark.asyncio
+async def test_unlock_disabled_receipt_is_not_duplicated_after_commit(
+    unlock_root: Path,
+) -> None:
+    catalog = LakeCatalogStore(unlock_root)
+    commit = catalog.record_alert_dispatch
+
+    def interrupted(entry: AlertDispatchLogInput) -> None:
+        commit(entry)
+        raise InterruptedError("after disabled receipt")
+
+    with (
+        patch.object(catalog, "record_alert_dispatch", side_effect=interrupted),
+        pytest.raises(InterruptedError, match="after disabled receipt"),
+    ):
+        await _reopen_and_check(12, AlertManagerTransport(AlertManager([])), catalog)
+    [receipt] = catalog.list_alert_dispatch_log()
+    assert receipt.status == "disabled"
+
+
+@pytest.mark.asyncio
 async def test_unlock_retries_before_send_but_not_after_receipt_commit(
     unlock_root: Path,
 ) -> None:

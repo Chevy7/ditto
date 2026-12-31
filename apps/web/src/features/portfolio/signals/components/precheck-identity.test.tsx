@@ -5,7 +5,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { type PreOpenCheckRequest, runSignalsPreOpenCheck, type TodaySignalRowResponse } from "../../api/signals";
+import {
+	type PreOpenCheckRequest,
+	type PreOpenCheckResponse,
+	runSignalsPreOpenCheck,
+	type TodaySignalRowResponse,
+} from "../../api/signals";
 import { SignalsPage } from "./signals-page";
 
 const day = "2026-10-15";
@@ -28,12 +33,17 @@ function gate() {
 	return { wait, release };
 }
 
-async function orders(secondSide: "buy" | "sell", live = false) {
+type Side = "buy" | "sell";
+
+async function orders(
+	secondSide: Side,
+	{ live = false, firstSide = "buy" }: { live?: boolean; firstSide?: Side } = {},
+) {
 	vi.spyOn(Date, "now").mockReturnValue(Date.parse(live ? "2026-10-15T09:21:00+08:00" : "2026-10-15T16:00:00+08:00"));
 	useQueryClockStore.getState().setLiveBoundary(day, "POST_CLOSE");
 	const signals: TodaySignalRowResponse[] = [];
 	for (const [id, side, shares] of [
-		["small", "buy", 100],
+		["small", firstSide, 100],
 		["large", secondSide, 700],
 	] as const) {
 		const signal = {
@@ -199,7 +209,7 @@ it.each(["before", "after"] as const)("discards the small buy depth received %s 
 });
 
 it("waits for the saved plans before sending any provisional 1R size to live depth or precheck", async () => {
-	await orders("sell", true);
+	await orders("sell", { live: true });
 	const pending = gate();
 	const plans = vi.fn();
 	const checks = vi.fn();
@@ -242,7 +252,7 @@ it("waits for the saved plans before sending any provisional 1R size to live dep
 });
 
 it("does not relabel the last live sell-side depth as bid depth while the sell lookup is pending", async () => {
-	await orders("sell", true);
+	await orders("sell", { live: true });
 	const pending = gate();
 	const sells = vi.fn();
 	server.use(
@@ -271,7 +281,7 @@ it("does not relabel the last live sell-side depth as bid depth while the sell l
 });
 
 it("keeps precheck disabled after the saved plan request fails", async () => {
-	await orders("sell", true);
+	await orders("sell", { live: true });
 	const planFailure = vi.fn();
 	const capture = vi.fn();
 	server.use(
@@ -296,35 +306,43 @@ it("keeps precheck disabled after the saved plan request fails", async () => {
 	expect(capture).not.toHaveBeenCalled();
 });
 
-it("blocks only the buy in the basket when a same-stock sell can execute", async () => {
-	await orders("sell");
-	const sample = await runSignalsPreOpenCheck({
-		account_id: "manual-a",
-		as_of_date: day,
-		clock_mode: "live",
-		items: [
-			{ instrument_id: instrument, side: "buy", planned_order_cny: 10690 },
-			{ instrument_id: instrument, side: "sell", planned_order_cny: 74830 },
-		],
-	});
+async function blockFirstOrder(items: PreOpenCheckRequest["items"], reason: "suspended" | "limit-up" | "limit-down") {
+	const sample = await runSignalsPreOpenCheck({ account_id: "manual-a", as_of_date: day, clock_mode: "live", items });
+	const posted: PreOpenCheckRequest[] = [];
 	server.use(
 		http.post<never, PreOpenCheckRequest>(precheck, async ({ request }) => {
 			const sent = await request.json();
-			return HttpResponse.json({
-				data: {
-					...sample,
-					as_of_date: sent.as_of_date,
-					account_id: sent.account_id,
-					blocked_count: 1,
-					chase_warning_count: 0,
-					items: sample.items?.map((item) => ({
-						...item,
-						is_limit_up_blocked: item.side === "buy",
-						verdict: item.side === "buy" ? "halted_or_limit_blocked" : "executable",
-					})),
-				},
-			});
+			posted.push(sent);
+			const data: PreOpenCheckResponse = {
+				...sample,
+				as_of_date: sent.as_of_date,
+				account_id: sent.account_id ?? null,
+				executable_count: items.length - 1,
+				blocked_count: 1,
+				chase_warning_count: 0,
+				items: (sample.items ?? []).map((item, index) => ({
+					...item,
+					is_suspended: index === 0 && reason === "suspended",
+					is_limit_up_blocked: index === 0 && reason === "limit-up",
+					is_limit_down_blocked: index === 0 && reason === "limit-down",
+					verdict: index === 0 ? "halted_or_limit_blocked" : "executable",
+					reasons: index === 0 ? [reason] : [],
+				})),
+			};
+			return HttpResponse.json({ data });
 		}),
+	);
+	return posted;
+}
+
+it("blocks only the buy in the basket when a same-stock sell can execute", async () => {
+	await orders("sell");
+	await blockFirstOrder(
+		[
+			{ instrument_id: instrument, side: "buy", planned_order_cny: 10_690 },
+			{ instrument_id: instrument, side: "sell", planned_order_cny: 74_830 },
+		],
+		"limit-up",
 	);
 	showPage();
 	fireEvent.click(await ready());
@@ -341,6 +359,41 @@ it("blocks only the buy in the basket when a same-stock sell can execute", async
 	expect(sell).toBeChecked();
 	expect(screen.queryByText(/本地限制.*暂停执行/)).toBeNull();
 });
+
+it.each([
+	["suspended", "buy", "buy", true],
+	["suspended", "buy", "sell", true],
+	["suspended", "sell", "buy", true],
+	["suspended", "sell", "sell", true],
+	["limit-up", "buy", "buy", true],
+	["limit-up", "buy", "sell", false],
+	["limit-down", "sell", "sell", true],
+	["limit-down", "sell", "buy", false],
+] as const)(
+	"after checking only a %s %s, the other strategy's %s has blocked status %s",
+	async (reason, first, second, blocked) => {
+		await orders(second, { firstSide: first });
+		const items = [{ instrument_id: instrument, side: first, planned_order_cny: 10_690 }];
+		const posted = await blockFirstOrder(items, reason);
+		showPage();
+		const button = await ready();
+		const filter = screen.getByTestId("signals-strategy-filter");
+		fireEvent.change(filter, { target: { value: "strategy-small" } });
+		fireEvent.click(button);
+		await screen.findByTestId("signals-wave4-ready-badge");
+		expect(posted).toEqual([expect.objectContaining({ strategy_id: "strategy-small", items })]);
+		fireEvent.change(filter, { target: { value: "strategy-large" } });
+		expect(row("large").queryByTestId("auction-precheck-badge")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "批量" }));
+		const other = screen.getByTestId("signal-batch-check-large");
+		fireEvent.click(other);
+		expect(other).toBeChecked();
+		const summary = screen.getByTestId("signals-order-check");
+		if (blocked) expect(summary).toHaveTextContent(/本地限制.*暂停执行/);
+		else
+			await waitFor(() => expect(summary).toHaveTextContent(second === "buy" ? "买 700 × 106.90" : "卖 700 × 106.90"));
+	},
+);
 
 it("does not fetch live depth after the precheck reports a closed session", async () => {
 	await orders("sell");

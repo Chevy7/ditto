@@ -165,6 +165,8 @@ export const instrumentEntityQueries = {
 					},
 					signal,
 				),
+			// Recheck the book on explicit precheck and when switching back to an order.
+			staleTime: 0,
 			enabled: params.isActive,
 			placeholderData: keepPreviousData,
 			refetchInterval: (currentQuery) => {
