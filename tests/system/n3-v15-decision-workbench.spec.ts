@@ -305,7 +305,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				const orderCheck=page.getByTestId("signals-order-check");
 				await expect(orderCheck).toContainText("账户估值不完整");
 				await expect(orderCheck).toContainText("本次核验未通过");
-				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*少 ¥42,760.00/);
+				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*−¥42,760.00/);
 				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
 				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
 				await expect(page.getByTestId("batch-headline")).toContainText("未应用预览 · 试算可用 ¥29,760");

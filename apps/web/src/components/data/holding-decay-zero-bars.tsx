@@ -26,10 +26,10 @@ export interface HoldingDecayZeroBarsProps {
 }
 
 const DEFAULT_CHART_WIDTH = 420;
-const PLOT_HEIGHT = 82;
+const PLOT_HEIGHT = 56;
 const PAD_LEFT = 24;
 const PAD_RIGHT = 24;
-const PAD_BOTTOM = 44;
+const PAD_BOTTOM = 34;
 
 function resolveFillToken(item: HoldingDecayBarItem): string {
 	if (item.emphasis === "warn") return "var(--status-warn-fg)";
@@ -74,7 +74,7 @@ export function HoldingDecayZeroBars({
 	}, []);
 
 	const hasBracket = differenceBracket !== null;
-	const padTop = hasBracket ? 46 : 26;
+	const padTop = hasBracket ? 36 : 22;
 	const chartHeight = padTop + PLOT_HEIGHT + PAD_BOTTOM;
 
 	const maxPos = Math.max(0, ...items.map((item) => (item.value > 0 ? item.value : 0)));

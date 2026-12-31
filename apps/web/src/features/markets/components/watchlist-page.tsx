@@ -530,7 +530,11 @@ export function WatchlistPage({
 							<p className="text-xs text-(--text-secondary)">可直接按代码、名称或拼音搜索并加入混合自选。</p>
 						</div>
 						<fieldset disabled={!listWritable} className="m-0 border-0 p-0">
-							<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />
+							{activeOverlay !== "add-instrument" && !drawerAddOpen ? (
+								<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />
+							) : (
+								<p className="text-xs text-(--text-tertiary)">请在打开的搜索面板中输入代码或名称。</p>
+							)}
 						</fieldset>
 						<RecentVisitedInstruments />
 					</div>

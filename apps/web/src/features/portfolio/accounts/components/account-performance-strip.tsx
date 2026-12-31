@@ -99,13 +99,16 @@ export function AccountPerformanceStrip({
 				? summary.conservation.openingValuationComplete && summary.conservation.endingValuationComplete
 				: true)
 		: true;
-	const isReconciled = (summary?.conservation?.isReconciled ?? true) && valuationComplete;
-	const [expanded, setExpanded] = useState(() => !isReconciled);
+	const hasConservationDiscrepancy =
+		valuationComplete && summary?.conservation !== null && summary?.conservation !== undefined
+			? !summary.conservation.isReconciled
+			: false;
+	const [expanded, setExpanded] = useState(() => hasConservationDiscrepancy);
 	useEffect(() => {
-		if (!isReconciled) {
+		if (hasConservationDiscrepancy) {
 			setExpanded(true);
 		}
-	}, [isReconciled]);
+	}, [hasConservationDiscrepancy]);
 	if (!summary) return null;
 	const c = summary.conservation;
 	const missingIds = summary.missingQuoteInstruments;
