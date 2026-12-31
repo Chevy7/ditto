@@ -124,6 +124,7 @@ function SignalsPageSession({
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const focusBatch = useRef(false);
+	const planPanel = useRef<HTMLDivElement>(null);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
 
@@ -141,7 +142,7 @@ function SignalsPageSession({
 		liveMicro,
 		activeMicroItem,
 		activePlan,
-		active1RNotional,
+		plannedOrderCny,
 		effectiveManualId,
 		effectiveCapitalStr,
 		effectiveCapitalNum,
@@ -644,9 +645,19 @@ function SignalsPageSession({
 								disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id)}
 								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 								data-testid={`signal-fill-btn-${row.signal_id}`}
-								onClick={() => openFillDraftFromRow(row)}
+								onClick={() => {
+									if (!plan) return openFillDraftFromRow(row);
+									wb.setFillDraft(null);
+									wb.clearVetoDraft();
+									wb.setSelectedSignalId(row.signal_id);
+									if (wb.viewMode === "browse") wb.setViewMode("verify");
+									requestAnimationFrame(() => {
+										planPanel.current?.focus();
+										planPanel.current?.scrollIntoView?.({ block: "start" });
+									});
+								}}
 							>
-								记入实盘成交
+								{plan ? "核对原计划" : "记入实盘成交"}
 							</Button>
 							{isRowVetoed ? (
 								<Button
@@ -683,6 +694,11 @@ function SignalsPageSession({
 			writesUnavailable,
 			wb.hasPendingReceipt,
 			wb.rowWriteBlocked,
+			wb.setFillDraft,
+			wb.clearVetoDraft,
+			wb.setSelectedSignalId,
+			wb.viewMode,
+			wb.setViewMode,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
 			locallyVetoedSignalIds,
@@ -883,7 +899,7 @@ function SignalsPageSession({
 			) : (
 				wb.conflict && (
 					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
-						{wb.conflict}，请重新选择并核对。
+						{wb.conflict}。重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。
 						<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
 							重读原笔
 						</button>
@@ -1077,6 +1093,9 @@ function SignalsPageSession({
 	const preTradeCalculatorNode =
 		!selectedHasConfirmedPending && selectedSignal ? (
 			<>
+				{selectedPlan && (
+					<p className="text-sm text-(--text-secondary)">独立买入试算，不改变原计划，也不会写入账本。</p>
+				)}
 				{!wb.hypothetical && (
 					<p className="text-sm text-(--text-secondary)">
 						{!wb.valuationComplete
@@ -1109,7 +1128,7 @@ function SignalsPageSession({
 					serverResult={wb.serverSizeResult}
 					isCalculatingServer={wb.sizeMutation?.isPending ?? false}
 					onCalculateServer={wb.sizeMutation?.mutate}
-					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+					onApplyToOrder={selectedPlan ? undefined : (payload) => openFillDraftFromRow(selectedSignal, payload)}
 				/>
 			</>
 		) : null;
@@ -1129,7 +1148,12 @@ function SignalsPageSession({
 						正在更新账户和计划…
 					</p>
 				) : null}
-				<div hidden={wb.factsPending || Boolean(wb.factsError)} inert={wb.factsPending || Boolean(wb.factsError)}>
+				<div
+					ref={planPanel}
+					tabIndex={-1}
+					hidden={wb.factsPending || Boolean(wb.factsError)}
+					inert={wb.factsPending || Boolean(wb.factsError)}
+				>
 					{isHistoricalReadOnly && !selectedPlan && selectedSignal.direction === "hold" ? (
 						<p className="p-3 text-sm">{selectedSignal.name} · 持有，暂无可核对的交易计划</p>
 					) : (
@@ -1214,11 +1238,13 @@ function SignalsPageSession({
 										spreadBps={activeMicroItem.spread_bps}
 										obi5={activeMicroItem.obi_5}
 										sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
-										plannedOrderCny={active1RNotional ?? null}
+										plannedOrderCny={plannedOrderCny}
 										orderToDepthRatio={
-											active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
-												? active1RNotional / activeMicroItem.same_side_depth_5_cny
-												: activeMicroItem.order_to_depth_ratio
+											plannedOrderCny !== null && activeMicroItem.same_side_depth_5_cny > 0
+												? plannedOrderCny / activeMicroItem.same_side_depth_5_cny
+												: selectedPlan
+													? null
+													: activeMicroItem.order_to_depth_ratio
 										}
 										side={selectedSide}
 										warningReasons={activeMicroItem.warning_reasons}

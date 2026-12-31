@@ -11,6 +11,7 @@ import {
 	soleStudyPair,
 	studyContext,
 	studyMemberSnapshot,
+	studyPinLabel,
 	studyQuestion,
 	studyStrategy,
 	studyTopic,
@@ -197,7 +198,6 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 	const onlyPair = soleStudyPair(scopeEval);
 	const savedMonth = activeDraft?.active_month;
 	const source = activeDraft?.origin_snapshot;
-	const originalPin = source?.["pinned_month"];
 	const binding = activeDraft && studyStrategy(activeDraft);
 	const differentStrategy =
 		binding?.kind === "bound" &&
@@ -284,8 +284,7 @@ export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
 					)}
 					{scopeEval && (
 						<p className="text-(--text-secondary)">
-							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · 原固定{" "}
-							{typeof originalPin === "string" ? originalPin : "未固定"} ·{" "}
+							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · {studyPinLabel(source)} ·{" "}
 							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
 								<>
 									仅一个月，无法判断整体改善 ·{" "}

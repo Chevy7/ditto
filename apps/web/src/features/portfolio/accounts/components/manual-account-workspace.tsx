@@ -591,7 +591,7 @@ function AccountSession({
 					data-testid="manual-valuation-incomplete-banner"
 					className="border-l-2 border-(--status-warn-fg) bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
 				>
-					当前存在缺价持仓（估值不完整）：总权益与未实现盈亏仅为待补齐参考值，请勿将成本价替代值视作实时市值。
+					账本总额按持仓成本占位，未按行情估值。七项期末优先采用可得收盘价，金额可能不同。
 				</div>
 			)}
 
@@ -640,7 +640,7 @@ function AccountSession({
 			<ManualCashFlowPanel
 				decomposition={ledgerQuery.data.cash_flow}
 				realizedPnl={snapshot.realized_pnl}
-				unrealizedPnl={snapshot.unrealized_pnl}
+				unrealizedPnl={snapshot.valuation_complete ? snapshot.unrealized_pnl : null}
 			/>
 
 			<LedgerPanel

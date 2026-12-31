@@ -1,5 +1,6 @@
 import type { IChartApi } from "lightweight-charts";
 import { readWebBuildMetadata } from "@/api/build-metadata";
+import { shortIdentity } from "@/lib/short-identity";
 import { buildPngFooterLines, type ChartExportIdentity, toCsvExport, wrapFooterLine } from "./chart-data";
 import type { ChartTheme } from "./chart-theme";
 import type { ChartCockpitIdentity, ChartCockpitProps, CockpitSeriesSpec } from "./cockpit-types";
@@ -31,11 +32,24 @@ export function exportIdentity(
 	};
 }
 
-export function downloadBlob(blob: Blob, filename: string): void {
+// Leave room for the extension, duplicate suffixes and browser temporary names on 255-byte volumes.
+const MAX_STEM_BYTES = 180;
+
+async function downloadBlob(blob: Blob, stem: string, extension: "png" | "csv"): Promise<void> {
+	const encoder = new TextEncoder();
+	const bytes = encoder.encode(stem);
+	let name = stem.replace(/[\\/:*?"<>|]/gu, "_");
+	if (bytes.length > MAX_STEM_BYTES || name !== stem) {
+		const digest = await crypto.subtle.digest("SHA-256", bytes);
+		const suffix = Array.from(new Uint8Array(digest, 0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
+		const prefix = encoder.encode(shortIdentity(name)).subarray(0, MAX_STEM_BYTES - suffix.length - 1);
+		// A streaming decoder discards an incomplete final code point when released.
+		name = `${new TextDecoder().decode(prefix, { stream: true })}-${suffix}`;
+	}
 	const url = URL.createObjectURL(blob);
 	const anchor = document.createElement("a");
 	anchor.href = url;
-	anchor.download = filename;
+	anchor.download = `${name}.${extension}`;
 	anchor.click();
 	URL.revokeObjectURL(url);
 }
@@ -81,7 +95,7 @@ export function exportCockpitPng(params: {
 	});
 	canvas.toBlob((blob) => {
 		if (blob) {
-			downloadBlob(blob, `${exportName ?? chartId}.png`);
+			void downloadBlob(blob, exportName ?? chartId, "png");
 		}
 	}, "image/png");
 }
@@ -99,7 +113,7 @@ export function exportCockpitCsv(params: {
 		series.map((spec) => ({ id: spec.id, bars: spec.bars })),
 		exportIdentity(identity, asOf, nowMs ?? Date.now()),
 	);
-	downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), `${exportName ?? chartId}.csv`);
+	void downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), exportName ?? chartId, "csv");
 }
 
 export async function exportIfAllowed(

@@ -174,6 +174,156 @@ describe("Reopening a dated signal", () => {
 			}
 		},
 	);
+	it("opens the saved 700-share sell for verification even with incomplete valuation", async () => {
+		const signal = { ...EXIT_SIGNAL, reference_price: 106.9 };
+		await upsertSignalPlan({
+			plan_id: "original-sell",
+			account_id: origin.accountId,
+			signal_id: signal.signal_id,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 106.9,
+			stop_price: 106.89,
+		});
+		server.use(today([BUY_SMIC_SIGNAL, signal]));
+		serveFillLedger("original-sell", signal, [], false);
+		render(<SignalsPage initialViewMode="browse" receipt={origin} />, { wrapper: createWrapper() });
+		const action = await screen.findByTestId("signal-fill-btn-sig-exit-700");
+		await waitFor(() => expect(action).toBeEnabled());
+		fireEvent.click(action);
+		expect(screen.queryByTestId("signal-manual-fill-panel")).toBeNull();
+		const panel = await screen.findByTestId("signal-plan-execution-panel");
+		expect(within(panel).getByLabelText("本笔成交股数")).toHaveValue(700);
+		expect(within(panel).getByLabelText("本笔成交价")).toHaveValue(106.9);
+		expect(panel).toHaveTextContent("理论止损 ¥106.89 · 目标 未设");
+		fireEvent.click(within(panel).getByRole("button", { name: "1R 试算" }));
+		expect(screen.getByText(/独立买入试算，不改变原计划/)).toBeVisible();
+		expect(screen.queryByText(/带入实盘录单/)).toBeNull();
+	});
+
+	it("retires an unplanned manual draft when a matching plan arrives on refresh", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		server.use(today([BUY_SMIC_SIGNAL]));
+		render(<SignalsPage receipt={origin} />, { wrapper: createWrapper(client) });
+		const action = await screen.findByTestId("signal-fill-btn-sig-buy-smic");
+		await waitFor(() => expect(action).toBeEnabled());
+		fireEvent.click(action);
+		expect(screen.getByTestId("signal-fill-submit")).toBeEnabled();
+		await upsertSignalPlan({
+			plan_id: "new-buy",
+			account_id: origin.accountId,
+			signal_id: origin.signalId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+		});
+		await act(() => client.refetchQueries({ type: "active" }));
+		await waitFor(() => expect(action).toHaveTextContent("核对原计划"));
+		expect(screen.queryByTestId("signal-fill-submit")).toBeNull();
+		expect(screen.getByTestId("signals-feedback")).toHaveTextContent("已关闭独立录单");
+		fireEvent.click(action);
+		expect(screen.queryByTestId("signal-manual-fill-panel")).toBeNull();
+		expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent("理论止损 未设 · 目标 未设");
+		expect(screen.queryByText(/带入实盘录单/)).toBeNull();
+	});
+
+	it("retires the browse draft when the original signal leaves the package as its plan arrives", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		server.use(today([BUY_SMIC_SIGNAL, EXIT_SIGNAL]));
+		render(<SignalsPage initialViewMode="browse" receipt={origin} />, { wrapper: createWrapper(client) });
+		const open = await screen.findByTestId("signal-fill-btn-sig-buy-smic");
+		await waitFor(() => expect(open).toBeEnabled());
+		fireEvent.click(open);
+		expect(screen.getByTestId("signal-fill-submit")).toBeEnabled();
+		await upsertSignalPlan({
+			plan_id: "removed-buy",
+			account_id: origin.accountId,
+			signal_id: origin.signalId,
+			signal_date: origin.signalDate,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: origin.signalDate,
+			instrument_id: BUY_SMIC_SIGNAL.instrument_id,
+			side: "buy",
+			planned_shares: 200,
+			plan_price: 95.64,
+		});
+		server.use(today([EXIT_SIGNAL]));
+		await act(() => client.refetchQueries({ type: "active" }));
+		await waitFor(() => expect(screen.getByTestId("signals-feedback")).toHaveTextContent("已关闭独立录单"));
+		expect(screen.queryByTestId("signal-fill-btn-sig-buy-smic")).toBeNull();
+		expect(screen.queryByTestId("signal-fill-submit")).toBeNull();
+	});
+
+	async function openBrowseDraft() {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const writes = vi.fn();
+		server.use(
+			today([BUY_SMIC_SIGNAL]),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () => {
+				writes();
+				return HttpResponse.json({ detail: "unexpected ledger event" }, { status: 409 });
+			}),
+		);
+		const { result } = renderHook(() => useSignalsWorkbench("browse", undefined, origin), {
+			wrapper: createWrapper(client),
+		});
+		await waitFor(() => expect(result.current.factsPending).toBe(false));
+		const row = result.current.selectedSignal;
+		if (!row) throw new Error("missing initial signal");
+		act(() => result.current.openFillDraftFromRow(row));
+		const draft = result.current.fillDraft;
+		if (!draft) throw new Error("missing initial draft");
+		return { result, draft, writes, refresh: () => act(() => client.refetchQueries({ type: "active" })) };
+	}
+
+	it.each([
+		["instrument", [{ ...BUY_SMIC_SIGNAL, instrument_id: EXIT_SIGNAL.instrument_id }]],
+		["date", [{ ...BUY_SMIC_SIGNAL, signal_date: "2026-10-14" }]],
+		["strategy", [{ ...BUY_SMIC_SIGNAL, strategy_id: "another-strategy" }]],
+		["direction", [{ ...BUY_SMIC_SIGNAL, direction: "sell" }]],
+		["duplicate", [BUY_SMIC_SIGNAL, { ...BUY_SMIC_SIGNAL, strategy_id: "another-strategy" }]],
+	] as const)("blocks reopening and submitting a stale draft after a signal ID collision (%s)", async (_, rows) => {
+		const { result, draft, writes, refresh } = await openBrowseDraft();
+		server.use(today(rows));
+		await refresh();
+		await waitFor(() => expect(result.current.fillDraft).toBeNull());
+		act(() => result.current.openFillDraftFromRow(draft.row));
+		expect(result.current.fillDraft).toBeNull();
+		await act(async () => {
+			await expect(result.current.recordFillMutation.mutateAsync(draft)).rejects.toThrow();
+		});
+		expect(writes).not.toHaveBeenCalled();
+	});
+
+	it("keeps the draft read-only across a failed plan lookup and rechecks the full package on retry", async () => {
+		const { result, draft, writes, refresh } = await openBrowseDraft();
+		server.use(
+			today([]),
+			http.get("/api/v1/portfolio/signal-plans", () => HttpResponse.error(), { once: true }),
+		);
+		await refresh();
+		await waitFor(() => expect(result.current.factsError).toBeTruthy());
+		expect(result.current.fillDraft).toEqual(draft);
+		await act(async () => {
+			await expect(result.current.recordFillMutation.mutateAsync(draft)).rejects.toThrow();
+		});
+		expect(writes).not.toHaveBeenCalled();
+		act(() => result.current.setStrategyFilter("other-strategy"));
+		server.use(today([BUY_SMIC_SIGNAL]));
+		await refresh();
+		await waitFor(() => expect([result.current.factsError, result.current.factsPending]).toEqual([null, false]));
+		expect(result.current.signals).toHaveLength(0);
+		expect(result.current.fillDraft).toEqual(draft);
+	});
+
 	it("finds the original partially booked sell from the empty live queue without guessing its date or account", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-10-16", "POST_CLOSE");
 		const signal = EXIT_SIGNAL;
@@ -632,8 +782,22 @@ describe("Reopening a dated signal", () => {
 			} finally {
 				onlineManager.setOnline(online);
 			}
-			expect(await screen.findByTestId("signal-receipt-changed")).toHaveTextContent("版本");
+			const conflict = await screen.findByTestId("signal-receipt-changed");
+			expect(conflict).toHaveTextContent("计划版本已变化（原回执 v1，当前 v2）");
+			expect(conflict).toHaveTextContent("重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。");
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+
+			await upsertSignalPlan({ ...plan, planned_shares: 600 });
+			await userEvent.click(within(conflict).getByRole("button", { name: "重读原笔" }));
+			await waitFor(() => expect(screen.getByTestId("signal-receipt-changed")).toHaveTextContent("原回执 v1，当前 v3"));
+			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
+			expect(screen.getByTestId("signal-fill-btn-sig-buy-smic")).toBeDisabled();
+
+			const row = document.querySelector('[data-row-key="sig-buy-smic"]');
+			if (!row) throw new Error("missing updated signal");
+			await userEvent.click(row);
+			expect(await screen.findByTestId("signal-plan-execution-panel")).toHaveTextContent("600");
+			expect(screen.queryByTestId("signal-receipt-changed")).toBeNull();
 		},
 	);
 	it("never saves the visible subset when a selected row disappeared", async () => {
@@ -1120,6 +1284,7 @@ function serveFillLedger(
 	planId: string,
 	signal: typeof EXIT_SIGNAL,
 	fills: readonly { shares: number; time: string }[],
+	valuationComplete = true,
 ) {
 	const events: Record<string, unknown>[] = [];
 	let index = 0;
@@ -1161,7 +1326,7 @@ function serveFillLedger(
 						account_id: "manual-a",
 						account_kind: "manual",
 						as_of: signal.signal_date,
-						valuation_complete: true,
+						valuation_complete: valuationComplete,
 						total_value: "100000.00",
 						ledger_hash: "account-ledger:sha256:189c7d3e5f284f55",
 						cash: { available: "80885.00" },

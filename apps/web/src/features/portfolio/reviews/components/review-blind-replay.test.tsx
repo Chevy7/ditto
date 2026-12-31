@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -239,6 +239,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 								ticker: "600519.SH",
 								name: "测试成交",
 								executed_at: "10:01:00",
+								has_exact_timestamp: true,
 								side: "sell",
 								quantity: 100,
 								fill_price: 1540,
@@ -281,9 +282,13 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(screen.queryByTestId("mae-mfe-scatter")).not.toBeInTheDocument();
 		expect(screen.getByText(/交易日截至 2026-10-12/)).toBeInTheDocument();
 		act(() => useQueryClockStore.getState().setPhase("POST_CLOSE"));
-		await screen.findByTestId("tca-trade-row-trd-1");
+		const trade = await screen.findByTestId("tca-trade-row-trd-1");
+		expect(trade).toHaveTextContent("2026-10-08 10:01:00");
 		expect(screen.getByTestId("mae-mfe-scatter")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /测试成交 · 10:01/ }));
+		const ranking = screen.getByRole("region", { name: "极端滑点与追高个案" });
+		expect(ranking).toHaveTextContent(/缺少.*VWAP.*无法排序/);
+		expect(within(ranking).queryByRole("button")).toBeNull();
+		await user.click(within(trade).getByRole("button", { name: "600519.SH 测试成交" }));
 		await screen.findByTestId("review-trade-replay-drawer");
 		const meta = screen.getByTestId("review-replay-header-metrics");
 		expect(meta).toHaveTextContent("卖出 2026-10-08 @1540.00");

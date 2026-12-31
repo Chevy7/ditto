@@ -199,7 +199,9 @@ def test_dual_caliber_ew_vs_vw_missing_executed_at_honesty_bootstrap_and_n20() -
 
     # N < 20 warning MUST be True
     assert rep1.insufficient_sample_warning is True
-    assert rep1.insufficient_sample_message is not None
+    assert rep1.insufficient_sample_message == (
+        "VWAP 有效样本 2 笔。少于 20 笔时仅供个案复核。"
+    )
 
     # All 5 A-share buckets exist; trade B (missing executed_at) is excluded from all 5.
     assert [b.bucket_key for b in rep1.time_buckets] == [

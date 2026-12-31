@@ -32,7 +32,7 @@ function fmtLots(shares: number): string {
 
 /**
  * Pure SVG/CSS Grid 5-level Bid/Ask Depth Ladder (`--chart-ob-bid` / `--chart-ob-ask`).
- * Highlights spread bps, `OBI_5`, and 1R notional / same-side depth impact ratio (>25% or spread >30 bps).
+ * Highlights spread bps, `OBI_5`, and order notional / same-side depth impact ratio (>25% or spread >30 bps).
  */
 export function OrderBookDepthLadder({
 	buyLevels,
@@ -99,7 +99,7 @@ export function OrderBookDepthLadder({
 					)}
 					{orderToDepthRatio !== null && (
 						<span>
-							1R占比{" "}
+							订单占比{" "}
 							<strong className={ratioHigh ? "text-(--status-warn-fg)" : "text-(--text-primary)"}>
 								{(orderToDepthRatio * 100).toFixed(1)}%
 							</strong>
@@ -180,7 +180,7 @@ export function OrderBookDepthLadder({
 
 			{plannedOrderCny !== null && plannedOrderCny > 0 && (
 				<div className="mt-2 border-t border-(--border-subtle) pt-1.5 font-data text-xs text-(--text-tertiary)">
-					计划 1R 下单金额 ¥{fmtAmount(plannedOrderCny)}
+					下单金额 ¥{fmtAmount(plannedOrderCny)}
 					{sameSideDepth5Cny !== null ? ` / 同侧 5 档 ¥${fmtAmount(sameSideDepth5Cny)}` : ""}
 				</div>
 			)}

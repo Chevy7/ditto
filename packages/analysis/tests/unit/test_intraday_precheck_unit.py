@@ -172,7 +172,8 @@ def test_precheck_four_verdict_levels_and_0920_0925_trend() -> None:
     assert tight_by_impact.verdict == "tight_liquidity"
     assert tight_by_impact.order_to_depth_ratio is not None
     assert tight_by_impact.order_to_depth_ratio > 0.25
-    assert any("25%" in r for r in tight_by_impact.reasons)
+    assert any("订单金额" in r and "25%" in r for r in tight_by_impact.reasons)
+    assert all("1R" not in r for r in tight_by_impact.reasons)
 
     wide_spread_quote = OrderBookSnapshotInput(
         last_price=10.02,

@@ -18,6 +18,66 @@ function captureBrowserErrors(page: Page): string[] {
 	return errors;
 }
 
+test("narrow shell keeps keyboard focus inside scrolling tabs and the footer on one line", async ({ page }) => {
+	await page.setViewportSize({ width: 768, height: 768 });
+	await page.goto(`${webOrigin}/portfolio/accounts`);
+	const nav = page.locator('[data-slot="domain-sub-nav"]');
+	const tabs = nav.locator("a");
+	await expect(tabs).toHaveCount(4);
+	const status = page.locator('[data-slot="status-bar"]');
+	const connection = status.getByText(/^API 最近检查通过/);
+	await expect(connection).toBeVisible();
+	await page.evaluate(() => document.fonts.ready);
+
+	await tabs.nth(1).focus();
+	let previous = 1;
+	for (const index of [0, 1, 2, 3, 2, 1, 0]) {
+		await page.keyboard.press(index < previous ? "Shift+Tab" : "Tab");
+		previous = index;
+		const tab = tabs.nth(index);
+		await expect(tab).toBeFocused();
+		const ringFits = await tab.evaluate((el) => {
+			const nav = el.closest("nav");
+			if (!nav) return false;
+			const { left, top } = nav.getBoundingClientRect();
+			const box = el.getBoundingClientRect();
+			const css = getComputedStyle(el);
+			const width = Number.parseFloat(css.outlineWidth);
+			const edge = width + Number.parseFloat(css.outlineOffset);
+			return (
+				css.outlineStyle === "solid" &&
+				width >= 2 &&
+				box.left - edge >= left &&
+				box.right + edge <= left + nav.clientWidth &&
+				box.top - edge >= top &&
+				box.bottom + edge <= top + nav.clientHeight
+			);
+		});
+		expect.soft(ringFits, `tab ${index + 1} focus ring`).toBe(true);
+		if (index === 3) expect(await nav.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+	}
+
+	const footer = await status.evaluate((el) => {
+		const { top, bottom } = el.getBoundingClientRect();
+		return { top, bottom };
+	});
+	for (const item of [
+		connection,
+		status.getByTestId("status-bar-shortcut-hint"),
+		status.getByRole("button", { name: "检查 API 连接" }),
+	]) {
+		await expect(item).toBeVisible();
+		const fits = await item.evaluate(
+			(el, bounds) => {
+				const box = el.getBoundingClientRect();
+				return el.scrollWidth <= el.clientWidth && box.top >= bounds.top && box.bottom <= bounds.bottom;
+			},
+			footer,
+		);
+		expect.soft(fits, await item.innerText()).toBe(true);
+	}
+});
+
 test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, QueryClock, and System v2", () => {
 	test("renders V15 52px five-domain rail + 44px topbar + 28px status bar with single scroll pane across desktop viewports", async ({
 		page,

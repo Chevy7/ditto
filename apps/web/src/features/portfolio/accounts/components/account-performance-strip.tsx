@@ -137,6 +137,9 @@ export function AccountPerformanceStrip({
 			{expanded && c && (
 				<div className="mt-1.5 border-t border-(--border-subtle) pt-1.5">
 					<ConservationDetail conservation={c} />
+					<p className="mt-1 text-xs text-(--text-secondary)">
+						持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。
+					</p>
 				</div>
 			)}
 		</section>

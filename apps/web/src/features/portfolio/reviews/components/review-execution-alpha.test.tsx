@@ -8,12 +8,14 @@ import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/test/setup-msw";
 import { manualAccountsQueryOptions } from "../../accounts/queries/accounts-queries";
 import {
+	fetchReviewIntradayTca,
 	type IntradayTcaResponse,
 	type LiveBacktestDriftResponse,
 	type ReviewCockpitResponse,
 	reviewCockpitKeys,
 } from "../../api/review-cockpit";
 import { ReviewCockpitPage } from "./review-cockpit-page";
+import { ReviewTcaTab, type ReviewTcaTabProps } from "./review-secondary-tabs";
 
 vi.mock("@/components/chart", async () => {
 	const actual = await vi.importActual<typeof import("@/components/chart")>("@/components/chart");
@@ -75,6 +77,58 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		expect(within(calendar).getByRole("button", { name: "下个月" })).toBeDisabled();
 		fireEvent.click(within(calendar).getByRole("button", { name: "上个月" }));
 		await screen.findByText("2026 年 09 月");
+	});
+
+	it("滑点个案保留同股成交日期与方向，VWAP 缺失不占位，零偏离仍可回放", async () => {
+		const report = await fetchReviewIntradayTca({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-15",
+		});
+		const fill = report.trades?.[0];
+		if (!fill) throw new Error("日内成交样本缺失");
+		const props = {
+			status: "success",
+			tca: {
+				...report,
+				trades: [
+					{ ...fill, trade_id: "unknown", day_vwap: null, vwap_caliber: "unavailable", timing_vs_vwap_bps: null },
+					{ ...fill, trade_id: "missing-bps", timing_vs_vwap_bps: null },
+					{ ...fill, trade_id: "flat", executed_at: null, has_exact_timestamp: false, timing_vs_vwap_bps: 0 },
+					{
+						...fill,
+						trade_id: "sale",
+						trade_date: "2026-10-15",
+						executed_at: "14:03:46",
+						side: "sell",
+						timing_vs_vwap_bps: -42,
+					},
+					fill,
+				],
+			},
+			activeDisciplineTag: null,
+			lastReadTcaTradeId: null,
+			tradeTagsById: { unknown: ["PA_BOS_Retest"] },
+			onSelectTrade5m: vi.fn(),
+			onRetry: vi.fn(),
+			onReturnToTag: vi.fn(),
+			onClearTagFilter: vi.fn(),
+		} satisfies ReviewTcaTabProps;
+		const { rerender } = render(<ReviewTcaTab {...props} />);
+		const cases = within(screen.getByRole("region", { name: "极端滑点与追高个案" }));
+		const buttons = cases.getAllByRole("button");
+		expect(buttons).toHaveLength(3);
+		expect(buttons[0]).toHaveAccessibleName(/600519\.SH.*贵州茅台.*卖出.*2026-10-15.*14:03:46.*-42\.0 bps/);
+		expect(buttons[1]).toHaveAccessibleName(/买入.*2026-10-14.*10:15:20.*29\.7 bps/);
+		const flat = cases.getByRole("button", { name: /买入.*2026-10-14.*缺时刻.*0\.0 bps/ });
+		fireEvent.click(flat);
+		expect(props.onSelectTrade5m).toHaveBeenCalledWith("flat", flat);
+
+		rerender(<ReviewTcaTab {...props} activeDisciplineTag="PA_BOS_Retest" />);
+		expect(cases.queryByRole("button")).toBeNull();
+		expect(cases.getByText(/缺少.*VWAP.*无法排序/)).toBeVisible();
+		expect(screen.getByTestId("mae-mfe-point-unknown")).toBeInTheDocument();
+		expect(await screen.findByTestId("tca-trade-row-unknown")).toBeVisible();
 	});
 
 	it.each([{ account_id: "manual-b" }, { end_date: "2026-10-14" }, { as_of_date: "2026-10-15" }])(

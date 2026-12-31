@@ -32,7 +32,7 @@ export function ManualCashFlowPanel({
 }: {
 	readonly decomposition: CashFlowDecomposition;
 	readonly realizedPnl: string;
-	readonly unrealizedPnl: string;
+	readonly unrealizedPnl: string | null;
 }) {
 	const rows = [
 		{ label: "期初现金", value: formatMoney(decomposition.opening_cash) },
@@ -103,7 +103,9 @@ export function ManualCashFlowPanel({
 						</div>
 						<div className="flex items-center justify-between gap-3">
 							<dt className="text-(--color-foreground-secondary)">未实现损益</dt>
-							<dd className="font-data tabular-nums text-(--color-foreground)">{formatMoney(unrealizedPnl)}</dd>
+							<dd className="font-data tabular-nums text-(--color-foreground)">
+								{unrealizedPnl === null ? "未估值" : formatMoney(unrealizedPnl)}
+							</dd>
 						</div>
 					</dl>
 					<p className="mt-3 text-xs leading-5 text-(--color-foreground-tertiary)">

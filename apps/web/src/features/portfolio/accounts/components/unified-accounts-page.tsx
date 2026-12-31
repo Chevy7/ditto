@@ -663,7 +663,7 @@ export function UnifiedAccountsPage({
 							<span className="ml-2 text-sm text-(--text-secondary)">
 								账本截至 {manualSnapshot.as_of}
 								{!manualSnapshot.valuation_complete && (
-									<strong className="text-(--status-warn-fg)"> · 缺价 · 含成本占位</strong>
+									<strong className="text-(--status-warn-fg)"> · 成本占位 · 未按行情估值</strong>
 								)}
 							</span>
 						)}

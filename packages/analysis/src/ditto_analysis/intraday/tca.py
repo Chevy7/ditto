@@ -553,8 +553,8 @@ def aggregate_period_intraday_tca(
     vwap_sample_count = len(vwap_trades)
     insufficient = vwap_sample_count < MIN_SIGNIFICANT_SAMPLE_SIZE
     insufficient_msg = (
-        f"Insufficient sample (N={vwap_sample_count} < {MIN_SIGNIFICANT_SAMPLE_SIZE}): "
-        "case review only, not statistically significant."
+        f"VWAP 有效样本 {vwap_sample_count} 笔。"
+        f"少于 {MIN_SIGNIFICANT_SAMPLE_SIZE} 笔时仅供个案复核。"
         if insufficient
         else None
     )

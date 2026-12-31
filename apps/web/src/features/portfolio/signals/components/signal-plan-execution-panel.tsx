@@ -190,7 +190,7 @@ export function SignalPlanExecutionPanel({
 	const hasConfirmedPending = confirmedPending !== null;
 
 	const planPriceNum = plan ? Number(plan.plan_price) : signal.reference_price;
-	const theoreticalStop = plan?.stop_price != null ? Number(plan.stop_price) : defaultStopPrice;
+	const theoreticalStop = !plan ? defaultStopPrice : plan.stop_price == null ? null : Number(plan.stop_price);
 	const [alternateStop, setAlternateStop] = useState("");
 	const stopPriceNum = proposal?.stop ? Number(proposal.stop) : theoreticalStop;
 	const precision = priceIncrement === 0.001 ? 3 : 2;
@@ -199,7 +199,7 @@ export function SignalPlanExecutionPanel({
 		Number(alternateStop) > 0 &&
 		Number(alternateStop) < planPriceNum &&
 		Number(Number(alternateStop).toFixed(precision)) === Number(alternateStop);
-	const targetPriceNum = plan?.target_price != null ? Number(plan.target_price) : defaultTargetPrice;
+	const targetPriceNum = !plan ? defaultTargetPrice : plan.target_price == null ? null : Number(plan.target_price);
 
 	const initialDraftReadRef = useRef<ReturnType<
 		typeof readScopedSessionDraft<{ shares: string; price: string; executedAt: string }>
@@ -1378,7 +1378,7 @@ export function SignalPlanExecutionPanel({
 									disabled={writesUnavailable || busy}
 									onClick={onOpen1RResize}
 								>
-									1R 改量
+									{plan ? "1R 试算" : "1R 改量"}
 								</Button>
 								{plan && plan.legs.length === 0 && (
 									<Button

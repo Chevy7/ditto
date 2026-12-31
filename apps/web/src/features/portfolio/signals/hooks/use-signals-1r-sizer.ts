@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	type PreTrade1RApplyPayload,
@@ -40,6 +40,7 @@ export interface UseSignals1RSizerOptions {
 	readonly hasManualLedger?: boolean | undefined;
 	readonly baseSignals: readonly SignalQueueRow[];
 	readonly selectedSignal: SignalQueueRow | null;
+	readonly manualFillStatus: (row: SignalQueueRow) => "checking" | "unplanned" | "changed" | "planned";
 	readonly onSelectSignalId: (signalId: string) => void;
 	readonly onBeforeOpenFillDraft: () => void;
 	readonly onFeedback: (feedback: SignalFeedback) => void;
@@ -63,6 +64,7 @@ export function useSignals1RSizer({
 	hasManualLedger = false,
 	baseSignals,
 	selectedSignal,
+	manualFillStatus,
 	onSelectSignalId,
 	onBeforeOpenFillDraft,
 	onFeedback,
@@ -125,13 +127,25 @@ export function useSignals1RSizer({
 			? manualLedgerAvailableCash
 			: 0;
 
-	// Fail-closed draft isolation when account or signal date drifts within the same QueryClock session
-	useEffect(() => {
-		if (fillDraft && (fillDraft.accountId !== effectiveManualId || fillDraft.signalDate !== signalDate)) {
+	// A manual ledger event cannot advance a saved plan's fill progress.
+	const draftRow = fillDraft?.row;
+	const draftStatus = useMemo(() => draftRow && manualFillStatus(draftRow), [draftRow, manualFillStatus]);
+	useLayoutEffect(() => {
+		if (!fillDraft) return;
+		if (fillDraft.accountId !== effectiveManualId || fillDraft.signalDate !== signalDate) {
 			setFillDraft(null);
 			onFeedback({ kind: "ok", text: "目标 Manual 账户或信号日已变更，原录单草稿已自动清空隔离。" });
+		} else if (draftStatus === "planned" || draftStatus === "changed") {
+			setFillDraft(null);
+			onFeedback({
+				kind: "ok",
+				text:
+					draftStatus === "planned"
+						? `${fillDraft.row.ticker} 已有计划，已关闭独立录单。请核对原计划后登记。`
+						: `${fillDraft.row.ticker} 原信号或计划归属已变化，已关闭独立录单。请重新核对。`,
+			});
 		}
-	}, [effectiveManualId, fillDraft, onFeedback, signalDate]);
+	}, [effectiveManualId, fillDraft, draftStatus, onFeedback, signalDate]);
 
 	const getPlanForRow = useCallback(
 		(row: SignalQueueRow): SignalPlanParams => {
@@ -320,6 +334,7 @@ export function useSignals1RSizer({
 			if (!draft.accountId || draft.accountId !== effectiveManualId) {
 				throw new Error("目标 Manual 账户已变更或未选择，请重新核对账户后再录单");
 			}
+			if (manualFillStatus(draft.row) !== "unplanned") throw new Error("请重新核对原信号和计划后登记");
 			const qty = Number(draft.quantity);
 			const price = Number(draft.price);
 			const feesNum = Number(draft.fees);
@@ -381,7 +396,7 @@ export function useSignals1RSizer({
 
 	const openFillDraftFromRow = useCallback(
 		(row: SignalQueueRow, prefill?: PreTrade1RApplyPayload) => {
-			if (isHistoricalReadOnly || hypothetical) return;
+			if (isHistoricalReadOnly || hypothetical || manualFillStatus(row) !== "unplanned") return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
 			if (selectedSignalIdRef.current !== row.signal_id) {
@@ -460,6 +475,7 @@ export function useSignals1RSizer({
 			effectiveCapitalNum,
 			effectiveManualId,
 			getPlanForRow,
+			manualFillStatus,
 			isHistoricalReadOnly,
 			onBeforeOpenFillDraft,
 			onFeedback,

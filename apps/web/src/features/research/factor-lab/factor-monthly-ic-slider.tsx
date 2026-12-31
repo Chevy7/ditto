@@ -296,15 +296,18 @@ export function FactorMonthlyIcSlider({
 					})}
 				</svg>
 			</div>
-			<div className="flex min-h-6 items-center gap-2 text-xs text-(--text-secondary)">
+			<div className="flex min-h-6 flex-wrap items-center gap-x-2 text-xs text-(--text-secondary)">
 				{onPinMonth && (
-					<button
-						type="button"
-						onClick={() => onPinMonth(pinnedMonth ? null : activeObs.ym)}
-						className="min-h-6 text-(--brand-accent)"
-					>
-						{pinnedMonth ? `取消固定 ${pinnedMonth}` : `固定 ${activeObs.ym}`}
-					</button>
+					<>
+						{!pinnedMonth && <span>未固定对照月</span>}
+						<button
+							type="button"
+							onClick={() => onPinMonth(pinnedMonth ? null : activeObs.ym)}
+							className="min-h-6 rounded-(--radius-2) border border-(--border-default) px-2 text-(--text-link) hover:bg-(--interaction-hover-subtle-bg)"
+						>
+							{pinnedMonth ? `取消固定 ${pinnedMonth}` : `固定 ${activeObs.ym}`}
+						</button>
+					</>
 				)}
 				<span>← → 浏览 · Home / End 首尾</span>
 			</div>

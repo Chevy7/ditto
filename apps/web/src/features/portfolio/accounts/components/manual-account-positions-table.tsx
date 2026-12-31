@@ -32,20 +32,21 @@ export function SnapshotSummary({
 		Number.isFinite(totalVal) && totalVal > 0 && Number.isFinite(cashVal)
 			? `${((cashVal / totalVal) * 100).toFixed(1)}%`
 			: "—";
+	const unrealized = snapshot.valuation_complete ? formatMoney(snapshot.unrealized_pnl) : "未估值";
 	const metrics = showCashRatio
 		? ([
 				["合并总权益", formatMoney(snapshot.total_value)],
 				["合并可用现金", formatMoney(snapshot.cash.available)],
 				["现金占比", cashRatioText],
 				["已实现盈亏", formatMoney(snapshot.realized_pnl)],
-				["未实现盈亏", formatMoney(snapshot.unrealized_pnl)],
+				["未实现盈亏", unrealized],
 				["累计费用", formatMoney(snapshot.total_fees)],
 			] as const)
 		: ([
 				["总资产", formatMoney(snapshot.total_value)],
 				["可用现金", formatMoney(snapshot.cash.available)],
 				["已实现盈亏", formatMoney(snapshot.realized_pnl)],
-				["未实现盈亏", formatMoney(snapshot.unrealized_pnl)],
+				["未实现盈亏", unrealized],
 				["累计费用", formatMoney(snapshot.total_fees)],
 			] as const);
 	return (
@@ -181,15 +182,13 @@ export function PositionsTable({
 						},
 						{
 							id: "cost",
-							header: "成本 / 估值",
+							header: snapshot.valuation_complete ? "成本 / 估值" : "成本单价",
 							numeric: true,
 							render: (p) => {
 								const live = liveQuotesActive ? liveQuotes.get(p.instrument_id) : undefined;
 								return (
 									<div className="flex flex-col items-end">
-										<span>
-											{p.average_cost} / {p.last_price}
-										</span>
+										<span>{snapshot.valuation_complete ? `${p.average_cost} / ${p.last_price}` : p.average_cost}</span>
 										{live && (
 											<span
 												data-testid={`manual-position-live-${p.instrument_id}`}
@@ -204,7 +203,7 @@ export function PositionsTable({
 						},
 						{
 							id: "market_value",
-							header: "市值",
+							header: snapshot.valuation_complete ? "市值" : "持仓成本",
 							numeric: true,
 							sortable: true,
 							accessor: (p) => Number(p.market_value),
@@ -214,7 +213,8 @@ export function PositionsTable({
 							id: "pnl",
 							header: "已实现 / 未实现",
 							numeric: true,
-							render: (p) => `${formatMoney(p.realized_pnl)} / ${formatMoney(p.unrealized_pnl)}`,
+							render: (p) =>
+								`${formatMoney(p.realized_pnl)} / ${snapshot.valuation_complete ? formatMoney(p.unrealized_pnl) : "未估值"}`,
 						},
 						{
 							id: "fees",
