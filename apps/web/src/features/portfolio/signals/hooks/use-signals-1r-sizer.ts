@@ -172,15 +172,18 @@ export function useSignals1RSizer({
 		riskPctStr,
 		activePlan,
 	]);
+	const clearServerSizeResult = useCallback(() => {
+		sizeRequestSeqRef.current += 1;
+		setServerSizeResult(null);
+		onFeedback((current) => (current?.source === "sizing" ? null : current));
+	}, [onFeedback]);
 	const valuationRef = useRef(valuationKey);
 	useLayoutEffect(() => {
 		if (valuationRef.current !== valuationKey) {
 			valuationRef.current = valuationKey;
-			sizeRequestSeqRef.current += 1;
-			setServerSizeResult(null);
-			onFeedback((current) => (current?.source === "sizing" ? null : current));
+			clearServerSizeResult();
 		}
-	}, [valuationKey, onFeedback]);
+	}, [valuationKey, clearServerSizeResult]);
 	// Local sizing is also used for unselected rows in the pre-open check.
 	const sizedSignalId = serverSizeResult && valuationRef.current === valuationKey ? selectedSignal?.signal_id : null;
 	const sizingForRow = useCallback(
@@ -402,10 +405,7 @@ export function useSignals1RSizer({
 			if (isHistoricalReadOnly || hypothetical || manualFillStatus(row) !== "unplanned") return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
-			if (selectedSignalIdRef.current !== row.signal_id) {
-				sizeRequestSeqRef.current += 1;
-				setServerSizeResult(null);
-			}
+			if (selectedSignalIdRef.current !== row.signal_id) clearServerSizeResult();
 			const plan = getPlanForRow(row);
 			const planEntryNum = Number(plan.entry);
 			const planStopNum = Number(plan.stop);
@@ -473,6 +473,7 @@ export function useSignals1RSizer({
 		},
 		[
 			activeManualAccountName,
+			clearServerSizeResult,
 			hypothetical,
 			effectiveStartingCash,
 			effectiveCapitalNum,
@@ -529,16 +530,10 @@ export function useSignals1RSizer({
 		}),
 	);
 
-	const clearServerSizeResult = useCallback(() => {
-		sizeRequestSeqRef.current += 1;
-		setServerSizeResult(null);
-	}, []);
-
 	const clearSizingDrafts = useCallback(() => {
-		sizeRequestSeqRef.current += 1;
+		clearServerSizeResult();
 		setFillDraft(null);
-		setServerSizeResult(null);
-	}, []);
+	}, [clearServerSizeResult]);
 
 	return {
 		hypothetical,

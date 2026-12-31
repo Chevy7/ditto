@@ -192,3 +192,13 @@ it("removes the failed server sizing notice when the inputs change", async () =>
 	fireEvent.change(screen.getByLabelText("单笔风险比例"), { target: { value: "0.5" } });
 	expect(screen.queryByText(/1R 试算失败/)).toBeNull();
 });
+
+it("clears the sizing notice together with the server result when reselecting the active row", async () => {
+	await unsavedBuy(100_000);
+	fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
+	await screen.findByText(/1R 服务端试算完成/);
+	const row = screen.getByTestId("signal-fill-btn-unsaved").closest<HTMLElement>("[data-row-key]");
+	if (!row) throw new Error("找不到当前信号");
+	fireEvent.click(row);
+	expect(screen.queryByText(/1R 服务端试算完成/)).toBeNull();
+});
