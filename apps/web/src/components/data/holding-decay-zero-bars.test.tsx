@@ -97,8 +97,13 @@ describe("HoldingDecayZeroBars shared zero-baseline primitive", () => {
 		const barQ5 = screen.getByTestId("holding-decay-bar-Q5");
 		const labelQ5 = screen.getByTestId("holding-decay-label-Q5");
 		const q5Bottom = Number(barQ5.getAttribute("y")) + Number(barQ5.getAttribute("height"));
-		expect(Number(labelQ5.getAttribute("y"))).toBeGreaterThan(q5Bottom);
-		expect(Number(labelQ5.getAttribute("y"))).toBeLessThan(vbHeight);
+		const valueLabelY = Number(labelQ5.getAttribute("y"));
+		expect(valueLabelY).toBeGreaterThan(q5Bottom);
+		expect(valueLabelY).toBeLessThan(vbHeight);
+		// Ensure negative value label has >= 18px baseline separation from bottom category label ("Q5")
+		const categoryLabel = [...(svg?.querySelectorAll("text") ?? [])].find((el) => el.textContent === "Q5");
+		expect(categoryLabel).toBeTruthy();
+		expect(Number(categoryLabel?.getAttribute("y")) - valueLabelY).toBeGreaterThanOrEqual(18);
 		expect(container.querySelector("[style]")).toBeNull();
 	});
 });

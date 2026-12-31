@@ -12,7 +12,7 @@ import type {
 	InstrumentDualContextResponse,
 	InstrumentObservationResponse,
 } from "../api/dual-context";
-import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
+import { instrumentReadClock, useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import { tradeLevelAction } from "../lib/chart-dual-object-overlays";
 
 export interface InstrumentChartDecisionRailProps {
@@ -113,8 +113,9 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	const clock = useActiveQueryClockKey();
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
-	const valuationDay = clock.asOfDate ?? anchoredEndDate;
-	const valuationPhase = clock.phase;
+	const effectiveReadClock = instrumentReadClock(clock, anchoredEndDate ?? undefined);
+	const valuationDay = effectiveReadClock?.asOfDate ?? clock.asOfDate ?? anchoredEndDate;
+	const valuationPhase = effectiveReadClock?.phase ?? clock.phase;
 	const capitalBasisQuery = useQuery(
 		signalPlanQueries.sizingCapitalBasis(
 			{
@@ -160,7 +161,9 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							? "请选择 Paper 账户后试算"
 							: "暂无可供试算的 Paper 账户"
 						: capitalBasisQuery.isError
-							? "权益读取失败，请重新核对账户"
+							? capitalBasisQuery.error instanceof Error && capitalBasisQuery.error.message.includes("完整权益无法核对")
+								? "账户持仓缺收盘价，完整权益待核对（可切假设本金试算）"
+								: "权益读取失败，请重新核对账户"
 							: !capitalBasis
 								? "正在核对账户权益…"
 								: hypotheticalCapital > 0

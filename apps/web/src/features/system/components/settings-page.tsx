@@ -129,7 +129,7 @@ export function SystemSettingsPage({
 			left={
 				<div
 					data-reading-container="settings"
-					className="flex max-w-6xl flex-col divide-y divide-(--border-subtle) text-sm"
+					className="flex min-w-0 max-w-6xl flex-col divide-y divide-(--border-subtle) text-sm"
 				>
 					{evidence && (
 						<div className="px-4">
@@ -146,7 +146,7 @@ export function SystemSettingsPage({
 							className="flex flex-wrap gap-x-4 gap-y-1 bg-(--surface-canvas) px-4 py-2 text-xs text-(--text-secondary)"
 						>
 							{health.use_readiness.map((item) => (
-								<span key={item.use_key} className="whitespace-nowrap">
+								<span key={item.use_key} className="min-w-0 max-w-full wrap-anywhere">
 									<strong className="font-medium text-(--text-primary)">{item.label}</strong>{" "}
 									<span
 										className={item.status === "lagging" || item.status === "blocked" ? "text-(--status-warn-fg)" : ""}

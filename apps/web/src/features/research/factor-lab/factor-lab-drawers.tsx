@@ -168,7 +168,7 @@ export function FactorUniverseDrawer({
 			}}
 		>
 			<SheetContent side="right" className="w-full max-w-lg overflow-y-auto p-4">
-				<SheetHeader>
+				<SheetHeader className="pr-8">
 					<SheetTitle>研究资产池</SheetTitle>
 					<SheetDescription>按评估截止日 {asOfDate} 取成员。编辑会修改自定义池，换池会改变试算样本。</SheetDescription>
 				</SheetHeader>
@@ -458,8 +458,8 @@ export function FactorCatalogDrawer({ open, onOpenChange, onDeriveFactor }: Fact
 
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange}>
-			<SheetContent side="right" className="w-full max-w-xl overflow-y-auto">
-				<SheetHeader>
+			<SheetContent side="right" className="w-full max-w-xl overflow-y-auto p-4">
+				<SheetHeader className="pr-8">
 					<SheetTitle>内置因子库浏览与派生</SheetTitle>
 					<SheetDescription>
 						筛选仓库已注册因子（含 ETF 专属动量/折溢价/份额流因子）并一键派生至编辑器。

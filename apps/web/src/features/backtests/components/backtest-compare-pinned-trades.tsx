@@ -75,6 +75,11 @@ export function BacktestComparePinnedTrades({
 				render: (r) => (
 					<span className="font-data tabular-nums">
 						{r.baseline.count} 笔 · {r.baseline.directionLabel} · {comparisonFee(r.baseline.billedFee)} 元
+						{r.baseline.avgFillPrice !== null ? (
+							<span className="block text-(--text-tertiary)">
+								{r.baseline.quantity} 股 @ ¥{r.baseline.avgFillPrice.toFixed(2)}
+							</span>
+						) : null}
 					</span>
 				),
 			},
@@ -85,6 +90,11 @@ export function BacktestComparePinnedTrades({
 				render: (r) => (
 					<span className="font-data tabular-nums">
 						{r.variant.count} 笔 · {r.variant.directionLabel} · {comparisonFee(r.variant.billedFee)} 元
+						{r.variant.avgFillPrice !== null ? (
+							<span className="block text-(--text-tertiary)">
+								{r.variant.quantity} 股 @ ¥{r.variant.avgFillPrice.toFixed(2)}
+							</span>
+						) : null}
 					</span>
 				),
 			},
@@ -180,14 +190,26 @@ export function BacktestComparePinnedTrades({
 					renderExpandedRow={(row) => (
 						<div className="grid grid-cols-1 gap-2 text-xs md:grid-cols-2">
 							<div className="border-l-2 border-(--chart-run-1) pl-2.5 font-data tabular-nums">
-								<div className="font-semibold">基线明细 ({row.baseline.count} 笔)</div>
+								<div className="font-semibold">
+									基线明细 ({row.baseline.count} 笔
+									{row.baseline.avgFillPrice !== null
+										? ` · ${row.baseline.quantity} 股 @ ¥${row.baseline.avgFillPrice.toFixed(2)}`
+										: ""}
+									)
+								</div>
 								<div>
 									佣金 {comparisonFee(row.baseline.commission)} · 印花税 {comparisonFee(row.baseline.stampDuty)} ·
 									过户费 {comparisonFee(row.baseline.transferFee)} · 滑点(另计) {comparisonFee(row.baseline.slippage)}
 								</div>
 							</div>
 							<div className="border-l-2 border-(--chart-run-2) pl-2.5 font-data tabular-nums">
-								<div className="font-semibold">变体明细 ({row.variant.count} 笔)</div>
+								<div className="font-semibold">
+									变体明细 ({row.variant.count} 笔
+									{row.variant.avgFillPrice !== null
+										? ` · ${row.variant.quantity} 股 @ ¥${row.variant.avgFillPrice.toFixed(2)}`
+										: ""}
+									)
+								</div>
 								<div>
 									佣金 {comparisonFee(row.variant.commission)} · 印花税 {comparisonFee(row.variant.stampDuty)} · 过户费{" "}
 									{comparisonFee(row.variant.transferFee)} · 滑点(另计) {comparisonFee(row.variant.slippage)}

@@ -274,7 +274,7 @@ export function SystemOverviewLeft({
 								</div>
 								<div
 									title={formatReadinessDetail(health.current_clock, useItem)}
-									className="line-clamp-2 w-full font-data tabular-nums text-(--text-tertiary)"
+									className="line-clamp-2 w-full wrap-anywhere font-data tabular-nums text-(--text-tertiary)"
 								>
 									{formatReadinessDetail(health.current_clock, useItem)}
 								</div>

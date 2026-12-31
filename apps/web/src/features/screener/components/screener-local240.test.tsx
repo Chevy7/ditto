@@ -91,4 +91,54 @@ describe("local-240 Screener D04 / V07", () => {
 			"观察日 2026-12-15 · 待收盘截止 · 最早执行 2026-12-16",
 		);
 	});
+
+	it("shows 已收盘确认 in inspector when observationPhase is POST_CLOSE", () => {
+		render(
+			<ScreenerInspectorPane
+				priceLabel="收盘"
+				mode="changes"
+				focusedChange={{
+					instrument_id: 100001,
+					ticker: "600519.SH",
+					name: "贵州茅台",
+					close: 60,
+					sparkline_10d: [58, 60],
+					sources: [
+						{
+							screener_id: "s1",
+							screener_name: "动量穿越主池",
+							change_kind: "added",
+							current_date: "2026-06-05",
+							comparison_date: "2026-06-04",
+							rank: 4,
+							prev_rank: null,
+							entry_rank_threshold: 10,
+							exit_rank_threshold: 30,
+							metric_label: "mom_5d",
+							hit_value: 0.96,
+							score: 0.96,
+							threshold: 0.5,
+						},
+					],
+				}}
+				focusedCandidate={null}
+				plans={undefined}
+				manualAccounts={[]}
+				k1={10}
+				k2={30}
+				maxRank={50}
+				observationDate="2026-06-05"
+				observationPhase="POST_CLOSE"
+				earliestExecutableDate="2026-06-08"
+				isHistoricalReadOnly={false}
+				onOpenPlanModal={vi.fn()}
+				onOpenQuickChart={vi.fn()}
+				onOpenChart={vi.fn()}
+			/>,
+		);
+		expect(screen.getByTestId("screener-inspector-temporal-line")).toHaveTextContent(
+			"观察日 2026-06-05 · 已收盘确认 · 最早执行 2026-06-08",
+		);
+		expect(screen.getByText("600519.SH · 已收盘确认")).toBeInTheDocument();
+	});
 });

@@ -777,6 +777,7 @@ export function ScreenerPage({
 			k2={focusedChange?.sources[0]?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 			maxRank={fixedCrossingThresholds.maxRank}
 			observationDate={observationDate}
+			observationPhase={observationPhase}
 			earliestExecutableDate={temporalContext?.earliest_executable_date ?? null}
 			isHistoricalReadOnly={isHistoricalReadOnly}
 			onOpenPlanModal={openPlanModalForSource}

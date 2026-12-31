@@ -26,10 +26,10 @@ export interface HoldingDecayZeroBarsProps {
 }
 
 const DEFAULT_CHART_WIDTH = 420;
-const PLOT_HEIGHT = 56;
+const PLOT_HEIGHT = 48;
 const PAD_LEFT = 24;
 const PAD_RIGHT = 24;
-const PAD_BOTTOM = 30;
+const PAD_BOTTOM = 38;
 
 function resolveFillToken(item: HoldingDecayBarItem): string {
 	if (item.emphasis === "warn") return "var(--status-warn-fg)";
@@ -74,7 +74,7 @@ export function HoldingDecayZeroBars({
 	}, []);
 
 	const hasBracket = differenceBracket !== null;
-	const padTop = hasBracket ? 36 : 22;
+	const padTop = hasBracket ? 38 : 22;
 	const chartHeight = padTop + PLOT_HEIGHT + PAD_BOTTOM;
 
 	const maxPos = Math.max(0, ...items.map((item) => (item.value > 0 ? item.value : 0)));
@@ -104,8 +104,8 @@ export function HoldingDecayZeroBars({
 		const barHeight = Math.max(2, rawHeight);
 		const isPositive = item.value >= 0;
 		const barY = isPositive ? zeroY - barHeight : zeroY;
-		// Place value labels strictly outside the bar height region so they never obscure height
-		const labelY = isPositive ? barY - 6 : barY + barHeight + 14;
+		// Place value labels strictly outside the bar height region so they never obscure height or collide with x-axis labels
+		const labelY = isPositive ? barY - 6 : barY + barHeight + 13;
 		const geom = {
 			value: item.value,
 			centerX,
@@ -226,7 +226,7 @@ export function HoldingDecayZeroBars({
 								</text>
 								<text
 									x={centerX}
-									y={chartHeight - 10}
+									y={chartHeight - 6}
 									textAnchor="middle"
 									fill={isActive ? "var(--text-primary)" : "var(--text-secondary)"}
 									fontSize={12}

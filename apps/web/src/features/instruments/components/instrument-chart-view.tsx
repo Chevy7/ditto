@@ -1117,7 +1117,10 @@ function InstrumentChartWorkspace({
 							: selectedRun.temporal_context.earliest_executable_date === dualContext?.next_trading_date
 								? "明日候选"
 								: "选股候选";
-						if (obsMd && execMd) return `${label} · 待 ${obsMd} 收盘 · 最早 ${execMd}`;
+						if (obsMd && execMd) {
+							const settled = selectedRun?.screening_phase === "POST_CLOSE";
+							return `${label} · ${settled ? `${obsMd} 已收盘确认` : `待 ${obsMd} 收盘`} · 最早 ${execMd}`;
+						}
 						return label;
 					})()}
 					planHeaderText={(() => {
@@ -1125,6 +1128,7 @@ function InstrumentChartWorkspace({
 						const basisMd = activeTodayPlanMeta?.basis_close_date?.slice(5);
 						if (sigMd && basisMd) return `${sigMd} 计划 · 依据 ${basisMd} 收盘`;
 						if (basisMd) return `计划 · 依据 ${basisMd} 收盘`;
+						if (!activeTodayPlanMeta && planError) return "核对原计划 · 未匹配当前账户";
 						return "已有计划";
 					})()}
 					planSwitchDateLabel={

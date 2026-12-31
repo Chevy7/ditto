@@ -361,6 +361,74 @@ describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
 		expect(screen.queryByTestId("pinned-day-trades-panel")).not.toBeInTheDocument();
 	});
 
+	it("surfaces fill quantity and average price on pinned-day security diffs to explain return gaps beyond fee delta", () => {
+		const pinnedDate = "2026-05-11";
+		const fill = (price: number, fee: number, fillId: string) => ({
+			fillId,
+			orderId: `ord-${fillId}`,
+			instrumentId: 100001,
+			symbol: "600519.SH",
+			tradeDate: pinnedDate,
+			direction: "buy" as const,
+			quantity: 500,
+			price,
+			commission: fee,
+			stampDuty: 0,
+			transferFee: 0,
+			totalFee: fee,
+			schedule: {
+				instrumentId: 100001,
+				asOfDate: pinnedDate,
+				commissionRate: 0.0003,
+				minCommission: 5,
+				stampDutyRate: 0,
+				transferFeeRate: 0.00001,
+				transferFeePerShare: 0,
+			},
+		});
+		const rows = buildPinnedDaySecurityComparison({
+			pinnedDate,
+			baselineTrades: [],
+			variantTrades: [],
+			baselineFeeStatement: {
+				currency: "CNY",
+				policy: "cn",
+				rulesObservedAt: pinnedDate,
+				sourceRef: "test",
+				finalCash: null,
+				fills: [fill(59.4, 7.722, "f-base")],
+			},
+			variantFeeStatement: {
+				currency: "CNY",
+				policy: "cn",
+				rulesObservedAt: pinnedDate,
+				sourceRef: "test",
+				finalCash: null,
+				fills: [fill(60.0, 7.8, "f-var")],
+			},
+		});
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.diffSummary).toContain("均价 ¥59.40→¥60.00（500 股）");
+		render(
+			<BacktestComparePinnedTrades
+				result={{ current: null }}
+				pinnedDate={pinnedDate}
+				effectiveBaselineId="base"
+				effectiveVariantId="variant"
+				rows={rows}
+				baselineLoading={false}
+				variantLoading={false}
+				baselineError={false}
+				variantError={false}
+				onRetry={vi.fn()}
+				onClose={vi.fn()}
+			/>,
+		);
+		const table = screen.getByTestId("pinned-day-security-diff-table");
+		expect(table).toHaveTextContent("500 股 @ ¥59.40");
+		expect(table).toHaveTextContent("500 股 @ ¥60.00");
+	});
+
 	it("triggers Track 1 classic recipe fast-screen from BacktestListPage", async () => {
 		server.use(
 			http.post("*/api/v1/backtests/fast-screen", () =>

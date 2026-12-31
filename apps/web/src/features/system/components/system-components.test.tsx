@@ -386,7 +386,7 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
-		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation (v5)");
+		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation v5");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("并发通道 4/4");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("通道正常");
 		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("价量动量策略 A");

@@ -235,7 +235,7 @@ describe("InstrumentChartView", () => {
 		await user.click(screen.getByRole("button", { name: "周" }));
 		const props = cockpitProps.at(-1) as { series: Array<{ bars: unknown[] }> };
 		expect(props.series[0]!.bars).toHaveLength(1);
-		expect(await screen.findByText("部分周期不完整")).toBeInTheDocument();
+		expect(await screen.findByText(/部分周期不完整/)).toBeInTheDocument();
 	});
 
 	it("复权切换触发重新取数（查询键携带 adjustment）", async () => {

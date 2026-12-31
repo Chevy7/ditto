@@ -339,6 +339,7 @@ export interface PinnedDaySideSummary {
 	readonly directions: readonly { readonly code: string; readonly count: number; readonly quantity: number }[];
 	readonly directionLabel: string;
 	readonly quantity: number;
+	readonly avgFillPrice: number | null;
 	readonly billedFee: number;
 	readonly commission: number;
 	readonly stampDuty: number;
@@ -418,6 +419,8 @@ function summarizeSide(
 		.map(([code, totals]) => ({ code, ...totals }))
 		.sort((left, right) => ascending(left.code, right.code));
 	const quantity = entries.reduce((acc, entry) => acc + entry.quantity, 0);
+	const fillQty = fills?.length ? fsum(fills, (f) => f.quantity) : 0;
+	const avgFillPrice = fills?.length && fillQty > 0 ? fsum(fills, (f) => f.price * f.quantity) / fillQty : null;
 	return {
 		count: entries.length,
 		directions,
@@ -429,6 +432,7 @@ function summarizeSide(
 				})
 				.join("/") || "—",
 		quantity,
+		avgFillPrice,
 		billedFee,
 		commission,
 		stampDuty,
@@ -473,6 +477,10 @@ export function buildPinnedDaySecurityComparison(params: {
 		const feeDiff = billedFeeDifference(variant.billedFee, baseline.billedFee);
 		const countDiff = variant.count - baseline.count;
 		const qtyDiff = variant.quantity - baseline.quantity;
+		const priceDiff =
+			baseline.avgFillPrice !== null &&
+			variant.avgFillPrice !== null &&
+			Math.abs(variant.avgFillPrice - baseline.avgFillPrice) > 1e-6;
 		const dirDiff =
 			variant.directions.length !== baseline.directions.length ||
 			baseline.directions.some((side, index) => {
@@ -482,7 +490,7 @@ export function buildPinnedDaySecurityComparison(params: {
 					(baseline.directions.length > 1 && (side.count !== other.count || side.quantity !== other.quantity))
 				);
 			});
-		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || feeDiff !== 0;
+		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || priceDiff || dirDiff || feeDiff !== 0;
 
 		const reasons: string[] = [];
 		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
@@ -495,6 +503,11 @@ export function buildPinnedDaySecurityComparison(params: {
 			reasons.push(`方向 ${label(baseline)}→${label(variant)}`);
 		}
 		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
+		if (priceDiff && baseline.avgFillPrice !== null && variant.avgFillPrice !== null) {
+			reasons.push(
+				`均价 ¥${baseline.avgFillPrice.toFixed(2)}→¥${variant.avgFillPrice.toFixed(2)}${qtyDiff === 0 && baseline.quantity > 0 ? `（${baseline.quantity} 股）` : ""}`,
+			);
+		}
 		if (feeDiff !== 0) {
 			reasons.push(`费用 ${comparisonFeeDelta(feeDiff, "元")}`);
 		}

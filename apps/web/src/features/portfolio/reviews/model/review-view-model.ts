@@ -85,6 +85,8 @@ export const REVIEW_TAB_OPTIONS: readonly {
 ];
 
 export const MISSING_COMPARATOR_LABELS: Readonly<Record<string, string>> = {
+	opening_quote_missing: "期初持仓缺有效收盘价",
+	ending_quote_missing: "期末持仓缺有效收盘价",
 	paper_account_id: "独立 Paper 模拟账户",
 	paper_account_missing: "请在三轨对照中选择独立的 Paper 账户",
 	paper_account_not_independent: "Paper 对照与当前账户相同，请换一个独立账户",

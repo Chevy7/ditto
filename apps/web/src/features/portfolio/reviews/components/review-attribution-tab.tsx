@@ -306,12 +306,18 @@ export function ReviewAttributionTab({
 						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布</h2>
 						{(cockpit.comparability?.missing_comparators ?? []).length > 0 && (
 							<div className="flex flex-wrap gap-1.5">
-								{cockpit.comparability.missing_comparators.map((item) => (
+								{[
+									...new Set(
+										cockpit.comparability.missing_comparators.map(
+											(item) => MISSING_COMPARATOR_LABELS[item] ?? "当前区间的对照数据不完整",
+										),
+									),
+								].map((label) => (
 									<span
-										key={item}
+										key={label}
 										className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-(--risk-medium-fg)"
 									>
-										{MISSING_COMPARATOR_LABELS[item] ?? "当前区间的对照数据不完整"}
+										{label}
 									</span>
 								))}
 							</div>

@@ -21,7 +21,12 @@ import { TodayHeroBand } from "@/features/today/components/today-hero-band";
 import { AccountPerformanceStrip } from "./accounts/components/account-performance-strip";
 import type { ReviewCockpitResponse, TradeReplayMetricsResponse } from "./api/review-cockpit";
 import type { PortfolioRiskOverviewResponse } from "./api/risk";
-import { buildReviewConclusionHeadline, buildReviewMarkdown, buildTradesCsv } from "./reviews/model/review-view-model";
+import {
+	buildReviewConclusionHeadline,
+	buildReviewMarkdown,
+	buildTradesCsv,
+	MISSING_COMPARATOR_LABELS,
+} from "./reviews/model/review-view-model";
 import { RiskExposureRuler } from "./risk/components/risk-exposure-ruler";
 import { buildRiskConstraintRows } from "./risk/model/risk-view-model";
 
@@ -380,5 +385,13 @@ describe("local-240 Wave 2A: valuation honesty, dates, risk states, histogram & 
 		);
 		expect(ref.current?.focusRow("r-3")).toBe(true);
 		expect(ref.current?.focusRow("r-missing")).toBe(false);
+	});
+
+	it("maps opening_quote_missing and ending_quote_missing to distinct non-duplicate comparator labels", () => {
+		expect(MISSING_COMPARATOR_LABELS["opening_quote_missing"]).toBe("期初持仓缺有效收盘价");
+		expect(MISSING_COMPARATOR_LABELS["ending_quote_missing"]).toBe("期末持仓缺有效收盘价");
+		expect(MISSING_COMPARATOR_LABELS["opening_quote_missing"]).not.toBe(
+			MISSING_COMPARATOR_LABELS["ending_quote_missing"],
+		);
 	});
 });

@@ -87,11 +87,11 @@ export function BacktestRunsTable({
 							>
 								{backtestDisplayTitle(run)}
 							</button>
-							<span className="flex max-w-48 flex-wrap items-baseline gap-x-1 whitespace-normal break-all font-data text-xs text-(--text-tertiary)">
-								<span className="min-w-0">
+							<span className="flex max-w-52 flex-wrap items-baseline gap-x-1 whitespace-normal font-data text-xs text-(--text-tertiary)">
+								<span className="shrink-0 whitespace-nowrap">
 									<IdentityText value={run.runId} />
 								</span>
-								{notice ? ` · ${notice}` : ""}
+								{notice ? <span>· {notice}</span> : null}
 							</span>
 						</div>
 					);

@@ -467,8 +467,10 @@ export function UnifiedAccountsPage({
 
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
-	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
+	const effectiveAsOf =
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
 
 	const manualAccountsQuery = useQuery(manualAccountsQueryOptions());
 	const paperAccountsQuery = useQuery(paperAccountsQueryOptions());
