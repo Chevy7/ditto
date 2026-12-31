@@ -21,7 +21,7 @@ const DEFAULT_VIEW_W = 540;
 const PAD_L = 12;
 const PAD_R = 12;
 const PAD_T = 8;
-const PAD_B = 8;
+const PAD_B = 24;
 
 /**
  * 120-day Cornish-Fisher / 99% CVaR fat-tail return distribution histogram
@@ -92,7 +92,7 @@ export function FatTailHistogram({
 	const clampedIdx = Math.max(0, Math.min(bins.length - 1, activeBinIdx));
 	const focusedBin = bins[clampedIdx];
 	const zeroX = layout.xScale(0);
-	const zeroPct = Math.max(8, Math.min(92, (zeroX / viewW) * 100));
+	const zeroLabelX = Math.max(PAD_L + 44, Math.min(PAD_L + plotW - 44, zeroX));
 	const var95X = var95 !== null && Number.isFinite(var95) ? layout.xScale(var95) : null;
 	const cvar99X = cvar99 !== null && Number.isFinite(cvar99) ? layout.xScale(cvar99) : null;
 	const cfVarX =
@@ -255,16 +255,38 @@ export function FatTailHistogram({
 						strokeDasharray="2 2"
 					/>
 				)}
-			</svg>
-
-			{/* Native CSS >=12px X-axis tick row */}
-			<div className="relative h-4 text-xs font-tabular text-(--text-tertiary)">
-				<span className="absolute left-0">{(layout.firstX0 * 100).toFixed(1)}%</span>
-				<span className="absolute -translate-x-1/2" style={{ left: `${zeroPct}%` }}>
+				{/* 1:1 scaled >=12px X-axis tick labels (no inline CSS style) */}
+				<text
+					x={PAD_L}
+					y={PAD_T + plotH + 16}
+					textAnchor="start"
+					fontSize={12}
+					fill="var(--text-tertiary)"
+					className="font-tabular"
+				>
+					{(layout.firstX0 * 100).toFixed(1)}%
+				</text>
+				<text
+					x={zeroLabelX}
+					y={PAD_T + plotH + 16}
+					textAnchor="middle"
+					fontSize={12}
+					fill="var(--text-tertiary)"
+					className="font-tabular"
+				>
 					0%
-				</span>
-				<span className="absolute right-0">{(layout.lastX1 * 100).toFixed(1)}%</span>
-			</div>
+				</text>
+				<text
+					x={PAD_L + plotW}
+					y={PAD_T + plotH + 16}
+					textAnchor="end"
+					fontSize={12}
+					fill="var(--text-tertiary)"
+					className="font-tabular"
+				>
+					{(layout.lastX1 * 100).toFixed(1)}%
+				</text>
+			</svg>
 
 			{/* Readout placed BELOW the chart so Tab exits cleanly in 1 stop after reading */}
 			{focusedBin && (
