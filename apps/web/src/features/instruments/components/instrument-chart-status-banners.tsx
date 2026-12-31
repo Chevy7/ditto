@@ -3,6 +3,7 @@ import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { returnThroughHistory } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { shortIdentity } from "@/lib/short-identity";
@@ -57,6 +58,7 @@ export interface InstrumentChartStatusBannersProps {
 	readonly intradayError: unknown;
 	readonly onRetryIntraday: () => void;
 	readonly usingIntraday: boolean;
+	readonly onReturnOrigin?: (() => void) | undefined;
 }
 
 export function InstrumentChartStatusBanners({
@@ -81,7 +83,17 @@ export function InstrumentChartStatusBanners({
 	intradayError,
 	onRetryIntraday,
 	usingIntraday,
+	onReturnOrigin,
 }: InstrumentChartStatusBannersProps) {
+	const handleReturnOrigin = () => {
+		if (onReturnOrigin) {
+			onReturnOrigin();
+			return;
+		}
+		if (!returnThroughHistory()) {
+			window.history.back();
+		}
+	};
 	// 下钻状态条挂载即滚入最近滚动祖先（block:"nearest"）：已完整可见时是
 	// no-op；跨界（任意边缘）时最小滚动到完整可见——落地瞬间不呈现半裁形态。
 	const drillBannerRef = useRef<HTMLDivElement | null>(null);
@@ -105,14 +117,7 @@ export function InstrumentChartStatusBanners({
 		hasEffectiveAnswer,
 		navUnavailable,
 	});
-	const autoOpenDiagnostic = Boolean(
-		partial ||
-			navUnavailable ||
-			missingSessions.length > 0 ||
-			queryData?.provisional_adjustment ||
-			queryData?.missing_adjustment_sessions?.length ||
-			(!hasEffectiveAnswer && Boolean(queryData && stale)),
-	);
+	const autoOpenDiagnostic = Boolean(!hasEffectiveAnswer && queryData && queryData.bars.length === 0 && stale);
 
 	return (
 		<>
@@ -277,11 +282,33 @@ export function InstrumentChartStatusBanners({
 				</div>
 			)}
 			{!intradaySelected && queryIsError && (
-				<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />
+				<div className="space-y-3 p-4">
+					<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />
+					<div className="flex justify-center">
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="chart-return-origin-btn"
+							onClick={handleReturnOrigin}
+						>
+							返回原榜单
+						</Button>
+					</div>
+				</div>
 			)}
 			{!usingIntraday && queryData?.bars.length === 0 && (
-				<div className="p-10 text-center text-sm text-(--text-tertiary)">
-					所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。
+				<div className="space-y-3 p-10 text-center text-sm text-(--text-tertiary)">
+					<p>所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。</p>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						data-testid="chart-return-origin-btn"
+						onClick={handleReturnOrigin}
+					>
+						返回原榜单
+					</Button>
 				</div>
 			)}
 		</>

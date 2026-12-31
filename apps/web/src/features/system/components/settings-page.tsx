@@ -9,6 +9,7 @@ import { describeApiError } from "@/lib/api-error-text";
 import { useSystemDataHealth } from "../hooks/use-system-data-health";
 import { useSystemSettings } from "../hooks/use-system-settings";
 import { useWaveInspection } from "../hooks/use-wave-inspection";
+import { formatReadinessDetail, statusLabelZh } from "../lib/system-format";
 import { SettingsAlertsSection } from "./settings-alerts-section";
 import { SettingsLivePreview } from "./settings-live-preview";
 import { WaveInspectionSummary } from "./wave-evidence";
@@ -139,6 +140,24 @@ export function SystemSettingsPage({
 							/>
 						</div>
 					)}
+					{health?.use_readiness && health.use_readiness.length > 0 && (
+						<div
+							data-testid="settings-use-readiness-summary"
+							className="flex flex-wrap gap-x-4 gap-y-1 bg-(--surface-canvas) px-4 py-2 text-xs text-(--text-secondary)"
+						>
+							{health.use_readiness.map((item) => (
+								<span key={item.use_key} className="whitespace-nowrap">
+									<strong className="font-medium text-(--text-primary)">{item.label}</strong>{" "}
+									<span
+										className={item.status === "lagging" || item.status === "blocked" ? "text-(--status-warn-fg)" : ""}
+									>
+										{statusLabelZh(item.status)}
+									</span>{" "}
+									· {formatReadinessDetail(health.current_clock, item)}
+								</span>
+							))}
+						</div>
+					)}
 					{/* 1. Appearance, Color Polarity, Density, Home Account */}
 					<section
 						aria-label="外观与交互偏好"
@@ -263,40 +282,53 @@ export function SystemSettingsPage({
 							</div>
 						) : (
 							<div className="divide-y divide-(--border-subtle) border-t border-(--border-subtle)">
-								{upstreamSources.map((source) => (
-									<div
-										key={source.provider}
-										tabIndex={-1}
-										data-source-fault={faults.includes(source) || undefined}
-										className="flex items-center justify-between gap-2 py-1.5 focus:outline-2 focus:-outline-offset-2 focus:outline-(--border-focus)"
-									>
-										<div className="min-w-0">
-											<span className="font-data font-semibold text-(--text-primary)">{source.provider}</span>
-											<span className="ml-2 font-data text-(--text-tertiary)">
-												{{ primary: "主源", secondary: "辅助源", emergency_fallback: "应急备源" }[source.role]}
-											</span>
-											<span className="ml-2 text-(--text-secondary)">{source.detail}</span>
+								{upstreamSources.map((source) => {
+									const isFredUnconfigured =
+										source.provider.toLowerCase().includes("fred") &&
+										source.status !== "ready" &&
+										source.status !== "degraded" &&
+										source.status !== "standby";
+									const showActiveBadge = source.active && (source.status === "ready" || source.status === "degraded");
+									const detailText =
+										isFredUnconfigured && !source.detail.includes("macro_us_indicator_vintages")
+											? `${source.detail}${source.detail ? " · " : ""}仅影响 macro_us_indicator_vintages`
+											: source.detail;
+									return (
+										<div
+											key={source.provider}
+											tabIndex={-1}
+											data-source-fault={faults.includes(source) || undefined}
+											data-testid={`settings-source-${source.provider}`}
+											className="flex items-center justify-between gap-2 py-1.5 focus:outline-2 focus:-outline-offset-2 focus:outline-(--border-focus)"
+										>
+											<div className="min-w-0">
+												<span className="font-data font-semibold text-(--text-primary)">{source.provider}</span>
+												<span className="ml-2 font-data text-(--text-tertiary)">
+													{{ primary: "主源", secondary: "辅助源", emergency_fallback: "应急备源" }[source.role]}
+												</span>
+												<span className="ml-2 text-(--text-secondary)">{detailText}</span>
+											</div>
+											<div className="flex shrink-0 items-center gap-1">
+												{showActiveBadge && <StatusBadge label="活跃" variant="healthy" size="sm" />}
+												<StatusBadge
+													label={
+														source.status === "ready"
+															? "就绪"
+															: source.status === "degraded"
+																? "降级"
+																: source.status === "standby"
+																	? "备源待命"
+																	: "未配置"
+													}
+													variant={
+														source.status === "ready" ? "healthy" : source.status === "degraded" ? "warning" : "idle"
+													}
+													size="sm"
+												/>
+											</div>
 										</div>
-										<div className="flex shrink-0 items-center gap-1">
-											{source.active && <StatusBadge label="活跃" variant="healthy" size="sm" />}
-											<StatusBadge
-												label={
-													source.status === "ready"
-														? "就绪"
-														: source.status === "degraded"
-															? "降级"
-															: source.status === "standby"
-																? "备源待命"
-																: "未配置"
-												}
-												variant={
-													source.status === "ready" ? "healthy" : source.status === "degraded" ? "warning" : "idle"
-												}
-												size="sm"
-											/>
-										</div>
-									</div>
-								))}
+									);
+								})}
 							</div>
 						)}
 					</section>

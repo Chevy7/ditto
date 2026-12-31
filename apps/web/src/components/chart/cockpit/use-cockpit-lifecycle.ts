@@ -195,6 +195,19 @@ export function useCockpitLifecycle(params: {
 						},
 					}
 				: {}),
+			handleScroll: {
+				// Prevent bare vertical wheel scrolling over the canvas from hijacking page scroll (local-240 R03).
+				mouseWheel: false,
+				pressedMouseMove: true,
+				horzTouchDrag: true,
+				vertTouchDrag: false,
+			},
+			handleScale: {
+				mouseWheel: false,
+				pinch: true,
+				axisPressedMouseMove: true,
+				axisDoubleClickReset: true,
+			},
 			timeScale: {
 				// Plan labels can resize the price axis even when the chart host keeps its width.
 				lockVisibleTimeRangeOnResize: decisionMargin || !!propsRef.current.initialView,
@@ -354,7 +367,23 @@ export function useCockpitLifecycle(params: {
 			onLinkedCrosshair: applyLinkedCrosshair,
 		});
 
+		const onModifierWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey && !event.metaKey && !event.altKey) return;
+			const ts = chart.timeScale();
+			const range = ts.getVisibleLogicalRange();
+			if (!range) return;
+			event.preventDefault();
+			const span = range.to - range.from;
+			if (!Number.isFinite(span) || span <= 0) return;
+			const factor = event.deltaY > 0 ? 1.15 : 0.87;
+			const nextSpan = Math.max(5, Math.min(2000, span * factor));
+			const center = (range.from + range.to) / 2;
+			ts.setVisibleLogicalRange({ from: center - nextSpan / 2, to: center + nextSpan / 2 });
+		};
+		host.addEventListener("wheel", onModifierWheel, { passive: false });
+
 		return () => {
+			host.removeEventListener("wheel", onModifierWheel);
 			const range =
 				restoringRangeRef.current === "fit"
 					? lastVisibleRangeRef.current
@@ -428,6 +457,19 @@ export function useCockpitLifecycle(params: {
 			},
 			...(hasLeftPriceScale ? { leftPriceScale: { borderColor: theme.axisLine, visible: true } } : {}),
 			rightPriceScale: { borderColor: theme.axisLine, mode: toLwcPriceScaleMode(effectiveScaleMode) },
+			handleScroll: {
+				// Prevent bare vertical wheel scrolling over the canvas from hijacking page scroll (local-240 R03).
+				mouseWheel: false,
+				pressedMouseMove: true,
+				horzTouchDrag: true,
+				vertTouchDrag: false,
+			},
+			handleScale: {
+				mouseWheel: false,
+				pinch: true,
+				axisPressedMouseMove: true,
+				axisDoubleClickReset: true,
+			},
 			timeScale: { borderColor: theme.axisLine },
 		});
 		if (typeof chart.priceScale === "function") {

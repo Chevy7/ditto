@@ -61,6 +61,13 @@ export function InstrumentHubPage({
 		? `${detailQuery.data.ticker}${detailQuery.data.exchange === "SSE" ? ".SH" : detailQuery.data.exchange === "SZSE" ? ".SZ" : detailQuery.data.exchange === "BSE" ? ".BJ" : ""} ${detailQuery.data.name}`
 		: `标的 #${instrumentId}`;
 	const [localTab, setLocalTab] = useState<InstrumentHubTab>(() => normalizeTab(search.tab));
+	const [chartObjectMode, setChartObjectMode] = useState<"tomorrow_candidate" | "today_plan" | undefined>(
+		search.source === "screener" && !search.plan_id
+			? "tomorrow_candidate"
+			: search.source === "signals" || search.plan_id
+				? "today_plan"
+				: undefined,
+	);
 	const [activeOverlay, setActiveOverlay] = useState<InstrumentOverlayId | null>(null);
 	const [feedback, setFeedback] = useState<string | null>(null);
 	const [technicalEvidence, setTechnicalEvidence] = useState<TechnicalResearchEvidence | null>(null);
@@ -238,6 +245,8 @@ export function InstrumentHubPage({
 									planVersion={search.plan_version}
 									id={instrumentId}
 									observeDate={search.observeDate}
+									activeObjectMode={activeTab === "chart" ? chartObjectMode : undefined}
+									hideBareQuote={activeTab === "chart"}
 									trailingActions={
 										activeTab === "chart" ? (
 											<div
@@ -298,6 +307,7 @@ export function InstrumentHubPage({
 											initialPeriod={search.period}
 											initialBenchmark={search.compare}
 											initialLayout={search.layout}
+											onActiveObjectModeChange={setChartObjectMode}
 										/>
 									</div>
 								</TabsContent>

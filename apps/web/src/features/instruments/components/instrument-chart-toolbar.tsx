@@ -70,6 +70,9 @@ export interface InstrumentChartToolbarProps {
 	readonly onTogglePlanLines: () => void;
 	readonly hasDualContext: boolean;
 	readonly candidateLabel: string;
+	readonly candidateHeaderText?: string | null | undefined;
+	readonly planHeaderText?: string | null | undefined;
+	readonly planSwitchDateLabel?: string | null | undefined;
 	readonly hasBothObjects: boolean;
 	readonly activeObjectMode: "tomorrow_candidate" | "today_plan";
 	readonly onSwitchObjectMode: () => void;
@@ -151,6 +154,9 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		onTogglePlanLines,
 		hasDualContext,
 		candidateLabel,
+		candidateHeaderText,
+		planHeaderText,
+		planSwitchDateLabel,
 		hasBothObjects,
 		activeObjectMode,
 		onSwitchObjectMode,
@@ -278,10 +284,11 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						</span>
 					)}
 					{hasDualContext && (
-						<span className="text-(--text-secondary)">
-							视角：
+						<span data-testid="chart-active-object-header" className="text-(--text-secondary)">
 							<strong className="text-(--text-primary)">
-								{activeObjectMode === "today_plan" ? "已有计划" : candidateLabel}
+								{activeObjectMode === "today_plan"
+									? (planHeaderText ?? "已有计划")
+									: (candidateHeaderText ?? candidateLabel)}
 							</strong>
 						</span>
 					)}
@@ -293,7 +300,11 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 							data-testid="chart-dual-object-switch-btn"
 							onClick={onSwitchObjectMode}
 						>
-							{activeObjectMode === "tomorrow_candidate" ? "查看已有计划" : `切回${candidateLabel}`}
+							{activeObjectMode === "tomorrow_candidate"
+								? planSwitchDateLabel
+									? `查看 ${planSwitchDateLabel} 已有计划`
+									: "查看已有计划"
+								: `切回${candidateLabel}`}
 						</Button>
 					)}
 				</div>

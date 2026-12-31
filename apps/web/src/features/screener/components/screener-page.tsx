@@ -80,6 +80,10 @@ export interface ScreenerPageProps {
 }
 
 const CHANGE_STATUS_COPY: Readonly<Record<string, { readonly label: string; readonly hint: string }>> = {
+	no_watched_rules: {
+		label: "尚未配置跟踪规则",
+		hint: "当前有 0 条每日跟踪规则。你可以先「运行一次（不增加跟踪）」查看即时候选，或将当前条件「加入每日跟踪」等待收盘自动比对。",
+	},
 	waiting_close: {
 		label: "等待收盘数据",
 		hint: "当前观察日盘后收盘快照尚未就绪，收盘 Wave 1/2 完成后自动生成固定筛选变化。",
@@ -685,9 +689,31 @@ export function ScreenerPage({
 			observationPhase={observationPhase}
 			hasObservation={
 				activeTab === "changes"
-					? Boolean(changesQuery.data && changesQuery.data.status !== "waiting_close")
+					? Boolean(
+							changesQuery.data &&
+								changesQuery.data.status !== "waiting_close" &&
+								changesQuery.data.status !== "no_watched_rules",
+						)
 					: Boolean(latestRun)
 			}
+			changesStatus={changesQuery.data?.status ?? null}
+			watchedIsError={watchedQuery.isError}
+			watchedError={watchedQuery.error}
+			onRetryWatched={() => void watchedQuery.refetch()}
+			onRunOnceWithoutWatch={() => {
+				if (latestRun) clearRun();
+				else setFeedback(null);
+				runMutation.mutate({
+					rules,
+					clock: visitClock,
+					spec: currentSpec,
+					day: observationDate,
+					phase: observationPhase,
+					save: false,
+				});
+			}}
+			onAddDailyWatch={() => watchMutation.mutate()}
+			watchPending={watchMutation.isPending}
 			restoredInstrument={initialDetail ? (initialInstrument ?? null) : null}
 			activeTab={activeTab}
 			observationDate={observationDate}
@@ -751,6 +777,7 @@ export function ScreenerPage({
 			k2={focusedChange?.sources[0]?.exit_rank_threshold ?? fixedCrossingThresholds.k2}
 			maxRank={fixedCrossingThresholds.maxRank}
 			observationDate={observationDate}
+			earliestExecutableDate={temporalContext?.earliest_executable_date ?? null}
 			isHistoricalReadOnly={isHistoricalReadOnly}
 			onOpenPlanModal={openPlanModalForSource}
 			onOpenChart={openChart}

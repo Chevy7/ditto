@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from "react";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import { type CockpitBar, formatBarTimestamp, formatReadoutTime, type GapRange } from "./chart-data";
 import type { ChartTheme } from "./chart-theme";
@@ -88,7 +89,7 @@ export function CockpitCandleDataWindow(props: {
 					className={inline ? "inline-flex flex-wrap items-center gap-1.5" : "ml-auto inline-flex items-center gap-1.5"}
 				>
 					<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
-						已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
+						已钉柱 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 					</span>
 					{pinnedAnchorDelta && (
 						<span
@@ -104,11 +105,20 @@ export function CockpitCandleDataWindow(props: {
 					)}
 					<button
 						type="button"
+						data-testid={`chart-keep-pin-return-${chartId}`}
+						title="保留当前钉柱锚点并返回上一层"
+						onClick={() => window.history.back()}
+						className="rounded border border-[var(--brand-accent)]/50 bg-[var(--brand-accent-subtle)] px-1.5 py-0.5 text-[var(--brand-accent-stamp-fg)] hover:bg-[var(--interaction-selected-bg)]"
+					>
+						保留钉柱返回
+					</button>
+					<button
+						type="button"
 						data-testid={`chart-unpin-${chartId}`}
 						onClick={onUnpin}
 						className="rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-foreground-secondary)] hover:text-[var(--color-foreground)]"
 					>
-						取消钉住
+						取消钉柱
 					</button>
 				</span>
 			)}
@@ -210,14 +220,23 @@ export function CockpitReadoutToolbar(props: {
 					data-testid={`chart-pinned-badge-${chartId}`}
 					className="inline-flex items-center gap-1.5 font-data text-[var(--brand-accent)]"
 				>
-					<span>已钉住 {formatDayLabel(pinnedTime)}</span>
+					<span>已钉柱 {formatDayLabel(pinnedTime)}</span>
+					<button
+						type="button"
+						data-testid={`chart-keep-pin-return-${chartId}`}
+						title="保留当前钉柱锚点并返回上一层"
+						onClick={() => window.history.back()}
+						className="rounded border border-[var(--brand-accent)]/50 bg-[var(--brand-accent-subtle)] px-1.5 py-0.5 text-[var(--brand-accent-stamp-fg)] hover:bg-[var(--interaction-selected-bg)]"
+					>
+						保留钉柱返回
+					</button>
 					<button
 						type="button"
 						data-testid={`chart-unpin-${chartId}`}
 						onClick={onUnpin}
 						className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[var(--color-foreground-secondary)] hover:text-[var(--color-foreground)]"
 					>
-						取消钉住
+						取消钉柱
 					</button>
 				</span>
 			)}
@@ -350,93 +369,108 @@ export function CockpitReadoutToolbar(props: {
 						{showComparison ? "已叠加基准" : "对比基准"}
 					</Button>
 				)}
-				<fieldset
-					aria-label="画线工具"
-					data-testid={`chart-drawing-toolbar-${chartId}`}
-					className="m-0 inline-flex items-center rounded-(--radius-3) border border-(--color-border-subtle) bg-(--color-surface-0) p-0.5"
-				>
-					{(
-						[
-							{ value: "horizontal", label: "水平线" },
-							{ value: "trendline", label: "趋势线" },
-							{ value: "ruler", label: "测距" },
-						] as const
-					).map((tool) => {
-						const active = drawingTool === tool.value;
-						return (
-							<button
-								key={tool.value}
-								type="button"
-								aria-pressed={active}
-								data-testid={`chart-draw-${tool.value}-${chartId}`}
-								onClick={() => onSelectDrawingTool(active ? "pointer" : tool.value)}
-								className={[
-									"min-h-6 min-w-6 rounded-(--radius-2) px-2 text-sm transition-colors",
-									active
-										? "bg-(--brand-accent) font-medium text-(--brand-accent-fg)"
-										: "text-(--color-foreground-tertiary) hover:text-(--color-foreground)",
-								].join(" ")}
+				<Popover>
+					<PopoverTrigger
+						data-testid={`chart-tools-export-trigger-${chartId}`}
+						className="inline-flex min-h-6 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-sm font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+					>
+						工具与导出{drawings.length > 0 ? ` (${drawings.length})` : ""}
+					</PopoverTrigger>
+					<PopoverContent align="end" className="w-72 space-y-2.5 text-sm">
+						<div className="space-y-1.5">
+							<span className="text-xs font-medium text-(--text-secondary)">画线工具</span>
+							<fieldset
+								aria-label="画线工具"
+								data-testid={`chart-drawing-toolbar-${chartId}`}
+								className="m-0 flex flex-wrap items-center gap-1 border-0 p-0"
 							>
-								{tool.label}
-							</button>
-						);
-					})}
-					{drawings.length > 0 && (
-						<button
-							type="button"
-							data-testid={`chart-draw-clear-${chartId}`}
-							onClick={onClearDrawings}
-							className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-sm text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							清除({drawings.length})
-						</button>
-					)}
-				</fieldset>
-				{onRangeSelect && (
-					<>
-						<Button
-							variant={dragSelectArmed ? "default" : "outline"}
-							size="xs"
-							type="button"
-							aria-pressed={dragSelectArmed}
-							data-testid={`chart-range-select-toggle-${chartId}`}
-							onClick={onToggleDragSelect}
-						>
-							{dragSelectArmed ? "框选区间中" : "框选对比区间"}
-						</Button>
-						{selectedRange && (
+								{(
+									[
+										{ value: "horizontal", label: "水平线" },
+										{ value: "trendline", label: "趋势线" },
+										{ value: "ruler", label: "测距" },
+									] as const
+								).map((tool) => {
+									const active = drawingTool === tool.value;
+									return (
+										<button
+											key={tool.value}
+											type="button"
+											aria-pressed={active}
+											data-testid={`chart-draw-${tool.value}-${chartId}`}
+											onClick={() => onSelectDrawingTool(active ? "pointer" : tool.value)}
+											className={[
+												"min-h-6 min-w-6 rounded-(--radius-2) border px-2 text-sm transition-colors",
+												active
+													? "border-(--brand-accent) bg-(--brand-accent) font-medium text-(--brand-accent-fg)"
+													: "border-(--border-subtle) text-(--color-foreground-secondary) hover:text-(--color-foreground)",
+											].join(" ")}
+										>
+											{tool.label}
+										</button>
+									);
+								})}
+								{drawings.length > 0 && (
+									<button
+										type="button"
+										data-testid={`chart-draw-clear-${chartId}`}
+										onClick={onClearDrawings}
+										className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-sm text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"
+									>
+										清除({drawings.length})
+									</button>
+								)}
+							</fieldset>
+						</div>
+						{onRangeSelect && (
+							<div className="flex flex-wrap items-center gap-1.5 border-t border-(--border-subtle) pt-2">
+								<Button
+									variant={dragSelectArmed ? "default" : "outline"}
+									size="xs"
+									type="button"
+									aria-pressed={dragSelectArmed}
+									data-testid={`chart-range-select-toggle-${chartId}`}
+									onClick={onToggleDragSelect}
+								>
+									{dragSelectArmed ? "框选区间中" : "框选对比区间"}
+								</Button>
+								{selectedRange && (
+									<Button
+										variant="outline"
+										size="xs"
+										type="button"
+										data-testid={`chart-range-select-clear-${chartId}`}
+										onClick={() => onRangeSelect(null)}
+									>
+										清除选区
+									</Button>
+								)}
+							</div>
+						)}
+						<div className="flex items-center gap-2 border-t border-(--border-subtle) pt-2">
 							<Button
 								variant="outline"
 								size="xs"
 								type="button"
-								data-testid={`chart-range-select-clear-${chartId}`}
-								onClick={() => onRangeSelect(null)}
+								data-testid={`chart-export-png-${chartId}`}
+								onClick={onExportPng}
 							>
-								清除选区
+								导出 PNG
 							</Button>
-						)}
-					</>
-				)}
-				<Button
-					variant="outline"
-					size="xs"
-					type="button"
-					data-testid={`chart-export-png-${chartId}`}
-					onClick={onExportPng}
-				>
-					PNG
-				</Button>
-				{!hideCsvExport && (
-					<Button
-						variant="outline"
-						size="xs"
-						type="button"
-						data-testid={`chart-export-csv-${chartId}`}
-						onClick={onExportCsv}
-					>
-						CSV
-					</Button>
-				)}
+							{!hideCsvExport && (
+								<Button
+									variant="outline"
+									size="xs"
+									type="button"
+									data-testid={`chart-export-csv-${chartId}`}
+									onClick={onExportCsv}
+								>
+									导出 CSV
+								</Button>
+							)}
+						</div>
+					</PopoverContent>
+				</Popover>
 			</span>
 		</div>
 	);

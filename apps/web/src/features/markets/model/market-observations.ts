@@ -86,11 +86,17 @@ interface ObservationsProps {
 export function marketObservations({ context, macro, industry, etf }: ObservationsProps) {
 	const band = macro?.q1_erp_bands;
 	const groups = etf?.groups;
-	const universe = groups?.reduce((total, group) => total + group.count, 0);
-	const quoted = etf?.current_quote_count;
+	const universe = etf?.raw_candidate_count ?? groups?.reduce((total, group) => total + group.count, 0);
+	const targetDate = etf?.target_date ?? etf?.trade_date ?? "待核";
+	const quoted = etf?.target_date_eligible_count ?? etf?.current_quote_count;
+	const ranked = etf?.ranked_count;
+	const etfLine =
+		ranked != null && etf?.raw_candidate_count != null
+			? `ETF 目标日 ${targetDate} · 原集合 ${universe ?? "—"} → 品种有效 ${etf.category_eligible_count} → 当日有效 ${quoted ?? "—"} → 入榜 ${ranked} · 读取代际 ${etf?.lake_generation_id ?? "待核"}`
+			: `ETF ${targetDate} · 当日报价 ${quoted ?? "—"}/${universe ?? "—"} 只 · 读取代际 ${etf?.lake_generation_id ?? "待核"}`;
 	return {
 		industry: `申万一级 ${industry?.trade_date ?? "待核"} · 有效 ${industry?.effective_formal_count ?? "—"}/${industry?.expected_formal_count ?? "—"} · 读取代际 ${industry?.lake_generation_id ?? "待核"}`,
-		etf: `ETF ${etf?.trade_date ?? "待核"} · 当日报价 ${quoted ?? "—"}/${universe ?? "—"} 只 · 读取代际 ${etf?.lake_generation_id ?? "待核"}`,
+		etf: etfLine,
 		samples: `ERP · 有效样本 ${band?.effective_obs_count ?? "—"}/${band?.calendar_obs_count ?? "—"} · 读取代际 ${macro?.lake_generation_id ?? "待核"}`,
 		yieldDetail: band ? erpObservations(band).detail : null,
 		metrics: (context?.metrics ?? []).map((metric) => ({
@@ -115,12 +121,13 @@ export function buildVerdict(
 }
 
 export function overviewEtfs(data: ETFRotationResponse | undefined) {
+	const targetDate = data?.target_date ?? data?.trade_date ?? null;
 	const items = (data?.groups ?? [])
 		.flatMap((group) => group.items ?? [])
 		.filter(
 			(item) =>
-				item.trade_date &&
-				item.trade_date === data?.trade_date &&
+				Boolean(targetDate) &&
+				item.trade_date === targetDate &&
 				item.close != null &&
 				Number.isFinite(item.close) &&
 				item.close > 0,

@@ -92,7 +92,7 @@ it("sizes the same 5 yuan loss from the bound Manual, explicit Paper or independ
 	const owner = () => screen.getByTestId("chart-plan-owner");
 	expect(owner()).toHaveTextContent("手工甲 · m · v2");
 	rerender(rail({ clockMode: "historical" }));
-	expect(owner()).toHaveTextContent("账户 m · v2");
+	expect(owner()).toHaveTextContent("手工甲 · m · v2");
 	rerender(
 		rail({ activeTodayPlanMeta: { account_id: "m2", plan_version: 2, plan_price: 50, stop_price: 45, side: "buy" } }),
 	);

@@ -23,6 +23,7 @@ export interface ScreenerInspectorPaneProps {
 	readonly k2: number;
 	readonly maxRank: number;
 	readonly observationDate: string;
+	readonly earliestExecutableDate?: string | null | undefined;
 	readonly isHistoricalReadOnly: boolean;
 	readonly onOpenPlanModal: (row: ScreenerChangeItemResponse, src: ScreenerChangeSourceResponse) => void;
 	readonly onOpenQuickChart: () => void;
@@ -100,6 +101,7 @@ export function ScreenerInspectorPane({
 	k2,
 	maxRank,
 	observationDate,
+	earliestExecutableDate,
 	isHistoricalReadOnly,
 	onOpenPlanModal,
 	onOpenQuickChart,
@@ -127,13 +129,14 @@ export function ScreenerInspectorPane({
 				className="flex h-full min-h-0 flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas) text-xs"
 			>
 				<div className="space-y-2 px-4 py-3.5">
+					<p data-testid="screener-inspector-temporal-line" className="font-data text-xs text-(--text-secondary)">
+						观察日 {observationDate} · 待收盘截止 · 最早执行 {earliestExecutableDate ?? "待核"}
+					</p>
 					<div className="flex items-start justify-between gap-2">
 						<div>
 							<h2 className="text-base font-semibold text-(--text-primary)">{focusedChange.name}</h2>
-							<p className="font-data text-xs text-(--text-tertiary)">
-								{focusedChange.ticker}
-								<br />
-								观察日 {observationDate}
+							<p className="whitespace-nowrap font-data text-xs text-(--text-tertiary)">
+								{focusedChange.ticker} · 待收盘
 							</p>
 						</div>
 						<div className="text-right">
@@ -258,11 +261,14 @@ export function ScreenerInspectorPane({
 				className="flex h-full min-h-0 flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas) text-xs"
 			>
 				<div className="space-y-2 px-4 py-3.5">
+					<p data-testid="screener-inspector-temporal-line" className="font-data text-xs text-(--text-secondary)">
+						观察日 {observationDate} · 待收盘截止 · 最早执行 {earliestExecutableDate ?? "待核"}
+					</p>
 					<div className="flex items-start justify-between gap-2">
 						<div>
 							<h2 className="text-base font-semibold text-(--text-primary)">{focusedCandidate.name}</h2>
-							<p className="font-data text-xs text-(--text-tertiary)">
-								{focusedCandidate.ticker} · 观察日 {observationDate}
+							<p className="whitespace-nowrap font-data text-xs text-(--text-tertiary)">
+								{focusedCandidate.ticker} · 待收盘
 							</p>
 						</div>
 						<div className="text-right font-tabular">

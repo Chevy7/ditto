@@ -12,6 +12,7 @@ export type IndustryHeatmapConstituentResponse = components["schemas"]["Industry
 export type ETFRotationResponse = components["schemas"]["ETFRotationResponse"];
 export type ETFRotationGroupResponse = components["schemas"]["ETFRotationGroupResponse"];
 export type ETFRotationItemResponse = components["schemas"]["ETFRotationItemResponse"];
+export type ETFExcludedItemResponse = components["schemas"]["ETFExcludedItemResponse"];
 export type LiveMarketOverviewResponse = components["schemas"]["LiveMarketOverviewResponse"];
 export type LiveMarketGroupResponse = components["schemas"]["LiveMarketGroupResponse"];
 export type LiveMarketQuoteItemResponse = components["schemas"]["LiveMarketQuoteItemResponse"];

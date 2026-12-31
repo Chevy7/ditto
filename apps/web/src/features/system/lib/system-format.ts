@@ -1,11 +1,23 @@
 import { readDataHealthOutlook, type SystemDataHealth } from "../api/system";
 
+function shortMonthDay(iso: string, refYear?: string): string {
+	const match = /^(\d{4})-(\d{2}-\d{2})/.exec(iso.trim());
+	if (!match) return iso;
+	return refYear && match[1] === refYear ? (match[2] ?? iso) : iso.slice(0, 10);
+}
+
 export function formatReadinessCutoff(
 	clock: SystemDataHealth["current_clock"],
 	item: NonNullable<SystemDataHealth["use_readiness"]>[number],
 ) {
 	const through = item.latest_available_date;
-	return through && (through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE"))
+	if (!through) return "截止待核";
+	if (item.status === "lagging") {
+		const year = clock.as_of_date.slice(0, 4);
+		const target = item.target_date ? shortMonthDay(item.target_date, year) : shortMonthDay(clock.as_of_date, year);
+		return `可用至 ${shortMonthDay(through, year)} · ${target} 样本未齐`;
+	}
+	return through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE")
 		? `可用至 ${through}`
 		: "截止待核";
 }
@@ -16,6 +28,7 @@ export function formatReadinessDetail(
 ) {
 	return [
 		formatReadinessCutoff(clock, item),
+		item.lagging_datasets?.length ? `滞后 ${item.lagging_datasets.join("、")}` : null,
 		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.join("、")}` : null,
 		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.join("、")}` : null,
 	]
@@ -69,6 +82,7 @@ export function statusBadgeVariant(status: string): "healthy" | "warning" | "cri
 	}
 	if (
 		status === "degraded" ||
+		status === "lagging" ||
 		status === "not_initialized" ||
 		status === "warn" ||
 		status === "L2_QUARANTINE_ROW" ||
@@ -86,6 +100,7 @@ const STATUS_ZH_MAP: Readonly<Record<string, string>> = {
 	completed: "已完成",
 	skipped_unchanged: "无变更",
 	degraded: "降级",
+	lagging: "滞后",
 	not_initialized: "未初始化",
 	blocked: "阻断",
 	critical: "异常",

@@ -486,7 +486,7 @@ describe("Markets v2 three views", () => {
 		const first = values();
 		fireEvent.click(sort);
 		const second = values();
-		const ascending = ["0", "0.003475", "0.003536"];
+		const ascending = ["0", "+0.003475", "+0.003536"];
 		expect([first, second]).toEqual(
 			expect.arrayContaining([
 				[...ascending, "—"],

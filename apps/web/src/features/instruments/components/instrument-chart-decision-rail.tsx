@@ -124,7 +124,11 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				selectedMode: sizingMode,
 				selectedPaperAccountId: selectedPaperAccountId || undefined,
 			},
-			{ enabled: trialEntry !== null && trialStop !== null && trialEntry > trialStop },
+			{
+				enabled:
+					(trialEntry !== null && trialStop !== null && trialEntry > trialStop) ||
+					Boolean(activeTodayPlanMeta?.account_id),
+			},
 		),
 	);
 	const capitalBasis = capitalBasisQuery.isError || capitalBasisQuery.isFetching ? undefined : capitalBasisQuery.data;
@@ -132,7 +136,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	const planVersion = activeTodayPlanMeta?.plan_version;
 	const planDay = fmtMd(activeTodayPlanMeta?.signal_date ?? anchoredEndDate);
 	const ownerName =
-		clockMode === "live" && capitalBasis?.status === "manual" && capitalBasis.accountId === planOwner
+		(capitalBasis?.status === "manual" || capitalBasis?.status === "paper") && capitalBasis.accountId === planOwner
 			? capitalBasis.accountName
 			: null;
 	const parsedHypothetical = Number(hypotheticalCapitalStr);
@@ -361,7 +365,11 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						{reviewHref ? (
 							<Button asChild size="sm" className="w-full">
 								<a data-testid="chart-review-plan" href={reviewHref} onClick={props.onReviewPlan}>
-									{planError ? "返回原信号核对" : "核对原计划"}
+									{planError
+										? "返回原信号核对"
+										: fmtMd(activeTodayPlanMeta?.signal_date)
+											? `核对 ${fmtMd(activeTodayPlanMeta?.signal_date)} 计划`
+											: "核对原计划"}
 								</a>
 							</Button>
 						) : (

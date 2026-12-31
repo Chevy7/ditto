@@ -5,6 +5,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { FormattedFigure, HairlineBand, HairlineBandCell } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import type { MarketContext } from "../api/market-evidence";
@@ -12,6 +13,7 @@ import { ETF_BUCKET_LABELS } from "../api/markets";
 import { useMarketOverviewQueries } from "../hooks/use-markets";
 import { compareAssetPrices } from "../model/cross-asset-prices";
 import { buildVerdict, erpObservations, marketObservations, overviewEtfs } from "../model/market-observations";
+import { formatSlopeR2, SLOPE_R2_UNIT } from "../model/slope-format";
 import type { MarketsViewMode } from "./market-view-contracts";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsLiveGlobalBoard } from "./markets-live-global-board";
@@ -241,7 +243,12 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<div>
 							<h2 className="text-sm font-semibold text-(--text-primary)">核心 ETF 轮动</h2>
-							<p className="text-sm text-(--text-tertiary)">按 20D 动量排序 · 点击标的名看图</p>
+							<p className="text-sm text-(--text-tertiary)">
+								按 20D 动量排序 ·{" "}
+								{currentEtf?.target_date && currentEtf.raw_candidate_count > 0
+									? `目标日 ${currentEtf.target_date} · 入榜 ${currentEtf.ranked_count}/${currentEtf.raw_candidate_count}`
+									: "点击标的名看图"}
+							</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("etf")}>
 							<span className="inline-flex items-center gap-1">
@@ -264,7 +271,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 										<th className="py-1.5 px-2 font-medium">类别</th>
 										<th className="py-1.5 px-2 text-right font-medium">当日</th>
 										<th className="py-1.5 px-2 text-right font-medium">20D</th>
-										<th className="py-1.5 pl-2 text-right font-medium">斜率 R²</th>
+										<th className="py-1.5 pl-2 text-right font-medium" title={SLOPE_R2_UNIT}>
+											斜率 R²
+										</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-(--border-subtle)">
@@ -275,12 +284,26 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 													<Link
 														to="/instruments/$id"
 														params={{ id: String(row.instrument_id) }}
-														search={{ tab: "chart" }}
+														search={{
+															tab: "chart",
+															...(row.trade_date ? { observeDate: row.trade_date } : {}),
+														}}
+														onClick={() =>
+															useNavigationTrailStore.getState().pushFrame({
+																route: "/markets",
+																destination: `/instruments/${row.instrument_id}`,
+																search: { view: "overview" },
+																label: "市场全景",
+																selectionKey: String(row.instrument_id),
+															})
+														}
 														className="font-medium text-(--text-primary) hover:text-(--text-link)"
 													>
 														{row.name}
 													</Link>
-													<span className="font-data text-(--text-tertiary)">{row.ticker}</span>
+													<span className="shrink-0 whitespace-nowrap font-data text-(--text-tertiary)">
+														{row.ticker}
+													</span>
 												</div>
 											</td>
 											<td className="py-1.5 px-2 text-(--text-secondary)">
@@ -309,15 +332,9 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 														)
 													}
 													className="underline decoration-dotted underline-offset-2 hover:text-(--text-primary)"
-													title="点击快览 K 线"
+													title={`点击快览 K 线 · 单位：${SLOPE_R2_UNIT}`}
 												>
-													{row.slope_r2_20d != null && Number.isFinite(row.slope_r2_20d)
-														? row.slope_r2_20d === 0
-															? "0"
-															: Math.abs(row.slope_r2_20d) < 0.01
-																? row.slope_r2_20d.toFixed(6)
-																: row.slope_r2_20d.toFixed(4)
-														: "—"}
+													{formatSlopeR2(row.slope_r2_20d)}
 												</button>
 											</td>
 										</tr>

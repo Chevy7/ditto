@@ -97,6 +97,8 @@ interface InstrumentChartViewProps {
 	readonly initialBenchmark?: ChartBenchmarkKey | undefined;
 	/** URL 深链布局（单图 / 1+2 主从） */
 	readonly initialLayout?: ChartLayoutMode | undefined;
+	/** Optional callback to sync active object mode (`B2` vs `B3`) to parent header strip. */
+	readonly onActiveObjectModeChange?: ((mode: ChartObjectMode) => void) | undefined;
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -142,6 +144,7 @@ function InstrumentChartWorkspace({
 	initialPeriod,
 	initialBenchmark,
 	initialLayout,
+	onActiveObjectModeChange,
 }: InstrumentChartViewProps) {
 	const queryClient = useQueryClient();
 	const router = useRouter({ warn: false });
@@ -495,6 +498,39 @@ function InstrumentChartWorkspace({
 					? "today_plan"
 					: "tomorrow_candidate";
 	const activeObjectMode: ChartObjectMode = objectModeOverride ?? defaultObjectMode;
+	const activeObjectModeRef = useRef(activeObjectMode);
+	activeObjectModeRef.current = activeObjectMode;
+	const canStepBackToCandidate = source === "screener" && !planId && hasBothObjects;
+	const canStepBackToCandidateRef = useRef(canStepBackToCandidate);
+	canStepBackToCandidateRef.current = canStepBackToCandidate;
+
+	useEffect(() => {
+		onActiveObjectModeChange?.(activeObjectMode);
+	}, [activeObjectMode, onActiveObjectModeChange]);
+
+	// Restore B3 when returning from /portfolio/signals after launching from B2/B3.
+	useEffect(() => {
+		const pending = useNavigationTrailStore.getState().pendingRestore;
+		if (pending?.route === `/instruments/${id}` && pending.planId) {
+			setObjectModeOverride("today_plan");
+		}
+	}, [id]);
+
+	// B4 layered Esc: B3 -> B2 (preserving period/pin/crosshair), then next Esc pops back to B1 Screener.
+	useEffect(() => {
+		return attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				if (focusModeRef.current) return false;
+				if (activeObjectModeRef.current === "today_plan" && canStepBackToCandidateRef.current) {
+					setTrialOverride(null);
+					setObjectModeOverride("tomorrow_candidate");
+					return true;
+				}
+				return false;
+			},
+		});
+	}, []);
 	const isHalted = Boolean(dualContext?.is_suspended) || Boolean(detail.data && !detail.data.is_active);
 
 	const selectedRun = dualContext?.candidate_object?.source === "screener" ? dualContext.candidate_object : null;
@@ -890,8 +926,8 @@ function InstrumentChartWorkspace({
 		}
 		if (!syncedPlan) return;
 		event.preventDefault();
-		// Bind this history entry to the reviewed version before leaving the chart.
-		syncSearchParam({ plan: syncedPlan });
+		// Do NOT overwrite chart URL with plan_id (local-240 B4): trail frame restores B3 on return,
+		// then Esc steps B3 -> B2 preserving period/pin/crosshair, then pops back to B1 Screener.
 		useNavigationTrailStore.getState().pushFrame({
 			route: `/instruments/${id}`,
 			destination: "/portfolio/signals",
@@ -1072,6 +1108,27 @@ function InstrumentChartWorkspace({
 							: selectedRun.temporal_context.earliest_executable_date === dualContext?.next_trading_date
 								? "明日候选"
 								: "选股候选"
+					}
+					candidateHeaderText={(() => {
+						const obsMd = selectedRun?.temporal_context.observation_date?.slice(5);
+						const execMd = selectedRun?.temporal_context.earliest_executable_date?.slice(5);
+						const label = !selectedRun
+							? "标的观察"
+							: selectedRun.temporal_context.earliest_executable_date === dualContext?.next_trading_date
+								? "明日候选"
+								: "选股候选";
+						if (obsMd && execMd) return `${label} · 待 ${obsMd} 收盘 · 最早 ${execMd}`;
+						return label;
+					})()}
+					planHeaderText={(() => {
+						const sigMd = activeTodayPlanMeta?.signal_date?.slice(5);
+						const basisMd = activeTodayPlanMeta?.basis_close_date?.slice(5);
+						if (sigMd && basisMd) return `${sigMd} 计划 · 依据 ${basisMd} 收盘`;
+						if (basisMd) return `计划 · 依据 ${basisMd} 收盘`;
+						return "已有计划";
+					})()}
+					planSwitchDateLabel={
+						(syncedPlan?.signal_date ?? dualContext?.today_plan_object?.signal_date)?.slice(5) ?? null
 					}
 					hasBothObjects={hasBothObjects}
 					activeObjectMode={activeObjectMode}

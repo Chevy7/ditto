@@ -88,9 +88,10 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		const user = userEvent.setup();
 		const { unmount } = render(<WatchlistPage />, { wrapper: wrapper() });
 		await user.click(screen.getByRole("button", { name: "添加标的" }));
-		await user.type(screen.getByLabelText("搜索代码或名称"), "茅台");
-		await user.click(screen.getByRole("button", { name: "检索" }));
-		const candidate = await screen.findByRole("button", { name: /加入自选 贵州茅台/ });
+		const dialog = screen.getByRole("dialog");
+		await user.type(within(dialog).getByLabelText("搜索代码或名称"), "茅台");
+		await user.click(within(dialog).getByRole("button", { name: "检索" }));
+		const candidate = await within(dialog).findByRole("button", { name: /加入自选 贵州茅台/ });
 		await user.click(candidate);
 		const catalog1 = screen.getByTestId("watchlist-catalog");
 		await expect(within(catalog1).findByText("贵州茅台")).resolves.toBeInTheDocument();
