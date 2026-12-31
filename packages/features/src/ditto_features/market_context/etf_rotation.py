@@ -387,7 +387,9 @@ def etf_ranking_candidates(
         ranked.group_by("instrument_id")
         .agg(
             ((pl.col("trade_date") == day) & usable).last().alias("quoted"),
-            (pl.col("adj_status") == _ADJ_QUARANTINED_STATUS).any().alias("jump"),
+            (pl.col("adj_status").cast(pl.String).fill_null("") != "OK")
+            .any()
+            .alias("bad_adj"),
             close.filter(usable).alias("closes"),
             pl.when(factor.is_finite() & (factor > 0))
             .then(factor)
@@ -397,19 +399,20 @@ def etf_ranking_candidates(
         .filter("quoted")
     )
     scores: dict[int, float] = {}
-    for iid, _, jump, closes, factors in current.iter_rows():
+    for iid, _, bad_adj, closes, factors in current.iter_rows():
         rate = (
             None
-            if jump
+            if bad_adj
             else compute_trailing_return(
                 _consistent_prices(closes, factors), _RET_20D_LOOKBACK
             )
         )
-        scores[iid] = rate if rate is not None else -math.inf
-    if len(scores) <= limit or any(math.isnan(rate) for rate in scores.values()):
-        return len(scores), set(scores)
+        if rate is not None and math.isfinite(rate):
+            scores[iid] = rate
+    if len(scores) <= limit:
+        return current.height, set(scores)
     cutoff = sorted(scores.values(), reverse=True)[limit - 1]
-    return len(scores), {iid for iid, rate in scores.items() if rate >= cutoff}
+    return current.height, {iid for iid, rate in scores.items() if rate >= cutoff}
 
 
 def build_consistent_etf_price_series(
@@ -573,9 +576,14 @@ def compute_etf_rotation_item_metrics(
         str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS
         for r in visible_history
     )
+    has_non_ok_adj = any(
+        str(r.get("adj_status") or "") != "OK" for r in visible_history
+    )
 
     dated_adj_prices = (
-        build_consistent_etf_price_series(visible_history) if not is_quarantined else []
+        build_consistent_etf_price_series(visible_history)
+        if not is_quarantined and not has_non_ok_adj
+        else []
     )
     prices_only = [p for _, p in dated_adj_prices]
 

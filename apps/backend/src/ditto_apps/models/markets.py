@@ -14,6 +14,7 @@ __all__ = [
     "AlfredVintageAnnotationResponse",
     "CnUsSpreadPointResponse",
     "CnUsSpreadQuadrantResponse",
+    "ETFExcludedItemResponse",
     "ETFRotationGroupResponse",
     "ETFRotationItemResponse",
     "ETFRotationResponse",
@@ -438,6 +439,22 @@ class ETFRotationGroupResponse(BaseModel):
     items: list[ETFRotationItemResponse] = Field(default_factory=list)
 
 
+class ETFExcludedItemResponse(BaseModel):
+    """Inspectable ETF candidate excluded from ranking with exact reasons."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ticker: str
+    name: str
+    trade_date: str | None = None
+    close: float | None = None
+    change_rate: float | None = None
+    return_20d: float | None = None
+    first_exclusion_reason: str
+    exclusion_reasons: list[str] = Field(default_factory=list)
+
+
 class ETFRotationResponse(BaseModel):
     """Full bucket counts, with only the six leading ETFs in the overview."""
 
@@ -449,6 +466,14 @@ class ETFRotationResponse(BaseModel):
     data_available: bool
     current_quote_count: int = Field(ge=0)
     trade_date: str | None = None
+    target_date: str | None = None
+    raw_candidate_count: int = Field(default=0, ge=0)
+    category_eligible_count: int = Field(default=0, ge=0)
+    target_date_eligible_count: int = Field(default=0, ge=0)
+    ranked_count: int = Field(default=0, ge=0)
+    metric_eligible_counts: dict[str, int] = Field(default_factory=dict)
+    exclusion_counts: dict[str, int] = Field(default_factory=dict)
+    excluded_items: list[ETFExcludedItemResponse] = Field(default_factory=list)
     groups: list[ETFRotationGroupResponse] = Field(default_factory=list)
 
 
@@ -500,6 +525,8 @@ class RepurchaseEventResponse(BaseModel):
     proc: str
     vol: float | None = None
     amount: float | None = None
+    event_key: str | None = None
+    disclosure_status: str | None = None
 
 
 class EarningsEventResponse(BaseModel):

@@ -78,6 +78,8 @@ class WaveHealthSummaryResponse(BaseModel):
     cutoff_status: Literal[
         "pending_window", "ready", "caught_up", "overdue", "unknown"
     ] = "unknown"
+    lagging_datasets: list[str] = Field(default_factory=list)
+    target_date_executed: bool = False
 
 
 class SchedulerHealthResponse(BaseModel):
@@ -254,12 +256,14 @@ class UseReadinessEntryResponse(BaseModel):
 
     use_key: str
     label: str
-    status: Literal["ready", "degraded", "blocked", "not_initialized"]
+    status: Literal["ready", "degraded", "lagging", "blocked", "not_initialized"]
     latest_available_date: str | None = None
     required_datasets: list[str] = Field(default_factory=list)
     missing_datasets: list[str] = Field(default_factory=list)
     degraded_datasets: list[str] = Field(default_factory=list)
     recovery_action: str | None = None
+    target_date: str | None = None
+    lagging_datasets: list[str] = Field(default_factory=list)
 
 
 class SystemDataHealthResponse(BaseModel):

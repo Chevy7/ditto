@@ -62,6 +62,7 @@ async def compare_backtest_divergence(
                 common_date_count=a.common_date_count,
                 post_window_observed_days=a.post_window_observed_days,
                 missing_trading_days=a.missing_trading_days,
+                unexplained_return_diff_pp=a.unexplained_return_diff_pp,
                 summary_sentence=a.summary_sentence,
                 first_divergence_date=a.first_divergence_date,
                 same_day_return_diff_pp=a.same_day_return_diff_pp,

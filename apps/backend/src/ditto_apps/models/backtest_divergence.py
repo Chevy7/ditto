@@ -92,6 +92,7 @@ class BacktestDivergenceAnalysisResponse(BaseModel):
     common_date_count: int
     post_window_observed_days: int
     missing_trading_days: tuple[str, ...]
+    unexplained_return_diff_pp: float | None = None
 
 
 class BacktestDivergenceComparisonResponse(BaseModel):

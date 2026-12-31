@@ -15,6 +15,7 @@ from ditto_backtest.statistics.alpha import compute_total_return_tracking
 from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.etf_taxonomy import evaluate_etf_master_eligibility
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
@@ -297,6 +298,38 @@ def _load_reference_observations(
     return filtered if not filtered.is_empty() else None
 
 
+def _parse_row_date(raw: object) -> date | None:
+    if raw is None:
+        return None
+    if isinstance(raw, date):
+        return raw
+    text = str(raw).strip()
+    if len(text) >= _ISO_DATE_LENGTH:
+        try:
+            return date.fromisoformat(text[:_ISO_DATE_LENGTH])
+        except ValueError:
+            return None
+    return None
+
+
+def _row_eligible_on(row: dict[str, object], asof_iso: str) -> bool:
+    code = str(
+        row.get("vendor_code") or row.get("source_ticker") or row.get("ticker") or ""
+    )
+    target_d = date.fromisoformat(asof_iso)
+    eligibility = evaluate_etf_master_eligibility(
+        ticker=code,
+        name=str(row.get("name") or ""),
+        asset_class=str(row.get("asset_class") or "etf"),
+        exchange=str(row.get("exchange")) if row.get("exchange") else None,
+        etf_category=str(row.get("etf_category")) if row.get("etf_category") else None,
+        list_date=_parse_row_date(row.get("list_date")),
+        delist_date=_parse_row_date(row.get("delist_date")),
+        target_date=target_d,
+    )
+    return eligibility.eligible
+
+
 def _row_active_on(row: dict[str, object], asof_iso: str) -> bool:
     list_date_raw = row.get("list_date")
     delist_date_raw = row.get("delist_date")
@@ -321,9 +354,11 @@ def _row_matches_filters(
     asset_exposure: str | None,
     search: str | None,
 ) -> bool:
-    if not _row_active_on(row, asof_iso) or not _row_matches_search(row, search):
+    if not _row_eligible_on(row, asof_iso) or not _row_matches_search(row, search):
         return False
-    category = str(row.get("etf_category") or "broad_equity")
+    category = str(row.get("etf_category") or "")
+    if not category:
+        return False
     if asset_exposure and category != asset_exposure:
         return False
     return not (exposure and category != exposure)
@@ -876,7 +911,7 @@ class ETFCandidateQuery:
 
         candidates: list[ETFCandidate] = []
         for row in ref_df.to_dicts():
-            if not _row_active_on(row, asof_iso) or not _row_matches_search(
+            if not _row_eligible_on(row, asof_iso) or not _row_matches_search(
                 row, query.search
             ):
                 continue

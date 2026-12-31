@@ -264,6 +264,8 @@ async def get_system_data_health(
                     missing_datasets=list(u.missing_datasets),
                     degraded_datasets=list(u.degraded_datasets),
                     recovery_action=u.recovery_action,
+                    target_date=(u.target_date.isoformat() if u.target_date else None),
+                    lagging_datasets=list(u.lagging_datasets),
                 )
                 for u in view.use_readiness
             ],
@@ -292,6 +294,8 @@ async def get_system_data_health(
                         else None
                     ),
                     cutoff_status=w.cutoff_status,
+                    lagging_datasets=list(w.lagging_datasets),
+                    target_date_executed=w.target_date_executed,
                 )
                 for w in view.waves
             ],

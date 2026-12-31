@@ -10,6 +10,7 @@ groupings all derive from one pure-stdlib source.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Final, Literal
 
 __all__ = [
@@ -18,10 +19,13 @@ __all__ = [
     "ETF_TRADING_CATEGORIES",
     "ETFAssetClassGroup",
     "ETFCategory",
+    "ETFMasterEligibility",
     "ETFRuleClassification",
     "ETFTradingCategory",
     "classify_etf_record",
     "etf_board_segment_label",
+    "evaluate_etf_master_eligibility",
+    "evaluate_orphan_etf_eligibility",
     "is_lof_instrument",
     "is_t0_etf_category",
     "resolve_etf_asset_class_group",
@@ -146,6 +150,8 @@ _ETF_BOARD_SEGMENT_LABELS: Final[dict[str, str]] = {
 _ETF_ASSET_GROUP_ALIASES: Final[dict[str, ETFAssetClassGroup]] = {
     "broad_index": "broad_index",
     "broad_equity": "broad_index",
+    "equity_broad": "broad_index",
+    "a股宽基": "broad_index",
     "sector_theme": "sector_theme",
     "dividend": "dividend",
     "bond": "bond",
@@ -165,6 +171,7 @@ _ETF_ASSET_GROUP_ALIASES: Final[dict[str, ETFAssetClassGroup]] = {
     "cross_border_etf": "cross_border_qdii",
     "qdii": "cross_border_qdii",
     "hk_connect": "cross_border_qdii",
+    "跨境股票": "cross_border_qdii",
 }
 
 _MONEY_MARKET_KEYWORDS = (
@@ -456,6 +463,236 @@ def resolve_etf_trading_category(
 def etf_board_segment_label(board_segment: str) -> str:
     """Return human-readable Chinese display label for an ETF board segment."""
     return _ETF_BOARD_SEGMENT_LABELS.get(board_segment, board_segment)
+
+
+_SSE_ETF_PREFIXES: Final[frozenset[int]] = frozenset(
+    {
+        *range(510, 519),
+        520,
+        526,
+        530,
+        551,
+        *range(560, 564),
+        581,
+        588,
+        589,
+    }
+)
+_SZSE_ETF_PREFIXES: Final[frozenset[int]] = frozenset({158, 159})
+_EXCHANGE_ALIASES: Final[dict[str, str]] = {
+    "SH": "SSE",
+    "SZ": "SZSE",
+    "BJ": "BSE",
+    "SSE": "SSE",
+    "SZSE": "SZSE",
+    "BSE": "BSE",
+    "CSI": "CSI",
+}
+_SUFFIX_TO_EXCHANGE: Final[dict[str, str]] = {"SH": "SSE", "SZ": "SZSE"}
+_ALLOWED_ETF_FUND_TYPES: Final[frozenset[str]] = frozenset(
+    {"股票型", "债券型", "商品型", "货币型", "QDII", "境内", "跨境"}
+)
+_SIX_DIGIT_LEN: Final[int] = 6
+
+
+@dataclass(frozen=True, slots=True)
+class ETFMasterEligibility:
+    """Authoritative ETF eligibility verdict for master, ranking, and panels."""
+
+    eligible: bool
+    exclusion_reasons: tuple[str, ...]
+    first_exclusion_reason: str | None
+    category: str | None
+    asset_class_group: ETFAssetClassGroup | None
+
+
+def _is_reit_code(base: str, suffix: str) -> bool:
+    code_num = int(base)
+    if suffix == "SH":
+        return (508000 <= code_num <= 508099) or (508600 <= code_num <= 508799)
+    if suffix == "SZ":
+        return (180101 <= code_num <= 180999) or (181001 <= code_num <= 181999)
+    return False
+
+
+def _add_reason(reasons: list[str], reason: str) -> None:
+    if reason not in reasons:
+        reasons.append(reason)
+
+
+def _check_exchange_and_prefix(
+    *,
+    reasons: list[str],
+    base: str,
+    suffix: str,
+    has_valid_suffix: bool,
+    norm_exch: str | None,
+) -> None:
+    if (norm_exch is not None and norm_exch not in {"SSE", "SZSE"}) or (
+        has_valid_suffix
+        and norm_exch is not None
+        and norm_exch != _SUFFIX_TO_EXCHANGE[suffix]
+    ):
+        _add_reason(reasons, "exchange_code_mismatch")
+
+    if not (has_valid_suffix and len(base) == _SIX_DIGIT_LEN and base.isdigit()):
+        return
+    prefix = int(base[:3])
+    in_sse_prefix = prefix in _SSE_ETF_PREFIXES
+    in_szse_prefix = prefix in _SZSE_ETF_PREFIXES
+    effective_exch = norm_exch or _SUFFIX_TO_EXCHANGE[suffix]
+    if (in_sse_prefix and (suffix == "SZ" or effective_exch == "SZSE")) or (
+        in_szse_prefix and (suffix == "SH" or effective_exch == "SSE")
+    ):
+        _add_reason(reasons, "exchange_code_mismatch")
+    elif not (
+        (suffix == "SH" and in_sse_prefix) or (suffix == "SZ" and in_szse_prefix)
+    ):
+        _add_reason(reasons, "retired_or_unverified_code")
+
+
+def _check_non_etf_product_rules(
+    *,
+    reasons: list[str],
+    base: str,
+    suffix: str,
+    is_six_digit_exchange: bool,
+    name: str,
+    fund_type: str | None,
+) -> None:
+    upper_name = name.upper()
+    upper_type = (fund_type or "").strip().upper()
+    if is_six_digit_exchange and _is_reit_code(base, suffix):
+        _add_reason(reasons, "non_etf_reit")
+    is_lof_or_feeder = (
+        "LOF" in upper_name
+        or "联接" in name
+        or upper_type == "LOF"
+        or (
+            bool(upper_type)
+            and "ETF" not in upper_type
+            and upper_type not in _ALLOWED_ETF_FUND_TYPES
+        )
+        or (
+            is_six_digit_exchange
+            and (
+                (suffix == "SH" and base.startswith(("501", "502", "506")))
+                or (suffix == "SZ" and base.startswith("16"))
+            )
+        )
+    )
+    if is_lof_or_feeder:
+        _add_reason(reasons, "non_etf_lof_or_feeder")
+    if is_six_digit_exchange and suffix == "SZ" and base.startswith(("150", "151")):
+        _add_reason(reasons, "non_etf_structured")
+    if is_six_digit_exchange and (
+        (suffix == "SH" and base.startswith(("500", "5058")))
+        or (suffix == "SZ" and base.startswith("184"))
+    ):
+        _add_reason(reasons, "non_etf_closed_end")
+    if is_six_digit_exchange and suffix == "SH" and base.startswith("519"):
+        _add_reason(reasons, "non_etf_open_fund")
+
+
+def _check_code_and_product_rules(
+    *,
+    reasons: list[str],
+    code: str,
+    name: str,
+    exchange: str | None,
+    fund_type: str | None,
+) -> None:
+    base, dot, suffix = code.partition(".")
+    has_valid_suffix = bool(dot) and suffix in _SUFFIX_TO_EXCHANGE
+    norm_exch = _EXCHANGE_ALIASES.get(exchange.strip().upper()) if exchange else None
+
+    if dot and suffix == "OF":
+        _add_reason(reasons, "off_exchange_otc")
+    elif not has_valid_suffix or len(base) != _SIX_DIGIT_LEN or not base.isdigit():
+        _add_reason(reasons, "retired_or_unverified_code")
+
+    is_six_digit_exchange = (
+        has_valid_suffix and len(base) == _SIX_DIGIT_LEN and base.isdigit()
+    )
+    _check_non_etf_product_rules(
+        reasons=reasons,
+        base=base,
+        suffix=suffix,
+        is_six_digit_exchange=is_six_digit_exchange,
+        name=name,
+        fund_type=fund_type,
+    )
+    _check_exchange_and_prefix(
+        reasons=reasons,
+        base=base,
+        suffix=suffix,
+        has_valid_suffix=has_valid_suffix,
+        norm_exch=norm_exch,
+    )
+
+
+def evaluate_orphan_etf_eligibility() -> ETFMasterEligibility:
+    """Return authoritative rejection verdict for an orphan bar without master row."""
+    return ETFMasterEligibility(
+        eligible=False,
+        exclusion_reasons=("orphan_bar_no_master",),
+        first_exclusion_reason="orphan_bar_no_master",
+        category=None,
+        asset_class_group=None,
+    )
+
+
+def evaluate_etf_master_eligibility(
+    *,
+    ticker: str | None,
+    name: str | None = None,
+    asset_class: str | None = "etf",
+    exchange: str | None = None,
+    etf_category: str | None = None,
+    fund_type: str | None = None,
+    list_date: date | None = None,
+    delist_date: date | None = None,
+    target_date: date | None = None,
+) -> ETFMasterEligibility:
+    """Evaluate authoritative ETF eligibility with zero silent category fallback."""
+    reasons: list[str] = []
+    if asset_class is None or asset_class.strip().lower() != "etf":
+        _add_reason(reasons, "non_etf_asset_class")
+
+    code = (ticker or "").strip().upper()
+    _check_code_and_product_rules(
+        reasons=reasons,
+        code=code,
+        name=(name or "").strip(),
+        exchange=exchange,
+        fund_type=fund_type,
+    )
+
+    if list_date is None:
+        _add_reason(reasons, "listing_date_unverified")
+    elif target_date is not None and list_date > target_date:
+        _add_reason(reasons, "not_yet_listed")
+    if (
+        target_date is not None
+        and delist_date is not None
+        and delist_date <= target_date
+    ):
+        _add_reason(reasons, "delisted")
+
+    norm_cat = etf_category.strip().lower() if etf_category else ""
+    group = _ETF_ASSET_GROUP_ALIASES.get(norm_cat) if norm_cat else None
+    category: str | None = norm_cat if group is not None else None
+    if group is None:
+        _add_reason(reasons, "category_unverified")
+
+    reason_tuple = tuple(reasons)
+    return ETFMasterEligibility(
+        eligible=not reason_tuple,
+        exclusion_reasons=reason_tuple,
+        first_exclusion_reason=reason_tuple[0] if reason_tuple else None,
+        category=category,
+        asset_class_group=group,
+    )
 
 
 def resolve_etf_asset_class_group(

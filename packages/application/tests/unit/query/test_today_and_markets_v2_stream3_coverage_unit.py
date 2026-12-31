@@ -1579,16 +1579,44 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
-                2_000_001, "510300.SH", "510300", "沪深300ETF", "etf", "SSE"
+                2_000_001,
+                "510300.SH",
+                "510300",
+                "沪深300ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
-                2_000_002, "510500.SH", "510500", "中证500ETF", "etf", "SSE"
+                2_000_002,
+                "510500.SH",
+                "510500",
+                "中证500ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
-                2_000_003, "518880.SH", "518880", "黄金ETF", "etf", "SSE"
+                2_000_003,
+                "518880.SH",
+                "518880",
+                "黄金ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="gold_commodity",
             ),
             InstrumentMasterRow(
-                2_000_004, "511010.SH", "511010", "国债ETF", "etf", "SSE"
+                2_000_004,
+                "511010.SH",
+                "511010",
+                "国债ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="bond",
             ),
         ]
     )
@@ -1617,7 +1645,8 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(d2))
     by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}
-    assert by_id[2_000_001].trade_date is None
-    assert by_id[2_000_002].return_ytd is None
+    excluded_by_id = {ex.instrument_id: ex for ex in rot.excluded_items}
+    assert excluded_by_id[2_000_001].first_exclusion_reason == "missing_quote"
+    assert excluded_by_id[2_000_002].first_exclusion_reason == "invalid_quote"
     assert by_id[2_000_003].return_ytd == pytest.approx(0.10)
     assert by_id[2_000_004].return_ytd is None
