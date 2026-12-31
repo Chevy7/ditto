@@ -329,7 +329,15 @@ async function blockFirstOrder(items: PreOpenCheckRequest["items"], reason: "sus
 				};
 				return HttpResponse.json({ data });
 			}
-			if (posted.length > 2) return HttpResponse.json({ data: { ...sample, as_of_date: sent.as_of_date } });
+			if (posted.length === 3)
+				return HttpResponse.json({
+					data: { ...sample, as_of_date: sent.as_of_date, degraded_reason: "suspended: unavailable" },
+				});
+			if (posted.length === 4)
+				return HttpResponse.json({
+					data: { ...sample, as_of_date: sent.as_of_date, freshness_semantics: "degraded_tencent_fallback" },
+				});
+			if (posted.length > 4) return HttpResponse.json({ data: { ...sample, as_of_date: sent.as_of_date } });
 			const data: PreOpenCheckResponse = {
 				...sample,
 				as_of_date: sent.as_of_date,
@@ -465,12 +473,15 @@ it.each(["suspended", "limit-up"] as const)(
 		const summary = screen.getByTestId("signals-order-check");
 		expect(summary).toHaveTextContent(/本地限制.*暂停执行/);
 		expect(posted).toHaveLength(1);
+		for (const count of [2, 3, 4]) {
+			fireEvent.click(button);
+			await waitFor(() => expect(posted).toHaveLength(count));
+			await waitFor(() => expect(button).toBeEnabled());
+			expect(summary).toHaveTextContent(/暂停执行/);
+			expect(screen.queryByText(/可执行 1/)).toBeNull();
+		}
 		fireEvent.click(button);
-		await waitFor(() => expect(posted).toHaveLength(2));
-		await waitFor(() => expect(button).toBeEnabled());
-		expect(summary).toHaveTextContent(/暂停执行/);
-		fireEvent.click(button);
-		await waitFor(() => expect(posted).toHaveLength(3));
+		await waitFor(() => expect(posted).toHaveLength(5));
 		await waitFor(() => expect(summary).not.toHaveTextContent(/暂停执行/));
 	},
 );

@@ -179,3 +179,16 @@ it("removes the server sizing feedback once the risk budget changes", async () =
 	fireEvent.change(screen.getByLabelText("单笔风险比例"), { target: { value: "0.5" } });
 	expect(screen.queryByText(/1R 服务端试算完成/)).toBeNull();
 });
+
+it("removes the failed server sizing notice when the inputs change", async () => {
+	await unsavedBuy(100_000);
+	server.use(
+		http.post("/api/v1/portfolio/signals/size-1r", () =>
+			HttpResponse.json({ detail: "行业数据不可用" }, { status: 503 }),
+		),
+	);
+	fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
+	await screen.findByText(/1R 试算失败/);
+	fireEvent.change(screen.getByLabelText("单笔风险比例"), { target: { value: "0.5" } });
+	expect(screen.queryByText(/1R 试算失败/)).toBeNull();
+});

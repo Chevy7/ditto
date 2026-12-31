@@ -39,12 +39,19 @@ export type OrderRestrictions = Readonly<Record<"buy" | "sell", ReadonlySet<numb
 export function updateOrderRestrictions(
 	previous: OrderRestrictions,
 	checks: ReadonlyMap<string, PreOpenCheckItemResponse>,
+	response: PreOpenCheckResponse,
 ): OrderRestrictions {
 	const blocked = { buy: new Set(previous.buy), sell: new Set(previous.sell) };
-	// A missing price cannot lift a known restriction. Apply all blocks last
+	// The suspension list can fail even when prices are present. Apply all blocks last
 	// so a conflicting row in the same response cannot override a halt.
-	for (const item of checks.values()) {
-		if ((item.last_price ?? 0) > 0 || (item.open_price ?? 0) > 0) blocked[item.side].delete(item.instrument_id);
+	if (
+		response.freshness_semantics === "intraday_live_ephemeral" &&
+		!response.degraded_reason &&
+		!response.short_circuited
+	) {
+		for (const item of checks.values()) {
+			if ((item.last_price ?? 0) > 0 || (item.open_price ?? 0) > 0) blocked[item.side].delete(item.instrument_id);
+		}
 	}
 	for (const item of checks.values()) {
 		if (item.is_suspended || item.is_limit_up_blocked) blocked.buy.add(item.instrument_id);

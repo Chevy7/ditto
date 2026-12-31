@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	type PreTrade1RApplyPayload,
@@ -43,7 +43,7 @@ export interface UseSignals1RSizerOptions {
 	readonly manualFillStatus: (row: SignalQueueRow) => "checking" | "unplanned" | "changed" | "planned";
 	readonly onSelectSignalId: (signalId: string) => void;
 	readonly onBeforeOpenFillDraft: () => void;
-	readonly onFeedback: (feedback: SignalFeedback) => void;
+	readonly onFeedback: Dispatch<SetStateAction<SignalFeedback | null>>;
 }
 
 /**
@@ -178,8 +178,9 @@ export function useSignals1RSizer({
 			valuationRef.current = valuationKey;
 			sizeRequestSeqRef.current += 1;
 			setServerSizeResult(null);
+			onFeedback((current) => (current?.source === "sizing" ? null : current));
 		}
-	}, [valuationKey]);
+	}, [valuationKey, onFeedback]);
 	// Local sizing is also used for unselected rows in the pre-open check.
 	const sizedSignalId = serverSizeResult && valuationRef.current === valuationKey ? selectedSignal?.signal_id : null;
 	const sizingForRow = useCallback(
@@ -319,7 +320,7 @@ export function useSignals1RSizer({
 			) {
 				return;
 			}
-			onFeedback({ kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
+			onFeedback({ source: "sizing", kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
 		},
 	});
 

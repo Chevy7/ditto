@@ -597,7 +597,21 @@ export function useSignalsWorkbench(
 		},
 		onSuccess: ({ res, bySignal, depthKey, microItem }, _, reqSeq) => {
 			if (reqSeq !== preOpenSeqRef.current) return;
-			if (!res.short_circuited) setRestrictions((previous) => updateOrderRestrictions(previous, bySignal));
+			const nextRestrictions = updateOrderRestrictions(restrictions, bySignal, res);
+			setRestrictions(nextRestrictions);
+			if (
+				[...bySignal.values()].some(
+					(item) => nextRestrictions[item.side].has(item.instrument_id) && item.verdict !== "halted_or_limit_blocked",
+				)
+			) {
+				setPrecheck(null);
+				setFeedback({
+					source: "precheck",
+					kind: "error",
+					text: "本次预检未能解除已知停牌或涨跌停限制。请在行情和停牌名单完整时重新预检。",
+				});
+				return;
+			}
 			setPrecheck({ result: res, bySignal, depthKey, depth: microItem });
 			setFeedback({
 				kind: "ok",
@@ -763,7 +777,7 @@ export function useSignalsWorkbench(
 		vetoMutation: veto.vetoMutation,
 		unvetoMutation: veto.unvetoMutation,
 		locallyVetoedSignalIds: veto.locallyVetoedSignalIds,
-		feedback: feedback?.source === "sizing" && !sizer.serverSizeResult ? null : feedback,
+		feedback,
 		setFeedback,
 		quickChartOpen,
 		setQuickChartOpen,
