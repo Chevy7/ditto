@@ -2249,7 +2249,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId(/^saved-observation-\d{4}-\d\d$/)).toHaveCount(18);
 		await recordDecisionState(page, "c1");
 		const savedTable = page.getByRole("region", { name: "保存的研究月表" });
-		await expect(savedTable).toContainText(/保存时.*观察 2026-09.*定位配对月 2025-09.*-0.020 → \+0.010.*当前观察 2026-03/);
+		await expect(savedTable).toContainText(/保存时.*观察 2026-09.*定位配对月 2025-09.*-0.020 → \+0.010.*预览 2026-03/);
 		await savedTable.getByRole("button",{name:"定位配对月 2025-09"}).click();
 		await expect(page.getByTestId("saved-observation-2025-09")).toBeFocused();
 		await expect(page.getByTestId("saved-observation-2026-03")).toHaveAttribute("aria-selected","true");
