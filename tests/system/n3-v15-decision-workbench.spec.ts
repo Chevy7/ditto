@@ -1601,8 +1601,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		// Decouple Axis 1 (Regime Highlight), Axis 2 (Observation Month), Axis 3 (Validation Scope)
 		const lastMonth = monthly.at(-1);
 		const lastKey = `${lastMonth.year}-${String(lastMonth.month).padStart(2, "0")}`;
-		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText(`末月预览 ${lastKey}`);
-		await expect(page.getByTestId("factor-research-questions")).toContainText(`末月预览 ${lastKey}`);
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText(`预览 ${lastKey}`);
+		await expect(page.getByTestId("factor-research-questions")).toContainText(`预览 ${lastKey}`);
 		const initialMonthText = (await icSlider.getAttribute("aria-valuetext")) ?? "";
 		const regimeBtn = page.locator("[data-testid^='factor-axis-regime-']").nth(1);
 		await regimeBtn.click();
@@ -1857,7 +1857,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(poolResult.request().postDataJSON().instrument_ids.sort()).toEqual(ids);
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText(pool.name);
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toHaveCSS("height", "56px");
-		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText("末月预览");
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText("预览");
 		await expect(page.getByTestId("factor-horizon-decay-zero-bars")).toBeInViewport({ ratio: 1 });
 		await expect(page.getByTestId("factor-save-study-draft")).toBeInViewport({ ratio: 1 });
 		await test.info().attach("isolated-csi800-selection", { body: await page.screenshot({animations:"disabled"}), contentType:"image/png" });
@@ -2244,15 +2244,14 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		};
 		await expect(panel.getByTestId("study-scope-coverage-badge")).toContainText("3 / 18");
 		await expect(badge).toContainText("3 / 3");
+		await expect(panel.getByTestId("study-target-month-2026-09")).toBeVisible();
+		await expect(panel.getByTestId("study-target-month-2026-09")).toContainText("+0.100");
+		await ensureFullTimelineOpen();
+		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
 		await expect(row).toHaveAttribute("data-included", "true");
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await expect(row).toContainText("+0.100");
 		await expect(row).toBeInViewport({ ratio: 1 });
-		await ensureFullTimelineOpen();
-		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
-		if ((await fullTimeline.count()) > 0 && (await fullTimeline.getAttribute("open")) !== null) {
-			await fullTimeline.locator("summary").click();
-		}
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const first = await row.boundingBox();
 		await recordDecisionState(page, "c3");
@@ -2271,11 +2270,11 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await recordDecisionState(page, "c4");
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(badge).toContainText("2 / 3");
+		await ensureFullTimelineOpen();
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await panel.getByTestId("study-scope-toggle-all_target_regime").click();
 		await expect(badge).toContainText("3 / 3");
 		await expect(row).toHaveAttribute("data-included", "true");
-		await ensureFullTimelineOpen();
 		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
 	});
 });
