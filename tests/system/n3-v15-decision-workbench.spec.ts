@@ -1288,12 +1288,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             const before=await chart.getAttribute("data-chart-visible-range");
             await chart.press("+");
             await expect.poll(()=>chart.getAttribute("data-chart-visible-range")).not.toBe(before);
+            const toolsTrigger=page.getByTestId(`chart-tools-export-trigger-${chartId}`);
             const tool=page.getByTestId(`chart-draw-horizontal-${chartId}`);
+            if(!(await tool.isVisible())) await toolsTrigger.click();
             await tool.click();
             await chart.click({position:{x:135,y:90}});
             const clear=page.getByTestId(`chart-draw-clear-${chartId}`);
+            if(!(await clear.isVisible())) await toolsTrigger.click();
             await expect(clear).toContainText("清除(1)");
             if(await tool.getAttribute("aria-pressed")==="true")await tool.click();
+            if(await clear.isVisible()) await page.keyboard.press("Escape");
             await chart.press("Enter");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",/.+/);
             const pinned=await chart.getAttribute("data-chart-pinned-time");
@@ -1458,7 +1462,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		test.setTimeout(75000);
 		const reports = [
 			["n3-bt-base", "按初始资金逐日复算", "本运行未配置基准"],
-			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 复算"],
+			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 40 点可复算"],
 			["n3-bt-gap", "按初始资金逐日复算", "000300.SH"],
 			["n3-bt-units", "末值或净值单位不一致", "未找到冻结基准轨迹"],
 		] as const;

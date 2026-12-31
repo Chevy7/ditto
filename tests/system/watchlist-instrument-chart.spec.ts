@@ -199,18 +199,18 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await page.getByRole("button", { name: "周" }).click();
 		await expect(host).toHaveAttribute("aria-label", /周K 线/);
 		await expect(page.getByText("部分周期不完整")).toBeVisible();
-		const [csvDownload] = await Promise.all([
-			page.waitForEvent("download"),
-			page.getByTestId(`chart-export-csv-instrument-candles-${ETF_ID}`).click(),
-		]);
+		const toolsTrigger = page.getByTestId(`chart-tools-export-trigger-instrument-candles-${ETF_ID}`);
+		const csvBtn = page.getByTestId(`chart-export-csv-instrument-candles-${ETF_ID}`);
+		if (!(await csvBtn.isVisible())) await toolsTrigger.click();
+		const [csvDownload] = await Promise.all([page.waitForEvent("download"), csvBtn.click()]);
 		const csv = await readFile((await csvDownload.path())!, "utf8");
 		expect(csv).toContain("calendar_snapshot_ids");
 		expect(csv).toContain("weekly");
-		const [pngDownload] = await Promise.all([
-			page.waitForEvent("download"),
-			page.getByTestId(`chart-export-png-instrument-candles-${ETF_ID}`).click(),
-		]);
+		const pngBtn = page.getByTestId(`chart-export-png-instrument-candles-${ETF_ID}`);
+		if (!(await pngBtn.isVisible())) await toolsTrigger.click();
+		const [pngDownload] = await Promise.all([page.waitForEvent("download"), pngBtn.click()]);
 		expect(pngDownload.suggestedFilename()).toMatch(/\.png$/);
+		if (await pngBtn.isVisible()) await page.keyboard.press("Escape");
 
 		await expectNoSeriousA11yBothThemes(page);
 

@@ -240,7 +240,7 @@ function RiskWorkspace({
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
 		// Initial liveDate hydration (live| -> live|D) or locked historical basis date must not clobber explicit URL dates.
-		if (prevSig.startsWith("live||") && shellMode === "live") return;
+		if (prevSig.startsWith("live||") && shellMode === "live" && valuationDate) return;
 		if (valuationDate) {
 			setFollowSnapshot(!historicalSource && shellMode === "historical" && clockAsOfDate === valuationDate);
 			if (shellMode === "historical") {
@@ -1170,20 +1170,26 @@ function RiskWorkspace({
 		</div>
 	);
 
-	const holdingDetails = overview && (overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
-		<Suspense
-			fallback={
-				<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
-					正在加载 120 日持仓相关性矩阵与流动性退清天数…
-				</div>
-			}
-		>
-			<LazyRiskCorrelationLiquidityPanel
-				correlationMatrix={overview.correlation_matrix_120d}
-				liquidity={overview.liquidity_days_to_liquidate}
-			/>
-		</Suspense>
-	);
+	const holdingDetails =
+		overview &&
+		(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate ? (
+			<Suspense
+				fallback={
+					<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+						正在加载 120 日持仓相关性矩阵与流动性退清天数…
+					</div>
+				}
+			>
+				<LazyRiskCorrelationLiquidityPanel
+					correlationMatrix={overview.correlation_matrix_120d}
+					liquidity={overview.liquidity_days_to_liquidate}
+				/>
+			</Suspense>
+		) : overview.account_state === "missing_valuation" ? (
+			<div data-testid="risk-liquidity-holdings" className="px-4 py-3 text-xs text-(--text-secondary)">
+				部分持仓缺收盘价，单标的与行业流动性退清天数暂停估算（待核）。
+			</div>
+		) : null);
 	const rightPane = overview ? (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
 			{showPlan && (

@@ -644,9 +644,10 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		expect(validIdentityCheck.passed, validIdentityCheck.reason).toBe(true);
 
 		// Stale/missing plan_id: inspect real DOM to ensure same-origin plan section did NOT fall back
-		await page.goto(`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-missing-c5`, {
-			waitUntil: "networkidle",
-		});
+		await page.goto(
+			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-missing-c5&as_of_date=2026-06-05&phase=POST_CLOSE`,
+			{ waitUntil: "networkidle" },
+		);
 		const missingAlertVisible = await page.getByTestId("risk-missing-explicit-plan").isVisible();
 		const fallbackSectionCount = await page.getByTestId("risk-same-origin-section").count();
 		const identityCheck = validateExplicitPlanIdentity({

@@ -63,93 +63,91 @@ function ProportionalWaveClockAxis({
 	];
 
 	return (
-		<div
-			ref={containerRef}
-			data-testid="system-proportional-clock-axis"
-			className="border-b border-(--border-subtle) px-4 py-1.5"
-		>
+		<div data-testid="system-proportional-clock-axis" className="border-b border-(--border-subtle) px-4 py-1.5">
 			<div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-sm">
 				<span className="font-medium text-(--text-primary)">08:00–23:00 每日四波次时钟轴（Asia/Shanghai）</span>
 				<span className="font-data text-(--text-tertiary)">
 					08:45 盘前 · 09:30–15:00 交易 · 17:30 / 20:15 / 22:15 盘后
 				</span>
 			</div>
-			<svg
-				width={axisWidth}
-				height={66}
-				viewBox={`0 0 ${axisWidth} 66`}
-				role="img"
-				aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
-				className="block max-w-full"
-				data-axis-width={axisWidth}
-			>
-				<rect x={0} y={28} width={axisWidth} height={3} rx={1.5} fill="var(--border-subtle)" />
-				<rect
-					x={morningStart}
-					y={22}
-					width={Math.max(1, morningEnd - morningStart)}
-					height={15}
-					rx={2}
-					fill="var(--brand-accent-subtle)"
-				/>
-				<rect
-					x={afternoonStart}
-					y={22}
-					width={Math.max(1, afternoonEnd - afternoonStart)}
-					height={15}
-					rx={2}
-					fill="var(--brand-accent-subtle)"
-				/>
-				{dailyWaves.map((wave) => {
-					const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
-					const cx = toX(mins);
-					const variant = statusBadgeVariant(wave.latest_status);
-					const isSelected = selectedWaveKey === wave.wave;
-					const fill =
-						variant === "healthy"
-							? "var(--status-ok-fg)"
-							: variant === "critical"
-								? "var(--status-danger-fg)"
-								: variant === "warning"
-									? "var(--status-warn-fg)"
-									: "var(--text-tertiary)";
-					return (
-						<g key={wave.wave}>
-							<line x1={cx} y1={15} x2={cx} y2={38} stroke={fill} strokeWidth={isSelected ? 2 : 1.5} />
-							<circle
-								cx={cx}
-								cy={30}
-								r={isSelected ? 6 : 4.5}
-								fill={fill}
-								stroke={isSelected ? "var(--surface-panel-base)" : "none"}
-								strokeWidth={isSelected ? 2 : 0}
-							/>
-							<text
-								x={cx}
-								y={12}
-								textAnchor="middle"
-								fill={isSelected ? "var(--text-primary)" : "var(--text-secondary)"}
-								fontSize={12}
-								fontWeight={isSelected ? 700 : 600}
-							>
-								{wave.wave.toUpperCase()}
-							</text>
-						</g>
-					);
-				})}
-				{axisTicks.map((tick) => {
-					const x = tick.label === "08:00" ? 2 : tick.label === "23:00" ? axisWidth - 2 : toX(tick.mins);
-					const labelX = tick.label === "22:15" ? x - 8 : x;
-					return (
-						<g key={tick.label}>
-							<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
-							<text x={labelX} y={58} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
-								{tick.label}
-							</text>
-						</g>
-					);
-				})}
-			</svg>
+			<div ref={containerRef} className="w-full">
+				<svg
+					width={axisWidth}
+					height={66}
+					viewBox={`0 0 ${axisWidth} 66`}
+					role="img"
+					aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
+					className="block max-w-full"
+					data-axis-width={axisWidth}
+				>
+					<rect x={0} y={28} width={axisWidth} height={3} rx={1.5} fill="var(--border-subtle)" />
+					<rect
+						x={morningStart}
+						y={22}
+						width={Math.max(1, morningEnd - morningStart)}
+						height={15}
+						rx={2}
+						fill="var(--brand-accent-subtle)"
+					/>
+					<rect
+						x={afternoonStart}
+						y={22}
+						width={Math.max(1, afternoonEnd - afternoonStart)}
+						height={15}
+						rx={2}
+						fill="var(--brand-accent-subtle)"
+					/>
+					{dailyWaves.map((wave) => {
+						const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
+						const cx = toX(mins);
+						const variant = statusBadgeVariant(wave.latest_status);
+						const isSelected = selectedWaveKey === wave.wave;
+						const fill =
+							variant === "healthy"
+								? "var(--status-ok-fg)"
+								: variant === "critical"
+									? "var(--status-danger-fg)"
+									: variant === "warning"
+										? "var(--status-warn-fg)"
+										: "var(--text-tertiary)";
+						return (
+							<g key={wave.wave}>
+								<line x1={cx} y1={15} x2={cx} y2={38} stroke={fill} strokeWidth={isSelected ? 2 : 1.5} />
+								<circle
+									cx={cx}
+									cy={30}
+									r={isSelected ? 6 : 4.5}
+									fill={fill}
+									stroke={isSelected ? "var(--surface-panel-base)" : "none"}
+									strokeWidth={isSelected ? 2 : 0}
+								/>
+								<text
+									x={cx}
+									y={12}
+									textAnchor="middle"
+									fill={isSelected ? "var(--text-primary)" : "var(--text-secondary)"}
+									fontSize={12}
+									fontWeight={isSelected ? 700 : 600}
+								>
+									{wave.wave.toUpperCase()}
+								</text>
+							</g>
+						);
+					})}
+					{axisTicks.map((tick) => {
+						const x = tick.label === "08:00" ? 2 : tick.label === "23:00" ? axisWidth - 2 : toX(tick.mins);
+						const labelX = tick.label === "22:15" ? x - 8 : x;
+						return (
+							<g key={tick.label}>
+								<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
+								<text x={labelX} y={58} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
+									{tick.label}
+								</text>
+							</g>
+						);
+					})}
+				</svg>
+			</div>
 		</div>
 	);
 }
