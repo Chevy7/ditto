@@ -22,7 +22,7 @@ import { useManualTarget } from "../../accounts/hooks/use-manual-account-choice"
 import { type PreOpenCheckRequest, type PreOpenCheckResponse, runSignalsPreOpenCheck } from "../../api/signals";
 import { readBasketReview } from "../model/basket-review";
 import type { PendingPlanReceipt } from "../model/pending-plan-receipt";
-import { matchPreOpenChecks, orderRestriction } from "../model/signal-precheck";
+import { matchPreOpenChecks, type OrderRestrictions, updateOrderRestrictions } from "../model/signal-precheck";
 import { receiptConflict, type SignalReceipt } from "../model/signal-receipt";
 import {
 	isAuctionAnomaly,
@@ -89,6 +89,7 @@ export function useSignalsWorkbench(
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [feedback, setFeedback] = useState<SignalFeedback | null>(null);
+	const [restrictions, setRestrictions] = useState<OrderRestrictions>(() => ({ buy: new Set(), sell: new Set() }));
 	const [precheck, setPrecheck] = useState<{
 		result: PreOpenCheckResponse;
 		bySignal: ReturnType<typeof matchPreOpenChecks>;
@@ -167,6 +168,7 @@ export function useSignalsWorkbench(
 	const clearPreOpen = useCallback(() => {
 		preOpenSeqRef.current += 1;
 		setPrecheck(null);
+		setFeedback((current) => (current?.source === "precheck" ? null : current));
 	}, []);
 	const signalsQuery = useQuery(
 		signalPackageQuery({
@@ -413,11 +415,10 @@ export function useSignalsWorkbench(
 		previousInputs.current = orderInputs;
 		clearPreOpen();
 	}, [orderInputs, clearPreOpen]);
-	const isOrderBlocked = useMemo(() => orderRestriction(preOpenBySignalId), [preOpenBySignalId]);
 	const basket = useSignalsBatchBasket({
 		unresolved: planIndex.unresolved,
 		hasPendingReceipt,
-		isOrderBlocked,
+		restrictions,
 		scope: viewMode,
 		readOnly: isHistoricalReadOnly || sizer.hypothetical,
 		initialSelection: receipt?.selectedIds,
@@ -596,9 +597,11 @@ export function useSignalsWorkbench(
 		},
 		onSuccess: ({ res, bySignal, depthKey, microItem }, _, reqSeq) => {
 			if (reqSeq !== preOpenSeqRef.current) return;
+			if (!res.short_circuited) setRestrictions((previous) => updateOrderRestrictions(previous, bySignal));
 			setPrecheck({ result: res, bySignal, depthKey, depth: microItem });
 			setFeedback({
 				kind: "ok",
+				source: "precheck",
 				text: res.short_circuited
 					? `盘前预检已短路（${res.short_circuit_reason ?? res.market_session}），未发起盘中上游请求。`
 					: `盘前竞价与 5 档预检完成：可执行 ${res.executable_count} · 追高警示 ${res.chase_warning_count} · 流动性偏紧 ${res.tight_liquidity_count} · 停牌拦截 ${res.blocked_count}。`,
@@ -607,7 +610,7 @@ export function useSignalsWorkbench(
 		onError: (err, _, reqSeq) => {
 			if (reqSeq !== preOpenSeqRef.current) return;
 			setPrecheck(null);
-			setFeedback({ kind: "error", text: `盘前预检失败：${describeApiError(err)}` });
+			setFeedback({ source: "precheck", kind: "error", text: `盘前预检失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -760,7 +763,7 @@ export function useSignalsWorkbench(
 		vetoMutation: veto.vetoMutation,
 		unvetoMutation: veto.unvetoMutation,
 		locallyVetoedSignalIds: veto.locallyVetoedSignalIds,
-		feedback,
+		feedback: feedback?.source === "sizing" && !sizer.serverSizeResult ? null : feedback,
 		setFeedback,
 		quickChartOpen,
 		setQuickChartOpen,

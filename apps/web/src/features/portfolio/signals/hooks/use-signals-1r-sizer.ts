@@ -305,6 +305,7 @@ export function useSignals1RSizer({
 			setServerSizeResult(mapped);
 			onFeedback({
 				kind: "ok",
+				source: "sizing",
 				text: `1R 服务端试算完成：建议 ${mapped.suggestedShares} 股，${mapped.instrumentIndustry} 买入后占比 ${mapped.postBuyIndustryWeightPct.toFixed(1)}%。`,
 			});
 		},

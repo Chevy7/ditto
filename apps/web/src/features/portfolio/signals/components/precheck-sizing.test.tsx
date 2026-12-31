@@ -137,6 +137,7 @@ it.each([
 		fireEvent.change(screen.getByLabelText(label), { target: { value } });
 		expect(screen.queryByTestId("auction-precheck-badge")).toBeNull();
 		expect(screen.queryByTestId("signals-pre-open-summary")).toBeNull();
+		expect(screen.queryByText(/盘前竞价与 5 档预检完成/)).toBeNull();
 		fireEvent.click(button);
 		await screen.findByTestId("auction-precheck-badge");
 		expect(checks[1]).toHaveProperty("items", [
@@ -163,9 +164,18 @@ it("discards a late verdict after the risk budget changes before the first respo
 	await waitFor(() => expect(button).toBeEnabled());
 	expect(screen.queryByTestId("auction-precheck-badge")).toBeNull();
 	expect(screen.queryByTestId("signals-pre-open-summary")).toBeNull();
+	expect(screen.queryByText(/盘前竞价与 5 档预检完成/)).toBeNull();
 	expect(depth).toHaveLength(0);
 	fireEvent.click(button);
 	await screen.findByTestId("auction-precheck-badge");
 	expect(checks[1]).toHaveProperty("items.0.planned_order_cny", 6_000);
 	expect(depth[0]).toHaveProperty("planned_order_cny_by_id", { [buy.instrument_id]: 6_000 });
+});
+
+it("removes the server sizing feedback once the risk budget changes", async () => {
+	await unsavedBuy(100_000);
+	fireEvent.click(screen.getByRole("button", { name: "核算行业集中度" }));
+	await screen.findByText(/1R 服务端试算完成/);
+	fireEvent.change(screen.getByLabelText("单笔风险比例"), { target: { value: "0.5" } });
+	expect(screen.queryByText(/1R 服务端试算完成/)).toBeNull();
 });

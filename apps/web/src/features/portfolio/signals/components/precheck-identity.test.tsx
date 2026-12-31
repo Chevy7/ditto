@@ -313,6 +313,23 @@ async function blockFirstOrder(items: PreOpenCheckRequest["items"], reason: "sus
 		http.post<never, PreOpenCheckRequest>(precheck, async ({ request }) => {
 			const sent = await request.json();
 			posted.push(sent);
+			if (posted.length === 2) {
+				const data: PreOpenCheckResponse = {
+					...sample,
+					as_of_date: sent.as_of_date,
+					executable_count: 0,
+					tight_liquidity_count: 1,
+					items: (sample.items ?? []).map((item) => ({
+						...item,
+						last_price: null,
+						open_price: null,
+						verdict: "tight_liquidity",
+						reasons: ["未取得实时价格"],
+					})),
+				};
+				return HttpResponse.json({ data });
+			}
+			if (posted.length > 2) return HttpResponse.json({ data: { ...sample, as_of_date: sent.as_of_date } });
 			const data: PreOpenCheckResponse = {
 				...sample,
 				as_of_date: sent.as_of_date,
@@ -427,3 +444,33 @@ it("does not fetch live depth after the precheck reports a closed session", asyn
 	expect(screen.getByTestId("signals-pre-open-summary")).toHaveTextContent("未取实时行情");
 	expect(query).not.toHaveBeenCalled();
 });
+
+it.each(["suspended", "limit-up"] as const)(
+	"keeps %s across an independent sizing edit until the order is checked again",
+	async (reason) => {
+		await orders("sell");
+		const posted = await blockFirstOrder(
+			[{ instrument_id: instrument, side: "buy", planned_order_cny: 10_690 }],
+			reason,
+		);
+		showPage();
+		const button = await ready();
+		fireEvent.change(screen.getByTestId("signals-strategy-filter"), { target: { value: "strategy-small" } });
+		fireEvent.click(button);
+		await screen.findByTestId("signals-wave4-ready-badge");
+		fireEvent.click(screen.getByRole("button", { name: "1R 试算" }));
+		fireEvent.change(screen.getByLabelText("计划目标价"), { target: { value: "145" } });
+		fireEvent.click(screen.getByRole("button", { name: "批量" }));
+		fireEvent.click(screen.getByTestId("signal-batch-check-small"));
+		const summary = screen.getByTestId("signals-order-check");
+		expect(summary).toHaveTextContent(/本地限制.*暂停执行/);
+		expect(posted).toHaveLength(1);
+		fireEvent.click(button);
+		await waitFor(() => expect(posted).toHaveLength(2));
+		await waitFor(() => expect(button).toBeEnabled());
+		expect(summary).toHaveTextContent(/暂停执行/);
+		fireEvent.click(button);
+		await waitFor(() => expect(posted).toHaveLength(3));
+		await waitFor(() => expect(summary).not.toHaveTextContent(/暂停执行/));
+	},
+);

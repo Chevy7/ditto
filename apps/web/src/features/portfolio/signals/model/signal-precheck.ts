@@ -32,14 +32,24 @@ export function matchPreOpenChecks(
 	return matched;
 }
 
-// A halt covers every strategy. A price limit restricts only the blocked side.
-// Depth and stop warnings, in contrast, always belong to the exact order.
-export function orderRestriction(checks: ReadonlyMap<string, PreOpenCheckItemResponse> | undefined) {
-	const blocked = { buy: new Set<number>(), sell: new Set<number>() };
-	for (const item of checks?.values() ?? []) {
+// A halt covers all strategies. A price limit only blocks one side.
+// Keep an observed restriction until that side is rechecked in this live session.
+export type OrderRestrictions = Readonly<Record<"buy" | "sell", ReadonlySet<number>>>;
+
+export function updateOrderRestrictions(
+	previous: OrderRestrictions,
+	checks: ReadonlyMap<string, PreOpenCheckItemResponse>,
+): OrderRestrictions {
+	const blocked = { buy: new Set(previous.buy), sell: new Set(previous.sell) };
+	// A missing price cannot lift a known restriction. Apply all blocks last
+	// so a conflicting row in the same response cannot override a halt.
+	for (const item of checks.values()) {
+		if ((item.last_price ?? 0) > 0 || (item.open_price ?? 0) > 0) blocked[item.side].delete(item.instrument_id);
+	}
+	for (const item of checks.values()) {
 		if (item.is_suspended || item.is_limit_up_blocked) blocked.buy.add(item.instrument_id);
 		if (item.is_suspended || item.is_limit_down_blocked) blocked.sell.add(item.instrument_id);
 		if (item.verdict === "halted_or_limit_blocked") blocked[item.side].add(item.instrument_id);
 	}
-	return (instrumentId: number, side: "buy" | "sell") => blocked[side].has(instrumentId);
+	return blocked;
 }
