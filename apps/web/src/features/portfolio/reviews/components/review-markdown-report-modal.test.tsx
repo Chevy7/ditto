@@ -23,6 +23,11 @@ const report: ReviewMarkdownExportResponse = {
 	filename: "original.md",
 	markdown: "原报告正文",
 	sections_included: ["metadata"],
+	cash_reconciled: true,
+	opening_valuation_complete: true,
+	ending_valuation_complete: true,
+	daily_valuation_complete: true,
+	missing_quote_instruments: [],
 };
 
 function renderReport() {

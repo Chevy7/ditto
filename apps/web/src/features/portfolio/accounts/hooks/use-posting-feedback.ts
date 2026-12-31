@@ -10,6 +10,7 @@ type Outcome = "ready" | "replayed" | "rejected" | "unknown";
 interface Feedback {
 	readonly text: string;
 	readonly postedId?: string;
+	readonly isConflict?: boolean;
 	readonly failure?: { readonly error: unknown };
 	readonly measurement?: { readonly action: PageAction; readonly outcome: Outcome };
 }
@@ -36,9 +37,13 @@ export function usePostingFeedback() {
 	}
 	function showPostingFailure(action: PageAction, error: unknown): ManualPostingOutcome {
 		if (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)) {
-			const reminder = error.status === 409 ? " 请先核对最新账本，系统不会自动重发。" : "";
+			const isConflict = error.status === 409;
+			const reminder = isConflict
+				? " 本次动作未写入账本。请先核对最新账本并重新生成预览后再提交，系统不会自动重发。"
+				: "";
 			updateMessage({
 				text: (error.detail ?? describeApiError(error)) + reminder,
+				isConflict,
 				measurement: { action, outcome: "rejected" },
 			});
 			const field =

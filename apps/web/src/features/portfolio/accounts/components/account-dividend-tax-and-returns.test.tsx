@@ -162,6 +162,10 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 					ledgerHash: "rev",
 					twrRate: -0.025,
 					mwrXirrRate: 0.0,
+					cashReconciled: true,
+					openingValuationComplete: true,
+					endingValuationComplete: true,
+					missingQuoteInstruments: [],
 					conservation: {
 						openingAsOf: "2026-04-30",
 						endingAsOf: "2026-05-15",
@@ -176,6 +180,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 						expectedEndingEquity: 107500,
 						residual: 0,
 						isReconciled: true,
+						cashReconciled: true,
+						openingValuationComplete: true,
+						endingValuationComplete: true,
 						discrepancySources: [],
 					},
 				}}
@@ -191,7 +198,7 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 
 		fireEvent.click(screen.getByTestId("account-perf-conservation-toggle"));
 		expect(screen.getByTestId("account-performance-strip")).toHaveTextContent(
-			"持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。",
+			"持仓按查询范围内最近可得收盘价估值。查询上界不代表实际取价日。",
 		);
 		const detail = screen.getByTestId("account-perf-conservation-detail");
 		expect(detail).toHaveTextContent("税前分红 ¥1,000.00");

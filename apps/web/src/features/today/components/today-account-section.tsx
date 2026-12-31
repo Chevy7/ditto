@@ -319,26 +319,29 @@ export function TodayAccountSection({
 								},
 								{
 									id: "contributionBar",
-									header: "今日盈亏贡献",
+									header: `${vm.asOf.length >= 10 ? vm.asOf.slice(5, 10) : vm.asOf} 持仓损益贡献`,
 									numeric: true,
 									sortable: true,
 									sortKey: "preFeePnl",
-									render: (item) => (
-										<div className="inline-flex items-center justify-end gap-2">
-											<ZeroAxisContributionBar
-												value={item.preFeePnl}
-												maxAbs={maxAbsContribution}
-												label={`${formatSignedCny(item.preFeePnl)}`}
-											/>
-											<span className="sr-only">
-												<ContributionBar
+									render: (item) =>
+										vm.valuationComplete ? (
+											<div className="inline-flex items-center justify-end gap-2">
+												<ZeroAxisContributionBar
 													value={item.preFeePnl}
-													maxAbsValue={maxAbsContribution}
-													label={`${item.name} 当日贡献 ${formatSignedCny(item.preFeePnl)} 元`}
+													maxAbs={maxAbsContribution}
+													label={`${formatSignedCny(item.preFeePnl)}`}
 												/>
-											</span>
-										</div>
-									),
+												<span className="sr-only">
+													<ContributionBar
+														value={item.preFeePnl}
+														maxAbsValue={maxAbsContribution}
+														label={`${item.name} ${vm.asOf.length >= 10 ? vm.asOf.slice(5, 10) : vm.asOf} 贡献 ${formatSignedCny(item.preFeePnl)} 元`}
+													/>
+												</span>
+											</div>
+										) : (
+											<span className="font-tabular text-xs text-(--text-warning)">待核</span>
+										),
 								},
 								{
 									id: "breakdown",

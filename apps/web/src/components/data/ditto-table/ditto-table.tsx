@@ -440,10 +440,17 @@ export function DittoTable<T extends object>({
 					setScrollTop(nextTop);
 				}
 			}
-			requestAnimationFrame(() => {
+			const focusWhenMounted = (remainingFrames: number) => {
 				const el = rowRefs.current.get(key);
-				el?.focus({ preventScroll: false });
-			});
+				if (el) {
+					el.focus({ preventScroll: false });
+					return;
+				}
+				if (remainingFrames > 0) {
+					requestAnimationFrame(() => focusWhenMounted(remainingFrames - 1));
+				}
+			};
+			requestAnimationFrame(() => focusWhenMounted(shouldVirtualize ? 3 : 0));
 		},
 		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, virtualizer, liveRowHeightPx, scrollTop],
 	);

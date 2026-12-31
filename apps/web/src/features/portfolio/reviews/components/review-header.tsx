@@ -390,7 +390,17 @@ export function ReviewHeader({
 					className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-(--border-subtle) px-4 py-2 text-sm"
 				>
 					{(() => {
-						const pnlParts = splitCurrencyParts(cash.net_pnl_after_fees, { signed: true, digits: 2 });
+						const valuationComplete =
+							(cash.opening_valuation_complete ?? true) && (cash.ending_valuation_complete ?? true);
+						const dailyComplete = cash.daily_valuation_complete ?? true;
+						const netPnl = cash.net_pnl_after_fees;
+						const pnlParts =
+							valuationComplete && netPnl !== null ? splitCurrencyParts(netPnl, { signed: true, digits: 2 }) : null;
+						const missingIds = cash.missing_quote_instruments ?? [];
+						const conservation = performanceMetrics.conservation;
+						const conservationComplete =
+							valuationComplete &&
+							(conservation ? conservation.openingValuationComplete && conservation.endingValuationComplete : true);
 						return (
 							<>
 								<div className="flex flex-wrap items-baseline gap-4 whitespace-nowrap">
@@ -399,26 +409,42 @@ export function ReviewHeader({
 									</span>
 									<span className="inline-flex items-baseline gap-1.5">
 										<span className="text-(--text-tertiary)">扣费后投资损益</span>
-										<span
-											data-testid="review-hero-net-pnl"
-											className={`font-tabular text-base font-semibold ${
-												cash.net_pnl_after_fees > 0
-													? "text-(--market-up-fg)"
-													: cash.net_pnl_after_fees < 0
-														? "text-(--market-down-fg)"
-														: "text-(--text-primary)"
-											}`}
-										>
-											<span className="num-currency">¥</span>
-											{pnlParts.sign}
-											{pnlParts.integer}
-											<span className="num-decimal">{pnlParts.decimal}</span> 元
-										</span>
+										{pnlParts && netPnl !== null ? (
+											<span
+												data-testid="review-hero-net-pnl"
+												className={`font-tabular text-base font-semibold ${
+													netPnl > 0
+														? "text-(--market-up-fg)"
+														: netPnl < 0
+															? "text-(--market-down-fg)"
+															: "text-(--text-primary)"
+												}`}
+											>
+												<span className="num-currency">¥</span>
+												{pnlParts.sign}
+												{pnlParts.integer}
+												<span className="num-decimal">{pnlParts.decimal}</span> 元
+											</span>
+										) : (
+											<span
+												data-testid="review-hero-net-pnl"
+												className="font-tabular text-base font-semibold text-(--status-warn-fg)"
+											>
+												缺价待核
+												{cockpit.required_position_count > 0
+													? `（已估 ${cockpit.valued_position_count}/${cockpit.required_position_count}）`
+													: missingIds.length > 0
+														? `（${missingIds.length} 只）`
+														: ""}
+											</span>
+										)}
 									</span>
 									<span className="inline-flex items-baseline gap-1">
 										<span className="text-(--text-tertiary)">总变化</span>
 										<span data-testid="review-total-change" className="font-tabular font-medium text-(--text-primary)">
-											{fmtReviewSignedMoney(cash.total_change)} 元
+											{valuationComplete && cash.total_change !== null
+												? `${fmtReviewSignedMoney(cash.total_change)} 元`
+												: "待核"}
 										</span>
 									</span>
 									<Link
@@ -446,21 +472,30 @@ export function ReviewHeader({
 									>
 										<span>净损益</span>
 										<span data-testid="review-net-pnl" className="font-tabular font-medium text-(--text-primary)">
-											{fmtReviewSignedMoney(cash.net_pnl_after_fees)} 元
+											{valuationComplete && netPnl !== null ? `${fmtReviewSignedMoney(netPnl)} 元` : "待核"}
 										</span>
 									</Link>
 								</div>
 								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap font-tabular text-(--text-tertiary)">
-									{performanceMetrics.twrRate !== null && (
-										<span data-testid="review-twr-rate" className="text-(--text-secondary)">
-											TWR{" "}
-											<strong className="text-(--text-primary)">
-												{performanceMetrics.twrRate >= 0 ? "+" : ""}
-												{(performanceMetrics.twrRate * 100).toFixed(2)}%
-											</strong>
+									{!dailyComplete ? (
+										<span
+											data-testid="review-twr-pending"
+											className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-1.5 py-0.5 text-(--status-warn-fg)"
+										>
+											TWR 缺日待核
 										</span>
+									) : (
+										performanceMetrics.twrRate !== null && (
+											<span data-testid="review-twr-rate" className="text-(--text-secondary)">
+												TWR{" "}
+												<strong className="text-(--text-primary)">
+													{performanceMetrics.twrRate >= 0 ? "+" : ""}
+													{(performanceMetrics.twrRate * 100).toFixed(2)}%
+												</strong>
+											</span>
+										)
 									)}
-									{performanceMetrics.mwrXirrRate !== null && (
+									{dailyComplete && performanceMetrics.mwrXirrRate !== null && (
 										<span data-testid="review-xirr-rate" className="text-(--text-secondary)">
 											XIRR{" "}
 											<strong className="text-(--text-primary)">
@@ -469,25 +504,37 @@ export function ReviewHeader({
 											</strong>
 										</span>
 									)}
-									{performanceMetrics.conservation ? (
+									{!valuationComplete && cash.cash_reconciled && (
+										<span
+											data-testid="review-cash-reconciled-badge"
+											className="rounded-(--radius-2) border border-(--status-ok-fg)/30 bg-(--status-ok-bg) px-1.5 py-0.5 font-medium text-(--status-ok-fg)"
+										>
+											现金流水守恒
+										</span>
+									)}
+									{conservation ? (
 										<Popover key={JSON.stringify([cockpit.account_id, cockpit.start_date, cockpit.end_date])}>
 											<PopoverTrigger
 												data-testid="review-seven-term-conservation"
 												className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
-													performanceMetrics.conservation.isReconciled
-														? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
-														: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+													!conservationComplete
+														? "border-(--status-warn-fg)/40 bg-(--status-warn-bg) text-(--status-warn-fg)"
+														: conservation.isReconciled
+															? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+															: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
 												}`}
 											>
-												{performanceMetrics.conservation.isReconciled ? "7项守恒" : "7项残差"}{" "}
-												{performanceMetrics.conservation.residual.toFixed(2)} · 明细
+												{!conservationComplete
+													? "7项缺价待核"
+													: `${conservation.isReconciled ? "7项守恒" : "7项残差"} ${conservation.residual.toFixed(2)}`}{" "}
+												· 明细
 											</PopoverTrigger>
 											<PopoverContent
 												aria-label="七项净值核账"
 												align="center"
 												className="max-h-[45vh] w-80 overflow-y-auto text-sm"
 											>
-												<ConservationDetail conservation={performanceMetrics.conservation} />
+												<ConservationDetail conservation={conservation} />
 											</PopoverContent>
 										</Popover>
 									) : cockpit.equity_conservation ? (
@@ -497,17 +544,20 @@ export function ReviewHeader({
 									) : null}
 									<span data-testid="review-cash-equation">
 										期初 {fmtReviewMoney(cash.opening_equity)} + 净入金 {fmtReviewSignedMoney(cash.net_external_inflow)}{" "}
-										+ 损益 {fmtReviewSignedMoney(cash.net_pnl_after_fees)} = 期末 {fmtReviewMoney(cash.ending_equity)}
+										+ 损益 {fmtReviewSignedMoney(netPnl)} = 期末 {fmtReviewMoney(cash.ending_equity)}
 									</span>
-									{cash.is_zero_change && <span className="text-(--text-secondary)">· 净变化为 0 元</span>}
-									{(!cash.reconciles || Math.abs(cash.discrepancy) > 0.01) && (
-										<span
-											data-testid="review-cash-discrepancy"
-											className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 font-semibold text-(--risk-medium-fg)"
-										>
-											待解释差额 {fmtReviewSignedMoney(cash.discrepancy)} 元
-										</span>
+									{valuationComplete && cash.is_zero_change && (
+										<span className="text-(--text-secondary)">· 净变化为 0 元</span>
 									)}
+									{valuationComplete &&
+										(!cash.reconciles || (cash.discrepancy !== null && Math.abs(cash.discrepancy) > 0.01)) && (
+											<span
+												data-testid="review-cash-discrepancy"
+												className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 font-semibold text-(--risk-medium-fg)"
+											>
+												待解释差额 {fmtReviewSignedMoney(cash.discrepancy)} 元
+											</span>
+										)}
 								</div>
 							</>
 						);

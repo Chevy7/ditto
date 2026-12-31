@@ -141,9 +141,11 @@ export function buildRiskConstraintRows(params: {
 	const scenSectorPct = scenarioIndustryWeight != null ? scenarioIndustryWeight * 100 : null;
 	const sectorEval = scenSectorPct ?? sectorPct;
 
-	const top1Pct = !noPositions ? overview.top1_weight * 100 : null;
+	const top1Pct = !noPositions && overview.top1_weight != null ? overview.top1_weight * 100 : null;
 	const sim = overview.current_holdings_simulated_120d_risk;
 	const var95 = sim.sample_days < sim.min_days ? null : sim.var_95_daily_rate;
+	const missingValuation = !missing && overview.is_valuation_complete === false;
+	const emptyVerdict = missing ? "未建账" : emptyPositionsVerdict(overview.account_state);
 
 	const rows: RiskConstraintRow[] = [
 		{
@@ -155,9 +157,11 @@ export function buildRiskConstraintRows(params: {
 			status: cashEval === null ? "unknown" : cashEval < 15 ? "breach" : cashEval < 20 ? "warn" : "ok",
 			verdictText:
 				cashEval === null
-					? params.focusSector !== undefined
-						? "估值待核"
-						: "无样本"
+					? missing
+						? "未建账"
+						: params.focusSector !== undefined
+							? "估值待核"
+							: "无样本"
 					: cashEval < 15
 						? "低于下限"
 						: "合规",
@@ -171,9 +175,13 @@ export function buildRiskConstraintRows(params: {
 			status: sectorEval === null ? "unknown" : sectorEval > 30 ? "breach" : sectorEval > 25 ? "warn" : "ok",
 			verdictText:
 				sectorEval === null
-					? params.focusSector === null
-						? "行业待核"
-						: "空仓"
+					? missing
+						? "未建账"
+						: params.focusSector === null
+							? "行业待核"
+							: overview.unclassified_industry_count > 0
+								? "行业待核"
+								: emptyVerdict
 					: sectorEval > 30
 						? "超 30% 上限"
 						: "可控",
@@ -185,7 +193,16 @@ export function buildRiskConstraintRows(params: {
 			scenarioText: "—",
 			limitText: "≤ 25.0%",
 			status: top1Pct === null ? "unknown" : top1Pct > 25 ? "breach" : top1Pct > 20 ? "warn" : "ok",
-			verdictText: top1Pct === null ? "空仓" : top1Pct > 25 ? "偏高集中" : "均衡",
+			verdictText:
+				top1Pct === null
+					? missing
+						? "未建账"
+						: missingValuation
+							? "待核"
+							: emptyVerdict
+					: top1Pct > 25
+						? "偏高集中"
+						: "均衡",
 		},
 		{
 			id: "var95_daily",
@@ -201,8 +218,9 @@ export function buildRiskConstraintRows(params: {
 						: Math.abs(var95) * 100 > 1.8
 							? "warn"
 							: "ok",
-			verdictText:
-				var95 === null || var95 === undefined
+			verdictText: missing
+				? "未建账"
+				: var95 === null || var95 === undefined
 					? sim.sample_days < sim.min_days
 						? `样本不足 · 需 ${sim.min_days} 日`
 						: "分位值未提供"
@@ -211,13 +229,17 @@ export function buildRiskConstraintRows(params: {
 						: "常态",
 		},
 	];
-	if (!missing && overview.is_valuation_complete === false)
+	if (missingValuation)
 		return rows.map((row) => ({
 			...row,
 			currentText: "—",
 			scenarioText: "—",
 			status: "unknown",
-			verdictText: "估值待核",
+			verdictText: "待核",
 		}));
 	return rows;
+}
+
+function emptyPositionsVerdict(state: PortfolioRiskOverviewResponse["account_state"]): string {
+	return state === "empty_positions" ? "空仓" : "待核";
 }

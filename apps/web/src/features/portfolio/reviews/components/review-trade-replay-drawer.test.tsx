@@ -71,6 +71,7 @@ const SAMPLE_TRADE = {
 	risk_1r: 3000,
 	realized_r: 0.98,
 	signal_id: "sig-1",
+	mtm_valuation_complete: true,
 	attachment_refs: [],
 	is_closed: true,
 	tags: ["ICT_FVG"],
@@ -88,8 +89,9 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 			{ wrapper: createWrapper() },
 		);
 		const header = screen.getByTestId("review-replay-header-metrics");
-		expect(header).toHaveTextContent("@1.237");
-		expect(header).toHaveTextContent("持仓中 · 估值 @1.401");
+		expect(header).toHaveTextContent("1.237");
+		expect(header).toHaveTextContent("持仓未平");
+		expect(header).toHaveTextContent("1.401");
 		expect(header).not.toHaveTextContent("离场");
 	});
 	it.each(["sell", "buy", "round", "window"] as const)(

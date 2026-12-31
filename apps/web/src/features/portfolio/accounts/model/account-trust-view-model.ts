@@ -25,12 +25,19 @@ export interface SevenTermConservationViewModel {
 	readonly expectedEndingEquity: number;
 	readonly residual: number;
 	readonly isReconciled: boolean;
+	readonly cashReconciled: boolean;
+	readonly openingValuationComplete: boolean;
+	readonly endingValuationComplete: boolean;
 	readonly discrepancySources: readonly string[];
 }
 
-interface EndingValuation {
+export interface EndingValuation {
 	readonly instrumentId: number;
-	readonly marketValue: string;
+	readonly marketValue: string | null;
+	readonly costBasisValue: string | null;
+	readonly referencePrice: string | null;
+	readonly referenceQuoteDate: string | null;
+	readonly valuationStatus: string;
 	readonly quote: { readonly date: string; readonly price: string } | null;
 }
 
@@ -46,6 +53,10 @@ export interface AccountPerformanceSummaryViewModel {
 	readonly ledgerHash: string;
 	readonly twrRate: number | null;
 	readonly mwrXirrRate: number | null;
+	readonly cashReconciled: boolean;
+	readonly openingValuationComplete: boolean;
+	readonly endingValuationComplete: boolean;
+	readonly missingQuoteInstruments: readonly number[];
 	readonly conservation: SevenTermConservationViewModel | null;
 }
 
@@ -93,9 +104,26 @@ function readEndingValuations(dto: AccountPerformanceSummaryDto): readonly Endin
 	const rows: EndingValuation[] = [];
 	for (const point of dto.ending_valuations) {
 		if (!point || !Number.isSafeInteger(point.instrument_id) || point.instrument_id <= 0) return null;
-		const { instrument_id: instrumentId, market_value: marketValue, close_date: date, close_price: price } = point;
+		const {
+			instrument_id: instrumentId,
+			market_value: marketValue,
+			close_date: date,
+			close_price: price,
+			cost_basis_value: costBasisValue = null,
+			reference_price: referencePrice = null,
+			reference_quote_date: referenceQuoteDate = null,
+			valuation_status: valuationStatus = date !== null && price !== null ? "valued" : "missing_quote",
+		} = point;
 		if (date === null && price === null) {
-			rows.push({ instrumentId, marketValue, quote: null });
+			rows.push({
+				instrumentId,
+				marketValue,
+				costBasisValue,
+				referencePrice,
+				referenceQuoteDate,
+				valuationStatus,
+				quote: null,
+			});
 		} else if (
 			typeof date === "string" &&
 			isValidIsoCalendarDate(date) &&
@@ -106,7 +134,15 @@ function readEndingValuations(dto: AccountPerformanceSummaryDto): readonly Endin
 			Number.isFinite(Number(price)) &&
 			Number(price) > 0
 		) {
-			rows.push({ instrumentId, marketValue, quote: { date, price } });
+			rows.push({
+				instrumentId,
+				marketValue,
+				costBasisValue,
+				referencePrice,
+				referenceQuoteDate,
+				valuationStatus,
+				quote: { date, price },
+			});
 		} else return null;
 	}
 	return rows;
@@ -130,18 +166,41 @@ function positionPricing(
 	const dates = new Set<string>();
 	let costCount = 0;
 	let total = 0n;
-	for (const { instrumentId, marketValue, quote } of prices) {
-		const value = readLedgerAmount(marketValue);
+	for (const { instrumentId, marketValue, costBasisValue, referencePrice, referenceQuoteDate, quote } of prices) {
 		const holding = positions.get(instrumentId);
-		if (!holding || labels.has(instrumentId) || !value || value.cents < 0n) return null;
-		if (quote && !matchesPositionValue(holding.quantity, quote.price, value.cents, accountCount)) return null;
-		if (!quote && (snapshot.valuation_complete || readLedgerAmount(holding.market_value)?.cents !== value.cents))
-			return null;
-		total += value.cents;
-		if (quote) dates.add(quote.date);
-		else costCount++;
-		const basis = quote ? `${quote.date} 收盘 ${quote.price}` : "缺价按成本占位";
-		labels.set(instrumentId, `${basis} · ${formatNonnegativeCents(value.cents)}`);
+		if (!holding || labels.has(instrumentId)) return null;
+		const value = marketValue !== null ? readLedgerAmount(marketValue) : null;
+		if (quote) {
+			if (!value || value.cents < 0n || !matchesPositionValue(holding.quantity, quote.price, value.cents, accountCount))
+				return null;
+			total += value.cents;
+			dates.add(quote.date);
+			labels.set(instrumentId, `${quote.date} 收盘 ${quote.price} · ${formatNonnegativeCents(value.cents)}`);
+		} else {
+			if (snapshot.valuation_complete) return null;
+			const fallbackCost =
+				costBasisValue !== null ? readLedgerAmount(costBasisValue) : readLedgerAmount(holding.market_value);
+			if (value && value.cents >= 0n) {
+				if (readLedgerAmount(holding.market_value)?.cents !== value.cents) return null;
+				total += value.cents;
+			} else if (fallbackCost && fallbackCost.cents >= 0n) {
+				total += fallbackCost.cents;
+			} else {
+				return null;
+			}
+			costCount++;
+			const refText =
+				referencePrice !== null
+					? ` · 参考价 ${referencePrice}${referenceQuoteDate ? `（${referenceQuoteDate}）` : ""}`
+					: "";
+			const costText =
+				costBasisValue !== null
+					? `成本 ${formatNonnegativeCents(readLedgerAmount(costBasisValue)?.cents ?? 0n)}`
+					: value !== null
+						? `成本占位 ${formatNonnegativeCents(value.cents)}`
+						: "缺价待核";
+			labels.set(instrumentId, `缺价待核 · ${costText}${refText}`);
+		}
 	}
 	if (total !== difference) return null;
 	const [date] = dates;
@@ -151,7 +210,7 @@ function positionPricing(
 			: dates.size > 1
 				? `${dates.size} 个收盘日，见持仓`
 				: "";
-	return { basis: [basis, costCount ? `${costCount} 只缺价按成本占位` : ""].filter(Boolean).join(" · "), labels };
+	return { basis: [basis, costCount ? `${costCount} 只缺价待核` : ""].filter(Boolean).join(" · "), labels };
 }
 
 export function manualEndingBalance(
@@ -160,7 +219,14 @@ export function manualEndingBalance(
 	manualCount: number,
 ) {
 	const conservation = summary?.conservation;
-	if (!summary || !conservation?.isReconciled || snapshot.positions.length === 0) return null;
+	if (
+		!summary ||
+		!conservation?.isReconciled ||
+		!conservation.openingValuationComplete ||
+		!conservation.endingValuationComplete ||
+		snapshot.positions.length === 0
+	)
+		return null;
 	const cash = readLedgerAmount(snapshot.cash.available);
 	const ending = readLedgerAmount(conservation.endingEquity.toFixed(2));
 	if (!cash || cash.cents < 0n || !ending || ending.cents < cash.cents) return null;
@@ -206,10 +272,15 @@ export function mapSevenTermConservationDtoToViewModel(
 		pretaxCashDividends.cents -
 		dividendAndWithholdingTaxes.cents -
 		tradingFeesAndCharges.cents;
+	const openingValuationComplete = dto.opening_valuation_complete ?? true;
+	const endingValuationComplete = dto.ending_valuation_complete ?? true;
+	const cashReconciled = dto.cash_reconciled ?? true;
+	const valuationComplete = openingValuationComplete && endingValuationComplete;
 	if (
 		expected !== expectedEndingEquity.cents ||
 		endingEquity.cents - expected !== residual.cents ||
-		dto.is_reconciled !== (residual.cents === 0n)
+		(valuationComplete && dto.is_reconciled !== (residual.cents === 0n)) ||
+		(!valuationComplete && dto.is_reconciled)
 	)
 		return null;
 	return {
@@ -226,6 +297,9 @@ export function mapSevenTermConservationDtoToViewModel(
 		expectedEndingEquity: expectedEndingEquity.amount,
 		residual: residual.amount,
 		isReconciled: dto.is_reconciled,
+		cashReconciled,
+		openingValuationComplete,
+		endingValuationComplete,
 		discrepancySources: dto.discrepancy_sources ?? [],
 	};
 }
@@ -233,6 +307,16 @@ export function mapSevenTermConservationDtoToViewModel(
 export function mapAccountPerformanceDtoToViewModel(
 	dto: AccountPerformanceSummaryDto,
 ): AccountPerformanceSummaryViewModel {
+	const raw = dto as AccountPerformanceSummaryDto & {
+		readonly cash_reconciled?: boolean;
+		readonly opening_valuation_complete?: boolean;
+		readonly ending_valuation_complete?: boolean;
+		readonly missing_quote_instruments?: readonly number[];
+	};
+	const conservation = mapSevenTermConservationDtoToViewModel(dto.conservation);
+	const openingValuationComplete = raw.opening_valuation_complete ?? conservation?.openingValuationComplete ?? true;
+	const endingValuationComplete = raw.ending_valuation_complete ?? conservation?.endingValuationComplete ?? true;
+	const cashReconciled = raw.cash_reconciled ?? conservation?.cashReconciled ?? true;
 	return {
 		accountId: dto.account_id,
 		accountKind: dto.account_kind,
@@ -245,7 +329,11 @@ export function mapAccountPerformanceDtoToViewModel(
 		ledgerHash: dto.ledger_hash,
 		twrRate: dto.twr_rate ?? null,
 		mwrXirrRate: dto.mwr_xirr_rate ?? null,
-		conservation: mapSevenTermConservationDtoToViewModel(dto.conservation),
+		cashReconciled,
+		openingValuationComplete,
+		endingValuationComplete,
+		missingQuoteInstruments: raw.missing_quote_instruments ?? [],
+		conservation,
 	};
 }
 
