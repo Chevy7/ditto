@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.services import lake_market_lookup
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
@@ -43,6 +42,11 @@ from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
     AppQueryError,
+)
+from ditto_application.queries.published_valuation import (
+    ValuationResolution,
+    resolve_calendar_valuation_date,
+    resolve_instrument_valuations,
 )
 
 __all__ = [
@@ -310,6 +314,56 @@ class AccountLedgerQuery:
             cash_flow=merged_cf,
         )
 
+    def _annotate_snapshot_valuation(
+        self,
+        model: AccountLedgerReadModel,
+        resolution: ValuationResolution | None,
+        *,
+        fallback_status: str = "calendar_unknown",
+        valuation_date: date | None = None,
+    ) -> AccountLedgerReadModel:
+        snap = model.snapshot
+        eff_date_iso = (
+            resolution.effective_quote_date.isoformat()
+            if (resolution is not None and resolution.effective_quote_date is not None)
+            else (valuation_date.isoformat() if valuation_date is not None else None)
+        )
+        annotated_positions = []
+        for pos in snap.positions:
+            mark = (
+                resolution.marks.get(int(pos.instrument_id))
+                if resolution is not None
+                else None
+            )
+            if mark is not None:
+                annotated_positions.append(
+                    replace(
+                        pos,
+                        quote_date=(
+                            mark.quote_date.isoformat()
+                            if mark.quote_date is not None
+                            else None
+                        ),
+                        valuation_status=mark.valuation_status,
+                        reference_price=mark.reference_price,
+                        reference_quote_date=(
+                            mark.reference_quote_date.isoformat()
+                            if mark.reference_quote_date is not None
+                            else None
+                        ),
+                    )
+                )
+            else:
+                annotated_positions.append(
+                    replace(pos, valuation_status=fallback_status)
+                )
+        annotated_snap = replace(
+            snap,
+            positions=tuple(annotated_positions),
+            valuation_date=eff_date_iso,
+        )
+        return replace(model, snapshot=annotated_snap)
+
     def get_for_display(
         self,
         *,
@@ -320,32 +374,82 @@ class AccountLedgerQuery:
         valuation_clock: QueryClock | None,
         historical_at: datetime | None = None,
     ) -> AccountLedgerReadModel:
-        """Use the same PIT marks as order checks only when requested."""
-        prices = None
+        """Use calendar-aware PIT marks only when valuation is requested."""
+        prices: Mapping[InstrumentId, Decimal] | None = None
+        resolution: ValuationResolution | None = None
+        val_date: date | None = None
         if valuation_clock is not None:
             if self._lake_query is None:
                 raise AppQueryError(
                     "ledger valuation source unavailable", code="VALUATION_UNAVAILABLE"
                 )
             generation = self._lake_query.latest_generation_id()
-            prices = lake_market_lookup.load_close_prices_on(
-                self._lake_query, valuation_clock
+            base_model = (
+                self.get_manual(
+                    account_id=account_id,
+                    as_of=as_of,
+                    recorded_through=recorded_through,
+                    historical_at=historical_at,
+                )
+                if kind == "manual"
+                else self.get_paper(
+                    account_id=account_id,
+                    as_of=as_of,
+                    recorded_through=recorded_through,
+                )
             )
-            require_lake_generation(self._lake_query.latest_generation_id(), generation)
-        if kind == "manual":
-            return self.get_manual(
+            held_iids = sorted(
+                {int(pos.instrument_id) for pos in base_model.snapshot.positions}
+            )
+            ref_store = self._lake_query.reference_store
+            if ref_store is None:
+                raise AppQueryError(
+                    "ledger valuation calendar unavailable",
+                    code="VALUATION_UNAVAILABLE",
+                )
+            val_date = resolve_calendar_valuation_date(ref_store, valuation_clock)
+            if val_date is None:
+                require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                )
+                prices = {}
+            else:
+                resolution = resolve_instrument_valuations(
+                    self._lake_query,
+                    ref_store,
+                    clock=valuation_clock,
+                    target_date=val_date,
+                    instrument_ids=held_iids,
+                    include_reference=True,
+                )
+                require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                )
+                prices = resolution.priced_map
+        model = (
+            self.get_manual(
                 account_id=account_id,
                 as_of=as_of,
                 recorded_through=recorded_through,
                 valuation_prices=prices,
                 historical_at=historical_at,
             )
-        return self.get_paper(
-            account_id=account_id,
-            as_of=as_of,
-            recorded_through=recorded_through,
-            valuation_prices=prices,
+            if kind == "manual"
+            else self.get_paper(
+                account_id=account_id,
+                as_of=as_of,
+                recorded_through=recorded_through,
+                valuation_prices=prices,
+            )
         )
+        if valuation_clock is not None:
+            return self._annotate_snapshot_valuation(
+                model,
+                resolution,
+                fallback_status="calendar_unknown",
+                valuation_date=val_date,
+            )
+        return model
 
     def get_manual(
         self,

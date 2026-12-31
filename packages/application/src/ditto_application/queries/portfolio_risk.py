@@ -18,14 +18,11 @@ from ditto_analysis.review_cockpit.factor_health import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
-    latest_series_value_on_or_before,
     load_adjusted_close_series,
     load_adv_20_cny_map,
-    load_close_prices_on,
     load_cne6_lite_market_panel,
     load_industry_map,
     load_market_cap_cny_map,
-    load_raw_close_series,
 )
 from ditto_features.panel.pipeline import (
     FactorEvaluationRequest,
@@ -96,6 +93,11 @@ from ditto_strategy.specs.store import StrategySpecStorePort
 from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries._lake_frames import shift_date_clamped
+from ditto_application.queries.published_valuation import (
+    load_calendar_close_series,
+    resolve_calendar_valuation_date,
+    resolve_instrument_valuations,
+)
 
 __all__ = [
     "AccountFundingState",
@@ -113,6 +115,7 @@ __all__ = [
 type RiskAccountState = Literal[
     "missing_account",
     "empty_positions",
+    "missing_valuation",
     "insufficient_history",
     "ready",
 ]
@@ -197,13 +200,13 @@ class PortfolioRiskOverviewView:
     phase: QueryPhase
     lake_generation_id: int
     as_of_date: date
-    total_equity: float
+    total_equity: float | None
     cash_weight: float | None
     position_count: int
-    top1_weight: float
-    top3_weight: float
-    top5_weight: float
-    hhi: float
+    top1_weight: float | None
+    top3_weight: float | None
+    top5_weight: float | None
+    hhi: float | None
     max_drawdown_rate: float | None
     annualized_volatility_rate: float | None
     var_95_daily_rate: float | None
@@ -223,6 +226,9 @@ class PortfolioRiskOverviewView:
     ledger_event_count: int = 0
     ledger_hash: str = ""
     realized_drawdown_min_days: int = 20
+    missing_price_instruments: tuple[int, ...] = ()
+    unclassified_industry_count: int = 0
+    unclassified_industry_weight: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,7 +471,28 @@ class PortfolioRiskOverviewQueryService:
         )
         ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
         factor_health = self._compute_active_factor_health(resolved_clock)
-        val_prices = load_close_prices_on(self._lake_query, resolved_clock)
+        _, base_snap, _ = self._resolve_target_snapshot(
+            account_id=account_id,
+            consolidated_manual=consolidated_manual,
+            as_of_date=ledger_cutoff,
+            val_prices={},
+        )
+        val_prices: dict[InstrumentId, Decimal] = {}
+        if base_snap is not None and base_snap.positions:
+            held_iids = sorted({int(p.instrument_id) for p in base_snap.positions})
+            val_date = resolve_calendar_valuation_date(
+                self._reference_store, resolved_clock
+            )
+            if val_date is not None:
+                val_res = resolve_instrument_valuations(
+                    self._lake_query,
+                    self._reference_store,
+                    clock=resolved_clock,
+                    target_date=val_date,
+                    instrument_ids=held_iids,
+                    include_reference=True,
+                )
+                val_prices = val_res.priced_map
         resolved_id, snap, account_streams = self._resolve_target_snapshot(
             account_id=account_id,
             consolidated_manual=consolidated_manual,
@@ -483,13 +510,13 @@ class PortfolioRiskOverviewQueryService:
                 account_state="missing_account",
                 is_valuation_complete=False,
                 as_of_date=as_of_date,
-                total_equity=0.0,
+                total_equity=None,
                 cash_weight=None,
                 position_count=0,
-                top1_weight=0.0,
-                top3_weight=0.0,
-                top5_weight=0.0,
-                hhi=0.0,
+                top1_weight=None,
+                top3_weight=None,
+                top5_weight=None,
+                hhi=None,
                 max_drawdown_rate=None,
                 annualized_volatility_rate=None,
                 var_95_daily_rate=None,
@@ -508,7 +535,6 @@ class PortfolioRiskOverviewQueryService:
                 factor_health=factor_health,
             )
 
-        total_equity = float(snap.total_value)
         available_cash_dec = snap.cash.available.quantize(Decimal("0.01"))
         funding_state: AccountFundingState = (
             "funded_positive_cash"
@@ -517,9 +543,69 @@ class PortfolioRiskOverviewQueryService:
         )
         all_stream_events = sum(len(evs) for _, evs in account_streams)
         ledger_hash_val = snap.ledger_hash
+        realized_dd = (
+            self._compute_consolidated_realized_drawdown(
+                account_streams=account_streams,
+                clock=resolved_clock,
+            )
+            if len(account_streams) > 1
+            else self._compute_realized_account_drawdown(
+                account=account_streams[0][0],
+                events=account_streams[0][1],
+                clock=resolved_clock,
+            )
+        )
+        if snap.positions and not snap.valuation_complete:
+            missing_iids = tuple(int(iid) for iid in snap.missing_price_instruments)
+            return PortfolioRiskOverviewView(
+                phase=resolved_clock.phase,
+                lake_generation_id=require_lake_generation(
+                    self._lake_query.latest_generation_id(), generation
+                ),
+                account_id=resolved_id,
+                account_state="missing_valuation",
+                is_valuation_complete=False,
+                as_of_date=as_of_date,
+                total_equity=None,
+                cash_weight=None,
+                position_count=len(snap.positions),
+                top1_weight=None,
+                top3_weight=None,
+                top5_weight=None,
+                hhi=None,
+                max_drawdown_rate=None,
+                annualized_volatility_rate=None,
+                var_95_daily_rate=None,
+                realized_account_max_drawdown_rate=realized_dd.max_drawdown_rate,
+                realized_account_observation_days=realized_dd.observation_days,
+                current_holdings_simulated_120d_risk=SimulatedHoldingsRiskView(
+                    label=_SIMULATED_RISK_LABEL,
+                    window_days=_SIMULATED_WINDOW_DAYS,
+                    sample_days=0,
+                    max_drawdown_rate=None,
+                    annualized_volatility_rate=None,
+                    var_95_daily_rate=None,
+                ),
+                industry_exposures=(),
+                market_cap_exposures=(),
+                factor_health=factor_health,
+                kill_switch_decision=None,
+                funding_state=funding_state,
+                available_cash_cny=float(available_cash_dec),
+                ledger_event_count=all_stream_events,
+                ledger_hash=ledger_hash_val,
+                realized_drawdown_min_days=realized_dd.min_observation_days,
+                missing_price_instruments=missing_iids,
+                unclassified_industry_count=0,
+                unclassified_industry_weight=None,
+            )
+
+        total_equity = float(snap.total_value)
         cash_weight: float | None = None
         risk_positions: list[PositionRiskInput] = []
         weights_by_iid: dict[int, float] = {}
+        unclassified_count = 0
+        unclassified_mv = 0.0
 
         ind_map = load_industry_map(self._lake_query, resolved_clock)
         mv_map = load_market_cap_cny_map(self._lake_query, resolved_clock)
@@ -534,33 +620,31 @@ class PortfolioRiskOverviewQueryService:
                     if cap_cny is not None
                     else "未分类市值"
                 )
+                ind_label = ind_map.get(iid, "Unclassified")
+                if not ind_label or ind_label == "Unclassified":
+                    ind_label = "Unclassified"
+                    unclassified_count += 1
+                    unclassified_mv += mv
                 risk_positions.append(
                     PositionRiskInput(
                         instrument_id=iid,
                         market_value=mv,
-                        industry=ind_map.get(iid, "Unclassified"),
+                        industry=ind_label,
                         market_cap_bucket=cap_bucket,
                     )
                 )
                 weights_by_iid[iid] = mv / total_equity
 
+        unclassified_weight = (
+            round(unclassified_mv / total_equity, 4)
+            if (total_equity > _EPS and snap.positions)
+            else None
+        )
         concentration = compute_portfolio_concentration(
             risk_positions, total_equity=total_equity
         )
         ind_bars, cap_bars = compute_exposure_bars(
             risk_positions, total_equity=total_equity
-        )
-        realized_dd = (
-            self._compute_consolidated_realized_drawdown(
-                account_streams=account_streams,
-                clock=resolved_clock,
-            )
-            if len(account_streams) > 1
-            else self._compute_realized_account_drawdown(
-                account=account_streams[0][0],
-                events=account_streams[0][1],
-                clock=resolved_clock,
-            )
         )
         sessions = (
             self._risk_sessions(resolved_clock, _SIMULATED_WINDOW_DAYS)
@@ -592,9 +676,9 @@ class PortfolioRiskOverviewQueryService:
         )
 
         account_state: RiskAccountState
-        if not weights_by_iid:
+        if not snap.positions:
             account_state = "empty_positions"
-        elif tail.max_drawdown_rate is None:
+        elif realized_dd.max_drawdown_rate is None and tail.max_drawdown_rate is None:
             account_state = "insufficient_history"
         else:
             account_state = "ready"
@@ -702,6 +786,9 @@ class PortfolioRiskOverviewQueryService:
             ledger_event_count=all_stream_events,
             ledger_hash=ledger_hash_val,
             realized_drawdown_min_days=realized_dd.min_observation_days,
+            missing_price_instruments=(),
+            unclassified_industry_count=unclassified_count,
+            unclassified_industry_weight=unclassified_weight,
         )
 
     def recompute_scenario_risk(
@@ -717,7 +804,27 @@ class PortfolioRiskOverviewQueryService:
             self._lake_query.latest_generation_id(), expected_lake_generation_id
         )
         ledger_cutoff = self._ledger_cutoff_date(resolved_clock)
-        val_prices = load_close_prices_on(self._lake_query, resolved_clock)
+        _, base_snap, _ = self._resolve_target_snapshot(
+            account_id=request.account_id,
+            consolidated_manual=False,
+            as_of_date=ledger_cutoff,
+            val_prices={},
+        )
+        val_prices: dict[InstrumentId, Decimal] = {}
+        if base_snap is not None and base_snap.positions:
+            held_iids = sorted({int(p.instrument_id) for p in base_snap.positions})
+            val_date = resolve_calendar_valuation_date(
+                self._reference_store, resolved_clock
+            )
+            if val_date is not None:
+                val_prices = resolve_instrument_valuations(
+                    self._lake_query,
+                    self._reference_store,
+                    clock=resolved_clock,
+                    target_date=val_date,
+                    instrument_ids=held_iids,
+                    include_reference=False,
+                ).priced_map
         resolved_id, snap, _streams = self._resolve_target_snapshot(
             account_id=request.account_id,
             consolidated_manual=False,
@@ -1307,30 +1414,28 @@ class PortfolioRiskOverviewQueryService:
         held_iids = sorted(
             {int(e.instrument_id) for e in effective if e.instrument_id is not None}
         )
-        raw_closes = (
-            load_raw_close_series(
-                self._lake_query,
-                instrument_ids=held_iids,
-                start_date=shift_date_clamped(inception, -10),
-                clock=clock,
-            )
-            if held_iids
-            else {}
+        val_series = load_calendar_close_series(
+            self._lake_query,
+            self._reference_store,
+            clock=clock,
+            start_date=inception,
+            end_date=as_of_date,
+            instrument_ids=held_iids,
         )
         flow_by_day, pos_by_day = _aggregate_external_flows_by_day(effective)
         points: list[AccountEquityPoint] = []
         for day in val_dates:
-            day_prices: dict[InstrumentId, Decimal] = {}
-            for iid in held_iids:
-                px = latest_series_value_on_or_before(raw_closes.get(iid, ()), day)
-                if px is not None:
-                    day_prices[InstrumentId(iid)] = px
+            day_prices = val_series.prices_on(
+                day, instrument_ids=held_iids, include_reference=False
+            ).priced_map
             snap_d = self._rebuilder.rebuild(
                 account=account,
                 events=visible,
                 as_of=day.isoformat(),
                 valuation_prices=day_prices,
             )
+            if not snap_d.valuation_complete:
+                continue
             points.append(
                 AccountEquityPoint(
                     trade_date=day,
@@ -1381,26 +1486,23 @@ class PortfolioRiskOverviewQueryService:
         held_iids = sorted(
             {int(e.instrument_id) for e in all_effective if e.instrument_id is not None}
         )
-        raw_closes = (
-            load_raw_close_series(
-                self._lake_query,
-                instrument_ids=held_iids,
-                start_date=shift_date_clamped(inception, -10),
-                clock=clock,
-            )
-            if held_iids
-            else {}
+        val_series = load_calendar_close_series(
+            self._lake_query,
+            self._reference_store,
+            clock=clock,
+            start_date=inception,
+            end_date=as_of_date,
+            instrument_ids=held_iids,
         )
         flow_by_day, pos_by_day = _aggregate_external_flows_by_day(tuple(all_effective))
         points: list[AccountEquityPoint] = []
         for day in val_dates:
-            day_prices: dict[InstrumentId, Decimal] = {}
-            for iid in held_iids:
-                px = latest_series_value_on_or_before(raw_closes.get(iid, ()), day)
-                if px is not None:
-                    day_prices[InstrumentId(iid)] = px
+            day_prices = val_series.prices_on(
+                day, instrument_ids=held_iids, include_reference=False
+            ).priced_map
             day_iso = day.isoformat()
             total_eq = 0.0
+            all_complete = True
             for acct, vis, _ in visible_streams:
                 snap_d = self._rebuilder.rebuild(
                     account=acct,
@@ -1408,7 +1510,12 @@ class PortfolioRiskOverviewQueryService:
                     as_of=day_iso,
                     valuation_prices=day_prices,
                 )
+                if not snap_d.valuation_complete:
+                    all_complete = False
+                    break
                 total_eq += float(snap_d.total_value)
+            if not all_complete:
+                continue
             points.append(
                 AccountEquityPoint(
                     trade_date=day,

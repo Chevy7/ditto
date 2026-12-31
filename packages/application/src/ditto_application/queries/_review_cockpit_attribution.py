@@ -49,6 +49,7 @@ from ditto_portfolio.ledger_capital import LedgerMovement
 from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
 from ditto_application.queries._lake_frames import shift_date_clamped
+from ditto_application.queries.published_valuation import CalendarCloseSeries
 
 __all__ = [
     "ATTRIBUTION_EPS",
@@ -161,6 +162,7 @@ class BrinsonAssemblyContext:
     start_date: date
     end_date: date
     benchmark_index_code: str
+    valuation_series: CalendarCloseSeries | None = None
 
     def movements_between(
         self, previous: date, current: date

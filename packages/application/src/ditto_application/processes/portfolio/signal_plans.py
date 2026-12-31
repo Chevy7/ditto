@@ -23,6 +23,7 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.errors import SignalPlanConflictError
 from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoStorePort
+from ditto_kernel.identity import InstrumentId
 from ditto_kernel.microstructure import resolve_instrument_microstructure
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
@@ -1429,7 +1430,26 @@ class SignalBatchSimulationService:
         settlement_as_of = (
             as_of_date.isoformat() if as_of_date else max(e.trade_date for e in events)
         )
-        val_prices = load_close_prices_on(self._lake_query, clock) if clock else {}
+        val_prices: dict[InstrumentId, Decimal] = {}
+        if clock is not None:
+            target_d = clock.as_of_date
+            try:
+                if clock.phase == PRE_OPEN:
+                    eff_day: date | None = self._reference_store.prev_trading_day(
+                        target_d
+                    )
+                elif self._reference_store.is_trading_day(target_d):
+                    eff_day = target_d
+                else:
+                    eff_day = self._reference_store.prev_trading_day(target_d)
+            except LookupError:
+                eff_day = None
+            if eff_day is not None:
+                val_prices = load_close_prices_on(
+                    self._lake_query,
+                    QueryClock.post_close(eff_day),
+                    lookback_days=0,
+                )
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,

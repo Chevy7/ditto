@@ -124,6 +124,10 @@ class PortfolioPositionSnapshot:
     realized_pnl: Decimal
     unrealized_pnl: Decimal
     total_fees: Decimal
+    quote_date: str | None = None
+    valuation_status: str | None = None
+    reference_price: Decimal | None = None
+    reference_quote_date: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -143,6 +147,8 @@ class PortfolioSnapshot:
     event_count: int
     ledger_hash: str
     valuation_complete: bool
+    valuation_date: str | None = None
+    missing_price_instruments: tuple[InstrumentId, ...] = ()
 
     def position(self, instrument_id: InstrumentId) -> PortfolioPositionSnapshot:
         """Return one projected holding or fail closed."""
@@ -216,14 +222,19 @@ class AccountLedgerRebuilder:
         self._validate_stream(account, retained)
         projection = self._project(retained, as_of)
         prices = valuation_prices or {}
-        valuation_complete = all(
-            instrument_id in prices for instrument_id in projection.positions
+        missing_price_instruments = tuple(
+            sorted(
+                (iid for iid in projection.positions if iid not in prices),
+                key=int,
+            )
         )
+        valuation_complete = len(missing_price_instruments) == 0
         projected_positions: list[PortfolioPositionSnapshot] = []
         for instrument_id, state in sorted(
             projection.positions.items(),
             key=lambda item: int(item[0]),
         ):
+            has_mark = instrument_id in prices
             last_price = _price(prices.get(instrument_id, state.average_cost))
             market_value = _money(last_price * state.quantity)
             unrealized = _money((last_price - state.average_cost) * state.quantity)
@@ -238,6 +249,11 @@ class AccountLedgerRebuilder:
                     realized_pnl=_money(state.realized_pnl),
                     unrealized_pnl=unrealized,
                     total_fees=_money(state.total_fees),
+                    valuation_status=(
+                        "missing_quote"
+                        if valuation_prices is not None and not has_mark
+                        else None
+                    ),
                 )
             )
         positions_tuple = tuple(projected_positions)
@@ -265,6 +281,7 @@ class AccountLedgerRebuilder:
             event_count=len(retained),
             ledger_hash=_ledger_hash(retained),
             valuation_complete=valuation_complete,
+            missing_price_instruments=missing_price_instruments,
         )
 
     def validate_append(
@@ -744,6 +761,36 @@ class _MergedPositionAcc:
     unrealized_pnl: Decimal = _ZERO
     total_fees: Decimal = _ZERO
     last_price: Decimal = _ZERO
+    quote_date: str | None = None
+    valuation_status: str | None = None
+    reference_price: Decimal | None = None
+    reference_quote_date: str | None = None
+
+
+def _accumulate_position(
+    by_instrument: dict[InstrumentId, _MergedPositionAcc],
+    pos: PortfolioPositionSnapshot,
+) -> None:
+    acc = by_instrument.get(pos.instrument_id)
+    if acc is None:
+        acc = _MergedPositionAcc()
+        by_instrument[pos.instrument_id] = acc
+    acc.quantity = _quantity(acc.quantity + pos.quantity)
+    acc.available_quantity = _quantity(acc.available_quantity + pos.available_quantity)
+    acc.cost_total += pos.average_cost * pos.quantity
+    acc.market_value = _money(acc.market_value + pos.market_value)
+    acc.realized_pnl = _money(acc.realized_pnl + pos.realized_pnl)
+    acc.unrealized_pnl = _money(acc.unrealized_pnl + pos.unrealized_pnl)
+    acc.total_fees = _money(acc.total_fees + pos.total_fees)
+    acc.last_price = pos.last_price
+    if pos.quote_date is not None:
+        acc.quote_date = pos.quote_date
+    if pos.valuation_status is not None:
+        acc.valuation_status = pos.valuation_status
+    if pos.reference_price is not None:
+        acc.reference_price = pos.reference_price
+    if pos.reference_quote_date is not None:
+        acc.reference_quote_date = pos.reference_quote_date
 
 
 def consolidate_portfolio_snapshots(
@@ -774,6 +821,8 @@ def consolidate_portfolio_snapshots(
     total_fees = _ZERO
     event_count = 0
     valuation_complete = True
+    missing_price_set: set[InstrumentId] = set()
+    val_dates: set[str] = set()
     by_instrument: dict[InstrumentId, _MergedPositionAcc] = {}
 
     for snap in ordered:
@@ -784,21 +833,11 @@ def consolidate_portfolio_snapshots(
         total_fees = _money(total_fees + snap.total_fees)
         event_count += snap.event_count
         valuation_complete = valuation_complete and snap.valuation_complete
+        missing_price_set.update(snap.missing_price_instruments)
+        if snap.valuation_date is not None:
+            val_dates.add(snap.valuation_date)
         for pos in snap.positions:
-            acc = by_instrument.get(pos.instrument_id)
-            if acc is None:
-                acc = _MergedPositionAcc()
-                by_instrument[pos.instrument_id] = acc
-            acc.quantity = _quantity(acc.quantity + pos.quantity)
-            acc.available_quantity = _quantity(
-                acc.available_quantity + pos.available_quantity
-            )
-            acc.cost_total += pos.average_cost * pos.quantity
-            acc.market_value = _money(acc.market_value + pos.market_value)
-            acc.realized_pnl = _money(acc.realized_pnl + pos.realized_pnl)
-            acc.unrealized_pnl = _money(acc.unrealized_pnl + pos.unrealized_pnl)
-            acc.total_fees = _money(acc.total_fees + pos.total_fees)
-            acc.last_price = pos.last_price
+            _accumulate_position(by_instrument, pos)
 
     merged_positions: list[PortfolioPositionSnapshot] = []
     for iid, acc in sorted(by_instrument.items(), key=lambda item: int(item[0])):
@@ -821,6 +860,10 @@ def consolidate_portfolio_snapshots(
                 realized_pnl=acc.realized_pnl,
                 unrealized_pnl=acc.unrealized_pnl,
                 total_fees=acc.total_fees,
+                quote_date=acc.quote_date,
+                valuation_status=acc.valuation_status,
+                reference_price=acc.reference_price,
+                reference_quote_date=acc.reference_quote_date,
             )
         )
 
@@ -853,6 +896,8 @@ def consolidate_portfolio_snapshots(
         event_count=event_count,
         ledger_hash=composite_hash,
         valuation_complete=valuation_complete,
+        valuation_date=(next(iter(val_dates)) if len(val_dates) == 1 else None),
+        missing_price_instruments=tuple(sorted(missing_price_set, key=int)),
     )
 
 

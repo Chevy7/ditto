@@ -335,18 +335,30 @@ def build_multi_period_brinson_inputs(
     cash_proxy_days = 0
     carried_days = 0
     for prev_d, curr_d in pairs:
+        if ctx.valuation_series is not None:
+            open_prices = ctx.valuation_series.prices_on(
+                prev_d, instrument_ids=acct_iids, include_reference=False
+            ).priced_map
+            end_prices = ctx.valuation_series.prices_on(
+                curr_d, instrument_ids=acct_iids, include_reference=False
+            ).priced_map
+        else:
+            open_prices = prices_on_day(raw_closes, acct_iids, prev_d)
+            end_prices = prices_on_day(raw_closes, acct_iids, curr_d)
         open_snap = ctx.rebuilder.rebuild(
             account=ctx.account,
             events=ctx.visible_events,
             as_of=prev_d.isoformat(),
-            valuation_prices=prices_on_day(raw_closes, acct_iids, prev_d),
+            valuation_prices=open_prices,
         )
         end_snap = ctx.rebuilder.rebuild(
             account=ctx.account,
             events=ctx.visible_events,
             as_of=curr_d.isoformat(),
-            valuation_prices=prices_on_day(raw_closes, acct_iids, curr_d),
+            valuation_prices=end_prices,
         )
+        if not open_snap.valuation_complete or not end_snap.valuation_complete:
+            continue
         day_events = ctx.movements_between(prev_d, curr_d)
         p_buckets = _build_day_portfolio_buckets(
             open_snap=open_snap,

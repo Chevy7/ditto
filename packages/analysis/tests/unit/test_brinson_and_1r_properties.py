@@ -249,6 +249,7 @@ def test_trade_replay_1r_denominator_conservation_and_pit_future_isolation(
         assert m_base.mae_r is not None
         assert m_base.mfe_r is not None
         assert m_base.realized_r is not None
+        assert m_base.net_pnl is not None
         assert m_base.mae_r <= 1e-12
         assert m_base.mfe_r >= -1e-12
         assert math.isclose(

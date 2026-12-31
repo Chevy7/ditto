@@ -18,10 +18,7 @@ from ditto_data.lake.lineage import (
     merge_data_lineage_summaries,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.services.lake_market_lookup import (
-    load_close_prices_on,
-    load_industry_map,
-)
+from ditto_data.services.lake_market_lookup import load_industry_map
 from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
 from ditto_features.panel.strategy_dependencies import (
     extract_strategy_ast_datasets,
@@ -51,6 +48,10 @@ from ditto_strategy.specs.store import (
 
 from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.published_valuation import (
+    resolve_calendar_valuation_date,
+    resolve_instrument_valuations,
+)
 
 __all__ = [
     "SignalsQueryFacade",
@@ -554,7 +555,26 @@ class SignalsQueryFacade:
                 )
             )
             clock = QueryClock(as_of_date=request.as_of_date, phase=request.phase)
-            val_prices = load_close_prices_on(self._lake_query, clock)
+            base_snap = self._rebuilder.rebuild(
+                account=account,
+                events=events,
+                as_of=cutoff_iso,
+                valuation_prices={},
+            )
+            held_iids = sorted({int(p.instrument_id) for p in base_snap.positions})
+            val_date = resolve_calendar_valuation_date(self._reference_store, clock)
+            val_prices = (
+                resolve_instrument_valuations(
+                    self._lake_query,
+                    self._reference_store,
+                    clock=clock,
+                    target_date=val_date,
+                    instrument_ids=held_iids,
+                    include_reference=False,
+                ).priced_map
+                if (held_iids and val_date is not None)
+                else {}
+            )
             snap = self._rebuilder.rebuild(
                 account=account,
                 events=events,
@@ -652,7 +672,26 @@ class SignalsQueryFacade:
             if clock.phase == "PRE_OPEN"
             else clock.as_of_date
         )
-        val_prices = load_close_prices_on(self._lake_query, clock)
+        base_snap = self._rebuilder.rebuild(
+            account=account,
+            events=events,
+            as_of=as_of.isoformat(),
+            valuation_prices={},
+        )
+        held_iids = sorted({int(p.instrument_id) for p in base_snap.positions})
+        val_date = resolve_calendar_valuation_date(self._reference_store, clock)
+        val_prices = (
+            resolve_instrument_valuations(
+                self._lake_query,
+                self._reference_store,
+                clock=clock,
+                target_date=val_date,
+                instrument_ids=held_iids,
+                include_reference=False,
+            ).priced_map
+            if (held_iids and val_date is not None)
+            else {}
+        )
         snap = self._rebuilder.rebuild(
             account=account,
             events=events,
