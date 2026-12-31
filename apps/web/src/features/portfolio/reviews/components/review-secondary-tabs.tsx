@@ -69,6 +69,19 @@ export function ReviewTcaTab({
 		});
 	}, [matchedRows]);
 
+	const slippageCases = useMemo(
+		() =>
+			(matchedRows ?? [])
+				.flatMap((trade) => {
+					const bps = trade.timing_vs_vwap_bps;
+					if (trade.vwap_caliber === "unavailable" || trade.day_vwap == null || trade.day_vwap <= 0) return [];
+					return bps != null && Number.isFinite(bps) ? [{ trade, bps }] : [];
+				})
+				.sort((a, b) => Math.abs(b.bps) - Math.abs(a.bps))
+				.slice(0, 6),
+		[matchedRows],
+	);
+
 	if (status === "pending")
 		return (
 			<p role="status" className="p-4 text-xs text-(--text-secondary)">
@@ -129,29 +142,34 @@ export function ReviewTcaTab({
 
 			<section aria-label="极端滑点与追高个案" className="space-y-2 p-4 text-xs">
 				<h2 className="ditto-sec-title text-(--text-primary)">极端滑点个案（按偏离 VWAP 排序）</h2>
-				{(matchedRows ?? []).length === 0 ? (
-					<p className="text-(--text-tertiary)">暂无可排序的极端滑点记录。</p>
+				{slippageCases.length === 0 ? (
+					<p className="text-(--text-tertiary)">
+						{matchedRows?.length ? "所选成交缺少有效的 VWAP 偏离值，无法排序。" : "暂无可排序的极端滑点记录。"}
+					</p>
 				) : (
 					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
-						{[...(matchedRows ?? [])]
-							.sort((a, b) => Math.abs(b.timing_vs_vwap_bps ?? 0) - Math.abs(a.timing_vs_vwap_bps ?? 0))
-							.slice(0, 6)
-							.map((tr) => (
-								<li key={tr.trade_id}>
-									<button
-										type="button"
-										onClick={(event) => onSelectTrade5m(tr.trade_id, event.currentTarget)}
-										className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
-									>
-										<span className="truncate font-data text-(--text-primary)">
-											{tr.ticker} {tr.name} · {tr.executed_at ?? tr.trade_date}
+						{slippageCases.map(({ trade, bps }) => (
+							<li key={trade.trade_id}>
+								<button
+									type="button"
+									onClick={(event) => onSelectTrade5m(trade.trade_id, event.currentTarget)}
+									className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
+								>
+									<span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-(--text-primary)">
+										<span className="font-data wrap-anywhere">
+											{trade.ticker} {trade.name} · {trade.side === "buy" ? "买入" : "卖出"}
 										</span>
-										<span className="shrink-0 font-tabular text-(--text-secondary)">
-											{tr.timing_vs_vwap_bps != null ? `${tr.timing_vs_vwap_bps.toFixed(1)} bps` : "—"}
+										<span className="font-data text-(--text-secondary)">
+											<span className="whitespace-nowrap">{trade.trade_date}</span>{" "}
+											{trade.has_exact_timestamp && trade.executed_at ? trade.executed_at : "缺时刻"}
 										</span>
-									</button>
-								</li>
-							))}
+									</span>
+									<span className="shrink-0 font-tabular whitespace-nowrap text-(--text-secondary)">
+										{bps.toFixed(1)} bps
+									</span>
+								</button>
+							</li>
+						))}
 					</ul>
 				)}
 			</section>

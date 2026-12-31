@@ -1097,6 +1097,40 @@ describe("ChartCockpit 导出", () => {
 		expect(URL.revokeObjectURL).toHaveBeenCalled();
 	});
 
+	it("bounds CSV filenames by UTF-8 bytes without dropping distinctions or shortening the snapshot", async () => {
+		const names: string[] = [];
+		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+			names.push(this.download);
+		});
+		const user = userEvent.setup();
+		const prefix = `strategy-v3-nav-核心质量动量${"沪深".repeat(50)}`;
+		try {
+			for (const [index, suffix] of ["track1", "track2", "track1"].entries()) {
+				const chartId = prefix + suffix;
+				const identity = { dataSourceName: "工作室", snapshotId: chartId };
+				const view = renderCockpit({ chartId, identity });
+				await user.click(screen.getByTestId(`chart-export-csv-${chartId}`));
+				await vi.waitFor(() => expect(names).toHaveLength(index + 1));
+				const blob = vi.mocked(URL.createObjectURL).mock.calls[index]?.[0];
+				if (!(blob instanceof Blob)) throw new Error("CSV download missing");
+				expect(await blob.text()).toContain(chartId);
+				view.unmount();
+			}
+			for (const name of names) {
+				expect(new TextEncoder().encode(name).byteLength).toBeLessThanOrEqual(200);
+				expect(name).toMatch(/^strategy-v3-nav-核心质量动量[^:\uFFFD]+\.csv$/u);
+			}
+			expect(names[0]).not.toBe(names[1]);
+			expect(names[0]).toBe(names[2]);
+
+			renderCockpit({ exportName: "backtest-multi-run-compare" });
+			await user.click(screen.getByTestId("chart-export-csv-spec-close"));
+			expect(names[3]).toBe("backtest-multi-run-compare.csv");
+		} finally {
+			click.mockRestore();
+		}
+	});
+
 	it("checks current permission before exporting CSV or PNG", async () => {
 		const beforeExport = vi.fn(async () => false);
 		renderCockpit({ beforeExport });
@@ -1157,9 +1191,11 @@ describe("ChartCockpit 导出", () => {
 		const toBlob = vi.fn((callback: (blob: Blob | null) => void) => {
 			callback(new Blob(["png"], { type: "image/png" }));
 		});
+		let download: HTMLAnchorElement | undefined;
 		const createElement = document.createElement.bind(document);
 		vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
 			const element = createElement(tagName);
+			if (element instanceof HTMLAnchorElement) download = element;
 			if (tagName === "canvas") {
 				const canvas = element as HTMLCanvasElement;
 				canvas.getContext = (() => contextStub) as unknown as HTMLCanvasElement["getContext"];
@@ -1169,10 +1205,15 @@ describe("ChartCockpit 导出", () => {
 		});
 		try {
 			const longRunIds = Array.from({ length: 8 }, () => `research-run-${"a".repeat(64)}`).join(" · ");
-			renderCockpit({ identity: { dataSourceName: longRunIds, snapshotId: null } });
+			renderCockpit({
+				exportName: `comparison:${longRunIds}`,
+				identity: { dataSourceName: longRunIds, snapshotId: null },
+			});
 			const user = userEvent.setup();
 			await user.click(screen.getByTestId("chart-export-png-spec-close"));
 			expect(toBlob).toHaveBeenCalledTimes(1);
+			await vi.waitFor(() => expect(download?.download).toMatch(/^comparison_[^:]+\.png$/u));
+			expect(new TextEncoder().encode(download?.download).byteLength).toBeLessThanOrEqual(200);
 			const drawn = contextStub.fillText.mock.calls.map((call) => call[0] as string);
 			// 超宽身份换行成多行，且每行都在可用宽度内（不再被右缘裁掉）
 			expect(drawn.length).toBeGreaterThan(2);

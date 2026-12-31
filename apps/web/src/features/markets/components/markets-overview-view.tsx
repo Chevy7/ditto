@@ -9,7 +9,7 @@ import { describeApiError } from "@/lib/api-error-text";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import type { MarketContext } from "../api/market-evidence";
 import { ETF_BUCKET_LABELS } from "../api/markets";
-import { useEtfRotation, useIndustryHeatmap, useMacroOverview } from "../hooks/use-markets";
+import { useMarketOverviewQueries } from "../hooks/use-markets";
 import { compareAssetPrices } from "../model/cross-asset-prices";
 import { buildVerdict, erpObservations, marketObservations, overviewEtfs } from "../model/market-observations";
 import type { MarketsViewMode } from "./market-view-contracts";
@@ -62,9 +62,7 @@ function OverviewFailure({
 }
 
 export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart }: MarketsOverviewViewProps) {
-	const macroQuery = useMacroOverview(10);
-	const industryQuery = useIndustryHeatmap("overview");
-	const etfQuery = useEtfRotation("overview");
+	const { hasClock, macroQuery, industryQuery, etfQuery } = useMarketOverviewQueries(10);
 
 	const currentIndustry = industryQuery.isError ? undefined : industryQuery.data;
 	const currentEtf = etfQuery.isError ? undefined : etfQuery.data;
@@ -98,7 +96,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 		};
 	}, [macroQuery.data]);
 
-	if (!macroQuery.isEnabled) {
+	if (!hasClock) {
 		return (
 			<div data-testid="markets-overview-view" className="flex min-h-0 flex-1 flex-col bg-(--surface-panel-base)">
 				<p role="status">等待业务时钟 · 暂停读取市场总览</p>
@@ -207,7 +205,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 							<h2 className="text-sm font-semibold text-(--text-primary)">跨资产归一走势</h2>
 							<p className="text-sm text-(--text-tertiary)">
 								{crossAssetSeries?.subtitle ??
-									(macroQuery.isLoading
+									(macroQuery.isPending
 										? "等待宏观序列加载"
 										: macroQuery.isError
 											? "跨资产行情待核"
@@ -222,7 +220,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						</Button>
 					</div>
 					<OverviewFailure name="宏观总览" query={macroQuery} />
-					{macroQuery.isLoading ? (
+					{macroQuery.isPending ? (
 						<LoadingSkeleton variant="chart" />
 					) : macroQuery.isError && !macroQuery.data ? null : crossAssetSeries ? (
 						<MacroMiniChart
@@ -253,7 +251,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						</Button>
 					</div>
 					<OverviewFailure name="ETF 轮动" query={etfQuery} />
-					{etfQuery.isLoading ? (
+					{etfQuery.isPending ? (
 						<LoadingSkeleton variant="table" />
 					) : etfQuery.isError && !etfQuery.data ? null : topEtfs.length === 0 ? (
 						<p className="py-8 text-center text-sm text-(--text-tertiary)">暂无 ETF 轮动数据。</p>
@@ -348,7 +346,7 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 					</Button>
 				</div>
 				<OverviewFailure name="行业热力图" query={industryQuery} />
-				{industryQuery.isLoading ? (
+				{industryQuery.isPending ? (
 					<LoadingSkeleton variant="table" />
 				) : industryQuery.isError && !industryQuery.data ? null : sortedIndustries.length === 0 ? (
 					<p className="py-4 text-center text-xs text-(--text-tertiary)">暂无申万行业热力数据。</p>

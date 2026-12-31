@@ -26,6 +26,74 @@ const LazyMarkdownReportModal = lazy(() =>
 	import("./review-markdown-report-modal").then((module) => ({ default: module.ReviewMarkdownReportModal })),
 );
 
+interface ReplaySelection {
+	readonly accountKind: "manual" | "paper";
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly historical: boolean;
+	readonly trade: TradeReplayMetricsResponse;
+	readonly sample: Omit<BlindReplayWorkspaceProps, "onExit" | "paused" | "onRetry">;
+}
+
+function sameFill(a: TradeReplayMetricsResponse, b: TradeReplayMetricsResponse) {
+	// FIFO can match the same sale to a different entry after a correction.
+	// An open position's exit price is a mark, not a fill.
+	return (
+		a.trade_id === b.trade_id &&
+		a.signal_id === b.signal_id &&
+		a.instrument_id === b.instrument_id &&
+		a.entry_date === b.entry_date &&
+		a.entry_price === b.entry_price &&
+		a.quantity === b.quantity &&
+		a.is_closed === b.is_closed &&
+		a.exit_date === b.exit_date &&
+		(!a.is_closed || a.exit_price === b.exit_price)
+	);
+}
+
+function useReplayVerification(rc: ReturnType<typeof useReviewCockpit>, cutoff: string | null) {
+	const [state, setState] = useState<"ready" | "checking" | "failed">("ready");
+	const { refetch: readCockpit } = rc.cockpitQuery;
+	const { refetch: readTrades } = rc.tradesQuery;
+	const account = rc.effectiveAccountId;
+	const directoryUnavailable = rc.activeDirectory.isError;
+	const hadClock = useRef(false);
+	useEffect(() => {
+		if (!cutoff || directoryUnavailable) {
+			if (hadClock.current) setState("checking");
+			return;
+		}
+		hadClock.current = true;
+		if (!account || state !== "checking") return;
+		// Restoring the same clock doesn't change either query key.
+		let current = true;
+		void Promise.all([readCockpit({ throwOnError: true }), readTrades({ throwOnError: true })]).then(
+			() => {
+				if (current) setState("ready");
+			},
+			() => {
+				if (current) setState("failed");
+			},
+		);
+		return () => {
+			current = false;
+		};
+	}, [account, cutoff, directoryUnavailable, state, readCockpit, readTrades]);
+	// A response from another ledger or range cannot establish that the original fill disappeared.
+	const verified = Boolean(rc.cockpit && rc.tradeRecord);
+	const failed = state === "failed" || (state === "ready" && !verified);
+	const retry = () => {
+		if (directoryUnavailable) void rc.activeDirectory.refetch();
+		else setState("checking");
+	};
+	return {
+		verificationFailed: state === "failed",
+		paused: !account || !cutoff || directoryUnavailable || state !== "ready" || !verified,
+		retry: cutoff && (failed || directoryUnavailable) ? retry : undefined,
+		directoryUnavailable,
+	};
+}
+
 export type { ReviewInstrumentLabel, ReviewStrategyOption };
 
 export interface ReviewCockpitPageProps {
@@ -52,7 +120,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 	const rc = useReviewCockpit(props);
 	const cockpit = rc.cockpit;
 	const cash = cockpit?.cash_identity;
-	const [sample, setSample] = useState<Omit<BlindReplayWorkspaceProps, "onExit"> | null>(null);
+	const [selection, setSelection] = useState<ReplaySelection | null>(null);
 	const replayCutoff = props.clockSyncFailed ? null : rc.replayCutoff;
 	const eligibleTrades = useMemo(
 		() =>
@@ -73,22 +141,45 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 		[rc.tradeRecord, rc.startDate, replayCutoff],
 	);
 	const seed = eligibleTrades?.[0];
+	const [changed, setChanged] = useState(false);
+	const check = useReplayVerification(rc, replayCutoff);
 	const activeSample =
-		sample && sample.accountId === rc.effectiveAccountId && sample.cutoff === replayCutoff ? sample : null;
+		selection &&
+		selection.accountKind === rc.activeAccountKind &&
+		selection.historical === rc.isHistoricalReadOnly &&
+		selection.startDate === rc.startDate &&
+		selection.endDate === rc.endDate &&
+		(selection.sample.accountId === rc.effectiveAccountId || check.directoryUnavailable) &&
+		(!replayCutoff || selection.sample.cutoff === replayCutoff) &&
+		(check.paused || (cockpit && rc.tradeRecord?.trades.some((t) => sameFill(t, selection.trade))))
+			? selection.sample
+			: null;
 	useEffect(() => {
-		if (sample && !activeSample) setSample(null);
-	}, [sample, activeSample]);
+		if (selection && !activeSample) {
+			setSelection(null);
+			setChanged(true);
+		}
+	}, [selection, activeSample]);
 	const openBlindReplay =
-		cockpit && rc.effectiveAccountId && replayCutoff && seed
-			? () =>
-					setSample({
-						accountId: rc.effectiveAccountId,
-						tradeRef: seed.trade_id,
-						entryDate: seed.entry_date,
-						cutoff: replayCutoff,
-						instrumentId: seed.instrument_id,
-						instrumentLabel: `${seed.ticker} ${seed.name}`,
-					})
+		!check.paused && cockpit && rc.effectiveAccountId && replayCutoff && seed
+			? () => {
+					setChanged(false);
+					setSelection({
+						accountKind: rc.activeAccountKind,
+						startDate: rc.startDate,
+						endDate: rc.endDate,
+						historical: rc.isHistoricalReadOnly,
+						trade: seed,
+						sample: {
+							accountId: rc.effectiveAccountId,
+							tradeRef: seed.trade_id,
+							entryDate: seed.entry_date,
+							cutoff: replayCutoff,
+							instrumentId: seed.instrument_id,
+							instrumentLabel: `${seed.ticker} ${seed.name}`,
+						},
+					});
+				}
 			: undefined;
 	const linkedTradeId =
 		rc.lastReadTcaTradeId && rc.lastReadTag && rc.tradeTagsById[rc.lastReadTcaTradeId]?.includes(rc.lastReadTag)
@@ -301,7 +392,12 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					</div>
 				}
 			>
-				<LazyBlindReplayWorkspace {...activeSample} onExit={() => setSample(null)} />
+				<LazyBlindReplayWorkspace
+					{...activeSample}
+					paused={check.paused}
+					onRetry={check.retry}
+					onExit={() => setSelection(null)}
+				/>
 			</Suspense>
 		);
 	}
@@ -346,6 +442,16 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 				onOpenBlindReplay={openBlindReplay}
 			/>
 
+			{changed && (
+				<p role="alert" className="px-4 py-1 text-xs text-(--text-secondary)">
+					原成交或复盘范围已变化，盲测已结束。请重新选择。
+				</p>
+			)}
+			{check.verificationFailed && check.retry && (
+				<Button size="sm" onClick={check.retry}>
+					重新核对盲测依据
+				</Button>
+			)}
 			{cockpit && !replayCutoff && (
 				<p className="px-4 py-1 text-xs text-(--text-secondary)">盲测行情截止待核，业务时钟确认后可启动盲测。</p>
 			)}

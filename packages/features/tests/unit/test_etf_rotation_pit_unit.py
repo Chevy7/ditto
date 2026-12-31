@@ -9,6 +9,7 @@ import pytest
 from ditto_features.market_context.etf_rotation import (
     compute_etf_rotation_item_metrics,
     etf_ranking_bars,
+    etf_ranking_candidates,
     latest_visible_etf_nav,
     resolve_lagged_etf_premium,
 )
@@ -432,3 +433,42 @@ def test_etf_ranking_bars_bound_work_without_losing_price_basis_or_quarantine() 
     quote = etf_ranking_bars(stale).select("trade_date", "close").row(-1)
     assert quote == (date(2026, 2, 11), None)
     assert etf_ranking_bars(bars.clear()).equals(bars.clear())
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_shortlist_counts_every_current_quote_and_keeps_all_cutoff_ties() -> None:
+    day = date(2026, 3, 31)
+    bars = pl.DataFrame(
+        [
+            {
+                "instrument_id": iid,
+                "trade_date": day - timedelta(days=lag),
+                "close": None
+                if (iid, lag) in {(6, 0), (3, 10)}
+                else (float(200 if iid == 1 else 150) if lag == 0 else 100.0),
+                "adj_factor": (
+                    0.5
+                    if iid == 2 and lag == 0
+                    else 1.0
+                    if iid == 2 or (iid == 4 and lag == 28)
+                    else None
+                ),
+                "adj_status": "SUSPECT_JUMP" if (iid, lag) == (5, 28) else "OK",
+            }
+            for iid in range(1, 9)
+            for lag in range(29)
+            if (iid, lag) != (7, 0)
+        ],
+        infer_schema_length=None,
+    )
+    ranked = etf_ranking_bars(bars)
+    # 1 returns +100%, 3 and 8 tie at +50%, 2 is adjusted to -25%.
+    # 4 and 5 have current quotes but an unusable trend. 6 and 7 lack quotes.
+    assert etf_ranking_candidates(ranked, day, limit=2) == (6, {1, 3, 8})
+    assert etf_ranking_candidates(ranked, day, limit=4) == (6, {1, 2, 3, 8})
+    assert etf_ranking_candidates(ranked, day, limit=5) == (6, {1, 2, 3, 4, 5, 8})
+    assert etf_ranking_candidates(ranked, day + timedelta(days=1), limit=2) == (
+        0,
+        set(),
+    )

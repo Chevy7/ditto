@@ -475,6 +475,11 @@ body {
 	outline-offset: 2px;
 }
 
+/* Keep the ring inside the scrollport and clear of the active tab underline. */
+[data-slot="domain-sub-nav"] > a:focus-visible {
+	outline-offset: calc(-1 * var(--space-4));
+}
+
 /* ── Table selected row: 2% mineral-blue tint + 2px solid left rail ── */
 tr[data-selected="true"],
 [data-row-selected="true"] {

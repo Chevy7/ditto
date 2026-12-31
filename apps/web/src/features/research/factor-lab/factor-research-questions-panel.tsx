@@ -8,6 +8,7 @@ import {
 	REGIME_RULE_V1_DISPLAY_OPTIONS,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
+	studyPinLabel,
 	UNDETERMINED_REGIME_LABEL,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
@@ -455,7 +456,8 @@ export function FactorResearchQuestionsPanel({
 								data-testid="factor-study-draft-receipt"
 								className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-1 font-data text-xs text-(--text-primary)"
 							>
-								已保存研究草稿 · 观察月 {savedDraftReceipt.active_month ?? "—"}
+								已保存研究草稿 · 观察月 {savedDraftReceipt.active_month ?? "—"} ·{" "}
+								{studyPinLabel(savedDraftReceipt.origin_snapshot)}
 								<span className="sr-only">编号 {savedDraftReceipt.study_id}</span>
 							</p>
 						)}

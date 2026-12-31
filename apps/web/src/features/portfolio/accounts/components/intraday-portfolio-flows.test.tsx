@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
+import type { PreOpenCheckRequest } from "../../api/signals";
 import { ReviewCockpitPage } from "../../reviews/components/review-cockpit-page";
 import { SignalsPage } from "../../signals/components/signals-page";
 
@@ -69,7 +70,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 		useQueryClockStore.setState({ mode: "live", asOfDate: null, liveDate: "2026-10-16" });
 
 		const postedFills: Array<Record<string, unknown>> = [];
-		const preOpenBodies: Array<Record<string, unknown>> = [];
+		const preOpenBodies: PreOpenCheckRequest[] = [];
 		let preOpenDegraded = false;
 
 		server.use(
@@ -108,8 +109,9 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
-				preOpenBodies.push((await request.json()) as Record<string, unknown>);
+			http.post<never, PreOpenCheckRequest>("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				const body = await request.json();
+				preOpenBodies.push(body);
 				return HttpResponse.json({
 					data: {
 						as_of_date: "2026-10-16",
@@ -146,7 +148,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 								bid_depth_5_cny: 1_200_000,
 								ask_depth_5_cny: 850_000,
 								same_side_depth_5_cny: 850_000,
-								planned_order_cny: 151_000,
+								planned_order_cny: body.items[0]?.planned_order_cny ?? null,
 								order_to_depth_ratio: 0.178,
 								is_suspended: false,
 								is_st: false,

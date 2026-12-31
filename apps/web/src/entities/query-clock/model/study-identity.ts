@@ -68,6 +68,13 @@ export function studyStrategy(draft: ResearchStudyDraftResponse) {
 	} as const;
 }
 
+export function studyPinLabel(origin: ResearchStudyDraftResponse["origin_snapshot"] | undefined) {
+	const pin = origin?.["pinned_month"];
+	if (pin === null) return "未固定对照月";
+	if (pin === undefined) return "固定月未记录";
+	return typeof pin === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(pin) ? `原固定 ${pin}` : "固定月待核";
+}
+
 export function studyContext(draft: ResearchStudyDraftResponse, month = draft.active_month) {
 	const pool = universes.get(draft.universe_scope) ?? `范围待解析 · ${draft.universe_scope}`;
 	const period = draft.origin_snapshot?.["holding_period"];

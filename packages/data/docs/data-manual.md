@@ -44,7 +44,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **证券身份与上游字段溯源** | **`instrument_id: Int64` + Arrow Field Metadata（`reference.instrument` 唯一主档）** | 所有摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`）并解析 `reference.instrument` 分配的全局唯一 `instrument_id: Int64`；展示用 `ticker` / `name` 由应用与 DTO 边界经 `ReferenceStore` 内存 `O(1)` 快照拼装；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% 血缘 |
 | **板块枚举（`board`）** | **`"main" \| "chinext" \| "star" \| "bse"`** | Tushare `stock_basic.market` 返回中文（`主板`/`中小板`/`创业板`/`科创板`/`CDR`/`北交所`），入湖必须转换为规范英文枚举（含 `300/301/302 → chinext`、`688/689 → star`、`.BJ → bse`） |
 
-**解禁披露**　[`share_float` 来源定义](https://tushare.pro/document/2?doc_id=160)中 `float_share` 已是股，`float_ratio` 乘 0.01。解禁日与公告日两个入口共用字段契约。原字段缺失或空值保留未知，布尔值、无法解析的数值及非有限数拒收。按公告后的下一交易日生效，同一证券、解禁日、持有人和股份类型组成版本链。同一开盘日生效取最新公告，剔除已替代版本后再排撤销。按证券和解禁日分别求和，股数或占比任一分量缺失时该项总数未知，合法零保留。大额提示只比较该日占比与 5%，持仓提醒独立。旧来源尺度未经核验时股数和估值不可用，增量混写受阻。见[存量核对与恢复](../../../docs/runbooks/share-unlock-recovery.md)。
+**解禁披露**　[`share_float` 来源定义](https://tushare.pro/document/2?doc_id=160)中 `float_share` 已是股，`float_ratio` 乘 0.01。解禁日与公告日两个入口共用字段契约。原字段缺失或空值保留未知，布尔值、无法解析的数值及非有限数拒收。按公告后的下一交易日生效，同一证券、解禁日、持有人和股份类型组成版本链。同一开盘日生效取最新公告，剔除已替代版本后再排撤销。摄取时按证券、公告日、解禁日、持有人和股份类型归组。来源没有独立批次号，同键有多行股数或占比为正时，保留该事件，股数和占比均置为未知。原授予量和当期解除量可能在同键下并列，量不同也无法证明可加。其他户单独保留。按证券和解禁日分别求和，股数或占比任一分量缺失时该项总数未知，合法零保留。大额提示只比较该日占比与 5%，持仓提醒独立。旧来源尺度未经核验时股数和估值不可用，增量混写受阻。见[存量核对与恢复](../../../docs/runbooks/share-unlock-recovery.md)。
 
 ---
 

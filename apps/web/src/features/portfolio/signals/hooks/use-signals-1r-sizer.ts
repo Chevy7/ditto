@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	computeLocalPreTrade1R,
 	type PreTrade1RApplyPayload,
@@ -40,9 +40,10 @@ export interface UseSignals1RSizerOptions {
 	readonly hasManualLedger?: boolean | undefined;
 	readonly baseSignals: readonly SignalQueueRow[];
 	readonly selectedSignal: SignalQueueRow | null;
+	readonly manualFillStatus: (row: SignalQueueRow) => "checking" | "unplanned" | "changed" | "planned";
 	readonly onSelectSignalId: (signalId: string) => void;
 	readonly onBeforeOpenFillDraft: () => void;
-	readonly onFeedback: (feedback: SignalFeedback) => void;
+	readonly onFeedback: Dispatch<SetStateAction<SignalFeedback | null>>;
 }
 
 /**
@@ -63,6 +64,7 @@ export function useSignals1RSizer({
 	hasManualLedger = false,
 	baseSignals,
 	selectedSignal,
+	manualFillStatus,
 	onSelectSignalId,
 	onBeforeOpenFillDraft,
 	onFeedback,
@@ -125,13 +127,25 @@ export function useSignals1RSizer({
 			? manualLedgerAvailableCash
 			: 0;
 
-	// Fail-closed draft isolation when account or signal date drifts within the same QueryClock session
-	useEffect(() => {
-		if (fillDraft && (fillDraft.accountId !== effectiveManualId || fillDraft.signalDate !== signalDate)) {
+	// A manual ledger event cannot advance a saved plan's fill progress.
+	const draftRow = fillDraft?.row;
+	const draftStatus = useMemo(() => draftRow && manualFillStatus(draftRow), [draftRow, manualFillStatus]);
+	useLayoutEffect(() => {
+		if (!fillDraft) return;
+		if (fillDraft.accountId !== effectiveManualId || fillDraft.signalDate !== signalDate) {
 			setFillDraft(null);
 			onFeedback({ kind: "ok", text: "目标 Manual 账户或信号日已变更，原录单草稿已自动清空隔离。" });
+		} else if (draftStatus === "planned" || draftStatus === "changed") {
+			setFillDraft(null);
+			onFeedback({
+				kind: "ok",
+				text:
+					draftStatus === "planned"
+						? `${fillDraft.row.ticker} 已有计划，已关闭独立录单。请核对原计划后登记。`
+						: `${fillDraft.row.ticker} 原信号或计划归属已变化，已关闭独立录单。请重新核对。`,
+			});
 		}
-	}, [effectiveManualId, fillDraft, onFeedback, signalDate]);
+	}, [effectiveManualId, fillDraft, draftStatus, onFeedback, signalDate]);
 
 	const getPlanForRow = useCallback(
 		(row: SignalQueueRow): SignalPlanParams => {
@@ -158,35 +172,40 @@ export function useSignals1RSizer({
 		riskPctStr,
 		activePlan,
 	]);
+	const clearServerSizeResult = useCallback(() => {
+		sizeRequestSeqRef.current += 1;
+		setServerSizeResult(null);
+		onFeedback((current) => (current?.source === "sizing" ? null : current));
+	}, [onFeedback]);
 	const valuationRef = useRef(valuationKey);
 	useLayoutEffect(() => {
 		if (valuationRef.current !== valuationKey) {
 			valuationRef.current = valuationKey;
-			sizeRequestSeqRef.current += 1;
-			setServerSizeResult(null);
+			clearServerSizeResult();
 		}
-	}, [valuationKey]);
-	const activeSizing = useMemo(() => {
-		if (serverSizeResult) {
-			return serverSizeResult;
-		}
-		if (!selectedSignal) return null;
-		const riskPctNum = Number(riskPctStr) / 100;
-		const entryNum = Number(activePlan.entry);
-		const stopNum = Number(activePlan.stop);
-		const targetNum = activePlan.target.trim() ? Number(activePlan.target) : null;
-		const local = computeLocalPreTrade1R({
-			totalCapital: effectiveCapitalNum,
-			availableCash: effectiveStartingCash,
-			maxPositionWeight: 0.25,
-			riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
-			entryPrice: entryNum,
-			stopPrice: stopNum,
-			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
-			instrumentCode: selectedSignal.ticker,
-		});
-		return local.valid ? local : null;
-	}, [activePlan, effectiveStartingCash, effectiveCapitalNum, riskPctStr, selectedSignal, serverSizeResult]);
+	}, [valuationKey, clearServerSizeResult]);
+	// Local sizing is also used for unselected rows in the pre-open check.
+	const sizedSignalId = serverSizeResult && valuationRef.current === valuationKey ? selectedSignal?.signal_id : null;
+	const sizingForRow = useCallback(
+		(row: SignalQueueRow) => {
+			if (serverSizeResult && row.signal_id === sizedSignalId) return serverSizeResult;
+			const plan = getPlanForRow(row);
+			const target = plan.target.trim() ? Number(plan.target) : null;
+			const local = computeLocalPreTrade1R({
+				totalCapital: effectiveCapitalNum,
+				availableCash: effectiveStartingCash,
+				maxPositionWeight: 0.25,
+				riskPct: Number(riskPctStr) / 100,
+				entryPrice: Number(plan.entry),
+				stopPrice: Number(plan.stop),
+				targetPrice: target !== null && Number.isFinite(target) ? target : null,
+				instrumentCode: row.ticker,
+			});
+			return local.valid ? local : null;
+		},
+		[effectiveCapitalNum, effectiveStartingCash, getPlanForRow, riskPctStr, serverSizeResult, sizedSignalId],
+	);
+	const activeSizing = useMemo(() => selectedSignal && sizingForRow(selectedSignal), [selectedSignal, sizingForRow]);
 
 	const updateActivePlanField = useCallback(
 		(field: keyof SignalPlanParams, value: string) => {
@@ -290,6 +309,7 @@ export function useSignals1RSizer({
 			setServerSizeResult(mapped);
 			onFeedback({
 				kind: "ok",
+				source: "sizing",
 				text: `1R 服务端试算完成：建议 ${mapped.suggestedShares} 股，${mapped.instrumentIndustry} 买入后占比 ${mapped.postBuyIndustryWeightPct.toFixed(1)}%。`,
 			});
 		},
@@ -303,7 +323,7 @@ export function useSignals1RSizer({
 			) {
 				return;
 			}
-			onFeedback({ kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
+			onFeedback({ source: "sizing", kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -320,6 +340,7 @@ export function useSignals1RSizer({
 			if (!draft.accountId || draft.accountId !== effectiveManualId) {
 				throw new Error("目标 Manual 账户已变更或未选择，请重新核对账户后再录单");
 			}
+			if (manualFillStatus(draft.row) !== "unplanned") throw new Error("请重新核对原信号和计划后登记");
 			const qty = Number(draft.quantity);
 			const price = Number(draft.price);
 			const feesNum = Number(draft.fees);
@@ -381,13 +402,10 @@ export function useSignals1RSizer({
 
 	const openFillDraftFromRow = useCallback(
 		(row: SignalQueueRow, prefill?: PreTrade1RApplyPayload) => {
-			if (isHistoricalReadOnly || hypothetical) return;
+			if (isHistoricalReadOnly || hypothetical || manualFillStatus(row) !== "unplanned") return;
 			onBeforeOpenFillDraft();
 			onSelectSignalId(row.signal_id);
-			if (selectedSignalIdRef.current !== row.signal_id) {
-				sizeRequestSeqRef.current += 1;
-				setServerSizeResult(null);
-			}
+			if (selectedSignalIdRef.current !== row.signal_id) clearServerSizeResult();
 			const plan = getPlanForRow(row);
 			const planEntryNum = Number(plan.entry);
 			const planStopNum = Number(plan.stop);
@@ -455,11 +473,13 @@ export function useSignals1RSizer({
 		},
 		[
 			activeManualAccountName,
+			clearServerSizeResult,
 			hypothetical,
 			effectiveStartingCash,
 			effectiveCapitalNum,
 			effectiveManualId,
 			getPlanForRow,
+			manualFillStatus,
 			isHistoricalReadOnly,
 			onBeforeOpenFillDraft,
 			onFeedback,
@@ -510,16 +530,10 @@ export function useSignals1RSizer({
 		}),
 	);
 
-	const clearServerSizeResult = useCallback(() => {
-		sizeRequestSeqRef.current += 1;
-		setServerSizeResult(null);
-	}, []);
-
 	const clearSizingDrafts = useCallback(() => {
-		sizeRequestSeqRef.current += 1;
+		clearServerSizeResult();
 		setFillDraft(null);
-		setServerSizeResult(null);
-	}, []);
+	}, [clearServerSizeResult]);
 
 	return {
 		hypothetical,
@@ -533,6 +547,7 @@ export function useSignals1RSizer({
 		setRiskPctStr,
 		getPlanForRow,
 		activePlan,
+		sizingForRow,
 		active1RNotional: activeSizing?.notionalAmount ?? null,
 		activeSuggestedShares: activeSizing?.suggestedShares ?? 0,
 		standalonePlan,

@@ -244,9 +244,10 @@ describe("Backtest route page contract handoffs", () => {
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toBeInTheDocument();
 	});
 
-	it("renders BacktestUsage cleanly for both undefined and populated metadata dictionaries", () => {
+	it("renders BacktestUsage cleanly for both undefined and populated metadata dictionaries", async () => {
 		const { rerender } = render(<BacktestUsage report={undefined} />);
 		expect(screen.getAllByText("未记录").length).toBeGreaterThanOrEqual(2);
+		expect(screen.queryByText(/输入并集摘要/)).toBeNull();
 
 		rerender(
 			<BacktestUsage
@@ -266,7 +267,7 @@ describe("Backtest route page contract handoffs", () => {
 						intendedUse: "research_protocol",
 						historicalAvailability: "not_certified",
 						samplePool: "recorded_input_union",
-						inputInstrumentIds: [100001],
+						inputInstrumentIds: [2, 1],
 						limitations: ["仅限研究"],
 					},
 					strategyPromotion: { strategy_version: "v1.0", note: null },
@@ -278,6 +279,11 @@ describe("Backtest route page contract handoffs", () => {
 		expect(screen.getByText("v1.0")).toBeInTheDocument();
 		expect(screen.getByText("cutoff")).toBeInTheDocument();
 		expect(screen.getByText("POST_CLOSE")).toBeInTheDocument();
+		const user = userEvent.setup();
+		await user.click(screen.getByText("样本范围、来源与已知限制"));
+		expect(screen.getByText(/区间输入并集 2 只/)).toHaveTextContent("不能据此判断逐日成员相同");
+		await user.click(await screen.findByRole("button", { name: "输入并集摘要" }));
+		expect(screen.getByText("17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0")).toBeVisible();
 	});
 });
 

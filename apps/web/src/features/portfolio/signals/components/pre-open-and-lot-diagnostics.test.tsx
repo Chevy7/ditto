@@ -1,17 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LotDiscretizationStrip } from "@/components/data";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/test/setup-msw";
-import { adaptLotDiagnosticsToViewModel } from "../../api/signals";
+import { adaptLotDiagnosticsToViewModel, type PreOpenCheckRequest } from "../../api/signals";
 import { isAuctionAnomaly } from "../model/signals-view-model";
 import { SignalsPage } from "./signals-page";
 
-function createWrapper() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function createWrapper(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
@@ -98,13 +98,121 @@ describe("LotDiscretizationStrip & mapper", () => {
 });
 
 describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () => {
+	async function savedSell(direction: "hold" | "sell", stopPrice: number | null) {
+		const signal = { ...SAMPLE_SIGNAL_ROW, direction, reference_price: 106.9 };
+		useQueryClockStore.getState().setLiveBoundary(signal.signal_date, "POST_CLOSE");
+		const plan = await upsertSignalPlan({
+			account_id: "manual-a",
+			signal_id: signal.signal_id,
+			signal_date: signal.signal_date,
+			basis_close_date: "2026-10-14",
+			earliest_executable_date: signal.signal_date,
+			instrument_id: signal.instrument_id,
+			side: "sell",
+			planned_shares: 700,
+			plan_price: 106.9,
+			stop_price: stopPrice,
+		});
+		const checks: unknown[] = [];
+		const depth: unknown[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: { signals: [signal], signal_date: signal.signal_date, active_strategy_count: 1, veto_count: 0 },
+				}),
+			),
+			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				checks.push(await request.clone().json());
+			}),
+			http.post("/api/v1/markets/live/microstructure", async ({ request }) => {
+				depth.push(await request.clone().json());
+			}),
+		);
+		return { checks, depth, plan };
+	}
+
+	it("keeps pre-open checks and live depth tied to the saved sell when editing the independent calculator", async () => {
+		vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-15T09:21:00+08:00"));
+		const { checks, depth } = await savedSell("sell", 106.89);
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByText("展开 1R 头寸试算器"));
+		expect(screen.getByText(/独立买入试算/)).toBeVisible();
+		fireEvent.click(await screen.findByRole("button", { name: /竞价与盘口五档/ }));
+		const ladder = await screen.findByTestId("order-book-depth-ladder");
+		const expectedDepth = {
+			side_by_id: { "1000001": "sell" },
+			planned_order_cny_by_id: { "1000001": 74_830 },
+		};
+		expect(depth.at(-1)).toMatchObject(expectedDepth);
+		const check = screen.getByTestId("signals-pre-open-check-btn");
+		const verify = async (count: number) => {
+			const before = depth.length;
+			fireEvent.click(check);
+			await waitFor(() => expect(checks).toHaveLength(count));
+			await waitFor(() => expect(check).toBeEnabled());
+			expect(checks.at(-1)).toMatchObject({
+				items: [{ instrument_id: 1000001, side: "sell", planned_order_cny: 74_830, stop_loss_price: 106.89 }],
+			});
+			expect(depth.length).toBeGreaterThan(before);
+			expect(depth.at(-1)).toMatchObject(expectedDepth);
+			expect(ladder).toHaveTextContent("买5深度");
+			expect(ladder).toHaveTextContent("订单占比 3.1%");
+			expect(ladder).toHaveTextContent("下单金额 ¥7.5万");
+			expect(ladder).not.toHaveTextContent("1R");
+		};
+		await verify(1);
+		fireEvent.change(screen.getByLabelText("计划入场价"), { target: { value: "80" } });
+		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "79" } });
+		expect(screen.getByLabelText("结构止损价")).toHaveValue(79);
+		await verify(2);
+	});
+
+	it("checks only the executable remainder with no invented stop and drops the prior ratio when stopped", async () => {
+		vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-15T16:00:00+08:00"));
+		const { checks, depth, plan } = await savedSell("hold", null);
+		await confirmSignalPlanLeg(plan.plan_id, { shares: 300, price: 105, executed_at: "10:15:00" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<SignalsPage />, { wrapper: createWrapper(client) });
+		await screen.findByText("核对原计划");
+		const check = screen.getByTestId("signals-pre-open-check-btn");
+		fireEvent.click(check);
+		fireEvent.click(await screen.findByRole("button", { name: /竞价与盘口五档/ }));
+		const ladder = await screen.findByTestId("order-book-depth-ladder");
+		expect(checks[0]).toHaveProperty("items", [{ instrument_id: 1000001, side: "sell", planned_order_cny: 42_760 }]);
+		expect(depth[0]).toMatchObject({
+			side_by_id: { "1000001": "sell" },
+			planned_order_cny_by_id: { "1000001": 42_760 },
+		});
+		expect(ladder).toHaveTextContent("订单占比 1.8%");
+
+		const { plan: booked } = await bookSignalPlanLeg(plan.plan_id);
+		const stopped = {
+			...booked,
+			plan_version: booked.plan_version + 1,
+			stopped_remaining_shares: 400,
+			stopped_remaining_reason: "收盘停止余量",
+			stopped_at: "2026-10-15T16:00:00+08:00",
+			progress: { ...booked.progress, stopped_remaining_shares: 400, actionable_remaining_shares: 0 },
+		};
+		server.use(
+			http.get("/api/v1/portfolio/signal-plans", () =>
+				HttpResponse.json({ data: { plans: [stopped], ledger_hash: "account-ledger:sha256:189c7d3e5f284f55" } }),
+			),
+		);
+		await act(() => client.refetchQueries({ type: "active" }));
+		await waitFor(() => expect(screen.queryByTestId("order-book-depth-ladder")).toBeNull());
+		fireEvent.click(check);
+		await waitFor(() => expect(depth).toHaveLength(2));
+		expect(checks[1]).toHaveProperty("items", [{ instrument_id: 1000001, side: "sell" }]);
+		expect(depth[1]).not.toHaveProperty("planned_order_cny_by_id");
+		const updated = await screen.findByTestId("order-book-depth-ladder");
+		expect(updated).not.toHaveTextContent("下单金额");
+		expect(updated).not.toHaveTextContent("订单占比");
+	});
+
 	it("shows fail-closed amber Wave 4 pending badge and lot discretization warning strip", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
-		const capturedPreOpenBodies: Array<{
-			readonly as_of_date?: string;
-			readonly strategy_id?: string | null;
-			readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
-		}> = [];
+		const capturedPreOpenBodies: PreOpenCheckRequest[] = [];
 		const capturedLotBodies: Array<{
 			readonly phase?: string;
 			readonly items?: ReadonlyArray<Record<string, unknown>>;
@@ -148,18 +256,13 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 					},
 				});
 			}),
-			http.post("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
-				capturedPreOpenBodies.push(
-					(await request.json()) as {
-						readonly as_of_date?: string;
-						readonly strategy_id?: string | null;
-						readonly items?: ReadonlyArray<{ readonly stop_loss_price?: number | null }>;
-					},
-				);
+			http.post<never, PreOpenCheckRequest>("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				const body = await request.json();
+				capturedPreOpenBodies.push(body);
 				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "manual-main",
+						as_of_date: body.as_of_date,
+						account_id: body.account_id ?? null,
 						market_session: "AUCTION",
 						freshness_semantics: "live_eltdx",
 						short_circuited: false,
@@ -197,7 +300,7 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 								bid_depth_5_cny: 3_000_000,
 								ask_depth_5_cny: 3_000_000,
 								same_side_depth_5_cny: 3_000_000,
-								planned_order_cny: 50_000,
+								planned_order_cny: body.items[0]?.planned_order_cny ?? null,
 								order_to_depth_ratio: 0.016,
 								spread_bps: 2.0,
 								is_suspended: false,
@@ -270,7 +373,6 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 			bid_depth_5_cny: 3_000_000,
 			ask_depth_5_cny: 3_000_000,
 			same_side_depth_5_cny: 3_000_000,
-			planned_order_cny: 50_000,
 			order_to_depth_ratio: 0.016,
 			spread_bps: 2.0,
 			is_suspended: false,
@@ -321,11 +423,13 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/signals/pre-open-check", () =>
-				HttpResponse.json({
+			http.post<never, PreOpenCheckRequest>("/api/v1/portfolio/signals/pre-open-check", async ({ request }) => {
+				const body = await request.json();
+
+				return HttpResponse.json({
 					data: {
-						as_of_date: "2026-10-15",
-						account_id: "manual-main",
+						as_of_date: body.as_of_date,
+						account_id: body.account_id ?? null,
 						market_session: "AUCTION",
 						freshness_semantics: "live_eltdx",
 						short_circuited: false,
@@ -354,12 +458,11 @@ describe("SignalsPage 09:20 pre-open diff & lot discretization diagnostics", () 
 								summary: "纳斯达克100 隔夜 -2.8%",
 							},
 						],
-						items: [precheckItem],
+						items: [{ ...precheckItem, planned_order_cny: body.items[0]?.planned_order_cny ?? null }],
 					},
-				}),
-			),
+				});
+			}),
 		);
-
 		render(<SignalsPage />, { wrapper: createWrapper() });
 
 		await screen.findByTestId("signal-open-chart-1000001");

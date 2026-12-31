@@ -30,11 +30,11 @@ function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: Statu
 			data-slot="status-bar"
 			role="status"
 			aria-label="系统状态"
-			className="col-start-2 row-start-3 flex h-(--height-status-bar) shrink-0 items-center gap-3 border-t border-(--border-subtle) bg-(--surface-chrome) px-4 text-xs text-(--text-tertiary)"
+			className="col-start-2 row-start-3 flex h-(--height-status-bar) shrink-0 items-center gap-3 max-lg:gap-1.5 border-t border-(--border-subtle) bg-(--surface-chrome) px-4 max-lg:px-2 text-xs text-(--text-tertiary)"
 		>
 			<span aria-hidden="true" className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
 			<span className="truncate">{label}</span>
-			<span data-testid="status-bar-shortcut-hint" className="hidden text-(--text-tertiary) md:inline">
+			<span data-testid="status-bar-shortcut-hint" className="hidden min-w-0 truncate text-(--text-tertiary) md:inline">
 				{contextualHint ?? "T 主题 · ? 快捷键 · Esc 逐层退回"}
 			</span>
 			<span className="flex-1" />
@@ -46,7 +46,7 @@ function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: Statu
 					onClick={() => {
 						if (!isFetching) onRetry();
 					}}
-					className="rounded-(--radius-2) px-1.5 text-(--text-secondary) transition-colors duration-(--duration-fast) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+					className="shrink-0 rounded-(--radius-2) px-1.5 whitespace-nowrap text-(--text-secondary) transition-colors duration-(--duration-fast) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 				>
 					重新检查
 				</button>

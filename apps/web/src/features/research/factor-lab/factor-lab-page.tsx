@@ -10,6 +10,7 @@ import {
 	type StudyValidationScopeLiteral,
 	toDisplayRegime,
 	useQueryClockStore,
+	useStudyMembers,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -57,7 +58,7 @@ import {
 	type ScratchpadEntry,
 	saveStrategyBlock2Draft,
 } from "./scratchpad-storage";
-import { originalStudyLabel, studyInputs, useMemberDigest } from "./study-evaluation";
+import { originalStudyLabel, studyInputs } from "./study-evaluation";
 import { StudyMonthTable } from "./study-month-table";
 
 export interface FactorLabPageProps {
@@ -276,11 +277,7 @@ export function FactorLabPage({
 		[selectedUniverse, universeMembersQuery.data],
 	);
 
-	const members = useMemo(
-		() => (universeMemberIds.length ? [...universeMemberIds].sort((a, b) => a - b).join(",") : ""),
-		[universeMemberIds],
-	);
-	const memberDigest = useMemberDigest(members);
+	const { members, digest: memberDigest, comparison } = useStudyMembers(universeMemberIds, original?.members);
 	const originalPoolId = study ? (original?.market ? null : study.universe_scope) : initialResume?.universeId;
 	const originalCutoff = study?.end_date ?? initialResume?.endDate;
 	const samePool = originalPoolId && requestedUniverseId === originalPoolId;
@@ -293,10 +290,14 @@ export function FactorLabPage({
 	function originalMembersIssue() {
 		if (!samePool || poolReadIssue) return null;
 		if (originalCutoff !== effectiveWindow.end) return "截止日已变化";
-		if (!original?.memberDigest) return "缺少原池成员依据";
-		if (memberDigest === undefined) return "正在核对原池成员";
-		if (memberDigest === null) return "无法核对原池成员";
-		return memberDigest === original.memberDigest ? null : "原池成员已变化";
+		return {
+			missing: "缺少原池成员依据",
+			unavailable: "无法核对原池成员",
+			pending: "正在核对原池成员",
+			different: "原池成员已变化",
+			countMismatch: "原池成员数与摘要不符",
+			matched: null,
+		}[comparison];
 	}
 	const memberIssue = originalMembersIssue();
 	const studyIssue =
@@ -646,7 +647,7 @@ export function FactorLabPage({
 	const originalPool = originalPoolId ? `原池 ${originalPoolId} · 截至 ${originalCutoff}` : null;
 	const showOriginalPool = originalPoolId && (!evalResult || poolReadIssue);
 	const refreshingPool = universesQuery.isFetching || universeMembersQuery.isFetching;
-	const originalDigest = original?.memberDigest;
+	const originalDigest = original?.members?.digest;
 	function refreshPool(id: string) {
 		setRequestedUniverseId(id);
 		setTrialScope(null);
@@ -776,9 +777,7 @@ export function FactorLabPage({
 					{showOriginalPool && (
 						<details className="min-w-0 text-xs text-(--text-secondary)">
 							<summary className="cursor-pointer text-(--brand-accent)">查看成员依据</summary>
-							<p className="break-all">
-								保存时成员摘要 · {typeof originalDigest === "string" ? originalDigest : "未留存，无法证明成员相同"}
-							</p>
+							<p className="break-all">保存时成员摘要 · {originalDigest ?? "缺少有效摘要，无法证明成员相同"}</p>
 							{samePool && !poolReadIssue && (
 								<>
 									<p className="break-all">
@@ -1095,7 +1094,13 @@ export function FactorLabPage({
 					{...(onOpenQuickChart ? { onOpenQuickChart } : {})}
 					presetKey={initialPreset ?? studyDraftQuery.data?.preset_key ?? "custom-factor"}
 					assetClass={assetClass}
-					processing={{ mask, preprocess, regime_dimension: regimeDimension, member_digest: memberDigest ?? null }}
+					processing={{
+						mask,
+						preprocess,
+						regime_dimension: regimeDimension,
+						member_digest: memberDigest ?? null,
+						member_count: selectedUniverse ? universeMemberIds.length : null,
+					}}
 					universeScope={selectedUniverse?.universeId ?? (assetClass === "etf" ? "all_etf" : "all_stock")}
 					startDate={effectiveWindow.start}
 					endDate={effectiveWindow.end}

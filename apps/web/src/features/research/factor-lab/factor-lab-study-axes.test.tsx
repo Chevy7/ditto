@@ -331,7 +331,9 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(panel).toHaveTextContent("急跌时，因子有几个月失效？");
 		expect(panel).toHaveTextContent("过滤后 IC 待对照");
 		expect(panel).toHaveTextContent("基准缺测");
+		expect(screen.getByText("未固定对照月")).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "固定 2026-10" }));
+		expect(screen.queryByText("未固定对照月")).toBeNull();
 		for (const display of ["none", "上行", "震荡"]) {
 			await user.click(screen.getByTestId(`factor-axis-regime-${display}`));
 			expect(screen.getByTestId("factor-axis-scope-failed_only")).toHaveTextContent("(0/2)");
@@ -953,10 +955,10 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 							validation_scope: "all_target_regime",
 							ablated_months: [],
 							observation_months: ["2026-03", "2026-06", "2026-09"],
-							active_month: "2026-09",
+							active_month: savedStudyPayload["active_month"],
 							trial_max_weight: null,
 							checked_at: null,
-							origin_snapshot: {},
+							origin_snapshot: savedStudyPayload["origin_snapshot"],
 							updated_at: "2026-10-15T10:00:00Z",
 							scope_evaluation: null,
 						},
@@ -1029,7 +1031,14 @@ describe("Stage N3C Factor Lab: 3-axis decoupling, 3 inline questions, keyboard 
 		expect(Array.isArray(monthlyObs) && monthlyObs.length > 0).toBe(true);
 		expect(originSnapshot?.["target_regime"]).toBe("急跌");
 		expect(savedStudyPayload).toMatchObject({ active_month: "2026-01", origin_snapshot: { pinned_month: "2026-09" } });
-		expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("study-saved-1");
+		const receipt = await screen.findByTestId("factor-study-draft-receipt");
+		expect(receipt).toHaveTextContent("study-saved-1");
+		expect(receipt).toHaveTextContent("观察月 2026-01 · 原固定 2026-09");
+		await user.click(screen.getByRole("button", { name: "取消固定 2026-09" }));
+		await user.click(screen.getByTestId("factor-save-study-draft"));
+		await waitFor(() =>
+			expect(screen.getByTestId("factor-study-draft-receipt")).toHaveTextContent("观察月 2026-01 · 未固定对照月"),
+		);
 		server.use(
 			http.post("/api/v1/research/study-drafts", () => HttpResponse.json({ detail: "test failure" }, { status: 409 })),
 		);

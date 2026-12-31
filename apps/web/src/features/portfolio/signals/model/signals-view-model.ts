@@ -89,6 +89,7 @@ export interface VetoDraft {
 }
 
 export interface SignalFeedback {
+	readonly source?: "precheck" | "sizing";
 	readonly kind: "ok" | "error";
 	readonly text: string;
 }

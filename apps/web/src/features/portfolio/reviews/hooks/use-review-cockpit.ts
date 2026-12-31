@@ -440,6 +440,7 @@ export function useReviewCockpit({
 		activeTab,
 		setActiveTab,
 		allAccountOptions,
+		activeDirectory: activeAccountKind === "paper" ? paperAccountsQuery : accountsQuery,
 		failedDirectory,
 		accountPrompt,
 		paperAccountOptions: paperAccountsQuery.data ?? [],

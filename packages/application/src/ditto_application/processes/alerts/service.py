@@ -474,10 +474,36 @@ class TieredAlertService:
                 ):
                     suppressed_reason = suppressed_reason or "cooldown_active"
                     continue
-                self._inflight_keys.add(claim)
                 claimed.append(claim)
                 active.append(ch)
+            # Publish only after every dedup read succeeds.
+            self._inflight_keys.update(claimed)
         return active, claimed, suppressed_reason
+
+    def _record_receipt(
+        self,
+        spec: AlertRuleSpec,
+        entry: AlertDispatchLogInput,
+        *,
+        may_have_delivered: bool,
+    ) -> None:
+        try:
+            self._store.record_alert_dispatch(entry)
+        except InterruptedError:
+            # Only daily rules have an unambiguous receipt key. Never resend
+            # the notification to recover an interrupted local write.
+            if (
+                not may_have_delivered
+                or spec.dedup_mode != "once_per_day"
+                or self._store.has_alert_dispatched_for_day(
+                    rule_key=entry.rule_key,
+                    subject_key=entry.subject_key,
+                    trade_date=entry.trade_date,
+                    channel=entry.channel,
+                )
+            ):
+                raise
+            self._store.record_alert_dispatch(entry)
 
     def dispatch(self, event: AlertEvent) -> AlertDispatchOutcome:
         """Evaluate preferences & dedup window, then deliver and persist audit logs."""
@@ -522,28 +548,43 @@ class TieredAlertService:
                 dispatched_at=now_iso,
             )
 
+        channel_results: dict[str, ChannelDeliveryResult] = {}
+        audit_error: Exception | None = None
         try:
-            channel_results = self._transport.send_direct(
-                title=event.title,
-                body=event.body,
-                level=spec.level,
-                channels=active_channels,
-                subtitle=event.subtitle or spec.label,
-            )
-            for ch, result in channel_results.items():
-                self._store.record_alert_dispatch(
-                    AlertDispatchLogInput(
-                        rule_key=spec.rule_key,
-                        subject_key=event.subject_key,
-                        trade_date=event.trade_date,
-                        channel=ch,
-                        severity=spec.level.value,
-                        status=result.status,
-                        title=event.title,
-                        body=event.body,
-                        dispatched_at=now_iso,
-                    )
+            for ch in active_channels:
+                # Persist each receipt before starting the next external delivery.
+                result = self._transport.send_direct(
+                    title=event.title,
+                    body=event.body,
+                    level=spec.level,
+                    channels=(ch,),
+                    subtitle=event.subtitle or spec.label,
+                )[ch]
+                channel_results[ch] = result
+                entry = AlertDispatchLogInput(
+                    rule_key=spec.rule_key,
+                    subject_key=event.subject_key,
+                    trade_date=event.trade_date,
+                    channel=ch,
+                    severity=spec.level.value,
+                    status=result.status,
+                    title=event.title,
+                    body=event.body,
+                    dispatched_at=now_iso,
                 )
+                try:
+                    self._record_receipt(
+                        spec,
+                        entry,
+                        may_have_delivered=result.ok
+                        or result.status == "pending_confirmation",
+                    )
+                except Exception as exc:
+                    # Notify the other channel before raising the audit error.
+                    if audit_error is None:
+                        audit_error = exc
+            if audit_error is not None:
+                raise audit_error
         finally:
             with self._inflight_lock:
                 for claim in claimed_keys:

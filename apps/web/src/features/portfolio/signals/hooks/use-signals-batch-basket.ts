@@ -20,6 +20,7 @@ import {
 	type ReviewLine,
 	saveBasketReview,
 } from "../model/basket-review";
+import type { OrderRestrictions } from "../model/signal-precheck";
 import type { SignalReceipt } from "../model/signal-receipt";
 import {
 	type OrderProposal,
@@ -44,7 +45,7 @@ export interface UseSignalsBatchBasketOptions {
 	readonly scope?: string;
 	readonly unresolved?: ReadonlySet<string>;
 	readonly hasPendingReceipt: (signalId: string) => boolean;
-	readonly blockedInstruments?: ReadonlySet<number>;
+	readonly restrictions?: OrderRestrictions;
 	readonly retryFacts: () => void;
 	readonly effectiveManualId: string;
 	readonly effectiveStartingCash: number;
@@ -76,7 +77,7 @@ export function useSignalsBatchBasket({
 	readOnly = false,
 	unresolved,
 	hasPendingReceipt,
-	blockedInstruments,
+	restrictions,
 	scope,
 	retryFacts,
 	effectiveManualId,
@@ -420,7 +421,7 @@ export function useSignalsBatchBasket({
 			reason = "原计划已变化，请清除旧试算";
 		else if (row.is_vetoed || plan?.status === "vetoed" || row.direction === "hold") reason = "已否决或持有";
 		else if (
-			blockedInstruments?.has(row.instrument_id) ||
+			restrictions?.[plan?.side ?? resolveSignalSide(row)].has(row.instrument_id) ||
 			row.is_suspended ||
 			row.is_one_word_limit ||
 			plan?.status === "blocked"

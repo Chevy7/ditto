@@ -10,13 +10,17 @@ import {
 	type StudyValidationScopeLiteral,
 	soleStudyPair,
 	studyContext,
+	studyMemberSnapshot,
+	studyPinLabel,
 	studyQuestion,
 	studyStrategy,
 	studyTopic,
 	toDisplayRegime,
 	updateStudyDraft,
+	useStudyMembers,
 } from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { StrategySpecResponse } from "../api/strategy";
 import { studyDraftsQueryOptions } from "../queries/strategy-queries";
 
@@ -25,8 +29,61 @@ export interface StrategyStudyDraftPanelProps {
 	readonly edited: boolean;
 	readonly startDate: string;
 	readonly endDate: string;
+	readonly anchorDate: string;
+	readonly onApplyDates: ((start: string, end: string) => void) | null;
 	readonly initialStudyId?: string | undefined;
 	readonly initialMonth?: string | undefined;
+}
+
+function StudyWindow({
+	draft,
+	strategy,
+	startDate,
+	endDate,
+	anchorDate,
+	onApplyDates,
+}: StrategyStudyDraftPanelProps & { readonly draft: ResearchStudyDraftResponse }) {
+	const saved = studyMemberSnapshot(draft.origin_snapshot);
+	const ids = strategy.universe.instrument_ids;
+	const { comparison } = useStudyMembers(ids, saved);
+	const sameDates = startDate === draft.start_date && endDate === draft.end_date;
+	const withinClock =
+		isValidIsoCalendarDate(draft.start_date) &&
+		isValidIsoCalendarDate(draft.end_date) &&
+		draft.start_date <= draft.end_date &&
+		draft.end_date <= anchorDate;
+	function membership() {
+		if (ids == null) return "策略未限定成员名单，终验按策略独立取样";
+		return {
+			missing: "缺少可核对的成员摘要",
+			unavailable: "缺少可核对的成员摘要",
+			pending: "正在核对指定名单",
+			different: "指定名单与原池截止日成员不同",
+			countMismatch: "原池成员数与摘要不符，请核对原研究",
+			matched: "指定名单与原池截止日成员一致，仍需核对逐日样本",
+		}[comparison];
+	}
+	return (
+		<div className="space-y-1 text-(--text-secondary)">
+			<p className="break-words">
+				原池 {draft.universe_scope} · 截止日 {saved?.count != null ? `${saved.count} 只` : "数量待核"} · {membership()}
+			</p>
+			<div className="flex flex-wrap items-center gap-1">
+				研究 {draft.start_date} 至 {draft.end_date} · {sameDates ? "回测日期一致" : "回测日期不同"}
+				{!sameDates && (
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={!withinClock || !onApplyDates}
+						onClick={() => onApplyDates?.(draft.start_date, draft.end_date)}
+					>
+						仅套用研究日期
+					</Button>
+				)}
+				{!withinClock && <span>请核对研究日期和业务时钟</span>}
+			</div>
+		</div>
+	);
 }
 
 function formatSignedIc(value: number): string {
@@ -40,14 +97,8 @@ function formatSignedIc(value: number): string {
  * - Null `post_filter_ic` strictly renders `待对照` (NEVER `0`)
  * - Allows persisting distinct study draft identities in SQLite
  */
-export function StrategyStudyDraftPanel({
-	strategy,
-	edited,
-	startDate,
-	endDate,
-	initialStudyId,
-	initialMonth,
-}: StrategyStudyDraftPanelProps) {
+export function StrategyStudyDraftPanel(props: StrategyStudyDraftPanelProps) {
+	const { strategy, edited, startDate, endDate, initialStudyId, initialMonth } = props;
 	const queryClient = useQueryClient();
 	const [selectedStudyId, setSelectedStudyId] = useState<string>(initialStudyId ?? "");
 	const [activeMonth, setActiveMonth] = useState<string | null>(initialMonth ?? null);
@@ -147,7 +198,6 @@ export function StrategyStudyDraftPanel({
 	const onlyPair = soleStudyPair(scopeEval);
 	const savedMonth = activeDraft?.active_month;
 	const source = activeDraft?.origin_snapshot;
-	const originalPin = source?.["pinned_month"];
 	const binding = activeDraft && studyStrategy(activeDraft);
 	const differentStrategy =
 		binding?.kind === "bound" &&
@@ -216,6 +266,7 @@ export function StrategyStudyDraftPanel({
 							</span>
 						)}
 					</div>
+					{activeDraft && <StudyWindow {...props} draft={activeDraft} />}
 					{binding && binding.kind !== "bound" && (
 						<p role="status" className="text-(--text-secondary)">
 							{binding.label}，原研究未应用到当前策略。
@@ -233,8 +284,7 @@ export function StrategyStudyDraftPanel({
 					)}
 					{scopeEval && (
 						<p className="text-(--text-secondary)">
-							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · 原固定{" "}
-							{typeof originalPin === "string" ? originalPin : "未固定"} ·{" "}
+							保存时 {savedMonth ?? "未选"} · 当前观察 {selectedMonth ?? "—"} · {studyPinLabel(source)} ·{" "}
 							{onlyPair && onlyPair.raw_ic != null && onlyPair.post_filter_ic != null && (
 								<>
 									仅一个月，无法判断整体改善 ·{" "}

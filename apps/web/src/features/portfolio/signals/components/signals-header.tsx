@@ -52,6 +52,7 @@ export interface SignalsHeaderProps {
 	readonly bookedCount: number | null;
 	readonly minefieldCount: number;
 	readonly vetoCount: number | null;
+	readonly canPreOpen: boolean;
 	readonly preOpenPending: boolean;
 	readonly onRunPreOpenCheck: () => void;
 	readonly dataLineageSummary?: DataLineageSummaryViewModel | null | undefined;
@@ -111,6 +112,7 @@ export function SignalsHeader({
 	bookedCount,
 	minefieldCount,
 	vetoCount,
+	canPreOpen,
 	preOpenPending,
 	onRunPreOpenCheck,
 	dataLineageSummary,
@@ -234,7 +236,7 @@ export function SignalsHeader({
 						size="xs"
 						variant="outline"
 						data-testid="signals-pre-open-check-btn"
-						disabled={!hasSignals || isHistoricalReadOnly || preOpenPending}
+						disabled={!canPreOpen || isHistoricalReadOnly || preOpenPending}
 						title={isHistoricalReadOnly ? "历史快照只读模式下不可运行盘前实时预检" : undefined}
 						onClick={onRunPreOpenCheck}
 					>

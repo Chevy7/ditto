@@ -359,6 +359,15 @@ it("loads only a bounded summary until asked, then pages a pinned date without o
 	expect(date).toHaveFocus();
 	expect(calls.at(-1)?.searchParams.get("trade_date")).toBe("2014-10-14");
 	expect(calls.at(-1)?.searchParams.get("offset")).toBe("0");
+	await user.click(screen.getByRole("button", { name: "下一页" }));
+	await screen.findByText("101.SZ");
+	await user.click(screen.getByRole("button", { name: "末日 2026-11-16" }));
+	await screen.findByText(/本页 1–100/);
+	expect(date).toHaveValue("2026-11-16");
+	expect(calls.at(-1)?.searchParams.get("trade_date")).toBe("2026-11-16");
+	expect(calls.at(-1)?.searchParams.get("offset")).toBe("0");
+	await user.click(screen.getByRole("button", { name: "首日 2014-10-13" }));
+	expect(date).toHaveValue("2014-10-13");
 });
 it("displays factor coverage and source issues on participation items", async () => {
 	serveSummary();

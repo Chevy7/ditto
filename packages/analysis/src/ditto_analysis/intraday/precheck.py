@@ -246,11 +246,11 @@ def compute_order_book_metrics(
             order_to_depth = planned / exec_depth
             if order_to_depth > _ORDER_TO_DEPTH_WARN_RATIO:
                 warnings.append(
-                    f"1R order notional is {order_to_depth * 100:.1f}% of 5-level depth"
-                    " (> 25% impact warning; split or use limit order)"
+                    f"订单金额占可成交五档深度的 {order_to_depth * 100:.1f}%"
+                    "。超过 25% 时请注意冲击成本。"
                 )
         else:
-            warnings.append("Zero executable 5-level depth for planned 1R order")
+            warnings.append("可成交五档深度为零。无法评估订单占比")
 
     if spread_bps is not None and spread_bps > _SPREAD_WARN_BPS:
         warnings.append(
@@ -351,7 +351,7 @@ def _evaluate_pre_open_micro_warnings(
     resolved_prev: float | None,
     resolved_limit: float,
 ) -> tuple[bool, float | None, bool, bool, tuple[str, ...]]:
-    """Evaluate 09:20 near up-limit, ETF unit_nav premium, and 1R stop gap."""
+    """Evaluate 09:20 near up-limit, ETF unit_nav premium, and stop gap."""
     extra_reasons: list[str] = []
     has_near_up_limit_warning = False
     if (
@@ -390,7 +390,7 @@ def _evaluate_pre_open_micro_warnings(
     ):
         has_gap_below_stop_loss_warning = True
         extra_reasons.append(
-            f"Auction price {resolved_open:.2f} gapped below 1R stop {stop_loss_px:.2f}"
+            f"竞价价格 {resolved_open:.2f} 跌破止损价 {stop_loss_px:.2f}"
         )
 
     return (

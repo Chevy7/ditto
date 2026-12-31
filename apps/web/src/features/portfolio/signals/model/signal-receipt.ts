@@ -189,7 +189,8 @@ export function receiptConflict(r: SignalReceipt, plan: PlanKey | null, generati
 	)
 		return "原计划已不存在或归属已变";
 	if (plan?.signal_id && plan.signal_id !== r.signalId) return "来源信号与计划不匹配";
-	if (r.version && r.version !== plan?.plan_version) return "计划版本已变化";
+	if (r.version && r.version !== plan?.plan_version)
+		return plan ? `计划版本已变化（原回执 v${r.version}，当前 v${plan.plan_version}）` : "无法核对当前计划版本";
 	if (r.generation !== undefined && generation !== r.generation) return "行情代际已变化";
 	return null;
 }

@@ -124,6 +124,7 @@ function SignalsPageSession({
 }: SignalsPageProps) {
 	const router = useRouter({ warn: false });
 	const focusBatch = useRef(false);
+	const planPanel = useRef<HTMLDivElement>(null);
 	const calcSectionRef = useRef<HTMLDetailsElement>(null);
 	const wb = useSignalsWorkbench(initialViewMode, onViewModeChange, receipt);
 
@@ -138,10 +139,9 @@ function SignalsPageSession({
 		selectedSide,
 		getPlanForSignal,
 		liveQuotes,
-		liveMicro,
 		activeMicroItem,
 		activePlan,
-		active1RNotional,
+		plannedOrderCny,
 		effectiveManualId,
 		effectiveCapitalStr,
 		effectiveCapitalNum,
@@ -150,7 +150,7 @@ function SignalsPageSession({
 		signalDate,
 		batchSelectedIds,
 		locallyVetoedSignalIds,
-		preOpenByInstrumentId,
+		preOpenBySignalId,
 		openFillDraftFromRow,
 		openVetoForRow,
 		toggleBatchSelection,
@@ -538,7 +538,7 @@ function SignalsPageSession({
 				id: "minefields",
 				header: "排雷与状态",
 				render: (row) => {
-					const precheck = preOpenByInstrumentId.get(row.instrument_id);
+					const precheck = preOpenBySignalId?.get(row.signal_id);
 					return (
 						<div className="flex max-w-56 flex-wrap items-center gap-1 whitespace-normal @max-[880px]/queue:max-w-32">
 							{precheck && (
@@ -581,7 +581,7 @@ function SignalsPageSession({
 									data-testid={`signal-gap-stop-${row.instrument_id}`}
 									className="rounded-(--radius-2) bg-(--risk-critical-bg) px-1.5 py-0.5 text-sm text-(--risk-critical-fg)"
 								>
-									跳空破 1R 止损
+									跳空跌破止损价
 								</span>
 							)}
 							{(precheck?.overnight_minefields ?? []).map((mf) => (
@@ -644,9 +644,19 @@ function SignalsPageSession({
 								disabled={writesUnavailable || wb.rowWriteBlocked(row.signal_id)}
 								title={isHistoricalReadOnly ? "历史快照只读模式下不可录单" : undefined}
 								data-testid={`signal-fill-btn-${row.signal_id}`}
-								onClick={() => openFillDraftFromRow(row)}
+								onClick={() => {
+									if (!plan) return openFillDraftFromRow(row);
+									wb.setFillDraft(null);
+									wb.clearVetoDraft();
+									wb.setSelectedSignalId(row.signal_id);
+									if (wb.viewMode === "browse") wb.setViewMode("verify");
+									requestAnimationFrame(() => {
+										planPanel.current?.focus();
+										planPanel.current?.scrollIntoView?.({ block: "start" });
+									});
+								}}
 							>
-								记入实盘成交
+								{plan ? "核对原计划" : "记入实盘成交"}
 							</Button>
 							{isRowVetoed ? (
 								<Button
@@ -683,12 +693,17 @@ function SignalsPageSession({
 			writesUnavailable,
 			wb.hasPendingReceipt,
 			wb.rowWriteBlocked,
+			wb.setFillDraft,
+			wb.clearVetoDraft,
+			wb.setSelectedSignalId,
+			wb.viewMode,
+			wb.setViewMode,
 			liveQuotes.isActive,
 			liveQuotes.quoteByInstrumentId,
 			locallyVetoedSignalIds,
 			openFillDraftFromRow,
 			openVetoForRow,
-			preOpenByInstrumentId,
+			preOpenBySignalId,
 			router,
 			toggleBatchSelection,
 			unvetoMutation,
@@ -734,7 +749,12 @@ function SignalsPageSession({
 						<span className="text-(--status-danger-fg)">停牌拦截 {wb.preOpenResult.blocked_count}</span>
 					</div>
 					<span className="font-data text-(--text-tertiary)">
-						{wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback" ? "备用行情" : "盘前实时"} ·{" "}
+						{wb.preOpenResult.short_circuited
+							? "未取实时行情"
+							: wb.preOpenResult.freshness_semantics === "degraded_tencent_fallback"
+								? "备用行情"
+								: "盘前实时"}{" "}
+						·{" "}
 						{wb.preOpenResult.market_session === "PRE_OPEN"
 							? "盘前竞价"
 							: wb.preOpenResult.market_session === "LIVE"
@@ -883,7 +903,7 @@ function SignalsPageSession({
 			) : (
 				wb.conflict && (
 					<p role="alert" data-testid="signal-receipt-changed" className="px-2 text-sm">
-						{wb.conflict}，请重新选择并核对。
+						{wb.conflict}。重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。
 						<button type="button" onClick={wb.retryFacts} className="min-h-6 text-(--text-link)">
 							重读原笔
 						</button>
@@ -1077,6 +1097,9 @@ function SignalsPageSession({
 	const preTradeCalculatorNode =
 		!selectedHasConfirmedPending && selectedSignal ? (
 			<>
+				{selectedPlan && (
+					<p className="text-sm text-(--text-secondary)">独立买入试算，不改变原计划，也不会写入账本。</p>
+				)}
 				{!wb.hypothetical && (
 					<p className="text-sm text-(--text-secondary)">
 						{!wb.valuationComplete
@@ -1109,7 +1132,7 @@ function SignalsPageSession({
 					serverResult={wb.serverSizeResult}
 					isCalculatingServer={wb.sizeMutation?.isPending ?? false}
 					onCalculateServer={wb.sizeMutation?.mutate}
-					onApplyToOrder={(payload) => openFillDraftFromRow(selectedSignal, payload)}
+					onApplyToOrder={selectedPlan ? undefined : (payload) => openFillDraftFromRow(selectedSignal, payload)}
 				/>
 			</>
 		) : null;
@@ -1129,7 +1152,12 @@ function SignalsPageSession({
 						正在更新账户和计划…
 					</p>
 				) : null}
-				<div hidden={wb.factsPending || Boolean(wb.factsError)} inert={wb.factsPending || Boolean(wb.factsError)}>
+				<div
+					ref={planPanel}
+					tabIndex={-1}
+					hidden={wb.factsPending || Boolean(wb.factsError)}
+					inert={wb.factsPending || Boolean(wb.factsError)}
+				>
 					{isHistoricalReadOnly && !selectedPlan && selectedSignal.direction === "hold" ? (
 						<p className="p-3 text-sm">{selectedSignal.name} · 持有，暂无可核对的交易计划</p>
 					) : (
@@ -1200,25 +1228,23 @@ function SignalsPageSession({
 					<Accordion>
 						<AccordionItem value="auction-microstructure">
 							<AccordionTrigger>
-								{!isHistoricalReadOnly && (liveMicro.isActive || wb.checkedMicrostructure !== null) && activeMicroItem
-									? "竞价与盘口五档（默认收起，点击展开）"
-									: "竞价与盘口（默认收起）"}
+								{activeMicroItem ? "竞价与盘口五档（默认收起，点击展开）" : "竞价与盘口（默认收起）"}
 							</AccordionTrigger>
 							<AccordionContent>
-								{!isHistoricalReadOnly &&
-								(liveMicro.isActive || wb.checkedMicrostructure !== null) &&
-								activeMicroItem ? (
+								{activeMicroItem ? (
 									<OrderBookDepthLadder
 										buyLevels={activeMicroItem.buy_levels ?? []}
 										sellLevels={activeMicroItem.sell_levels ?? []}
 										spreadBps={activeMicroItem.spread_bps}
 										obi5={activeMicroItem.obi_5}
 										sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
-										plannedOrderCny={active1RNotional ?? null}
+										plannedOrderCny={plannedOrderCny}
 										orderToDepthRatio={
-											active1RNotional !== null && activeMicroItem.same_side_depth_5_cny > 0
-												? active1RNotional / activeMicroItem.same_side_depth_5_cny
-												: activeMicroItem.order_to_depth_ratio
+											plannedOrderCny !== null && activeMicroItem.same_side_depth_5_cny > 0
+												? plannedOrderCny / activeMicroItem.same_side_depth_5_cny
+												: selectedPlan
+													? null
+													: activeMicroItem.order_to_depth_ratio
 										}
 										side={selectedSide}
 										warningReasons={activeMicroItem.warning_reasons}
@@ -1302,6 +1328,7 @@ function SignalsPageSession({
 				bookedCount={planCountsReady ? bookedCount : null}
 				minefieldCount={minefieldCount}
 				vetoCount={signalsQuery.data?.veto_count ?? null}
+				canPreOpen={wb.canPreOpen}
 				preOpenPending={wb.preOpenMutation.isPending}
 				onRunPreOpenCheck={() => wb.preOpenMutation.mutate()}
 				dataLineageSummary={activeLineageEntry.summary}

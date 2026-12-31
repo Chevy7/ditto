@@ -51,10 +51,9 @@ A_SHARE_SESSION_BUCKETS: Final[tuple[tuple[SessionBucketKey, str], ...]] = (
 )
 
 INTRADAY_TCA_ORTHOGONALITY_NOTE: Final = (
-    "Intraday TCA measures execution against same-day real tick VWAP & open price "
-    "with A-share T+0 lock-in MAE/MFE; it is an orthogonal axis to the daily "
-    "4-leg / 8-step Execution Alpha Waterfall (signal benchmark / paper open) "
-    "and must not be summed directly with waterfall legs."
+    "日内 TCA 比较成交价与当日开盘价、VWAP。另看锁仓期 MAE/MFE。"
+    "VWAP 按分笔价量或 5 分钟典型价估算。"
+    "四腿执行瀑布采用信号基准和模拟开盘价。两组结果不可直接相加。"
 )
 
 _T_0930: Final = time(9, 30, 0)
@@ -554,8 +553,8 @@ def aggregate_period_intraday_tca(
     vwap_sample_count = len(vwap_trades)
     insufficient = vwap_sample_count < MIN_SIGNIFICANT_SAMPLE_SIZE
     insufficient_msg = (
-        f"Insufficient sample (N={vwap_sample_count} < {MIN_SIGNIFICANT_SAMPLE_SIZE}): "
-        "case review only, not statistically significant."
+        f"VWAP 有效样本 {vwap_sample_count} 笔。"
+        f"少于 {MIN_SIGNIFICANT_SAMPLE_SIZE} 笔时仅供个案复核。"
         if insufficient
         else None
     )

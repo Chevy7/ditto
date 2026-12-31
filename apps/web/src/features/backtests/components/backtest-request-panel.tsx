@@ -70,7 +70,13 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 			? (request.comparisonRunId ?? null)
 			: null;
 	const summary = request?.participationSummary;
-	const selectedDate = participationDate || summary?.start || "";
+	const firstDate = summary?.start;
+	const lastDate = summary?.end;
+	const selectedDate = participationDate || firstDate || "";
+	function selectParticipationDate(date: string) {
+		setParticipationDate(date);
+		setParticipationOffset(0);
+	}
 	const details = useQuery(
 		backtestParticipationQueryOptions({
 			runId: run.runId,
@@ -140,7 +146,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 						{summary?.rows ? (
 							<div className="space-y-2">
 								<p>
-									逐日参与 {summary.rows.toLocaleString("zh-CN")} 条 · {summary.start} → {summary.end}
+									逐日参与 {summary.rows.toLocaleString("zh-CN")} 条 · {firstDate} → {lastDate}
 								</p>
 								<p>
 									{Object.entries(summary.statuses)
@@ -154,19 +160,38 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 								</Button>
 								{showParticipation ? (
 									<>
-										<label className="flex items-center gap-2">
-											逐日参与日期
-											<input
-												type="date"
-												min={summary.start ?? undefined}
-												max={summary.end ?? undefined}
-												value={selectedDate}
-												onChange={(event) => {
-													setParticipationDate(event.target.value);
-													setParticipationOffset(0);
-												}}
-											/>
-										</label>
+										<div className="flex flex-wrap items-center gap-2">
+											<label className="flex items-center gap-2">
+												逐日参与日期
+												<input
+													type="date"
+													min={firstDate ?? undefined}
+													max={lastDate ?? undefined}
+													value={selectedDate}
+													onChange={(event) => selectParticipationDate(event.target.value)}
+												/>
+											</label>
+											{firstDate && lastDate && firstDate !== lastDate ? (
+												<>
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={selectedDate === firstDate}
+														onClick={() => selectParticipationDate(firstDate)}
+													>
+														首日 {firstDate}
+													</Button>
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={selectedDate === lastDate}
+														onClick={() => selectParticipationDate(lastDate)}
+													>
+														末日 {lastDate}
+													</Button>
+												</>
+											) : null}
+										</div>
 										<p>
 											可参与表示当日选股资格，不代表已买入；预热单位为交易日。退出后持仓估值与卖出行情以保存的执行规则为准。
 										</p>

@@ -1,8 +1,12 @@
+import { IdentityText } from "@/components/ui/identity-text";
+import { useStudyMembers } from "@/entities/query-clock";
 import { type BacktestReport, legacyBacktestUsage } from "../types";
 import { BacktestEvidence } from "./backtest-evidence";
 
 export function BacktestUsage({ report }: { readonly report: BacktestReport | undefined }) {
 	const scope = report?.usageContext ?? legacyBacktestUsage;
+	const inputs = scope.samplePool === "recorded_input_union" ? scope.inputInstrumentIds : null;
+	const { digest } = useStudyMembers(inputs);
 	return (
 		<aside
 			aria-label="回测使用边界"
@@ -21,11 +25,25 @@ export function BacktestUsage({ report }: { readonly report: BacktestReport | un
 					<p>
 						实际区间：{report?.periodStart || "未记录"} → {report?.periodEnd || "未记录"}
 					</p>
-					<p className="break-all">
-						{scope.samplePool === "recorded_input_union"
-							? `运行期间的输入标的并集：${scope.inputInstrumentIds.join("、") || "未记录"}。`
-							: "样本池语义未记录；不能推定为历史全市场。"}
-					</p>
+					{inputs?.length ? (
+						<>
+							<p>
+								区间输入并集 {inputs.length} 只 · 不能据此判断逐日成员相同
+								{digest && (
+									<>
+										{" "}
+										· <IdentityText value={digest} label="输入并集摘要" />
+									</>
+								)}
+							</p>
+							<details>
+								<summary className="cursor-pointer">查看输入标的编号</summary>
+								<p className="break-all">{inputs.join("、")}</p>
+							</details>
+						</>
+					) : (
+						<p>{inputs ? "运行期间的输入标的并集未记录。" : "样本池语义未记录，不能推定为历史全市场。"}</p>
+					)}
 					<ul className="list-inside list-disc">
 						{scope.limitations.map((limitation) => (
 							<li key={limitation}>{limitation}</li>

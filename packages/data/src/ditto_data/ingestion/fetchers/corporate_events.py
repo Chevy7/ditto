@@ -469,9 +469,8 @@ def fetch_smart_share_float_range(
     - Multi-day range chunks (``chunk_days > 1``) automatically bisect recursively
       when a response hits ``>= 5500`` rows down to single day (recording an L3
       warning if a single day still reaches ``>= 8800`` rows).
-    - Same-PK split rows on ``(instrument_id, ann_date, float_date, holder_name,
-      share_type)`` are summed unless a positive quantity repeats or a
-      positive ratio with no quantity is duplicated.
+    - Keep one event per holder/type/disclosure and unlock day. Without
+      independent tranche IDs, multiple positive rows cannot be summed.
     """
     opts = options or ShareFloatFetchOptions()
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
@@ -544,15 +543,12 @@ def fetch_smart_share_float_range(
         if shaped["unlock_share_ratio"].null_count()
         else pl.lit(False)
     )
-    # Within one holder/type/disclosure, a changed or missing ratio
-    # does not prove a second grant of the same shares. Keep the event, but
-    # withhold both totals. Without a positive quantity, match the ratio too.
-    shares = pl.col("unlock_shares")
-    lot = pl.struct(*pk_cols, shares, pl.when(shares > 0).then(None).otherwise(ratio))
-    repeated = lot.is_duplicated() & ((shares > 0) | (ratio > 0))
-    ambiguous = pl.col("_repeated").any()
+    # The feed may put the original grant and this release under the same
+    # key. Different quantities do not establish independent tranches.
+    positive = (pl.col("unlock_shares") > 0) | (ratio > 0)
+    ambiguous = positive.sum() > 1
     aggregated = (
-        shaped.with_columns(excess.alias("_excess"), repeated.alias("_repeated"))
+        shaped.with_columns(excess.alias("_excess"))
         .group_by(pk_cols, maintain_order=True)
         .agg(
             pl.when(

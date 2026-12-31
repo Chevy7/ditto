@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
-import { soleStudyPair, studyContext, studyQuestion, studyTopic, toDisplayRegime } from "@/entities/query-clock";
+import {
+	soleStudyPair,
+	studyContext,
+	studyPinLabel,
+	studyQuestion,
+	studyTopic,
+	toDisplayRegime,
+} from "@/entities/query-clock";
 import { describeApiError } from "@/lib/api-error-text";
 import { factorLabQueries } from "../queries/factor-lab-queries";
 import { originalStudyLabel } from "./study-evaluation";
@@ -24,7 +31,6 @@ export function StudyMonthTable({
 	const scope = draft.scope_evaluation;
 	const pressure = useQuery(factorLabQueries.savedPressure(draft));
 	const active = useRef<HTMLButtonElement>(null);
-	const pin = draft.origin_snapshot["pinned_month"];
 	const rows = scope?.rows ?? [];
 	const paired = soleStudyPair(scope);
 	const pairRow = useRef<HTMLTableRowElement>(null);
@@ -68,8 +74,7 @@ export function StudyMonthTable({
 				{missing.length > 0 && <> · 缺同月对照 {missing.map((row) => row.month).join("、")}</>}
 			</p>
 			<p>
-				当前观察 {month ?? "—"} · 原固定 {typeof pin === "string" ? pin : "未固定"} · 高亮{" "}
-				{draft.regime_highlight ?? "无"}
+				当前观察 {month ?? "—"} · {studyPinLabel(draft.origin_snapshot)} · 高亮 {draft.regime_highlight ?? "无"}
 			</p>
 			{current < 0 && <p role="status">{rows.length === 0 ? "暂无有效月份" : "原表没有所选月份"}</p>}
 			{draft.ablated_months.length > 0 && !pressure.data && (

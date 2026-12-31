@@ -10,7 +10,7 @@ publicHoistPattern: []
 
 # Security overrides for transitive dependencies.
 overrides:
-  js-yaml: 4.3.2
+  js-yaml: 4.3.3
   source-map-js: 1.2.2
   undici: 7.30.1
 

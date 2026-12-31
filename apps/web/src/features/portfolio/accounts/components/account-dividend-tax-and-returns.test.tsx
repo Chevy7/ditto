@@ -185,6 +185,9 @@ describe("Account dividend tax, TWR/XIRR, and 7-term conservation UI", () => {
 		expect(screen.getByTestId("account-perf-conservation-badge")).toHaveTextContent("7 项净值守恒 · 残差 0.00");
 
 		fireEvent.click(screen.getByTestId("account-perf-conservation-toggle"));
+		expect(screen.getByTestId("account-performance-strip")).toHaveTextContent(
+			"持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。",
+		);
 		const detail = screen.getByTestId("account-perf-conservation-detail");
 		expect(detail).toHaveTextContent("税前分红 ¥1,000.00");
 		expect(detail).toHaveTextContent("红利税 ¥200.00");

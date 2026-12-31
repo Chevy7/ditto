@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -383,6 +383,45 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/strategies" });
 	});
 
+	it.each([3, "2"])("原池摘要一致但保存数量为 %j 时，须明确改用当前参数才能试算", async (memberCount) => {
+		const evaluate = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		const draft = {
+			study_id: "inconsistent-pool",
+			preset_key: "custom-factor",
+			universe_scope: "custom_core",
+			start_date: "2025-11-03",
+			end_date: "2026-06-05",
+			formula: "eq.close",
+			origin_snapshot: {
+				asset_class: "stock",
+				holding_period: 20,
+				regime_dimension: "erp",
+				mask: factorLabApi.DEFAULT_FACTOR_MASK,
+				preprocess: factorLabApi.DEFAULT_FACTOR_PREPROCESS,
+				member_digest: "17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0",
+				member_count: memberCount,
+			},
+			validation_scope: "full",
+			observation_months: [],
+			ablated_months: [],
+		};
+		server.use(http.get("/api/v1/research/study-drafts/inconsistent-pool", () => HttpResponse.json({ data: draft })));
+		renderWithQuery(<FactorLabPage initialStudyId={draft.study_id} />);
+		await screen.findByText(/当前成员摘要 · 17f8af97/);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("factor-eval-run"));
+		});
+		expect(evaluate).not.toHaveBeenCalled();
+		expect(screen.queryByText(/原池成员已核对/)).toBeNull();
+		expect(screen.getByText(/原池成员数与摘要不符/)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "改用当前参数独立试算" }));
+		expect(screen.queryByText(/原池成员已核对/)).toBeNull();
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-collapsed-summary-bar");
+		expect(evaluate).toHaveBeenCalledTimes(1);
+		expect(evaluate.mock.calls[0]?.[0].instrumentIds).toEqual([1, 2]);
+	});
+
 	it.each([2, 11])(
 		"saves and reopens a custom pool with %i members, refusing changed members with the same ID",
 		async (size) => {
@@ -414,6 +453,7 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 				universe_scope: "custom_core",
 				origin_snapshot: {
 					member_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+					member_count: size,
 					mask: { excludeSt: false },
 					preprocess: { winsorizeMad: false },
 				},
