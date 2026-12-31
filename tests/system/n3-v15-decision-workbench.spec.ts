@@ -1291,15 +1291,22 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await chart.press("+");
             await expect.poll(()=>chart.getAttribute("data-chart-visible-range")).not.toBe(before);
             const toolsTrigger=page.getByTestId(`chart-tools-export-trigger-${chartId}`);
+            const setToolsOpen=async(wantOpen:boolean)=>{
+                const isOpen=(await toolsTrigger.getAttribute("aria-expanded"))==="true";
+                if(isOpen!==wantOpen){
+                    await toolsTrigger.click();
+                    await expect(toolsTrigger).toHaveAttribute("aria-expanded",String(wantOpen));
+                }
+            };
             const tool=page.getByTestId(`chart-draw-horizontal-${chartId}`);
-            if(!(await tool.isVisible())) await toolsTrigger.click();
+            await setToolsOpen(true);
             await tool.click();
             await chart.click({position:{x:135,y:90}});
             const clear=page.getByTestId(`chart-draw-clear-${chartId}`);
-            if(!(await clear.isVisible())) await toolsTrigger.click();
+            await setToolsOpen(true);
             await expect(clear).toContainText("清除(1)");
             if(await tool.getAttribute("aria-pressed")==="true")await tool.click();
-            if(await clear.isVisible()) await page.keyboard.press("Escape");
+            await setToolsOpen(false);
             await chart.press("Enter");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",/.+/);
             const pinned=await chart.getAttribute("data-chart-pinned-time");
@@ -1328,16 +1335,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(bar).toHaveAttribute("aria-pressed","true");
             await expect(chart).toHaveAttribute("data-chart-visible-range",zoom??"");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",pinned??"");
-            if(!(await clear.isVisible())) await toolsTrigger.click();
+            await setToolsOpen(true);
             await expect(clear).toContainText("清除(1)");
             expect(await drawing()).toBe(line);
-            if(await clear.isVisible()) await page.keyboard.press("Escape");
+            await setToolsOpen(false);
             await testInfo.attach(`dual-${period}`,{body:JSON.stringify({mode,period,pinned,zoom,line}),contentType:"application/json"});
             await chart.press("Escape");
             await expect(chart).not.toHaveAttribute("data-chart-pinned-time",/.+/);
-            if(!(await clear.isVisible())) await toolsTrigger.click();
+            await setToolsOpen(true);
             await clear.click();
-            if(await clear.isVisible()) await page.keyboard.press("Escape");
+            await setToolsOpen(false);
         }
 
 		const reviewLink = page.getByTestId("chart-review-plan");

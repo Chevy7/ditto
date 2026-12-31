@@ -301,4 +301,32 @@ describe("keyboard-registry", () => {
 		detachSplit();
 		detachFallback();
 	});
+
+	it("suppresses onEscape and [ / ] while a Base UI popover is open", () => {
+		const onEscape = vi.fn(() => true);
+		const onStepClock = vi.fn();
+		const detach = attachGlobalShortcuts({ onEscape, onStepClock });
+
+		const popup = document.createElement("div");
+		popup.setAttribute("data-slot", "popover-content");
+		popup.setAttribute("data-open", "");
+		document.body.appendChild(popup);
+
+		try {
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "[", cancelable: true }));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "]", cancelable: true }));
+			expect(onEscape).not.toHaveBeenCalled();
+			expect(onStepClock).not.toHaveBeenCalled();
+
+			popup.removeAttribute("data-open");
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "]", cancelable: true }));
+			expect(onEscape).toHaveBeenCalledTimes(1);
+			expect(onStepClock).toHaveBeenCalledWith(1);
+		} finally {
+			popup.remove();
+			detach();
+		}
+	});
 });
