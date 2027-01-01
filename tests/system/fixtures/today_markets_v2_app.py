@@ -69,6 +69,8 @@ STOCK_FLAT_ID = 100004
 STOCK_SUSP_ID = 100005
 STOCK_MISS_ID = 100006
 STOCK_UNCL_ID = 100007
+# Clean negative-PnL holding for P1 (+390/+1390); STOCK_C_ID stays quarantined for P4.
+STOCK_PNL_NEG_ID = 100008
 ETF_BROAD_ID = 200001
 ETF_QDII_ID = 200002
 ETF_GOLD_ID = 200003
@@ -212,7 +214,7 @@ def _seed_accounts(state_root: Path) -> None:
                 "e4",
                 AccountEventType.OPENING_POSITION,
                 D_PREV.isoformat(),
-                instrument_id=InstrumentId(STOCK_C_ID),
+                instrument_id=InstrumentId(STOCK_PNL_NEG_ID),
                 quantity=Decimal("80"),
                 price=Decimal("10.00"),
                 gross_amount=Decimal("800.00"),
@@ -293,12 +295,22 @@ def _seed_instruments_and_equity(
             board="main",
         ),
         InstrumentMasterRow(
+            STOCK_PNL_NEG_ID,
+            "000002.SZ",
+            "000002",
+            "万科A",
+            "stock",
+            "SZSE",
+            board="main",
+        ),
+        InstrumentMasterRow(
             ETF_BROAD_ID,
             "510300.SH",
             "510300",
             "沪深300ETF",
             "etf",
             "SSE",
+            list_date=date(2020, 1, 1),
             etf_category="broad_equity",
             settlement_cycle=1,
             price_limit_rate=0.10,
@@ -311,6 +323,7 @@ def _seed_instruments_and_equity(
             "纳指ETF",
             "etf",
             "SSE",
+            list_date=date(2020, 1, 1),
             etf_category="cross_border_qdii",
             settlement_cycle=0,
             price_limit_rate=0.10,
@@ -323,6 +336,7 @@ def _seed_instruments_and_equity(
             "黄金ETF",
             "etf",
             "SSE",
+            list_date=date(2020, 1, 1),
             etf_category="gold_commodity",
             settlement_cycle=0,
             price_limit_rate=0.10,
@@ -352,6 +366,9 @@ def _seed_instruments_and_equity(
             eq_rows.append(_eq_row(STOCK_A_ID, td, "000001.SZ", 10.0, 9.8, amount=2e8))
             eq_rows.append(_eq_row(STOCK_B_ID, td, "600519.SH", 20.0, 19.8, amount=3e8))
             eq_rows.append(_eq_row(STOCK_C_ID, td, "920627.BJ", 10.0, 10.0, amount=1e8))
+            eq_rows.append(
+                _eq_row(STOCK_PNL_NEG_ID, td, "000002.SZ", 10.0, 10.0, amount=1e8)
+            )
         elif td == D_CURR:
             eq_rows.append(
                 _eq_row(
@@ -375,6 +392,9 @@ def _seed_instruments_and_equity(
                     amount=1.2e8,
                     adj_status="SUSPECT_JUMP",
                 )
+            )
+            eq_rows.append(
+                _eq_row(STOCK_PNL_NEG_ID, td, "000002.SZ", 9.0, 10.0, amount=1e8)
             )
             eq_rows.append(
                 _eq_row(STOCK_FLAT_ID, td, "600004.SH", 10.0, 10.0, amount=2e8)
@@ -903,7 +923,9 @@ def _seed_macro(ref_store: ReferenceStore, writer: LakePartitionWriter) -> None:
 
 
 def _seed_etfs(writer: LakePartitionWriter, open_days: list[date]) -> None:
-    series_days = [d for d in open_days if d <= D_CURR][-65:]
+    # Seed ETF bars through 2026-06-03 (prev_trading_day of _live_now=2026-06-04)
+    # so target_date=2026-06-03 has valid comparable ETF rows while P1 stays on D_CURR.
+    series_days = [d for d in open_days if d <= date(2026, 6, 3)][-65:]
     lag2_day = series_days[-3]
     etf_bar_rows: list[dict[str, object]] = []
     etf_nav_rows: list[dict[str, object]] = []

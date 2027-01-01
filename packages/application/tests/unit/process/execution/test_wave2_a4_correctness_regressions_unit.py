@@ -317,6 +317,14 @@ def test_pre_open_clock_excludes_same_day_fills_and_rejects_mismatched_clock(
         lake_q.query.return_value = pl.DataFrame()
         ref = MagicMock()
         ref.list_trading_days.return_value = [date(2026, 6, 8), date(2026, 6, 9)]
+        ref.prev_trading_day.return_value = date(2026, 6, 8)
+        ref.is_trading_day.side_effect = lambda d: (
+            d
+            in {
+                date(2026, 6, 8),
+                date(2026, 6, 9),
+            }
+        )
         ref.list_instruments.return_value = []
 
         svc = PortfolioRiskOverviewQueryService(

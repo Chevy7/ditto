@@ -240,7 +240,7 @@ function RiskWorkspace({
 		if (nextSig === prevSig) return;
 		prevClockSigRef.current = nextSig;
 		// Initial liveDate hydration (live| -> live|D) or locked historical basis date must not clobber explicit URL dates.
-		if (prevSig.startsWith("live||") && shellMode === "live") return;
+		if (prevSig.startsWith("live||") && shellMode === "live" && valuationDate) return;
 		if (valuationDate) {
 			setFollowSnapshot(!historicalSource && shellMode === "historical" && clockAsOfDate === valuationDate);
 			if (shellMode === "historical") {
@@ -317,13 +317,13 @@ function RiskWorkspace({
 		restored ||
 			(overview && plansQuery.isSuccess && plansQuery.fetchStatus === "idle" && riskQuery.fetchStatus === "idle"),
 	);
-	const selectPlan = (plan: SignalPlanDetailResponse) => {
+	const selectPlan = (plan: SignalPlanDetailResponse, nextReturnTo?: string) => {
 		if (onSelectPlan)
 			onSelectPlan(plan, {
 				asOf: asOfDate,
 				phase,
 				generation: overview?.lake_generation_id,
-				returnTo: historicalSource && isRevaluedLatest ? undefined : returnTo,
+				returnTo: nextReturnTo ?? (historicalSource && isRevaluedLatest ? undefined : returnTo),
 			});
 		else setSelectedPlanId(plan.plan_id);
 	};
@@ -432,7 +432,10 @@ function RiskWorkspace({
 		return 0;
 	}, [overview]);
 
-	const totalEquityForCompare = overview && overview.account_state !== "missing_account" ? overview.total_equity : 0;
+	const totalEquityForCompare =
+		overview && overview.account_state !== "missing_account" && overview.total_equity != null
+			? overview.total_equity
+			: 0;
 	const hasBookedLegs = (focusedPlan?.progress.booked_shares ?? 0) > 0;
 
 	const sameOriginQuery = useQuery(
@@ -516,25 +519,82 @@ function RiskWorkspace({
 					<div
 						data-testid="risk-account-state-banner"
 						data-account-state={overview.account_state}
-						className={`border-b px-4 py-2 text-xs ${stateMeta.tone}`}
+						className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs ${stateMeta.tone}`}
 					>
-						<span className="font-semibold">{stateMeta.title}</span>
-						<span className="ml-2">{stateMeta.detail}</span>
+						<div>
+							<span className="font-semibold">{stateMeta.title}</span>
+							<span className="ml-2">{stateMeta.detail}</span>
+						</div>
+						{overview.account_state === "missing_account" && (
+							<div className="flex flex-wrap items-center gap-2">
+								{router ? (
+									<Link
+										to="/portfolio/accounts"
+										search={{ tab: "manual", onboarding: "1" as const }}
+										data-testid="risk-missing-account-create-cta"
+										className="rounded border border-(--border-default) bg-(--action-primary-bg) px-2.5 py-0.5 font-medium text-(--action-primary-fg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+									>
+										创建或选择手工账户
+									</Link>
+								) : (
+									<a
+										href="/portfolio/accounts?tab=manual&onboarding=1"
+										data-testid="risk-missing-account-create-cta"
+										className="rounded border border-(--border-default) bg-(--action-primary-bg) px-2.5 py-0.5 font-medium text-(--action-primary-fg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+									>
+										创建或选择手工账户
+									</a>
+								)}
+								{router ? (
+									<>
+										<Link to="/markets" className="text-(--text-link) underline underline-offset-2">
+											市场全景
+										</Link>
+										<Link to="/markets/screener" className="text-(--text-link) underline underline-offset-2">
+											选股器
+										</Link>
+										<Link to="/research/factors" className="text-(--text-link) underline underline-offset-2">
+											因子研究
+										</Link>
+									</>
+								) : (
+									<>
+										<a href="/markets" className="text-(--text-link) underline underline-offset-2">
+											市场全景
+										</a>
+										<a href="/markets/screener" className="text-(--text-link) underline underline-offset-2">
+											选股器
+										</a>
+										<a href="/research/factors" className="text-(--text-link) underline underline-offset-2">
+											因子研究
+										</a>
+									</>
+								)}
+							</div>
+						)}
 					</div>
 				);
 			})()}
 			{/* Single Flat HairlineBand for Primary Account Figures */}
 			<HairlineBand className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-				<HairlineBandCell label="总权益">
+				<HairlineBandCell label={overview.is_valuation_complete === false ? "可用现金（已核）" : "总权益"}>
 					<span className="font-tabular text-base font-semibold text-(--text-primary)">
 						{overview.account_state === "missing_account"
 							? "—"
-							: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
+							: overview.is_valuation_complete === false
+								? overview.available_cash_cny != null
+									? `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(overview.available_cash_cny)}`
+									: "待核"
+								: overview.total_equity != null
+									? `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`
+									: "待核"}
 					</span>
 				</HairlineBandCell>
 				<HairlineBandCell label="现金占比">
 					<span className="font-tabular text-base font-semibold text-(--text-primary)">
-						{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
+						{overview.account_state === "missing_account" || overview.is_valuation_complete === false
+							? "待核"
+							: fmtRatePctOrDash(overview.cash_weight, 1)}
 					</span>
 				</HairlineBandCell>
 				<HairlineBandCell label="持仓标的">
@@ -544,14 +604,20 @@ function RiskWorkspace({
 				</HairlineBandCell>
 				<HairlineBandCell label="Top-1 / Top-5">
 					<span className="font-tabular text-sm font-semibold text-(--text-primary)">
-						{noPositions
-							? "—"
+						{noPositions || overview.top1_weight == null || overview.top5_weight == null
+							? overview.is_valuation_complete === false
+								? "待核"
+								: "—"
 							: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
 					</span>
 				</HairlineBandCell>
 				<HairlineBandCell label="HHI 集中度">
 					<span className="font-tabular text-base font-semibold text-(--text-primary)">
-						{noPositions ? "—" : overview.hhi.toFixed(3)}
+						{noPositions || overview.hhi == null
+							? overview.is_valuation_complete === false
+								? "待核"
+								: "—"
+							: overview.hhi.toFixed(3)}
 					</span>
 				</HairlineBandCell>
 				<HairlineBandCell
@@ -566,8 +632,7 @@ function RiskWorkspace({
 						{fmtRatePctOrDash(riskEvidence(overview).drawdown, 2)}
 					</span>
 					<span className="font-tabular text-sm text-(--text-tertiary)">
-						观测 {overview.realized_account_observation_days} 日
-						{overview.realized_drawdown_min_days != null && ` · 至少 ${overview.realized_drawdown_min_days} 日`}
+						观测 {overview.realized_account_observation_days} / {overview.realized_drawdown_min_days ?? 20} 日
 					</span>
 				</HairlineBandCell>
 			</HairlineBand>
@@ -579,6 +644,8 @@ function RiskWorkspace({
 			<RiskExposureRuler
 				title="申万一级行业暴露标尺"
 				items={overview.industry_exposures}
+				unclassifiedCount={overview.unclassified_industry_count}
+				unclassifiedWeight={overview.unclassified_industry_weight}
 				liquidityByIndustry={overview.liquidity_days_to_liquidate?.by_industry}
 				holdingsLiquidity={overview.liquidity_days_to_liquidate?.holdings}
 			/>
@@ -811,15 +878,45 @@ function RiskWorkspace({
 								链接计划版本 v{initialPlanVersion} 已过期（当前最新为 v{focusedPlan.plan_version}
 								），已暂停同源试算；请核对最新进度后同步。
 							</span>
-							<button
-								type="button"
-								className="rounded border border-(--status-warn-fg)/50 px-2 py-0.5 font-medium hover:bg-(--status-warn-fg)/10"
-								onClick={() =>
-									onSelectPlan ? selectPlan(focusedPlan) : setAcceptedPlanVersion(focusedPlan.plan_version)
-								}
-							>
-								采用最新版本 v{focusedPlan.plan_version}
-							</button>
+							<div className="flex flex-wrap items-center gap-2">
+								{effectiveAccountId &&
+									(router ? (
+										<Link
+											to="/portfolio/accounts"
+											search={{ tab: "manual", account_id: effectiveAccountId, session_id: undefined }}
+											className="text-(--text-link) underline underline-offset-2"
+										>
+											查看新账
+										</Link>
+									) : (
+										<a
+											href={`/portfolio/accounts?tab=manual&account_id=${encodeURIComponent(effectiveAccountId)}`}
+											className="text-(--text-link) underline underline-offset-2"
+										>
+											查看新账
+										</a>
+									))}
+								<button
+									type="button"
+									data-testid="risk-accept-latest-plan-version-btn"
+									className="rounded border border-(--status-warn-fg)/50 px-2 py-0.5 font-medium hover:bg-(--status-warn-fg)/10"
+									onClick={() => {
+										let nextReturnTo = returnTo;
+										if (returnTo?.startsWith("/portfolio/signals?")) {
+											const qIdx = returnTo.indexOf("?");
+											const params = new URLSearchParams(returnTo.slice(qIdx + 1));
+											if (params.get("plan_id") === focusedPlan.plan_id) {
+												params.set("plan_version", String(focusedPlan.plan_version));
+												nextReturnTo = `${returnTo.slice(0, qIdx)}?${params.toString()}`;
+											}
+										}
+										setAcceptedPlanVersion(focusedPlan.plan_version);
+										if (onSelectPlan) selectPlan(focusedPlan, nextReturnTo);
+									}}
+								>
+									采用最新版本 v{focusedPlan.plan_version}
+								</button>
+							</div>
 						</div>
 					)}
 
@@ -982,8 +1079,16 @@ function RiskWorkspace({
 					)}
 
 					{overview.is_valuation_complete === false && overview.account_state !== "missing_account" && (
-						<p role="status" className="bg-(--status-warn-bg) px-4 py-1 text-sm text-(--status-warn-fg)">
-							部分持仓缺价。现金金额已核，权益、占比及风险为估算，约束待核。
+						<p
+							role="status"
+							data-testid="risk-missing-valuation-banner"
+							className="bg-(--status-warn-bg) px-4 py-1.5 text-sm text-(--status-warn-fg)"
+						>
+							部分持仓缺收盘价
+							{overview.missing_price_instruments.length > 0
+								? `（${overview.missing_price_instruments.join("、")}）`
+								: ""}
+							。已核现金与持仓数量保留可读，单票 / 行业 / 尾险结论均已暂停（待核）。
 						</p>
 					)}
 					{!showPlan && overviewFacts}
@@ -1065,20 +1170,26 @@ function RiskWorkspace({
 		</div>
 	);
 
-	const holdingDetails = overview && (overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
-		<Suspense
-			fallback={
-				<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
-					正在加载 120 日持仓相关性矩阵与流动性退清天数…
-				</div>
-			}
-		>
-			<LazyRiskCorrelationLiquidityPanel
-				correlationMatrix={overview.correlation_matrix_120d}
-				liquidity={overview.liquidity_days_to_liquidate}
-			/>
-		</Suspense>
-	);
+	const holdingDetails =
+		overview &&
+		(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate ? (
+			<Suspense
+				fallback={
+					<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+						正在加载 120 日持仓相关性矩阵与流动性退清天数…
+					</div>
+				}
+			>
+				<LazyRiskCorrelationLiquidityPanel
+					correlationMatrix={overview.correlation_matrix_120d}
+					liquidity={overview.liquidity_days_to_liquidate}
+				/>
+			</Suspense>
+		) : overview.account_state === "missing_valuation" ? (
+			<div data-testid="risk-liquidity-holdings" className="px-4 py-3 text-xs text-(--text-secondary)">
+				部分持仓缺收盘价，单标的与行业流动性退清天数暂停估算（待核）。
+			</div>
+		) : null);
 	const rightPane = overview ? (
 		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
 			{showPlan && (

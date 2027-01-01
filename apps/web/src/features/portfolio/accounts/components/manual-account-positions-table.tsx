@@ -78,8 +78,9 @@ export function ConsolidatedIndustryExposure({ risk }: { readonly risk: Portfoli
 			<div className="flex flex-wrap items-baseline justify-between gap-2">
 				<h2 className="text-sm font-semibold text-(--text-primary)">合并申万一级行业集中度</h2>
 				<span className="font-data tabular-nums text-(--text-secondary)">
-					Top-1 {(risk.top1_weight * 100).toFixed(1)}% · Top-5 {(risk.top5_weight * 100).toFixed(1)}% · HHI{" "}
-					{risk.hhi.toFixed(3)}
+					Top-1 {risk.top1_weight != null ? `${(risk.top1_weight * 100).toFixed(1)}%` : "待核"} · Top-5{" "}
+					{risk.top5_weight != null ? `${(risk.top5_weight * 100).toFixed(1)}%` : "待核"} · HHI{" "}
+					{risk.hhi != null ? risk.hhi.toFixed(3) : "待核"}
 				</span>
 			</div>
 			{risk.industry_exposures.length === 0 ? (

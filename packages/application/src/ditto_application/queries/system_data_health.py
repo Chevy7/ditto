@@ -71,7 +71,9 @@ __all__ = [
 ]
 
 
-type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
+type UseReadinessStatus = Literal[
+    "ready", "degraded", "lagging", "blocked", "not_initialized"
+]
 
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 _DAILY_CUTOFF_TIME_RE: Final[re.Pattern[str]] = re.compile(
@@ -247,6 +249,8 @@ class WaveHealthSummary:
     cutoff_status: Literal[
         "pending_window", "ready", "caught_up", "overdue", "unknown"
     ] = "unknown"
+    lagging_datasets: tuple[str, ...] = ()
+    target_date_executed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,6 +315,8 @@ class UseReadinessEntry:
     missing_datasets: tuple[str, ...]
     degraded_datasets: tuple[str, ...]
     recovery_action: str | None = None
+    target_date: date | None = None
+    lagging_datasets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,6 +380,42 @@ def _wave_dataset_ready(
     )
 
 
+def _resolve_use_status_and_action(
+    spec: BusinessUseSpec,
+    *,
+    calendar_seeded: bool,
+    any_populated_required: bool,
+    fallback_enabled: bool,
+    missing_req: list[str],
+    failed_req: list[str],
+    degraded_req: list[str],
+    lagging_req: list[str],
+) -> tuple[UseReadinessStatus, str | None]:
+    if not calendar_seeded or missing_req:
+        if (
+            not calendar_seeded
+            or not any_populated_required
+            or len(missing_req) == len(spec.required_datasets)
+        ):
+            return "not_initialized", "bootstrap_lake"
+        return (
+            "not_initialized",
+            f"trigger_wave:{LAKE_DATASET_SPECS[missing_req[0]].wave}",
+        )
+    if failed_req:
+        return "blocked", f"refetch:{failed_req[0]}"
+    if degraded_req or fallback_enabled:
+        action = (
+            "restore_primary_source"
+            if fallback_enabled
+            else f"refetch:{degraded_req[0]}"
+        )
+        return "degraded", action
+    if lagging_req:
+        return "lagging", f"trigger_wave:{LAKE_DATASET_SPECS[lagging_req[0]].wave}"
+    return "ready", None
+
+
 def _evaluate_one_use(
     spec: BusinessUseSpec,
     watermarks_by_key: dict[str, DatasetWatermarkRow],
@@ -386,6 +428,7 @@ def _evaluate_one_use(
     failed_req: list[str] = []
     missing_req: list[str] = []
     degraded_req: list[str] = []
+    lagging_req: list[str] = []
     usable_dates: list[date] = []
 
     for ds in spec.required_datasets:
@@ -405,6 +448,8 @@ def _evaluate_one_use(
             "optional_skip",
         }:
             usable_dates.append(wm.latest_business_date)
+            if wm.latest_business_date < anchor_date:
+                lagging_req.append(ds)
         if wm.status == "degraded":
             degraded_req.append(ds)
 
@@ -418,30 +463,16 @@ def _evaluate_one_use(
         )
         else None
     )
-    if not calendar_seeded or missing_req:
-        status: UseReadinessStatus = "not_initialized"
-        if (
-            not calendar_seeded
-            or not any_populated_required
-            or len(missing_req) == len(spec.required_datasets)
-        ):
-            action: str | None = "bootstrap_lake"
-        else:
-            action = f"trigger_wave:{LAKE_DATASET_SPECS[missing_req[0]].wave}"
-    elif failed_req:
-        status = "blocked"
-        action = f"refetch:{failed_req[0]}"
-    elif degraded_req or fallback_enabled:
-        status = "degraded"
-        action = (
-            "restore_primary_source"
-            if fallback_enabled
-            else f"refetch:{degraded_req[0]}"
-        )
-    else:
-        status = "ready"
-        action = None
-
+    status, action = _resolve_use_status_and_action(
+        spec,
+        calendar_seeded=calendar_seeded,
+        any_populated_required=any_populated_required,
+        fallback_enabled=fallback_enabled,
+        missing_req=missing_req,
+        failed_req=failed_req,
+        degraded_req=degraded_req,
+        lagging_req=lagging_req,
+    )
     return UseReadinessEntry(
         use_key=spec.use_key,
         label=spec.label,
@@ -451,6 +482,8 @@ def _evaluate_one_use(
         missing_datasets=(*failed_req, *missing_req),
         degraded_datasets=tuple(degraded_req),
         recovery_action=action,
+        target_date=anchor_date if calendar_seeded else None,
+        lagging_datasets=tuple(lagging_req),
     )
 
 
@@ -478,7 +511,11 @@ def _pick_recommended_action(
     if fallback_enabled:
         return "restore_primary_source"
     return next(
-        (u.recovery_action for u in use_readiness if u.status == "degraded"),
+        (
+            u.recovery_action
+            for u in use_readiness
+            if u.status in {"degraded", "lagging"}
+        ),
         None,
     )
 
@@ -754,11 +791,17 @@ class SystemDataHealthQueryService:
                 watermarks_by_key=watermarks_by_key,
                 last_run_at=last_success.get(wave_name),
             )
-            ready_cnt = sum(
-                _wave_dataset_ready(
+            lagging_ds = tuple(
+                ds
+                for ds in wave_spec.datasets
+                if not _wave_dataset_ready(
                     watermarks_by_key.get(ds), expected_bdate, anchor_date
                 )
-                for ds in wave_spec.datasets
+            )
+            ready_cnt = len(wave_spec.datasets) - len(lagging_ds)
+            target_date_executed = bool(
+                expected_bdate is not None
+                and any(run.target_date == expected_bdate for run in runs)
             )
             wave_summaries.append(
                 WaveHealthSummary(
@@ -775,6 +818,8 @@ class SystemDataHealthQueryService:
                     failed_datasets=failed_ds,
                     expected_business_date=expected_bdate,
                     cutoff_status=cutoff_status,
+                    lagging_datasets=lagging_ds,
+                    target_date_executed=target_date_executed,
                 )
             )
         return tuple(wave_summaries)
@@ -800,13 +845,16 @@ class SystemDataHealthQueryService:
             UpstreamSourceStatusView(
                 provider="fred",
                 role="secondary",
-                active=True,
+                active=self._fred_configured,
                 status="ready" if self._fred_configured else "unconfigured",
                 detail=(
                     "US macro & ALFRED vintage source "
-                    + "(9 PIT + daily/weekly liquidity series)"
+                    + "(macro_us_indicator_vintages only)"
                     if self._fred_configured
-                    else "FRED API key not configured"
+                    else (
+                        "FRED API key not configured "
+                        "(scoped to macro_us_indicator_vintages only)"
+                    )
                 ),
             ),
             UpstreamSourceStatusView(
@@ -1305,7 +1353,7 @@ class SystemDataHealthQueryService:
         affected_uses.update(
             entry.use_key
             for entry in use_readiness
-            if entry.status in {"blocked", "not_initialized", "degraded"}
+            if entry.status in {"blocked", "not_initialized", "degraded", "lagging"}
         )
 
         upstream_sources = self._build_upstream_sources(

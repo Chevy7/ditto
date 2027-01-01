@@ -252,6 +252,8 @@ def _seed_lake(
                 exchange="SSE",
                 board="etf",
                 list_date=date(2020, 1, 1),
+                is_active=True,
+                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
                 instrument_id=QDII_ETF_ID,

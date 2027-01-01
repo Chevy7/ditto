@@ -69,7 +69,7 @@ export function BacktestRunsTable({
 			},
 			{
 				id: "strategy",
-				header: "策略与版本",
+				header: "名称",
 				alwaysVisible: true,
 				sortable: true,
 				accessor: (r) => `${backtestDisplayTitle(r)}@${r.strategyVersion}`,
@@ -83,38 +83,39 @@ export function BacktestRunsTable({
 								aria-label={`选择回测 ${run.runId}`}
 								aria-pressed={isSelected}
 								onClick={() => onSelectRun(run.runId)}
-								className="block max-w-52 truncate text-left text-xs font-medium text-(--text-primary) hover:text-(--brand-accent)"
+								className="block max-w-44 truncate text-left text-xs font-medium text-(--text-primary) hover:text-(--brand-accent)"
 							>
 								{backtestDisplayTitle(run)}
 							</button>
-							<span className="flex max-w-56 flex-wrap items-baseline gap-x-1 whitespace-normal break-all font-data text-xs text-(--text-tertiary)">
-								<span>v{run.strategyVersion || "—"} ·</span>
-								<span className="min-w-0">
+							<span className="flex max-w-52 flex-wrap items-baseline gap-x-1 whitespace-normal font-data text-xs text-(--text-tertiary)">
+								<span className="shrink-0 whitespace-nowrap">
 									<IdentityText value={run.runId} />
 								</span>
-								{notice ? ` · ${notice}` : ""}
+								{notice ? <span>· {notice}</span> : null}
 							</span>
 						</div>
 					);
 				},
 			},
 			{
-				id: "track",
-				header: "引擎轨",
-				render: (run) => <span className="font-data text-xs text-(--text-secondary)">{backtestTrackLabel(run)}</span>,
+				id: "version",
+				header: "版本",
+				alwaysVisible: true,
+				widthClass: "w-16",
+				sortable: true,
+				accessor: (r) => r.strategyVersion,
+				render: (run) => (
+					<span className="font-data text-xs text-(--text-secondary)">v{run.strategyVersion || "—"}</span>
+				),
 			},
 			{
-				id: "window",
-				header: "可比区间",
+				id: "status",
+				header: "状态",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "status",
 				render: (run) => (
-					<div className="font-data text-xs tabular-nums text-(--text-secondary)">
-						<span>{formatRunWindow(run)}</span>
-						{run.status === "completed" && (
-							<span className="block text-(--text-tertiary)">
-								{run.benchmarkReturn === null ? "基准待核" : `基准摘要 ${run.benchmarkReturn.toFixed(2)}%`}
-							</span>
-						)}
-					</div>
+					<StatusBadge label={backtestStatusLabel(run.status)} variant={backtestStatusVariant(run.status)} size="sm" />
 				),
 			},
 			{
@@ -138,16 +139,6 @@ export function BacktestRunsTable({
 				),
 			},
 			{
-				id: "sharpe",
-				header: "夏普",
-				numeric: true,
-				sortable: true,
-				accessor: (r) => r.sharpeRatio ?? Number.NEGATIVE_INFINITY,
-				render: (run) => (
-					<span className="font-data text-xs tabular-nums text-(--text-primary)">{formatSharpe(run.sharpeRatio)}</span>
-				),
-			},
-			{
 				id: "maxDrawdown",
 				header: "最大回撤",
 				numeric: true,
@@ -160,20 +151,40 @@ export function BacktestRunsTable({
 				),
 			},
 			{
+				id: "sharpe",
+				header: "夏普",
+				numeric: true,
+				sortable: true,
+				accessor: (r) => r.sharpeRatio ?? Number.NEGATIVE_INFINITY,
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--text-primary)">{formatSharpe(run.sharpeRatio)}</span>
+				),
+			},
+			{
+				id: "window",
+				header: "可比区间",
+				render: (run) => (
+					<div className="font-data text-xs tabular-nums text-(--text-secondary)">
+						<span>{formatRunWindow(run)}</span>
+						{run.status === "completed" && (
+							<span className="block text-(--text-tertiary)">
+								{run.benchmarkReturn === null ? "基准缺价或未配置" : `基准摘要 ${run.benchmarkReturn.toFixed(2)}%`}
+							</span>
+						)}
+					</div>
+				),
+			},
+			{
+				id: "track",
+				header: "引擎轨",
+				render: (run) => <span className="font-data text-xs text-(--text-secondary)">{backtestTrackLabel(run)}</span>,
+			},
+			{
 				id: "cost",
 				header: "换手 / 成本",
 				numeric: true,
 				render: (run) => (
 					<span className="font-data text-xs tabular-nums text-(--text-secondary)">{formatTurnoverCost(run)}</span>
-				),
-			},
-			{
-				id: "status",
-				header: "状态",
-				sortable: true,
-				sortKey: "status",
-				render: (run) => (
-					<StatusBadge label={backtestStatusLabel(run.status)} variant={backtestStatusVariant(run.status)} size="sm" />
 				),
 			},
 			{

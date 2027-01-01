@@ -7,9 +7,14 @@ import {
 	auditPriceTagStripPills,
 	evaluateClipChain,
 	runDomVisualCraftAudit,
+	runSvgTextFontSizeAudit,
+	validateEtfTopNRankingPurity,
 	validateExplicitPlanIdentity,
+	validateHistogramTailBinFocus,
+	validateReplayHighlightSync,
 	validateStartingCashHonesty,
 	validateStudyScopeHonesty,
+	validateValuationHonesty,
 } from "./visual-craft-audit";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
@@ -280,6 +285,9 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 					expect(audit.jargonHits, `${tag} zero banned engineering jargon`).toEqual([]);
 					expect(audit.rawEnumHits, `${tag} zero raw backend enum leaks`).toEqual([]);
 					expect(audit.rawUtcHits, `${tag} zero raw UTC timestamps`).toEqual([]);
+					expect(audit.svgTextFont.passed, `${tag} SVG CTM text font-size >= 11.95px: ${audit.svgTextFont.reason}`).toBe(
+						true,
+					);
 					if (audit.minFigureFontPx !== null) {
 						expect(audit.minFigureFontPx, `${tag} hero .ditto-figure >= 28px`).toBeGreaterThanOrEqual(28);
 					}
@@ -636,9 +644,10 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 		expect(validIdentityCheck.passed, validIdentityCheck.reason).toBe(true);
 
 		// Stale/missing plan_id: inspect real DOM to ensure same-origin plan section did NOT fall back
-		await page.goto(`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-missing-c5`, {
-			waitUntil: "networkidle",
-		});
+		await page.goto(
+			`${webOrigin}/portfolio/risk?account_id=manual-n3-primary&plan_id=plan-missing-c5&as_of_date=2026-06-05&phase=POST_CLOSE`,
+			{ waitUntil: "networkidle" },
+		);
 		const missingAlertVisible = await page.getByTestId("risk-missing-explicit-plan").isVisible();
 		const fallbackSectionCount = await page.getByTestId("risk-same-origin-section").count();
 		const identityCheck = validateExplicitPlanIdentity({
@@ -1156,6 +1165,194 @@ test.describe("Batch C5 V15 68-Screen Visual Craft, Clip-Chain, Typography, Cont
 				missingPlanAlertVisible: false,
 			}).passed,
 			"positive control (independent scenario) MUST pass",
+		).toBe(true);
+
+		// #47 Fault 6: Cost-as-MV valuation deception (missing quote masked as 0.00 residual / reconciled green badge)
+		expect(
+			validateValuationHonesty({
+				missingQuoteCount: 1,
+				marketValueUsesCost: true,
+				displayedResidual: 0,
+				showsReconciledBadge: true,
+			}).passed,
+			"#47 fault (cost-as-MV valuation deception) MUST fail",
+		).toBe(false);
+		expect(
+			validateValuationHonesty({
+				missingQuoteCount: 1,
+				marketValueUsesCost: false,
+				displayedResidual: 0,
+				showsReconciledBadge: true,
+			}).passed,
+			"#47 fault (reconciled badge with missing quote) MUST fail",
+		).toBe(false);
+		expect(
+			validateValuationHonesty({
+				missingQuoteCount: 1,
+				marketValueUsesCost: false,
+				displayedResidual: Number.NaN,
+				showsReconciledBadge: false,
+			}).passed,
+			"#47 fault (NaN residual) MUST fail",
+		).toBe(false);
+		expect(
+			validateValuationHonesty({
+				missingQuoteCount: 0,
+				marketValueUsesCost: false,
+				displayedResidual: 0,
+				showsReconciledBadge: true,
+			}).passed,
+			"#47 positive control (all quotes present & reconciled) MUST pass",
+		).toBe(true);
+
+		// #47 Fault 7: Stale / REIT row leaked into ETF top-N ranking table
+		expect(
+			validateEtfTopNRankingPurity({
+				rows: [
+					{ symbol: "510300.SH", isStale: false, assetKind: "etf", observedDate: "2026-06-05" },
+					{ symbol: "508000.SH", isStale: false, assetKind: "reit", observedDate: "2026-06-05" },
+				],
+				expectedDate: "2026-06-05",
+				maxRows: 5,
+			}).passed,
+			"#47 fault (REIT row in ETF top-N) MUST fail",
+		).toBe(false);
+		expect(
+			validateEtfTopNRankingPurity({
+				rows: [{ symbol: "510300.SH", isStale: true, assetKind: "etf", observedDate: "2026-06-04" }],
+				expectedDate: "2026-06-05",
+				maxRows: 5,
+			}).passed,
+			"#47 fault (stale ETF row in top-N) MUST fail",
+		).toBe(false);
+		expect(
+			validateEtfTopNRankingPurity({
+				rows: [
+					{ symbol: "510300.SH", isStale: false, assetKind: "etf", observedDate: "2026-06-05" },
+					{ symbol: "510500.SH", isStale: false, assetKind: "etf", observedDate: "2026-06-05" },
+				],
+				expectedDate: "2026-06-05",
+				maxRows: 5,
+			}).passed,
+			"#47 positive control (pure fresh ETF top-N) MUST pass",
+		).toBe(true);
+
+		// #47 Fault 8: Ancestor overflow:hidden clipping a visible button (real DOM computed styles)
+		await page.setContent(`
+			<main>
+				<div id="btn-clip" style="position:fixed;top:0;left:0;width:240px;height:60px;overflow:hidden;">
+					<button id="clipped-cta" type="button" style="position:absolute;top:40px;left:180px;width:96px;height:32px;">确认执行</button>
+				</div>
+			</main>
+		`);
+		const btnClipState = await page.evaluate(() => {
+			const wrap = document.getElementById("btn-clip");
+			const btn = document.getElementById("clipped-cta");
+			if (!wrap || !btn) return null;
+			const st = window.getComputedStyle(wrap);
+			const wr = wrap.getBoundingClientRect();
+			const br = btn.getBoundingClientRect();
+			return {
+				overflowY: st.overflowY,
+				overflowX: st.overflowX,
+				wrap: { top: wr.top, left: wr.left, right: wr.right, bottom: wr.bottom, width: wr.width, height: wr.height },
+				btn: { top: br.top, left: br.left, right: br.right, bottom: br.bottom, width: br.width, height: br.height },
+			};
+		});
+		expect(btnClipState).not.toBeNull();
+		const faultBtnClip = evaluateClipChain({
+			elementRect: btnClipState!.btn,
+			clipAncestors: [
+				{
+					label: "#btn-clip",
+					rect: btnClipState!.wrap,
+					overflowY: btnClipState!.overflowY,
+					overflowX: btnClipState!.overflowX,
+				},
+			],
+			viewportMaxBottom: 736,
+		});
+		expect(faultBtnClip.ok, "#47 fault (overflow:hidden clips visible button) MUST fail").toBe(false);
+		expect(faultBtnClip.culpritAncestor).toBe("#btn-clip");
+
+		// #47 Fault 9: Shrunk SVG text (< 11.95px effective CTM font size)
+		await page.setContent(`
+			<main>
+				<svg id="shrunk-svg" data-testid="mutated-shrunk-svg" viewBox="0 0 800 200" style="width:300px;height:75px;display:block;">
+					<text x="16" y="48" font-size="12">缩微读数</text>
+				</svg>
+			</main>
+		`);
+		const shrunkSvgReport = await page.evaluate(runSvgTextFontSizeAudit, 11.95);
+		expect(shrunkSvgReport.passed, `#47 fault (shrunk SVG text) MUST fail: ${shrunkSvgReport.reason}`).toBe(false);
+		expect(shrunkSvgReport.violations[0]?.effectivePx).toBeCloseTo(4.5, 1);
+
+		await page.setContent(`
+			<main>
+				<svg id="native-svg" data-testid="control-native-svg" viewBox="0 0 800 200" style="width:800px;height:200px;display:block;">
+					<text x="16" y="48" font-size="12">正常读数</text>
+				</svg>
+			</main>
+		`);
+		const nativeSvgReport = await page.evaluate(runSvgTextFontSizeAudit, 11.95);
+		expect(nativeSvgReport.passed, `#47 positive control (1:1 SVG text) MUST pass: ${nativeSvgReport.reason}`).toBe(
+			true,
+		);
+		expect(nativeSvgReport.minEffectivePx).toBeCloseTo(12, 1);
+
+		// #47 Fault 10: Histogram zero-count tail bin unreachable / unfocusable
+		expect(
+			validateHistogramTailBinFocus({
+				totalBins: 20,
+				zeroCountBucketIndices: [0, 1],
+				reachableIndices: [1, 2, 3],
+				focusableIndices: [1, 2, 3],
+			}).passed,
+			"#47 fault (zero-count tail bin unreachable) MUST fail",
+		).toBe(false);
+		expect(
+			validateHistogramTailBinFocus({
+				totalBins: 20,
+				zeroCountBucketIndices: [0],
+				reachableIndices: [0, 1, 2],
+				focusableIndices: [1, 2],
+			}).passed,
+			"#47 fault (zero-count tail bin unfocusable) MUST fail",
+		).toBe(false);
+		expect(
+			validateHistogramTailBinFocus({
+				totalBins: 20,
+				zeroCountBucketIndices: [0, 1],
+				reachableIndices: [0, 1, 2],
+				focusableIndices: [0, 1, 2],
+			}).passed,
+			"#47 positive control (zero-count tail bin reachable & focusable) MUST pass",
+		).toBe(true);
+
+		// #47 Fault 11: Step 6 replay occlusion / highlight mismatch
+		expect(
+			validateReplayHighlightSync({
+				activeCaseId: "case-6",
+				highlightedTableRowIds: ["case-4"],
+				replayTargetOccluded: false,
+			}).passed,
+			"#47 fault (active case vs linked table row mismatch) MUST fail",
+		).toBe(false);
+		expect(
+			validateReplayHighlightSync({
+				activeCaseId: "case-6",
+				highlightedTableRowIds: ["case-6"],
+				replayTargetOccluded: true,
+			}).passed,
+			"#47 fault (occluded replay target) MUST fail",
+		).toBe(false);
+		expect(
+			validateReplayHighlightSync({
+				activeCaseId: "case-6",
+				highlightedTableRowIds: ["case-6"],
+				replayTargetOccluded: false,
+			}).passed,
+			"#47 positive control (unoccluded synced replay highlight) MUST pass",
 		).toBe(true);
 	});
 });

@@ -1,13 +1,18 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { ApiError } from "@/api/errors";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { signalPlanKeys } from "@/entities/account";
 import { useInstrumentSearchOptions } from "@/entities/instrument";
 import { describeApiError } from "@/lib/api-error-text";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
+import { tradingKeys } from "../../api/query-keys";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
 	recomputeRiskScenario,
+	riskKeys,
 	type ScenarioTradeDraftRequest,
 } from "../../api/risk";
 
@@ -89,13 +94,24 @@ export function RiskScenarioRecomputePanel({
 		setAmountCnyText(defaultAmountCny !== null && defaultAmountCny !== undefined ? String(defaultAmountCny) : "");
 	}, [defaultAmountCny, defaultInstrumentId, defaultSide]);
 
+	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
 	const mutation = useMutation({
 		mutationFn: (payload: PortfolioRiskScenarioRecomputeRequest) => recomputeRiskScenario(payload),
 	});
-	const result = mutation.data;
+	const conflictError = mutation.error instanceof ApiError && mutation.error.status === 409 ? mutation.error : null;
+	const result = conflictError ? undefined : mutation.data;
 	function clearResult(): void {
 		mutation.reset();
 		setErrorMsg(null);
+	}
+	async function handleRefreshLedger(): Promise<void> {
+		clearResult();
+		await Promise.all([
+			queryClient.invalidateQueries({ queryKey: tradingKeys.all }),
+			queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }),
+			queryClient.invalidateQueries({ queryKey: riskKeys.all }),
+		]);
 	}
 	function handleAddBasketLeg(): void {
 		const parsedAmount = Number(amountCnyText.trim());
@@ -316,12 +332,41 @@ export function RiskScenarioRecomputePanel({
 			)}
 
 			{(errorMsg || mutation.error) && (
-				<p
+				<div
 					role="alert"
-					className="rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) px-3 py-2 text-(--risk-critical-fg)"
+					data-testid={conflictError ? "risk-scenario-ledger-conflict" : undefined}
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) px-3 py-2 text-(--risk-critical-fg)"
 				>
-					情景重算失败 · {errorMsg ?? describeApiError(mutation.error)}
-				</p>
+					<span>
+						{conflictError
+							? `账本已变化（${accountId ?? "未指定账户"} · 未写入情景重算）。旧试算已停用，请先重读并重新生成预览。`
+							: `情景重算失败 · ${errorMsg ?? describeApiError(mutation.error)}`}
+					</span>
+					{conflictError && (
+						<span className="flex flex-wrap items-center gap-2">
+							{accountId &&
+								(router ? (
+									<Link
+										to="/portfolio/accounts"
+										search={{ tab: "manual", account_id: accountId, session_id: undefined }}
+										className="text-(--text-link) underline underline-offset-2"
+									>
+										查看新账
+									</Link>
+								) : (
+									<a
+										href={`/portfolio/accounts?tab=manual&account_id=${encodeURIComponent(accountId)}`}
+										className="text-(--text-link) underline underline-offset-2"
+									>
+										查看新账
+									</a>
+								))}
+							<Button type="button" size="xs" variant="outline" onClick={() => void handleRefreshLedger()}>
+								重读账本与计划
+							</Button>
+						</span>
+					)}
+				</div>
 			)}
 
 			{result?.status === "insufficient_history" && (

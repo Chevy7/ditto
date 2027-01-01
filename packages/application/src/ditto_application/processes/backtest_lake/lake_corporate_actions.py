@@ -14,6 +14,7 @@ from typing import Literal, Protocol, cast
 
 import polars as pl
 from ditto_backtest.errors import BacktestError
+from ditto_kernel.etf_taxonomy import evaluate_etf_master_eligibility
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.lake_alignment import (
     EvaluationSpine,
@@ -689,12 +690,30 @@ def resolve_lake_roster(
         asset_class=asset_class,
         instrument_ids=instrument_ids,
     )
-    selected = [
-        row
-        for row in rows
-        if (row.list_date is None or row.list_date <= end)
-        and (row.delist_date is None or row.delist_date > start)
-    ]
+    if asset_class == "etf":
+        selected = [
+            row
+            for row in rows
+            if evaluate_etf_master_eligibility(
+                ticker=row.vendor_code,
+                name=row.name,
+                asset_class=row.asset_class,
+                exchange=row.exchange,
+                etf_category=row.etf_category,
+                list_date=row.list_date,
+                delist_date=row.delist_date,
+                target_date=None,
+            ).eligible
+            and (row.list_date is not None and row.list_date <= end)
+            and (row.delist_date is None or row.delist_date > start)
+        ]
+    else:
+        selected = [
+            row
+            for row in rows
+            if (row.list_date is None or row.list_date <= end)
+            and (row.delist_date is None or row.delist_date > start)
+        ]
     if not selected:
         raise BacktestError(
             f"no {asset_class} instruments available in Lake v2 for {start}..{end}"

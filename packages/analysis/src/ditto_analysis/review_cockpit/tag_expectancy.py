@@ -48,6 +48,8 @@ def compute_tag_expectancy(
     """
     by_tag: dict[str, list[TradeReplayMetrics]] = {}
     for trade in trades:
+        if trade.net_pnl is None:
+            continue
         for raw_tag in trade.tags:
             tag = raw_tag.strip()
             if tag:
@@ -56,16 +58,18 @@ def compute_tag_expectancy(
     rows: list[TagExpectancyRow] = []
     for tag, bucket in sorted(by_tag.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         count = len(bucket)
-        wins = [t for t in bucket if t.net_pnl > 0.0]
-        losses = [t for t in bucket if t.net_pnl < 0.0]
+        wins = [t for t in bucket if t.net_pnl is not None and t.net_pnl > 0.0]
+        losses = [t for t in bucket if t.net_pnl is not None and t.net_pnl < 0.0]
         win_count = len(wins)
         loss_count = len(losses)
         win_rate = win_count / float(count) if count > 0 else 0.0
         avg_win = (
-            sum(t.net_pnl for t in wins) / float(win_count) if win_count > 0 else 0.0
+            sum(t.net_pnl for t in wins if t.net_pnl is not None) / float(win_count)
+            if win_count > 0
+            else 0.0
         )
         avg_loss = (
-            sum(t.net_pnl for t in losses) / float(loss_count)
+            sum(t.net_pnl for t in losses if t.net_pnl is not None) / float(loss_count)
             if loss_count > 0
             else 0.0
         )
@@ -74,7 +78,7 @@ def compute_tag_expectancy(
             if (loss_count > 0 and abs(avg_loss) > 0.0)
             else None
         )
-        total_pnl = sum(t.net_pnl for t in bucket)
+        total_pnl = sum(t.net_pnl for t in bucket if t.net_pnl is not None)
 
         r_samples = [t for t in bucket if t.realized_r is not None]
         r_count = len(r_samples)

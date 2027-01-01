@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -138,6 +138,12 @@ def _make_client(
 
     state_root = tmp_path / "state"
     ref_store = ReferenceStore(state_root)
+    cal_rows: list[tuple[date, bool]] = []
+    cal_day = date(2026, 6, 1)
+    while cal_day <= date(2026, 12, 31):
+        cal_rows.append((cal_day, cal_day.weekday() < 5))
+        cal_day += timedelta(days=1)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
     cat_store = LakeCatalogStore(state_root)
     reader = LakePartitionReader(tmp_path / "lake")
     lake_query = LakeQueryService(
@@ -2406,7 +2412,7 @@ def offline_quotes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         signal_plans,
         "load_close_prices_on",
-        lambda *_: {InstrumentId(603501): Decimal("100")},
+        lambda *_, **__: {InstrumentId(603501): Decimal("100")},
     )
     monkeypatch.setattr(
         signal_plans, "load_industry_map", lambda *_: {603501: "硬件", 688981: "电子"}
@@ -2602,9 +2608,37 @@ def test_offline_sector_reads_deduplicated_holdings_and_withholds_unpriced_weigh
             ).signals
 
         assert all(row.manual_industry_weight is None for row in read())
+        from ditto_application.queries.published_valuation import (
+            InstrumentValuationMark,
+            ValuationResolution,
+        )
+
         marks = {InstrumentId(603501): Decimal(78724) / 700}
         industries = {688981: "电子", 603501: "电子"}
-        monkeypatch.setattr(signals, "load_close_prices_on", lambda *_: marks)
+
+        def _fake_val_res(
+            *_args: object,
+            target_date: date,
+            instrument_ids: object,
+            **_kwargs: object,
+        ) -> ValuationResolution:
+            _ = instrument_ids
+            return ValuationResolution(
+                target_date=target_date,
+                effective_quote_date=target_date,
+                day_status="open_day",
+                marks={
+                    int(iid): InstrumentValuationMark(
+                        instrument_id=int(iid),
+                        valuation_status="exact_close",
+                        valued_price=px,
+                        quote_date=target_date,
+                    )
+                    for iid, px in marks.items()
+                },
+            )
+
+        monkeypatch.setattr(signals, "resolve_instrument_valuations", _fake_val_res)
         monkeypatch.setattr(signals, "load_industry_map", lambda *_: industries)
         by_id = {row.signal_id: row for row in read()}
         assert by_id["buy"].manual_current_weight == 0
@@ -2621,7 +2655,11 @@ def test_offline_sector_reads_deduplicated_holdings_and_withholds_unpriced_weigh
 def test_chart_sizing_requests_visible_marks_without_changing_ledger_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ditto_data.services import lake_market_lookup
+    from ditto_application.queries import account_ledger
+    from ditto_application.queries.published_valuation import (
+        InstrumentValuationMark,
+        ValuationResolution,
+    )
     from ditto_kernel.query_clock import QueryClock
 
     client, pool, _ = _make_client(
@@ -2634,16 +2672,44 @@ def test_chart_sizing_requests_visible_marks_without_changing_ledger_events(
     clocks: list[QueryClock] = []
 
     def quote(
-        source: LakeQueryService, clock: QueryClock
-    ) -> dict[InstrumentId, Decimal]:
+        *_args: object,
+        clock: QueryClock,
+        target_date: date,
+        instrument_ids: object,
+        **_kwargs: object,
+    ) -> ValuationResolution:
+        _ = instrument_ids
         clocks.append(clock)
         if clock.as_of_date != date(2026, 6, 5):
-            return {}
-        return {
-            InstrumentId(603501): Decimal("61" if clock.phase == "PRE_OPEN" else "65")
-        }
+            return ValuationResolution(
+                target_date=target_date,
+                effective_quote_date=target_date,
+                day_status="open_day",
+                marks={
+                    603501: InstrumentValuationMark(
+                        instrument_id=603501,
+                        valuation_status="missing_quote",
+                        valued_price=None,
+                        quote_date=None,
+                    )
+                },
+            )
+        price = Decimal("61" if clock.phase == "PRE_OPEN" else "65")
+        return ValuationResolution(
+            target_date=target_date,
+            effective_quote_date=target_date,
+            day_status="open_day",
+            marks={
+                603501: InstrumentValuationMark(
+                    instrument_id=603501,
+                    valuation_status="exact_close",
+                    valued_price=price,
+                    quote_date=target_date,
+                )
+            },
+        )
 
-    monkeypatch.setattr(lake_market_lookup, "load_close_prices_on", quote)
+    monkeypatch.setattr(account_ledger, "resolve_instrument_valuations", quote)
 
     def snapshot(**options: str):
         params = {"as_of_date": "2026-06-05", "phase": "PRE_OPEN", **options}

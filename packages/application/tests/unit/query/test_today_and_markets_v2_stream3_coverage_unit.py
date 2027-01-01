@@ -411,8 +411,11 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     )
     pnl_full = svc.get_summary(clock=QueryClock.post_close(d2)).account_pnl
     assert pnl_full is not None
+    # local-240 R01 / D01: >90d old quote must NOT carry forward onto open days.
+    assert pnl_full.valuation_complete is False
+    assert pnl_full.reconciles is False
+    assert pnl_full.missing_price_instruments == (1_000_001,)
     by_id = {c.instrument_id: c for c in pnl_full.contributions}
-    assert by_id[1_000_001].prev_price == Decimal("12.0")
     assert by_id[1_000_002].prev_price is None
 
     # Also test recent-window hit (no fallback) and _ingest_close_frame invalid rows
@@ -428,8 +431,13 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     )
     assert svc.get_summary(clock=QueryClock.post_close(d2)).account_pnl is not None
 
-    closes: dict[int, dict[date, float]] = {}
-    TodaySummaryQueryService._ingest_close_frame(
+    from ditto_application.queries.published_valuation import (
+        CloseQuoteRow,
+        _ingest_quote_frame,
+    )
+
+    closes: dict[int, dict[date, CloseQuoteRow]] = {}
+    _ingest_quote_frame(
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001],
@@ -1571,16 +1579,44 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
-                2_000_001, "510300.SH", "510300", "沪深300ETF", "etf", "SSE"
+                2_000_001,
+                "510300.SH",
+                "510300",
+                "沪深300ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
-                2_000_002, "510500.SH", "510500", "中证500ETF", "etf", "SSE"
+                2_000_002,
+                "510500.SH",
+                "510500",
+                "中证500ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="broad_equity",
             ),
             InstrumentMasterRow(
-                2_000_003, "518880.SH", "518880", "黄金ETF", "etf", "SSE"
+                2_000_003,
+                "518880.SH",
+                "518880",
+                "黄金ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="gold_commodity",
             ),
             InstrumentMasterRow(
-                2_000_004, "511010.SH", "511010", "国债ETF", "etf", "SSE"
+                2_000_004,
+                "511010.SH",
+                "511010",
+                "国债ETF",
+                "etf",
+                "SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="bond",
             ),
         ]
     )
@@ -1609,7 +1645,8 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(d2))
     by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}
-    assert by_id[2_000_001].trade_date is None
-    assert by_id[2_000_002].return_ytd is None
+    excluded_by_id = {ex.instrument_id: ex for ex in rot.excluded_items}
+    assert excluded_by_id[2_000_001].first_exclusion_reason == "missing_quote"
+    assert excluded_by_id[2_000_002].first_exclusion_reason == "invalid_quote"
     assert by_id[2_000_003].return_ytd == pytest.approx(0.10)
     assert by_id[2_000_004].return_ytd is None

@@ -274,23 +274,25 @@ async function exportChartPng(options: {
 				]
 			: []),
 	];
+	const exportWidth = svg.viewBox?.baseVal?.width || Number(svg.getAttribute("width")) || CHART_WIDTH;
+	const exportHeight = svg.viewBox?.baseVal?.height || Number(svg.getAttribute("height")) || CHART_HEIGHT;
 	const footerHeight = 16 * footerLines.length + 16;
-	canvas.width = CHART_WIDTH * scale;
-	canvas.height = (CHART_HEIGHT + footerHeight) * scale;
+	canvas.width = exportWidth * scale;
+	canvas.height = (exportHeight + footerHeight) * scale;
 	const styles = getComputedStyle(document.documentElement);
 	const background = styles.getPropertyValue("--color-surface-1").trim();
 	if (background !== "") {
 		context.fillStyle = background;
 		context.fillRect(0, 0, canvas.width, canvas.height);
 	}
-	context.drawImage(image, 0, 0, CHART_WIDTH * scale, CHART_HEIGHT * scale);
+	context.drawImage(image, 0, 0, exportWidth * scale, exportHeight * scale);
 	const footerColor = styles.getPropertyValue("--color-foreground-secondary").trim();
 	if (footerColor !== "") {
 		context.fillStyle = footerColor;
 	}
 	context.font = `${12 * scale}px monospace`;
 	footerLines.forEach((line, index) => {
-		context.fillText(line, 8 * scale, (CHART_HEIGHT + 20 + index * 16) * scale);
+		context.fillText(line, 8 * scale, (exportHeight + 20 + index * 16) * scale);
 	});
 	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
 	if (blob === null) {
@@ -310,6 +312,24 @@ function ComparisonRunChart({
 	readonly svgRef: React.RefObject<SVGSVGElement | null>;
 	readonly kinds: readonly ComparisonLegKind[];
 }) {
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [containerWidth, setContainerWidth] = useState(CHART_WIDTH);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 200) setContainerWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
+	const viewWidth = Math.max(360, containerWidth);
 	// One shared y scale across all legs (anchored at 1) so the normalized
 	// lines stay visually comparable; per-leg scaling would erase the signal.
 	const allValues = kinds.flatMap((kind) => run.points.map((point) => Number(point.growth[kind])));
@@ -322,7 +342,9 @@ function ComparisonRunChart({
 	const min = Math.min(1, ...allValues, ...benchmarkValues);
 	const max = Math.max(1, ...allValues, ...benchmarkValues);
 	const span = max > min ? max - min : 0.01;
-	const step = run.points.length > 1 ? (CHART_WIDTH - CHART_PADDING * 2) / (run.points.length - 1) : 0;
+	const step = run.points.length > 1 ? (viewWidth - CHART_PADDING * 2) / (run.points.length - 1) : 0;
+	const legendCount = kinds.length + (benchmarkRun !== null ? 1 : 0);
+	const legendStep = Math.min(104, Math.max(76, (viewWidth - CHART_PADDING * 2) / Math.max(legendCount, 1)));
 	const polylineOf = (kind: ComparisonLegKind) =>
 		run.points
 			.map((point, index) => {
@@ -355,57 +377,65 @@ function ComparisonRunChart({
 	}
 	const dateLabels = [run.points[0]?.on_date, run.points[run.points.length - 1]?.on_date];
 	return (
-		<svg
-			ref={svgRef}
-			className="h-auto w-full"
-			data-testid="history-comparison-chart"
-			role="img"
-			aria-label={`共同段 ${run.start_date} 至 ${run.end_date} 的归一曲线`}
-			width={CHART_WIDTH}
-			height={CHART_HEIGHT}
-			viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-			fontFamily="monospace"
-		>
-			<rect x={0} y={0} width={CHART_WIDTH} height={CHART_HEIGHT} fill="var(--color-surface-1)" />
-			{kinds.map((kind) => (
-				<polyline
-					key={kind}
-					data-testid={`history-comparison-line-${kind}`}
-					points={polylineOf(kind)}
-					fill="none"
-					stroke={LEG_COLORS[kind]}
-					strokeWidth={2}
-				/>
-			))}
-			{benchmarkRun !== null &&
-				benchmarkSegments.map((segment) => (
+		<div ref={containerRef} className="w-full min-w-0 overflow-x-auto">
+			<svg
+				ref={svgRef}
+				className="block"
+				data-testid="history-comparison-chart"
+				role="img"
+				aria-label={`共同段 ${run.start_date} 至 ${run.end_date} 的归一曲线`}
+				width={viewWidth}
+				height={CHART_HEIGHT}
+				viewBox={`0 0 ${viewWidth} ${CHART_HEIGHT}`}
+				fontFamily="monospace"
+			>
+				<rect x={0} y={0} width={viewWidth} height={CHART_HEIGHT} fill="var(--color-surface-1)" />
+				{kinds.map((kind) => (
 					<polyline
-						key={`benchmark-segment-${segment[0] ?? ""}`}
-						data-testid="history-comparison-line-benchmark"
-						points={segment.join(" ")}
+						key={kind}
+						data-testid={`history-comparison-line-${kind}`}
+						points={polylineOf(kind)}
 						fill="none"
-						stroke={BENCHMARK_COLOR}
+						stroke={LEG_COLORS[kind]}
 						strokeWidth={2}
-						strokeDasharray="6 3"
 					/>
 				))}
-			<text x={CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)">
-				{dateLabels[0] ?? ""}
-			</text>
-			<text x={CHART_WIDTH - CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)" textAnchor="end">
-				{dateLabels[1] ?? ""}
-			</text>
-			{kinds.map((kind, index) => (
-				<text key={kind} x={CHART_PADDING + index * 96} y={CHART_HEIGHT - 8} fontSize={12} fill={LEG_COLORS[kind]}>
-					■ {LEG_LABELS[kind]}
+				{benchmarkRun !== null &&
+					benchmarkSegments.map((segment) => (
+						<polyline
+							key={`benchmark-segment-${segment[0] ?? ""}`}
+							data-testid="history-comparison-line-benchmark"
+							points={segment.join(" ")}
+							fill="none"
+							stroke={BENCHMARK_COLOR}
+							strokeWidth={2}
+							strokeDasharray="6 3"
+						/>
+					))}
+				<text x={CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)">
+					{dateLabels[0] ?? ""}
 				</text>
-			))}
-			{benchmarkRun !== null && (
-				<text x={CHART_PADDING + 96 * kinds.length} y={CHART_HEIGHT - 8} fontSize={12} fill={BENCHMARK_COLOR}>
-					■ {BENCHMARK_LABEL}
+				<text x={viewWidth - CHART_PADDING} y={18} fontSize={12} fill="var(--chart-series-neutral)" textAnchor="end">
+					{dateLabels[1] ?? ""}
 				</text>
-			)}
-		</svg>
+				{kinds.map((kind, index) => (
+					<text
+						key={kind}
+						x={CHART_PADDING + index * legendStep}
+						y={CHART_HEIGHT - 8}
+						fontSize={12}
+						fill={LEG_COLORS[kind]}
+					>
+						■ {LEG_LABELS[kind]}
+					</text>
+				))}
+				{benchmarkRun !== null && (
+					<text x={CHART_PADDING + legendStep * kinds.length} y={CHART_HEIGHT - 8} fontSize={12} fill={BENCHMARK_COLOR}>
+						■ {BENCHMARK_LABEL}
+					</text>
+				)}
+			</svg>
+		</div>
 	);
 }
 
@@ -1015,7 +1045,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											alwaysVisible: true,
 											sortable: true,
 											sortKey: "on_date",
-											render: (p) => <span className="font-data">{p.on_date}</span>,
+											render: (p) => <span className="whitespace-nowrap font-data">{p.on_date}</span>,
 										},
 										...presentKinds.map(
 											(kind): DittoTableColumn<(typeof selectedRun.points)[number]> => ({

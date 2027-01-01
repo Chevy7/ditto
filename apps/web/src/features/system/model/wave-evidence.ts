@@ -39,15 +39,19 @@ export function waveEvidence(health: SystemDataHealth, wave: WaveHealthSummary) 
 	const { status, heartbeat, verified } = schedulerEvidence(health.scheduler);
 	const next = verified ? schedulerTime(wave.next_run_at) : null;
 	const failed = wave.failed_datasets ?? [];
+	const lagging = wave.lagging_datasets ?? [];
 	const uses = health.use_readiness ?? [];
 	const related = uses.filter((use) =>
-		[...(use.missing_datasets ?? []), ...(use.degraded_datasets ?? [])].some((key) => failed.includes(key)),
+		[...(use.missing_datasets ?? []), ...(use.degraded_datasets ?? []), ...(use.lagging_datasets ?? [])].some(
+			(key) => failed.includes(key) || lagging.includes(key),
+		),
 	);
 	const names = failed
 		.map((key) => DATASET_NAMES[key])
 		.filter(Boolean)
 		.join("、");
 	const overdue = wave.cutoff_status === "overdue";
+	const notExecuted = wave.target_date_executed === false;
 	const check = related.length ? related : uses.filter((use) => use.status !== "ready");
 	const impact = check.map((use) => `${use.label} ${formatReadinessCutoff(health.current_clock, use)}`).join("、");
 	const nextRun =
@@ -56,14 +60,33 @@ export function waveEvidence(health: SystemDataHealth, wave: WaveHealthSummary) 
 			: verified
 				? "未取得下次运行时间。本波次未返回有效安排，请只读刷新。"
 				: "未取得下次运行时间。待调度运行且心跳正常后只读刷新。";
+	const executionStatus = notExecuted
+		? "目标日尚未执行"
+		: failed.length
+			? "存在失败表"
+			: overdue
+				? "到期未齐"
+				: "目标日已执行";
 	return {
 		wave,
-		summary: `${wave.label} · ${wave.ready_datasets}/${wave.total_datasets} 表就绪`,
+		executionStatus,
+		summary: `${wave.label} · ${executionStatus} · ${wave.ready_datasets}/${wave.total_datasets} 表就绪`,
 		overdue: overdue
 			? `${wave.expected_business_date ? `${wave.expected_business_date} 的数据` : "本批数据"}已到期，尚未就绪。`
 			: null,
-		failures: failed.length ? `${names} 失败表 ${failed.join("、")}` : overdue ? "未列出失败表，原因待核。" : null,
-		impact: impact && (failed.length || overdue) ? `${related.length ? "影响" : "用途另核"} · ${impact}` : null,
+		failures: failed.length
+			? `${names ? `${names} ` : ""}失败表 ${failed.join("、")}`
+			: lagging.length
+				? `滞后表 ${lagging.join("、")}`
+				: overdue
+					? notExecuted
+						? "目标日尚未执行，原因待核。"
+						: "未列出失败表，原因待核。"
+					: null,
+		impact:
+			impact && (failed.length || lagging.length || overdue || notExecuted)
+				? `${related.length ? "影响" : "用途另核"} · ${impact}`
+				: null,
 		timing: `${status} · 末次心跳 ${heartbeat ?? "待核"}`,
 		nextRun,
 		lastRun: sessionDateTime(wave.last_run_at ?? "") ?? "待核",

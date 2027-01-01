@@ -29,13 +29,16 @@ export function ConservationDetail({
 	readonly conservation: SevenTermConservationViewModel;
 	readonly showPricing?: boolean;
 }) {
+	const valuationComplete = c.openingValuationComplete && c.endingValuationComplete;
 	return (
 		<div data-testid="account-perf-conservation-detail" className="space-y-1 font-tabular text-(--text-secondary)">
 			<p>
 				期初截至 {c.openingAsOf} · 期末截至 {c.endingAsOf}
 				{showPricing && (
 					<span className="ml-3 text-xs">
-						持仓按查询范围内最近可得收盘价估值，缺价时按成本占位。查询上界不代表实际取价日。
+						{valuationComplete
+							? "持仓按查询范围内最近可得收盘价估值。查询上界不代表实际取价日。"
+							: "存在缺失收盘价的持仓，成本仅作参考，未计入完整净值守恒。"}
 					</span>
 				)}
 			</p>
@@ -48,10 +51,24 @@ export function ConservationDetail({
 				<span>− 红利税 ¥{formatCny(c.dividendAndWithholdingTaxes)}</span>
 				<span>− 佣金规费 ¥{formatCny(c.tradingFeesAndCharges)}</span>
 				<span className="font-semibold text-(--text-primary)">
-					= {c.isReconciled ? "期末" : "预期期末"} ¥{formatCny(c.expectedEndingEquity)}
+					= {!valuationComplete ? "参考期末" : c.isReconciled ? "期末" : "预期期末"} ¥
+					{formatCny(c.expectedEndingEquity)}
 				</span>
 			</div>
-			{!c.isReconciled && (
+			{!valuationComplete && (
+				<div
+					role="status"
+					data-testid="account-perf-valuation-pending"
+					className="text-xs font-medium text-(--status-warn-fg)"
+				>
+					{c.cashReconciled ? "现金流水已核对守恒；" : "现金流水待核；"}
+					{!c.openingValuationComplete && "期初持仓缺价"}
+					{!c.openingValuationComplete && !c.endingValuationComplete && " · "}
+					{!c.endingValuationComplete && "期末持仓缺价"}
+					，暂不出具 7 项净值守恒结论。
+				</div>
+			)}
+			{valuationComplete && !c.isReconciled && (
 				<div
 					role="alert"
 					data-testid="account-perf-discrepancy-sources"
@@ -75,15 +92,27 @@ export function AccountPerformanceStrip({
 }: {
 	readonly summary: AccountPerformanceSummaryViewModel | undefined;
 }) {
-	const isReconciled = summary?.conservation?.isReconciled ?? true;
-	const [expanded, setExpanded] = useState(() => !isReconciled);
+	const valuationComplete = summary
+		? summary.openingValuationComplete &&
+			summary.endingValuationComplete &&
+			(summary.conservation
+				? summary.conservation.openingValuationComplete && summary.conservation.endingValuationComplete
+				: true)
+		: true;
+	const hasConservationDiscrepancy =
+		valuationComplete && summary?.conservation !== null && summary?.conservation !== undefined
+			? !summary.conservation.isReconciled
+			: false;
+	const [expanded, setExpanded] = useState(() => hasConservationDiscrepancy);
 	useEffect(() => {
-		if (!isReconciled) {
+		if (hasConservationDiscrepancy) {
 			setExpanded(true);
 		}
-	}, [isReconciled]);
+	}, [hasConservationDiscrepancy]);
 	if (!summary) return null;
 	const c = summary.conservation;
+	const missingIds = summary.missingQuoteInstruments;
+	const cashReconciled = c?.cashReconciled ?? summary.cashReconciled;
 
 	return (
 		<section
@@ -117,17 +146,36 @@ export function AccountPerformanceStrip({
 				</div>
 
 				{c ? (
-					<div className="flex items-center gap-2 whitespace-nowrap font-tabular">
-						<span
-							data-testid="account-perf-conservation-badge"
-							className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
-								c.isReconciled
-									? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
-									: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-							}`}
-						>
-							{c.isReconciled ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
-						</span>
+					<div className="flex flex-wrap items-center gap-2 whitespace-nowrap font-tabular">
+						{!valuationComplete ? (
+							<>
+								<span
+									data-testid="account-perf-conservation-badge"
+									className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-1.5 py-0.5 font-medium text-(--status-warn-fg)"
+								>
+									缺价待核{missingIds.length > 0 ? `（${missingIds.join(", ")}）` : ""}
+								</span>
+								{cashReconciled && (
+									<span
+										data-testid="account-perf-cash-reconciled-badge"
+										className="rounded-(--radius-2) border border-(--status-ok-fg)/30 bg-(--status-ok-bg) px-1.5 py-0.5 font-medium text-(--status-ok-fg)"
+									>
+										现金流水守恒
+									</span>
+								)}
+							</>
+						) : (
+							<span
+								data-testid="account-perf-conservation-badge"
+								className={`rounded-(--radius-2) border px-1.5 py-0.5 font-medium ${
+									c.isReconciled
+										? "border-(--status-ok-fg)/30 bg-(--status-ok-bg) text-(--status-ok-fg)"
+										: "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+								}`}
+							>
+								{c.isReconciled ? `7 项净值守恒 · 残差 ${formatCny(c.residual)}` : `守恒残差 ${formatCny(c.residual)}`}
+							</span>
+						)}
 						<button
 							type="button"
 							data-testid="account-perf-conservation-toggle"

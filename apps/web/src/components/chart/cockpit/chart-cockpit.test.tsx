@@ -802,12 +802,12 @@ describe("ChartCockpit 读数口径与副图图例", () => {
 				handler({ time: hover as Time, point: { x: 10 as Coordinate, y: 10 as Coordinate }, seriesData: new Map() });
 		});
 		const legend = screen.getByTestId("chart-pinned-badge-spec-close").parentElement;
-		expect(legend).toHaveTextContent(/已钉住 2026-05-11.*光标 2026-04-15.*100/);
+		expect(legend).toHaveTextContent(/已钉柱 2026-05-11.*光标 2026-04-15.*100/);
 		act(() => {
 			for (const handler of crosshairHandlers) handler({ seriesData: new Map() });
 		});
 		expect(legend).not.toHaveTextContent("光标");
-		expect(legend).toHaveTextContent(/已钉住 2026-05-11.*105/);
+		expect(legend).toHaveTextContent(/已钉柱 2026-05-11.*105/);
 	});
 
 	it("keeps end-labelled series readouts together and the first time tick inside the chart", () => {
@@ -971,7 +971,7 @@ describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZo
 			}
 		});
 		expect(onPinTimeChange).toHaveBeenCalledWith(t1);
-		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("已钉住 2026-10-15");
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("已钉柱 2026-10-15");
 
 		const bands = screen.getByText(/2026-10-15 .*· 已钉住/).parentElement;
 		expect(bands).toHaveTextContent("105");
@@ -1199,6 +1199,7 @@ describe("ChartCockpit 导出", () => {
 	it("exports CSV with PIT identity columns via download", async () => {
 		renderCockpit({ asOf: { time: 250 } });
 		const user = userEvent.setup();
+		await user.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 		await user.click(screen.getByTestId("chart-export-csv-spec-close"));
 		expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
 		const blob = vi.mocked(URL.createObjectURL).mock.calls[0]?.[0] as Blob;
@@ -1222,6 +1223,7 @@ describe("ChartCockpit 导出", () => {
 				const chartId = prefix + suffix;
 				const identity = { dataSourceName: "工作室", snapshotId: chartId };
 				const view = renderCockpit({ chartId, identity });
+				await user.click(screen.getByTestId(`chart-tools-export-trigger-${chartId}`));
 				await user.click(screen.getByTestId(`chart-export-csv-${chartId}`));
 				await vi.waitFor(() => expect(names).toHaveLength(index + 1));
 				const blob = vi.mocked(URL.createObjectURL).mock.calls[index]?.[0];
@@ -1237,6 +1239,7 @@ describe("ChartCockpit 导出", () => {
 			expect(names[0]).toBe(names[2]);
 
 			renderCockpit({ exportName: "backtest-multi-run-compare" });
+			await user.click(screen.getAllByTestId("chart-tools-export-trigger-spec-close").at(-1)!);
 			await user.click(screen.getByTestId("chart-export-csv-spec-close"));
 			expect(names[3]).toBe("backtest-multi-run-compare.csv");
 		} finally {
@@ -1248,6 +1251,7 @@ describe("ChartCockpit 导出", () => {
 		const beforeExport = vi.fn(async () => false);
 		renderCockpit({ beforeExport });
 		const user = userEvent.setup();
+		await user.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 		await user.click(screen.getByTestId("chart-export-csv-spec-close"));
 		await user.click(screen.getByTestId("chart-export-png-spec-close"));
 		expect(beforeExport).toHaveBeenCalledTimes(2);
@@ -1280,6 +1284,7 @@ describe("ChartCockpit 导出", () => {
 		try {
 			renderCockpit({ asOf: { time: 250 } });
 			const user = userEvent.setup();
+			await user.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 			await user.click(screen.getByTestId("chart-export-png-spec-close"));
 			expect(toBlob).toHaveBeenCalledTimes(1);
 			// footer 两行 PIT 溯源文本绘制在截图下方
@@ -1323,6 +1328,7 @@ describe("ChartCockpit 导出", () => {
 				identity: { dataSourceName: longRunIds, snapshotId: null },
 			});
 			const user = userEvent.setup();
+			await user.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 			await user.click(screen.getByTestId("chart-export-png-spec-close"));
 			expect(toBlob).toHaveBeenCalledTimes(1);
 			await vi.waitFor(() => expect(download?.download).toMatch(/^comparison_[^:]+\.png$/u));
@@ -1432,7 +1438,7 @@ describe("ChartCockpit 导出", () => {
 				onPinTimeChange={onPinTimeChange}
 			/>,
 		);
-		expect(screen.getByTestId("chart-pinned-badge-spec-close")).toHaveTextContent("已钉住");
+		expect(screen.getByTestId("chart-pinned-badge-spec-close")).toHaveTextContent("已钉柱");
 		fireEvent.click(screen.getByTestId("chart-unpin-spec-close"));
 		expect(onPinTimeChange).toHaveBeenCalledWith(null);
 	});
@@ -1476,6 +1482,7 @@ describe("ChartCockpit 导出", () => {
 		});
 
 		// Arm drag-select mode and drag without Shift -> fires onRangeSelect without calling setVisibleLogicalRange
+		fireEvent.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 		fireEvent.click(screen.getByTestId("chart-range-select-toggle-spec-close"));
 		fireEvent.mouseDown(host, { button: 0, clientX: 50 });
 		fireEvent.mouseMove(host, { clientX: 150 });
@@ -1750,6 +1757,7 @@ describe("ChartCockpit 导出", () => {
 			});
 		const clear = () => screen.queryByTestId("chart-draw-clear-spec-close");
 		click(0, 90);
+		await user.click(screen.getByTestId("chart-tools-export-trigger-spec-close"));
 		await user.click(screen.getByTestId("chart-draw-trendline-spec-close"));
 		click(0, 90);
 		click(0, 80);
@@ -1805,6 +1813,7 @@ describe("ChartCockpit 导出", () => {
 		await user.click(screen.getByTestId("chart-scale-normal-a2b-draw-scale"));
 
 		// Horizontal line drawing (1 click)
+		await user.click(screen.getByTestId("chart-tools-export-trigger-a2b-draw-scale"));
 		await user.click(screen.getByTestId("chart-draw-horizontal-a2b-draw-scale"));
 		act(() => {
 			for (const h of clickHandlers) {
@@ -1860,6 +1869,7 @@ describe("ChartCockpit 导出", () => {
 			/>,
 		);
 
+		await user.click(screen.getByTestId("chart-tools-export-trigger-inst-600519"));
 		await user.click(screen.getByTestId("chart-draw-horizontal-inst-600519"));
 		act(() => {
 			for (const h of clickHandlers) {
@@ -1900,7 +1910,7 @@ describe("ChartCockpit 导出", () => {
 				identity={{ dataSourceName: "daily", period: "daily" }}
 			/>,
 		);
-		expect(screen.getByTestId("chart-draw-clear-inst-a")).toHaveTextContent("清除(1)");
+		expect(screen.getByTestId("chart-tools-export-trigger-inst-a")).toHaveTextContent("(1)");
 
 		rerender(
 			<ChartCockpit
@@ -1912,7 +1922,7 @@ describe("ChartCockpit 导出", () => {
 				identity={{ dataSourceName: "daily", period: "daily" }}
 			/>,
 		);
-		expect(screen.getByTestId("chart-draw-clear-inst-b")).toHaveTextContent("清除(1)");
+		expect(screen.getByTestId("chart-tools-export-trigger-inst-b")).toHaveTextContent("(1)");
 		expect(JSON.parse(window.localStorage.getItem(keyA) ?? "[]")).toEqual(drawA);
 		expect(JSON.parse(window.localStorage.getItem(keyB) ?? "[]")).toEqual(drawB);
 		window.localStorage.removeItem(keyA);
@@ -2087,5 +2097,35 @@ describe("ChartCockpit 导出", () => {
 		fireEvent.click(screen.getByTestId("chart-scale-normal-trial-scale-sync"));
 		attached.updateAllViews();
 		expect(entryBtn.style.top).toBe("90px");
+	});
+
+	it("zooms visible logical range on ctrl/meta/alt wheel while ignoring unmodified wheel events", () => {
+		setVisibleLogicalRange.mockClear();
+		const { container } = renderCockpit();
+		const host = container.querySelector('[data-chart-interaction-contract="spec-close"]');
+		expect(host).not.toBeNull();
+		const chartHost = host as HTMLElement;
+
+		// Unmodified wheel event must be ignored
+		const plainWheel = new WheelEvent("wheel", { deltaY: 120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(plainWheel);
+		expect(plainWheel.defaultPrevented).toBe(false);
+		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
+
+		// ctrl+wheel zooms out (1.15x span around center 50)
+		const zoomOut = new WheelEvent("wheel", { ctrlKey: true, deltaY: 120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(zoomOut);
+		expect(zoomOut.defaultPrevented).toBe(true);
+		const outRange = setVisibleLogicalRange.mock.calls.at(-1)?.[0];
+		expect(outRange?.from).toBeCloseTo(-7.5, 6);
+		expect(outRange?.to).toBeCloseTo(107.5, 6);
+
+		// meta+wheel zooms in (0.87x span around center 50)
+		const zoomIn = new WheelEvent("wheel", { metaKey: true, deltaY: -120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(zoomIn);
+		expect(zoomIn.defaultPrevented).toBe(true);
+		const inRange = setVisibleLogicalRange.mock.calls.at(-1)?.[0];
+		expect(inRange?.from).toBeCloseTo(6.5, 6);
+		expect(inRange?.to).toBeCloseTo(93.5, 6);
 	});
 });

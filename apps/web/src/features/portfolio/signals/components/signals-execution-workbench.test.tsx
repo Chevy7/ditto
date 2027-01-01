@@ -932,7 +932,7 @@ describe("Reopening a dated signal", () => {
 			}
 			const conflict = await screen.findByTestId("signal-receipt-changed");
 			expect(conflict).toHaveTextContent("计划版本已变化（进入时 v1，当前 v2）");
-			expect(conflict).toHaveTextContent("重读只刷新数据，不会自动重选或再次提交。请从列表重新选择并核对。");
+			expect(conflict).toHaveTextContent("浏览、取消或切户均不会自动接纳新版，重读仅刷新数据。");
 			expect(screen.queryByTestId("signal-plan-execution-panel")).toBeNull();
 			const check = screen.getByTestId("signals-pre-open-check-btn");
 			expect.soft(check).toBeDisabled();
@@ -1927,10 +1927,11 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("勾选范围 · 贵州茅台卖出");
 		expect(axis).toHaveTextContent("全选执行后");
 		expect(axis).toHaveTextContent("仅计待登记");
-		expect(screen.getByTestId("shared-zero-row-focus-leg")).toHaveTextContent(/贵州茅台.*卖出.*300 股/);
-		expect(screen.getByTestId("shared-zero-row-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
+		expect(screen.getByTestId("batch-single-fill-strip")).toBeInTheDocument();
+		expect(screen.getByTestId("batch-single-focus-leg")).toHaveTextContent(/贵州茅台.*卖出.*300 股/);
+		expect(screen.getByTestId("batch-single-focus-whole")).toHaveTextContent(/贵州茅台.*700 股/);
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("预览暂不计入余 400 股");
-		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/当前范围 ¥122,885.*少 ¥24,000/);
+		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/当前范围 ¥122,885.*−¥24,000\.00/);
 		expect(screen.getByRole("heading", { name: "当前范围 ¥122,885.00" })).toBeVisible();
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent("未重算");
 		expect(screen.getByTestId("signals-batch-panel")).toHaveTextContent(/固定已确认|已确认 300 股/);
@@ -3018,7 +3019,7 @@ it("keeps the old clock input on a stale withdrawal and only adopts the replacem
 	await confirmSignalPlanLeg(initial.plan_id, { shares: 200, price: 59, executed_at: "10:20:00" });
 	await user.click(withdraw);
 	const retry = await screen.findByRole("button", { name: "重新核对计划" });
-	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/计划已冲突，未重发.*10:11:00/);
+	expect(screen.getByTestId("signal-plan-execution-panel")).toHaveTextContent(/账本或计划已冲突.*未写入动作.*10:11:00/);
 	expect(withdraw).toBeDisabled();
 	expect(screen.getByTestId("signal-quantity-headline")).toHaveTextContent("旧版计划");
 	expect(screen.getByTestId("plan-book-leg-btn")).toBeDisabled();

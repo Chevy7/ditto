@@ -211,6 +211,10 @@ describe("C3.3 & C3.4 Day-0 Onboarding Wizard & 7-term mismatch auto-expand", ()
 					ledgerHash: "rev",
 					twrRate: 0.01,
 					mwrXirrRate: 0.01,
+					cashReconciled: true,
+					openingValuationComplete: true,
+					endingValuationComplete: true,
+					missingQuoteInstruments: [],
 					conservation: {
 						openingAsOf: "2026-04-30",
 						endingAsOf: "2026-05-15",
@@ -225,6 +229,9 @@ describe("C3.3 & C3.4 Day-0 Onboarding Wizard & 7-term mismatch auto-expand", ()
 						expectedEndingEquity: 111050.0,
 						residual: -0.01,
 						isReconciled: false,
+						cashReconciled: true,
+						openingValuationComplete: true,
+						endingValuationComplete: true,
 						discrepancySources: ["疑似存在未记录费用或尾差 0.01 元"],
 					},
 				}}

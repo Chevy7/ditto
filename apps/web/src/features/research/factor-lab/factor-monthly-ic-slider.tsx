@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toDisplayRegime } from "@/entities/query-clock";
 import type { FactorEvaluateResult } from "../api/factor-lab";
 
@@ -30,11 +30,11 @@ export interface FactorMonthlyIcSliderProps {
 	readonly autoFocusTargetMonth?: string | null | undefined;
 }
 
-const SVG_W = 640;
-const SVG_H = 64;
+const DEFAULT_SVG_W = 640;
+const SVG_H = 72;
 const PAD_X = 24;
 const PAD_TOP = 8;
-const PAD_BOTTOM = 20;
+const PAD_BOTTOM = 24;
 const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
 function pad2(n: number): string {
@@ -93,6 +93,21 @@ export function FactorMonthlyIcSlider({
 }: FactorMonthlyIcSliderProps) {
 	const sliderRef = useRef<HTMLDivElement | null>(null);
 	const autoFocusedMonthRef = useRef<string | null>(null);
+	const [svgWidth, setSvgWidth] = useState(DEFAULT_SVG_W);
+
+	useEffect(() => {
+		const el = sliderRef.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.getBoundingClientRect().width;
+			if (w > 120) setSvgWidth(Math.max(240, Math.round(w - 8)));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
 
 	const observations = useMemo(() => buildMonthlyIcObservations(monthlyIc, regimeNames), [monthlyIc, regimeNames]);
 
@@ -128,9 +143,9 @@ export function FactorMonthlyIcSlider({
 
 	const maxAbs = Math.max(0.05, ...observations.map((o) => Math.abs(o.meanIc)));
 	const zeroY = PAD_TOP + PLOT_H / 2;
-	const slotW = (SVG_W - PAD_X * 2) / observations.length;
-	const barW = Math.min(28, slotW * 0.62);
-	const labelEvery = Math.max(1, Math.ceil(48 / slotW));
+	const slotW = (svgWidth - PAD_X * 2) / observations.length;
+	const barW = Math.min(28, Math.max(3, slotW * 0.62));
+	const labelEvery = Math.max(1, Math.ceil(52 / slotW));
 
 	const stepTo = (nextIdx: number) => {
 		const clamped = Math.max(0, Math.min(observations.length - 1, nextIdx));
@@ -163,7 +178,7 @@ export function FactorMonthlyIcSlider({
 					className="flex flex-wrap items-baseline gap-x-2 font-data text-xs text-(--text-secondary) tabular-nums"
 				>
 					<strong className="text-(--text-primary)">
-						{hoverMonth === activeObs.ym ? "悬停" : activeObs.ym === observationMonth ? "观察月" : "末月预览"}{" "}
+						{hoverMonth === activeObs.ym ? "悬停" : activeObs.ym === observationMonth ? "观察月" : "预览"}{" "}
 						{activeObs.ym} IC {formatSigned(activeObs.meanIc)}
 					</strong>
 					<span>
@@ -225,8 +240,21 @@ export function FactorMonthlyIcSlider({
 				}}
 				className="cursor-pointer rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-1 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
-				<svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="h-16 w-full" aria-hidden="true">
-					<line x1={PAD_X} x2={SVG_W - PAD_X} y1={zeroY} y2={zeroY} stroke="var(--chart-zero-line)" strokeWidth={1} />
+				<svg
+					viewBox={`0 0 ${svgWidth} ${SVG_H}`}
+					width="100%"
+					height={SVG_H}
+					className="block w-full"
+					aria-hidden="true"
+				>
+					<line
+						x1={PAD_X}
+						x2={svgWidth - PAD_X}
+						y1={zeroY}
+						y2={zeroY}
+						stroke="var(--chart-zero-line)"
+						strokeWidth={1}
+					/>
 					{observations.map((obs, idx) => {
 						const slotX = PAD_X + idx * slotW;
 						const centerX = slotX + slotW / 2;

@@ -1,4 +1,4 @@
-import { type Ref, useId, useMemo, useState } from "react";
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createLinearScale } from "./vis-primitives/scales";
 
 export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
@@ -65,8 +65,42 @@ const SHORT_AXIS_LABELS: Readonly<Record<string, string>> = {
 	manual: "Manual",
 };
 
+const PILL_SHORT_LABELS: Readonly<Record<string, string>> = {
+	friction: "执行摩擦",
+	timing: "择时价差",
+	veto: "主动否决",
+	override_exit: "主观覆盖",
+	unexplained_residual: "未解释残差",
+};
+
 function shortAxisLabel(id: string, fullLabel: string): string {
 	return SHORT_AXIS_LABELS[id] ?? (fullLabel.length > 4 ? `${fullLabel.slice(0, 3)}…` : fullLabel);
+}
+
+export function formatVetoCounterfactualRuleZh(rule: string): string {
+	if (rule === "next_open_to_hold_horizon") return "按次日开盘至持有期末重算";
+	const match = /^T\+(\d+)\s+trading_days\s+close\s*\(clamped to end_date\);\s*paper_parity_costs\(([^)]+)\)/i.exec(
+		rule.trim(),
+	);
+	if (!match) return rule;
+	const horizon = match[1];
+	const paramsRaw = match[2] ?? "";
+	const kv = new Map<string, string>();
+	for (const part of paramsRaw.split(",")) {
+		const [k, v] = part.split("=").map((s) => s.trim());
+		if (k && v !== undefined) kv.set(k, v);
+	}
+	const costParts: string[] = [];
+	const slip = kv.get("slippage_bps");
+	if (slip !== undefined) costParts.push(`滑点 ${slip} bps`);
+	const comm = kv.get("commission");
+	if (comm !== undefined) costParts.push(`佣金 ${comm}`);
+	const stamp = kv.get("stamp_duty");
+	if (stamp !== undefined) costParts.push(`印花税 ${stamp}`);
+	const transfer = kv.get("transfer_fee");
+	if (transfer !== undefined) costParts.push(`过户费 ${transfer}`);
+	if (kv.get("etf_tax_exempt")?.toLowerCase() === "true") costParts.push("ETF 免印花税");
+	return `按 T+${horizon} 交易日收盘重算（受复盘截止日截断）；模拟盘同口径计费（${costParts.join("、")}）`;
 }
 
 function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
@@ -88,6 +122,7 @@ function formatSignedBps(fraction: number): string {
 }
 
 const CHART_WIDTH = 760;
+const MIN_CHART_WIDTH = 640;
 const CHART_HEIGHT = 240;
 const PAD_TOP = 32;
 const PAD_BOTTOM = 48;
@@ -138,8 +173,25 @@ export function ExecutionAlphaWaterfall({
 	testId = "execution-alpha-waterfall",
 }: ExecutionAlphaWaterfallProps) {
 	const headingId = useId();
+	const internalTrackRef = useRef<HTMLDivElement | null>(null);
+	const svgHostRef = useRef<HTMLDivElement | null>(null);
+	const [containerWidth, setContainerWidth] = useState(CHART_WIDTH);
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
 	const [internalStepIndex, setInternalStepIndex] = useState(0);
+
+	useEffect(() => {
+		const el = svgHostRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 240) setContainerWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
 
 	const bridgeBars = useMemo<readonly BridgeBar[]>(() => {
 		const legById = new Map(legs.map((leg) => [leg.legId, leg]));
@@ -262,9 +314,10 @@ export function ExecutionAlphaWaterfall({
 		() => createLinearScale({ domain: [minVal, maxVal], range: [PAD_TOP + PLOT_HEIGHT, PAD_TOP] }),
 		[minVal, maxVal],
 	);
+	const viewWidth = Math.max(MIN_CHART_WIDTH, containerWidth);
 	const toY = (val: number) => yScale(val);
 	const zeroY = toY(0);
-	const slotWidth = (CHART_WIDTH - PAD_X * 2) / Math.max(bridgeBars.length, 1);
+	const slotWidth = (viewWidth - PAD_X * 2) / Math.max(bridgeBars.length, 1);
 	const barWidth = Math.min(68, slotWidth * 0.62);
 
 	const resolvedStepIndex = useMemo(() => {
@@ -285,6 +338,8 @@ export function ExecutionAlphaWaterfall({
 	const moveStepTo = (nextIdx: number) => {
 		if (bridgeBars.length === 0) return;
 		const clamped = Math.max(0, Math.min(bridgeBars.length - 1, nextIdx));
+		// Clear resting hover/focus preview so keyboard stepping always updates the bottom summary immediately.
+		setHoveredId(null);
 		setInternalStepIndex(clamped);
 		const target = bridgeBars[clamped];
 		if (!target) return;
@@ -351,7 +406,14 @@ export function ExecutionAlphaWaterfall({
 			</div>
 
 			<div
-				ref={trackRef}
+				ref={(node) => {
+					internalTrackRef.current = node;
+					if (typeof trackRef === "function") {
+						trackRef(node);
+					} else if (trackRef) {
+						(trackRef as { current: HTMLDivElement | null }).current = node;
+					}
+				}}
 				role="slider"
 				tabIndex={0}
 				data-testid={`${testId}-kbd-track`}
@@ -402,137 +464,141 @@ export function ExecutionAlphaWaterfall({
 				onMouseLeave={() => setHoveredId(null)}
 				className="mt-2 overflow-x-auto rounded-(--radius-sm) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 			>
-				<svg
-					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-					className="h-56 w-full min-w-[520px]"
-					data-testid={`${testId}-svg`}
-					aria-hidden="true"
-				>
-					<title>8 步闭合执行 Alpha 瀑布图</title>
-					<line
-						x1={PAD_X}
-						x2={CHART_WIDTH - PAD_X}
-						y1={zeroY}
-						y2={zeroY}
-						stroke="var(--chart-zero-line)"
-						strokeWidth={1}
-						strokeDasharray="3 3"
-					/>
-					{bridgeBars.map((bar, index) => {
-						const slotX = PAD_X + slotWidth * index;
-						const centerX = slotX + slotWidth / 2;
-						const x = centerX - barWidth / 2;
-						const y1 = toY(bar.startVal);
-						const y2 = toY(bar.endVal);
-						const rectY = Math.min(y1, y2);
-						const rectH = Math.max(4, Math.abs(y2 - y1));
-						const isNegativeBar = bar.displayValue < 0 || bar.endVal < bar.startVal;
-						const valueLabelY = isNegativeBar
-							? Math.min(CHART_HEIGHT - 28, rectY + rectH + 14)
-							: Math.max(14, rectY - 6);
-						const leg = bar.interactiveLeg;
-						const isSelected = leg !== undefined && selectedLegId === leg.legId;
-						const isHovered = hoveredId === bar.id;
-						const nextBar = bridgeBars[index + 1];
-						const connectorY = toY(bar.endVal);
-						const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
-						const canInteract = Boolean(leg && onSelectLeg);
+				<div ref={svgHostRef} className="w-full min-w-0">
+					<svg
+						width={viewWidth}
+						height={CHART_HEIGHT}
+						viewBox={`0 0 ${viewWidth} ${CHART_HEIGHT}`}
+						className="block"
+						data-testid={`${testId}-svg`}
+						aria-hidden="true"
+					>
+						<title>8 步闭合执行 Alpha 瀑布图</title>
+						<line
+							x1={PAD_X}
+							x2={viewWidth - PAD_X}
+							y1={zeroY}
+							y2={zeroY}
+							stroke="var(--chart-zero-line)"
+							strokeWidth={1}
+							strokeDasharray="3 3"
+						/>
+						{bridgeBars.map((bar, index) => {
+							const slotX = PAD_X + slotWidth * index;
+							const centerX = slotX + slotWidth / 2;
+							const x = centerX - barWidth / 2;
+							const y1 = toY(bar.startVal);
+							const y2 = toY(bar.endVal);
+							const rectY = Math.min(y1, y2);
+							const rectH = Math.max(4, Math.abs(y2 - y1));
+							const isNegativeBar = bar.displayValue < 0 || bar.endVal < bar.startVal;
+							const valueLabelY = isNegativeBar
+								? Math.min(CHART_HEIGHT - 28, rectY + rectH + 14)
+								: Math.max(14, rectY - 6);
+							const leg = bar.interactiveLeg;
+							const isSelected = leg !== undefined && selectedLegId === leg.legId;
+							const isHovered = hoveredId === bar.id;
+							const nextBar = bridgeBars[index + 1];
+							const connectorY = toY(bar.endVal);
+							const nextCenterX = PAD_X + slotWidth * (index + 1) + slotWidth / 2;
+							const canInteract = Boolean(leg && onSelectLeg);
 
-						return (
-							<g key={bar.id}>
-								{nextBar && !nextBar.isAnchor && (
-									<line
-										x1={x + barWidth}
-										x2={nextCenterX - barWidth / 2}
-										y1={connectorY}
-										y2={connectorY}
-										stroke="var(--chart-axis-line)"
-										strokeWidth={1}
-										strokeDasharray="2 2"
-									/>
-								)}
-								{canInteract && leg ? (
-									<g data-testid={`${testId}-svg-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
-										<rect
-											x={x}
-											y={rectY}
-											width={barWidth}
-											height={rectH}
-											rx={2}
-											fill={bar.fillToken}
-											fillOpacity={isSelected || isHovered ? 1 : 0.86}
-											stroke={isSelected ? "var(--border-focus)" : "none"}
-											strokeWidth={isSelected ? 2 : 0}
+							return (
+								<g key={bar.id}>
+									{nextBar && !nextBar.isAnchor && (
+										<line
+											x1={x + barWidth}
+											x2={nextCenterX - barWidth / 2}
+											y1={connectorY}
+											y2={connectorY}
+											stroke="var(--chart-axis-line)"
+											strokeWidth={1}
+											strokeDasharray="2 2"
 										/>
-										<text
-											x={centerX}
-											y={valueLabelY}
-											textAnchor="middle"
-											fill="var(--text-primary)"
-											fontSize={12}
-											className="font-data tabular-nums"
-										>
-											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
-										</text>
-										<text
-											x={centerX}
-											y={CHART_HEIGHT - 10}
-											textAnchor="middle"
-											fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
-											fontSize={12}
-											fontWeight={isSelected ? 600 : 400}
-										>
-											{bar.axisLabel}
-										</text>
-										<rect
-											x={slotX}
-											y={0}
-											width={slotWidth}
-											height={CHART_HEIGHT}
-											fill="transparent"
-											data-leg-id={leg.legId}
-											data-testid={`${testId}-svg-hit-${leg.legId}`}
-											className="cursor-pointer"
-										/>
-									</g>
-								) : (
-									<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
-										<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
-										<rect
-											x={x}
-											y={rectY}
-											width={barWidth}
-											height={rectH}
-											rx={2}
-											fill={bar.fillToken}
-											fillOpacity={0.9}
-										/>
-										<text
-											x={centerX}
-											y={valueLabelY}
-											textAnchor="middle"
-											fill="var(--text-primary)"
-											fontSize={12}
-											className="font-data tabular-nums"
-										>
-											{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
-										</text>
-										<text
-											x={centerX}
-											y={CHART_HEIGHT - 10}
-											textAnchor="middle"
-											fill="var(--text-secondary)"
-											fontSize={12}
-										>
-											{bar.axisLabel}
-										</text>
-									</g>
-								)}
-							</g>
-						);
-					})}
-				</svg>
+									)}
+									{canInteract && leg ? (
+										<g data-testid={`${testId}-svg-${bar.id}`}>
+											<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
+											<rect
+												x={x}
+												y={rectY}
+												width={barWidth}
+												height={rectH}
+												rx={2}
+												fill={bar.fillToken}
+												fillOpacity={isSelected || isHovered ? 1 : 0.86}
+												stroke={isSelected ? "var(--border-focus)" : "none"}
+												strokeWidth={isSelected ? 2 : 0}
+											/>
+											<text
+												x={centerX}
+												y={valueLabelY}
+												textAnchor="middle"
+												fill="var(--text-primary)"
+												fontSize={12}
+												className="font-data tabular-nums"
+											>
+												{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
+											</text>
+											<text
+												x={centerX}
+												y={CHART_HEIGHT - 10}
+												textAnchor="middle"
+												fill={isSelected || isHovered ? "var(--text-primary)" : "var(--text-secondary)"}
+												fontSize={12}
+												fontWeight={isSelected ? 600 : 400}
+											>
+												{bar.axisLabel}
+											</text>
+											<rect
+												x={slotX}
+												y={0}
+												width={slotWidth}
+												height={CHART_HEIGHT}
+												fill="transparent"
+												data-leg-id={leg.legId}
+												data-testid={`${testId}-svg-hit-${leg.legId}`}
+												className="cursor-pointer"
+											/>
+										</g>
+									) : (
+										<g data-testid={bar.interactiveLeg ? `${testId}-svg-${bar.id}` : `${testId}-bar-${bar.id}`}>
+											<title>{`${bar.fullLabel}: ${formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " 个百分点")}`}</title>
+											<rect
+												x={x}
+												y={rectY}
+												width={barWidth}
+												height={rectH}
+												rx={2}
+												fill={bar.fillToken}
+												fillOpacity={0.9}
+											/>
+											<text
+												x={centerX}
+												y={valueLabelY}
+												textAnchor="middle"
+												fill="var(--text-primary)"
+												fontSize={12}
+												className="font-data tabular-nums"
+											>
+												{formatSignedPct(bar.displayValue, bar.isAnchor ? "%" : " pp")}
+											</text>
+											<text
+												x={centerX}
+												y={CHART_HEIGHT - 10}
+												textAnchor="middle"
+												fill="var(--text-secondary)"
+												fontSize={12}
+											>
+												{bar.axisLabel}
+											</text>
+										</g>
+									)}
+								</g>
+							);
+						})}
+					</svg>
+				</div>
 			</div>
 
 			{vetoCounterfactualRule && (
@@ -544,17 +610,17 @@ export function ExecutionAlphaWaterfall({
 						<span>否决反事实口径与覆盖（展开查看）</span>
 						{vetoCoverageText && <span className="font-data">{vetoCoverageText}</span>}
 					</summary>
-					<p className="mt-1 font-data text-(--color-foreground)">
-						{vetoCounterfactualRule === "next_open_to_hold_horizon"
-							? "按次日开盘至持有期末重算"
-							: vetoCounterfactualRule}
+					<p className="mt-1 font-data text-(--color-foreground)" title={vetoCounterfactualRule}>
+						{formatVetoCounterfactualRuleZh(vetoCounterfactualRule)}
 					</p>
 				</details>
 			)}
 
-			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
+			<div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-5">
 				{legs.map((leg) => {
 					const isSelected = selectedLegId === leg.legId;
+					const pillLabel = PILL_SHORT_LABELS[leg.legId] ?? leg.label;
+					const deltaLabel = formatSignedPct(leg.deltaReturn, " pp");
 					const handleToggle = () => {
 						if (!onSelectLeg) return;
 						onSelectStep?.(leg.legId);
@@ -567,6 +633,8 @@ export function ExecutionAlphaWaterfall({
 							tabIndex={-1}
 							data-testid={`${testId}-bar-${leg.legId}`}
 							aria-pressed={isSelected}
+							aria-label={`${leg.label} ${deltaLabel}`}
+							title={`${leg.label} ${deltaLabel}`}
 							onClick={handleToggle}
 							onMouseEnter={() => setHoveredId(leg.legId)}
 							onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
@@ -576,16 +644,36 @@ export function ExecutionAlphaWaterfall({
 								if (event.key === "Enter" || event.key === " ") {
 									event.preventDefault();
 									handleToggle();
+								} else if (
+									event.key === "ArrowLeft" ||
+									event.key === "ArrowRight" ||
+									event.key === "Home" ||
+									event.key === "End"
+								) {
+									event.preventDefault();
+									event.stopPropagation();
+									const baseIdx = bridgeBars.findIndex((b) => b.id === leg.legId);
+									const cur = baseIdx >= 0 ? baseIdx : resolvedStepIndex;
+									const nextIdx =
+										event.key === "Home"
+											? 0
+											: event.key === "End"
+												? bridgeBars.length - 1
+												: event.key === "ArrowLeft"
+													? cur - 1
+													: cur + 1;
+									moveStepTo(nextIdx);
+									internalTrackRef.current?.focus({ preventScroll: true });
 								}
 							}}
-							className={`flex items-center justify-between gap-2 rounded-(--radius-sm) border px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+							className={`flex min-w-0 items-center justify-between gap-1 rounded-(--radius-sm) border px-1.5 py-1 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 								isSelected
 									? "border-(--border-focus) bg-(--color-interaction-active-bg) text-(--color-foreground)"
 									: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
 							}`}
 						>
-							<span className="font-medium text-(--color-foreground)">{leg.label}</span>
-							<span className="font-data tabular-nums">{formatSignedPct(leg.deltaReturn, " pp")}</span>
+							<span className="whitespace-nowrap font-medium text-(--color-foreground)">{pillLabel}</span>
+							<span className="shrink-0 whitespace-nowrap font-data tabular-nums">{deltaLabel}</span>
 						</button>
 					);
 				})}
@@ -616,6 +704,14 @@ export function ExecutionAlphaWaterfall({
 							</button>
 						)}
 					</>
+				) : focusedBar ? (
+					<div className="flex flex-wrap items-center gap-2 text-(--color-foreground)">
+						<span className="font-semibold">{focusedBar.fullLabel}</span>
+						<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+							{formatSignedPct(focusedBar.displayValue, focusedBar.isAnchor ? "%" : " 个百分点")}
+						</span>
+						<span className="text-(--color-foreground-secondary)">· 锚点快照（使用左右方向键切换归因步骤）</span>
+					</div>
 				) : (
 					<span className="text-(--color-foreground-secondary)">
 						悬停或点击摩擦 / 择时 / 否决 / 主观覆盖 / 残差柱体，可展开完整名称并交叉过滤成交表。

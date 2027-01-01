@@ -11,7 +11,7 @@ import {
 import { describeApiError } from "@/lib/api-error-text";
 import { comparisonFee, comparisonFeeDelta } from "../lib/comparison-fees";
 import { divergenceLabel } from "../lib/divergence-readings";
-import { runColor, runLineStyle } from "../lib/multi-run-mapping";
+import { formatRawFeeDelta, runColor, runLineStyle, runSlotMarker } from "../lib/multi-run-mapping";
 import { backtestCompareDivergenceQueryOptions } from "../queries/backtest-queries";
 
 export interface RealCalendarPlotPoint {
@@ -41,7 +41,7 @@ function curve(slot: number) {
 function curveSymbol(slot: number, slots: CurveSlots) {
 	if (runLineStyle(slots.baseline) !== runLineStyle(slots.variant)) return "";
 	// Each repeat of the three line styles gets its own shape, regardless of comparison direction.
-	return slot < 3 ? "○" : slot < 6 ? "□" : "△";
+	return runSlotMarker(slot);
 }
 
 function curveLabel(slot: number, slots: CurveSlots) {
@@ -505,9 +505,28 @@ export function BacktestDivergencePanel({
 				<div className="space-y-0.5">
 					<h3 className="text-sm font-semibold text-(--text-primary)">首分歧日分离归因与真实历日对照</h3>
 					{analysis && (
-						<p className="font-medium" data-testid="divergence-reading" data-status={analysis.comparison_status}>
-							{divergenceLabel(analysis)} · {variantRunId} − {baselineRunId} · 共同 {analysis.common_date_count} 日 ·
-							阈值 ≥ 0.15 个百分点
+						<p
+							className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium"
+							data-testid="divergence-reading"
+							data-status={analysis.comparison_status}
+						>
+							<span>
+								{divergenceLabel(analysis)} · {variantRunId} − {baselineRunId} · 共同 {analysis.common_date_count} 日 ·
+								阈值 ≥ 0.15 个百分点
+							</span>
+							{costs && formatRawFeeDelta(costs.delta.total_cost) !== null && (
+								<span data-testid="divergence-fee-delta" className="font-data tabular-nums text-(--text-secondary)">
+									费用差 {formatRawFeeDelta(costs.delta.total_cost)}
+								</span>
+							)}
+							{analysis.unexplained_return_diff_pp !== undefined && analysis.unexplained_return_diff_pp !== null && (
+								<span
+									data-testid="divergence-unexplained-diff"
+									className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-1.5 py-0.5 font-data tabular-nums text-(--status-warn-fg)"
+								>
+									未解释收益差 {fmtSignedPp(analysis.unexplained_return_diff_pp)}
+								</span>
+							)}
 						</p>
 					)}
 					<p data-testid="divergence-headline" className="text-(--text-secondary)">

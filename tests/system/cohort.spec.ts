@@ -328,7 +328,9 @@ test.describe
 					waitUntil: "networkidle",
 				},
 			);
-			await expect(page.getByText("MANUAL 手工实际账户")).toBeVisible();
+			await expect(
+				page.locator('[data-account-kind="manual"]').getByText("MANUAL", { exact: true }),
+			).toBeVisible();
 			await expect(
 				page.getByText("system-manual", { exact: true }),
 			).toBeVisible();
@@ -476,7 +478,9 @@ test.describe
 				"/portfolio/accounts?tab=paper&account_id=system-paper&session_id=system-paper-session",
 				{ waitUntil: "networkidle" },
 			);
-			await expect(page.getByText("PAPER 模拟账户", { exact: true })).toBeVisible();
+			await expect(
+				page.locator('[data-account-kind="paper"]').getByText("PAPER", { exact: true }),
+			).toBeVisible();
 			const browserOrder = page.waitForResponse(
 				(response) =>
 					response.request().method() === "POST" &&
@@ -580,7 +584,9 @@ test.describe
 				"/portfolio/accounts?tab=paper&account_id=system-paper&session_id=system-paper-session",
 				{ waitUntil: "networkidle" },
 			);
-			await expect(page.getByText("PAPER 模拟账户", { exact: true })).toBeVisible();
+			await expect(
+				page.locator('[data-account-kind="paper"]').getByText("PAPER", { exact: true }),
+			).toBeVisible();
 			await expect(
 				page.getByText("system-paper", { exact: true }),
 			).toBeVisible();

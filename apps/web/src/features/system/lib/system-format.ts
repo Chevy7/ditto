@@ -1,13 +1,48 @@
 import { readDataHealthOutlook, type SystemDataHealth } from "../api/system";
 
+function shortMonthDay(iso: string, refYear?: string): string {
+	const match = /^(\d{4})-(\d{2}-\d{2})/.exec(iso.trim());
+	if (!match) return iso;
+	return refYear && match[1] === refYear ? (match[2] ?? iso) : iso.slice(0, 10);
+}
+
 export function formatReadinessCutoff(
 	clock: SystemDataHealth["current_clock"],
 	item: NonNullable<SystemDataHealth["use_readiness"]>[number],
 ) {
 	const through = item.latest_available_date;
-	return through && (through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE"))
+	if (!through) return "截止待核";
+	if (item.status === "lagging") {
+		const year = clock.as_of_date.slice(0, 4);
+		const target = item.target_date ? shortMonthDay(item.target_date, year) : shortMonthDay(clock.as_of_date, year);
+		return `可用至 ${shortMonthDay(through, year)} · ${target} 样本未齐`;
+	}
+	return through < clock.as_of_date || (through === clock.as_of_date && clock.phase === "POST_CLOSE")
 		? `可用至 ${through}`
 		: "截止待核";
+}
+
+const DATASET_KEY_ZH_MAP: Readonly<Record<string, string>> = {
+	eq_bar_daily: "A股日线",
+	eq_valuation_daily: "A股估值",
+	eq_fin_indicator: "A股财务指标",
+	etf_bar_daily: "ETF日线",
+	etf_nav_daily: "ETF净值",
+	etf_share_daily: "ETF份额",
+	fin_metric_vintages: "财务指标快照",
+	fin_statement_vintages: "财务报表快照",
+	macro_cn_indicator_vintages: "国内宏观指标",
+	macro_us_indicator_vintages: "海外宏观与美债",
+	idx_bar_daily: "指数日线",
+	idx_valuation_daily: "指数估值",
+	corp_share_unlock_events: "限售解禁",
+	corp_dividend_events: "分红派息",
+	corp_repurchase_events: "股份回购",
+};
+
+export function formatDatasetKeyZh(key: string): string {
+	const zh = DATASET_KEY_ZH_MAP[key];
+	return zh ? `${zh} (${key})` : key;
 }
 
 export function formatReadinessDetail(
@@ -16,8 +51,9 @@ export function formatReadinessDetail(
 ) {
 	return [
 		formatReadinessCutoff(clock, item),
-		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.join("、")}` : null,
-		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.join("、")}` : null,
+		item.lagging_datasets?.length ? `滞后 ${item.lagging_datasets.map(formatDatasetKeyZh).join("、")}` : null,
+		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.map(formatDatasetKeyZh).join("、")}` : null,
+		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.map(formatDatasetKeyZh).join("、")}` : null,
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -69,6 +105,7 @@ export function statusBadgeVariant(status: string): "healthy" | "warning" | "cri
 	}
 	if (
 		status === "degraded" ||
+		status === "lagging" ||
 		status === "not_initialized" ||
 		status === "warn" ||
 		status === "L2_QUARANTINE_ROW" ||
@@ -86,6 +123,7 @@ const STATUS_ZH_MAP: Readonly<Record<string, string>> = {
 	completed: "已完成",
 	skipped_unchanged: "无变更",
 	degraded: "降级",
+	lagging: "滞后",
 	not_initialized: "未初始化",
 	blocked: "阻断",
 	critical: "异常",

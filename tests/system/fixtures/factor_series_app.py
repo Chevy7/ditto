@@ -87,8 +87,8 @@ def _bars_frame(instrument_index: int, instrument_id: int) -> pl.DataFrame:
 
 def _seed() -> None:
     create_fresh_runtime(_state)
-    for iid in INSTRUMENT_IDS:
-        ticker = f"{iid % 1_000_000:06d}"
+    for index, iid in enumerate(INSTRUMENT_IDS):
+        ticker = f"510{index:03d}"
         register_fixture_instrument(
             _state,
             iid,
@@ -100,6 +100,7 @@ def _seed() -> None:
                 asset_class="etf",
                 list_date="2020-01-01",
             ),
+            etf_category="broad_equity",
         )
     bars = pl.concat(
         [_bars_frame(index, iid) for index, iid in enumerate(INSTRUMENT_IDS)]

@@ -359,6 +359,18 @@ def test_paper_auto_follow_books_dividend_and_sell_fifo_tax_and_manual_pending_c
                 "close": 20.0,
                 "pre_close": 20.0,
             },
+            *[
+                {
+                    "instrument_id": 101,
+                    "trade_date": date(2026, 5, day_num),
+                    "open": 20.0,
+                    "high": 20.0,
+                    "low": 20.0,
+                    "close": 20.0,
+                    "pre_close": 20.0,
+                }
+                for day_num in (5, 6, 7)
+            ],
             {
                 "instrument_id": 101,
                 "trade_date": date(2026, 5, 8),
@@ -368,6 +380,18 @@ def test_paper_auto_follow_books_dividend_and_sell_fifo_tax_and_manual_pending_c
                 "close": 19.0,
                 "pre_close": 19.0,
             },
+            *[
+                {
+                    "instrument_id": 101,
+                    "trade_date": date(2026, 5, day_num),
+                    "open": 19.5,
+                    "high": 19.5,
+                    "low": 19.5,
+                    "close": 19.5,
+                    "pre_close": 19.0,
+                }
+                for day_num in (11, 12, 13, 14)
+            ],
             {
                 "instrument_id": 101,
                 "trade_date": date(2026, 5, 15),
@@ -1195,7 +1219,15 @@ def test_multiple_same_day_sells_all_manual_and_strict_twr_fail_closed(
         )
         (position,) = earlier.ending_valuations
         assert (position.close_date, position.close_price) == (used, price)
-        assert position.market_value < mark.market_value
+        if price is None:
+            assert position.market_value is None
+            assert position.cost_basis_value is not None
+            assert position.valuation_status == "missing_quote"
+        else:
+            assert position.market_value is not None
+            assert mark.market_value is not None
+            assert position.market_value < mark.market_value
+            assert position.valuation_status == "closed_day_carry"
 
     # flow_position=None on m2 DEPOSIT MUST fail closed (twr_rate is None)
     perf_m2 = trust_svc.get_performance_summary(

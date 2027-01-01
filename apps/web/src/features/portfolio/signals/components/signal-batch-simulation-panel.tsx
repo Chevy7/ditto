@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef } from "react";
 import { isRejectedWrite } from "@/api/errors";
-import { SharedZeroCashAxis, TriStateDecisionGlyph } from "@/components/data";
+import { SharedZeroCashAxis, type SharedZeroCashAxisRow, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type BatchSignalItemRequest,
@@ -239,7 +239,7 @@ export function SignalBatchSimulationPanel({
 		<section
 			aria-label="批量现金试算与逐笔留一比较"
 			data-testid="signals-batch-panel"
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-sm space-y-1.5"
+			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-1.5 text-sm space-y-1"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-2">
@@ -372,13 +372,30 @@ export function SignalBatchSimulationPanel({
 								</h2>
 								<span className="text-(--text-secondary)">{currentProceeds}</span>
 								<span className="text-(--text-secondary)">
-									{main.name || main.ticker} · 预览暂不计入余 {main.removable_shares} 股 （
-									{after > simulation.full_batch_cash ? "多" : after < simulation.full_batch_cash ? "少" : "差额"} ¥
+									{main.name || main.ticker} · 预览暂不计入余 {main.removable_shares} 股（
+									{after > simulation.full_batch_cash ? "+" : after < simulation.full_batch_cash ? "−" : ""}¥
 									{fmtCny(Math.abs(simulation.full_batch_cash - after))}）
 								</span>
-								<span data-testid="batch-headline" className="font-medium text-(--text-secondary)">
+								<span data-testid="batch-headline" className="font-medium text-(--text-primary)">
 									未应用预览 · {after < 0 ? "试算缺口" : "试算可用"} ¥{fmtCny(Math.abs(after))} · {previewProceeds}
 								</span>
+								{onExcludeFromBatch &&
+									(() => {
+										const mainIdx = simulation.leave_one_out_cash_options.indexOf(main);
+										const mainSignalId = batchLines[mainIdx]?.signalId;
+										if (!mainSignalId) return null;
+										return (
+											<Button
+												type="button"
+												size="xs"
+												variant="secondary"
+												data-testid="batch-apply-preview-btn"
+												onClick={() => toggleRemaining(mainSignalId)}
+											>
+												应用：暂不计余 {main.removable_shares} 股
+											</Button>
+										);
+									})()}
 							</>
 						) : (
 							<>
@@ -392,42 +409,102 @@ export function SignalBatchSimulationPanel({
 									)}
 								</h2>
 								<span className="text-(--text-secondary)">当前试算 · {executionScope}</span>
+								{removed.length > 0 &&
+									onExcludeFromBatch &&
+									removed.map(({ line }) => (
+										<Button
+											key={`restore-${line.signalId}`}
+											type="button"
+											size="xs"
+											variant="outline"
+											data-testid="batch-restore-preview-btn"
+											onClick={() => toggleRemaining(line.signalId)}
+										>
+											恢复余量（回到全选）
+										</Button>
+									))}
 							</>
 						)}
 					</div>
+					{focusRows.length > 0 && (
+						<section
+							data-testid="batch-single-fill-strip"
+							aria-label="单笔入账对照（独立于四笔共用零轴）"
+							className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1.5 text-xs font-tabular"
+						>
+							<span className="font-sans font-medium text-(--text-tertiary)">单笔对照（与整批互斥）</span>
+							{focusRows.map((fr) => (
+								<span key={fr.id} data-testid={`batch-single-${fr.id}`} className="text-(--text-primary)">
+									{fr.label}：<strong>¥{fmtCny(fr.cashAfter)}</strong>
+								</span>
+							))}
+						</section>
+					)}
 					<SharedZeroCashAxis
-						rows={[
-							...focusRows,
-							...(simulation.leave_one_out_cash_options.some((o) => o.fixed_confirmed_shares > 0)
-								? [
-										{
-											id: "only-fixed",
-											label: "仅计待登记 · 固定已确认",
-											cashAfter: simulation.baseline_confirmed_cash,
-										},
-									]
-								: []),
-							...(buys > 0 && hasSales
-								? [
-										{
-											id: "buys-first",
-											label: `先付 ${buys} 笔买款 · 不计未登卖款`,
-											cashAfter: simulation.buys_first_cash,
-										},
-									]
-								: []),
-							{
-								id: "full-batch",
-								label: `${executionScope} · 计入 ${includedCount} 笔`,
-								cashAfter: simulation.full_batch_cash,
-							},
-							...rows.map(({ signalId, ...row }) => ({
-								...row,
-								actionLabel: row.canRemove && onExcludeFromBatch ? "暂不执行余量" : undefined,
-								actionRef: signalId ? (button: HTMLButtonElement | null) => focusAction(signalId, button) : undefined,
-								onAction: row.canRemove && onExcludeFromBatch && signalId ? () => toggleRemaining(signalId) : undefined,
-							})),
-						]}
+						rows={(() => {
+							const rawRows: SharedZeroCashAxisRow[] = [
+								...(simulation.leave_one_out_cash_options.some((o) => o.fixed_confirmed_shares > 0)
+									? [
+											{
+												id: "only-fixed",
+												label: "仅计待登记 · 固定已确认",
+												cashAfter: simulation.baseline_confirmed_cash,
+											},
+										]
+									: []),
+								...(buys > 0 && hasSales
+									? [
+											{
+												id: "buys-first",
+												label: `先付 ${buys} 笔买款 · 不计未登卖款`,
+												cashAfter: simulation.buys_first_cash,
+											},
+										]
+									: []),
+								{
+									id: "full-batch",
+									label: `${executionScope} · 计入 ${includedCount} 笔`,
+									cashAfter: simulation.full_batch_cash,
+								},
+								...rows.map(({ signalId, ...row }) => ({
+									...row,
+									actionLabel: row.canRemove && onExcludeFromBatch ? "暂不执行余量" : undefined,
+									actionRef: signalId ? (button: HTMLButtonElement | null) => focusAction(signalId, button) : undefined,
+									onAction:
+										row.canRemove && onExcludeFromBatch && signalId ? () => toggleRemaining(signalId) : undefined,
+								})),
+							];
+							// Collapse rows with identical cashAfter values (keeping scenario names & arithmetic)
+							// so the shared-zero axis stays compact without losing any scenario identity.
+							const anchorIds = new Set(["only-pending", "buys-first", "full-batch"]);
+							const grouped: SharedZeroCashAxisRow[] = [];
+							for (const item of rawRows) {
+								const isAnchor = anchorIds.has(item.id);
+								const existingIdx = isAnchor
+									? -1
+									: grouped.findIndex(
+											(g) =>
+												!anchorIds.has(g.id) &&
+												g.canRemove !== false &&
+												item.canRemove !== false &&
+												!g.onAction &&
+												!item.onAction &&
+												Math.abs(g.cashAfter - item.cashAfter) < 0.005,
+										);
+								if (existingIdx >= 0) {
+									const prev = grouped[existingIdx];
+									if (prev) {
+										grouped[existingIdx] = {
+											...prev,
+											label: `${prev.label} / ${item.label}`,
+										};
+										continue;
+									}
+								}
+								grouped.push(item);
+							}
+							return grouped;
+						})()}
 					/>
 					<p className="text-(--text-secondary)">
 						各行独立比较 · 不含费用 ·{" "}

@@ -78,11 +78,52 @@ const LABEL_GAP_PX = 4;
 const PANE_EDGE_PAD_PX = 6;
 
 /**
+ * Merge exact same-price / same-coordinate specs into a single combined badge
+ * so two elbow leaders never fight at the same `rawY` (local-240 R03).
+ */
+export function mergeEqualPriceLabels(
+	inputs: readonly CollisionPriceLabelInput[],
+): readonly CollisionPriceLabelInput[] {
+	if (inputs.length <= 1) return inputs;
+	const groups: CollisionPriceLabelInput[][] = [];
+	for (const item of inputs) {
+		const match = groups.find((group) => {
+			const rep = group[0];
+			if (!rep) return false;
+			return Math.abs(rep.rawY - item.rawY) <= 0.5 && rep.price === item.price && rep.valueText === item.valueText;
+		});
+		if (match) match.push(item);
+		else groups.push([item]);
+	}
+	return groups.flatMap((group) => {
+		const [first] = group;
+		if (!first) return [];
+		if (group.length === 1) return [first];
+		const ordered = [...group].sort((a, b) => a.priority - b.priority);
+		const primary = ordered[0] ?? first;
+		const mergedLabels: string[] = [];
+		for (const entry of ordered) {
+			const text = entry.label.trim();
+			if (text && !mergedLabels.includes(text)) mergedLabels.push(text);
+		}
+		return [
+			{
+				...primary,
+				id: ordered.map((e) => e.id).join("+"),
+				label: mergedLabels.join(" / "),
+				solid: ordered.some((e) => e.solid),
+			},
+		];
+	});
+}
+
+/**
  * Pure 2-pass priority + vertical collision solver (V15 `drawPriceLabels` contract):
- * 1. Computes capacity = max labels fitting in `paneHeight` with `LABEL_HEIGHT_PX + gap`.
- * 2. Keeps highest-priority labels (lowest `priority` integer: stop=0 > plan/cost=1 > drift=2 > prevClose=3 > note=4).
- * 3. Sorts survivors by `rawY` ascending, forward-pushes collisions (`>= gap`), and backward-clamps to pane bottom.
- * 4. Flags out-of-frame entries (`above` / `below`) for `↑`/`↓` directional indicators.
+ * 1. Merges exact same-price specs into one combined badge (single elbow pointer).
+ * 2. Computes capacity = max labels fitting in `paneHeight` with `LABEL_HEIGHT_PX + gap`.
+ * 3. Keeps highest-priority labels (lowest `priority` integer: stop=0 > plan/cost=1 > drift=2 > prevClose=3 > note=4).
+ * 4. Sorts survivors by `rawY` ascending, forward-pushes collisions (`>= gap`), and backward-clamps to pane bottom.
+ * 5. Flags out-of-frame entries (`above` / `below`) for `↑`/`↓` directional indicators.
  */
 export function resolveCollisionPriceLabels(
 	inputs: readonly CollisionPriceLabelInput[],
@@ -90,12 +131,13 @@ export function resolveCollisionPriceLabels(
 	minGapPx: number = LABEL_GAP_PX,
 ): readonly ResolvedPriceLabel[] {
 	if (inputs.length === 0 || paneHeight <= PANE_EDGE_PAD_PX * 2) return [];
+	const merged = mergeEqualPriceLabels(inputs);
 
 	const usableHeight = paneHeight - PANE_EDGE_PAD_PX * 2;
 	const maxCount = Math.max(1, Math.floor((usableHeight + minGapPx) / (LABEL_HEIGHT_PX + minGapPx)));
 
 	// Drop lowest priority (largest priority number) first when pane is tight.
-	const kept = [...inputs]
+	const kept = [...merged]
 		.map((item, idx) => ({ item, idx }))
 		.sort((a, b) => (a.item.priority === b.item.priority ? a.idx - b.idx : a.item.priority - b.item.priority))
 		.slice(0, maxCount)

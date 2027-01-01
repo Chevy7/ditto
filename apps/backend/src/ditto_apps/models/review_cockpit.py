@@ -67,14 +67,19 @@ class CashIdentitySummaryResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
 
-    opening_equity: float
+    opening_equity: float | None
     net_external_inflow: float
-    net_pnl_after_fees: float
-    ending_equity: float
-    total_change: float
-    discrepancy: float
+    net_pnl_after_fees: float | None
+    ending_equity: float | None
+    total_change: float | None
+    discrepancy: float | None
     reconciles: bool
     is_zero_change: bool
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    cash_reconciled: bool = True
+    missing_quote_instruments: tuple[int, ...] = ()
 
 
 class ReviewComparabilityResponse(BaseModel):
@@ -332,6 +337,15 @@ class ReviewCockpitResponse(BaseModel):
     equity_conservation: SevenTermEquityConservationResponse | None = None
     mae_mfe_sample_count: int = 0
     veto_records: tuple[ReviewVetoItemResponse, ...] = ()
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    opening_quote_date: date | None = None
+    ending_quote_date: date | None = None
+    required_position_count: int = 0
+    valued_position_count: int = 0
+    missing_quote_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True
 
 
 class TradeReplayMetricsResponse(BaseModel):
@@ -347,10 +361,10 @@ class TradeReplayMetricsResponse(BaseModel):
     exit_date: date | None
     is_closed: bool
     entry_price: float
-    exit_price: float
+    exit_price: float | None
     quantity: float
-    net_pnl: float
-    return_rate: float
+    net_pnl: float | None
+    return_rate: float | None
     mae_price: float | None
     mfe_price: float | None
     mae_rate: float | None
@@ -365,6 +379,10 @@ class TradeReplayMetricsResponse(BaseModel):
     signal_id: str | None
     attachment_refs: tuple[str, ...]
     note: str = ""
+    mtm_valuation_complete: bool = True
+    mtm_quote_date: date | None = None
+    mtm_reference_price: float | None = None
+    mtm_reference_quote_date: date | None = None
 
 
 class OhlcBarResponse(BaseModel):
@@ -743,19 +761,20 @@ class PortfolioRiskOverviewResponse(BaseModel):
     account_state: Literal[
         "missing_account",
         "empty_positions",
+        "missing_valuation",
         "insufficient_history",
         "ready",
     ]
     phase: Literal["PRE_OPEN", "POST_CLOSE"]
     lake_generation_id: int = Field(ge=0)
     as_of_date: date
-    total_equity: float
+    total_equity: float | None
     cash_weight: float | None
     position_count: int
-    top1_weight: float
-    top3_weight: float
-    top5_weight: float
-    hhi: float
+    top1_weight: float | None
+    top3_weight: float | None
+    top5_weight: float | None
+    hhi: float | None
     max_drawdown_rate: float | None
     annualized_volatility_rate: float | None
     var_95_daily_rate: float | None
@@ -778,6 +797,9 @@ class PortfolioRiskOverviewResponse(BaseModel):
     ledger_event_count: int = 0
     ledger_hash: str = ""
     realized_drawdown_min_days: int = 20
+    missing_price_instruments: tuple[int, ...] = ()
+    unclassified_industry_count: int = 0
+    unclassified_industry_weight: float | None = None
 
 
 class DataRevisionLogResponse(BaseModel):
@@ -906,3 +928,8 @@ class ReviewMarkdownExportResponse(BaseModel):
     filename: str
     markdown: str
     sections_included: tuple[str, ...]
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    missing_quote_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True

@@ -59,7 +59,7 @@ export function BacktestCompareIntervalAside({
 			data-testid="multi-run-interval-panel"
 			className="flex flex-col gap-3 border-l border-(--border-subtle) bg-(--surface-canvas) p-3 text-xs"
 		>
-			<div className="grid grid-cols-2 gap-2">
+			<div className="grid grid-cols-1 gap-2">
 				<label className="space-y-1">
 					<span className="text-(--text-secondary)">基线运行</span>
 					<select

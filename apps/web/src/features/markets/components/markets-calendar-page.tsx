@@ -58,6 +58,39 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
 	rebalance: "调仓复查",
 };
 
+const SHORT_KEYWORD_PATTERNS: readonly (readonly [RegExp, string])[] = [
+	[/(?<![A-Za-z])CPI(?![A-Za-z])/i, "CPI"],
+	[/(?<![A-Za-z])PPI(?![A-Za-z])/i, "PPI"],
+	[/(?<![A-Za-z])LPR(?![A-Za-z])/i, "LPR"],
+	[/(?<![A-Za-z])PMI(?![A-Za-z])/i, "PMI"],
+	[/(?<![A-Za-z])MLF(?![A-Za-z])/i, "MLF"],
+	[/(?<![A-Za-z])GDP(?![A-Za-z])/i, "GDP"],
+	[/(?<![A-Za-z])FOMC(?![A-Za-z])|美联储/i, "FOMC"],
+];
+
+const SHORT_CATEGORY_KEYWORDS: Readonly<Record<string, string>> = {
+	fomc: "FOMC",
+	lpr: "LPR",
+	cpi_ppi: "CPI/PPI",
+	pmi: "PMI",
+	mlf: "MLF",
+	gdp: "GDP",
+	dividend: "分红",
+	share_unlock: "解禁",
+	earnings: "业绩",
+	repurchase: "回购",
+	holder_trade: "增减持",
+};
+
+function calendarCellKeyword(ev: CalendarEventItemResponse): string {
+	for (const [pattern, label] of SHORT_KEYWORD_PATTERNS) {
+		if (pattern.test(ev.title)) return label;
+	}
+	const fromCategory = SHORT_CATEGORY_KEYWORDS[ev.category];
+	if (fromCategory) return fromCategory;
+	return ev.title;
+}
+
 const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"] as const;
 
 function parseMonth(monthIso: string): { readonly year: number; readonly month: number } {
@@ -466,21 +499,27 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 									{overlappingHoldings(dayEvents) > 0 && (
 										<span className="font-semibold text-(--status-warn-fg)">持仓冲突待核</span>
 									)}
-									{dayEvents.slice(0, 2).map((ev) => (
-										<div
-											key={ev.event_id}
-											className={`truncate rounded-(--radius-2) px-1 text-sm ${
-												ev.holding_alert_active
-													? "bg-(--status-warn-bg) font-medium text-(--status-warn-fg)"
-													: ev.holding_alert_status === "exited"
-														? "bg-(--surface-muted) text-(--text-tertiary)"
-														: "bg-(--brand-accent-subtle) text-(--brand-accent-stamp-fg)"
-											}`}
-										>
-											{ev.holding_alert_active ? "持仓 · " : ""}
-											{ev.instrument_name ?? ev.title}
-										</div>
-									))}
+									{dayEvents.slice(0, 2).map((ev) => {
+										const keyword = calendarCellKeyword(ev);
+										const isCorporate = ev.instrument_name && ev.instrument_name !== keyword;
+										const cellLabel = isCorporate ? `${keyword} · ${ev.instrument_name}` : keyword;
+										return (
+											<div
+												key={ev.event_id}
+												title={ev.title}
+												className={`truncate rounded-(--radius-2) px-1 text-xs ${
+													ev.holding_alert_active
+														? "bg-(--status-warn-bg) font-medium text-(--status-warn-fg)"
+														: ev.holding_alert_status === "exited"
+															? "bg-(--surface-muted) text-(--text-tertiary)"
+															: "bg-(--brand-accent-subtle) text-(--brand-accent-stamp-fg)"
+												}`}
+											>
+												{ev.holding_alert_active ? "持仓 " : ""}
+												{cellLabel}
+											</div>
+										);
+									})}
 									{dayEvents.length > 2 && (
 										<div className="font-data text-xs text-(--text-tertiary)">+{dayEvents.length - 2}</div>
 									)}

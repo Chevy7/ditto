@@ -58,6 +58,7 @@ const replayTrade: TradeReplayMetricsResponse = {
 	exit_price: 1532,
 	is_closed: false,
 	exit_date: null,
+	mtm_valuation_complete: true,
 	tags: [],
 	attachment_refs: [],
 	note: "",
@@ -107,11 +108,11 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		expect(evidenceRail).toBeInTheDocument();
 
 		await user.tab();
-		expect(document.activeElement).toHaveTextContent(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
+		expect(document.activeElement).toHaveTextContent(/\d+ 股 · 买价 ¥\d+.*回放/);
 		expect(document.activeElement).toHaveAttribute("data-testid", "waterfall-evidence-case-trd-1");
 		expect(getStatusHint()).toContain("回放成交");
-		expect(evidenceRail).toHaveTextContent("买入 1500");
-		expect(evidenceRail).toHaveTextContent("2026-10-14 卖出 1532");
+		expect(evidenceRail).toHaveTextContent("买价 ¥1500");
+		expect(evidenceRail).toHaveTextContent("卖价 ¥1532");
 		await user.tab({ shift: true });
 		expect(slider).toHaveFocus();
 		await user.keyboard("{ArrowRight}");
@@ -175,9 +176,9 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		act(() => slider.focus());
 		await user.tab();
 		expect(item).toHaveFocus();
-		expect(item).toHaveAttribute("aria-keyshortcuts", "ArrowDown");
+		expect(item).toHaveAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
 		expect(screen.getByTestId("review-waterfall-evidence-rail")).toHaveTextContent("↓ 逐笔定位");
-		expect(getStatusHint()).toContain("↓ 定位逐笔表本笔");
+		expect(getStatusHint()).toContain("↑↓ 切换个案 / 定位逐笔表");
 		expect(fireEvent.keyDown(item, { key: "ArrowDown", isComposing: true })).toBe(true);
 		expect(fireEvent.keyDown(item, { key: "ArrowDown", altKey: true })).toBe(true);
 		expect(item).toHaveFocus();
@@ -427,7 +428,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		await user.click(within(trade).getByRole("button", { name: "600519.SH 测试成交" }));
 		await screen.findByTestId("review-trade-replay-drawer");
 		const meta = screen.getByTestId("review-replay-header-metrics");
-		expect(meta).toHaveTextContent("卖出 2026-10-08 @1540.00");
+		expect(meta).toHaveTextContent("卖出 2026-10-08 1540.00 元/股");
 		expect(meta).not.toHaveTextContent(/入场|持仓中|未记录理由/u);
 		act(() => useQueryClockStore.getState().setPhase("PRE_OPEN"));
 		await screen.findByText(/VWAP 样本 0\/0/);

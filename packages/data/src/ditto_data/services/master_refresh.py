@@ -8,6 +8,7 @@ from datetime import date
 from typing import Final
 
 import polars as pl
+from ditto_kernel.etf_taxonomy import evaluate_etf_master_eligibility
 from ditto_kernel.reference import (
     InstrumentMasterRow,
     ReferenceReaderPort,
@@ -380,18 +381,39 @@ def fetch_bootstrap_instruments(
         ts_code = str(row["ts_code"])
         raw_exch = str(row.get("exchange") or "").strip().upper()
         norm_exch = exch_alias.get(raw_exch) or _exchange_from_ts_code(ts_code)
+        name = str(row.get("name") or ts_code)
+        list_d = parse_yyyymmdd(row.get("list_date"))
+        delist_d = parse_yyyymmdd(row.get("delist_date"))
+        category = str(row["etf_category"])
+        eligibility = evaluate_etf_master_eligibility(
+            ticker=ts_code,
+            name=name,
+            asset_class="etf",
+            exchange=norm_exch,
+            etf_category=category,
+            list_date=list_d,
+            delist_date=delist_d,
+        )
+        if not eligibility.eligible:
+            logger.warning(
+                "Skipping ineligible ETF row during master refresh",
+                event="etf_master_row_rejected",
+                ticker=ts_code,
+                reasons=list(eligibility.exclusion_reasons),
+            )
+            continue
         rows.append(
             InstrumentMasterRow(
                 instrument_id=allocator.allocate("etf", ts_code),
                 vendor_code=ts_code,
                 ticker=ts_code.split(".", maxsplit=1)[0],
-                name=str(row.get("name") or ts_code),
+                name=name,
                 asset_class="etf",
                 exchange=norm_exch,
-                list_date=parse_yyyymmdd(row.get("list_date")),
-                delist_date=parse_yyyymmdd(row.get("delist_date")),
+                list_date=list_d,
+                delist_date=delist_d,
                 is_active=str(row.get("status") or "L") == "L",
-                etf_category=str(row["etf_category"]),
+                etf_category=category,
                 settlement_cycle=int(row["settlement_cycle"]),
                 price_limit_rate=float(row["price_limit_rate"]),
                 nav_lag_days=int(row["nav_lag_days"]),

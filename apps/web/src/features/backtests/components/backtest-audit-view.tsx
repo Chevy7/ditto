@@ -8,6 +8,17 @@ import type { BacktestAuditRecord } from "../types";
 
 import { BacktestEvidence } from "./backtest-evidence";
 
+const AUDIT_RECORD_TYPE_LABELS: Readonly<Record<string, string>> = {
+	pre_trade_decision: "交易前风控核验",
+	risk_scan: "风控扫描",
+	"execution.fill": "成交执行",
+	"backtest.completed": "回测完成",
+};
+
+function formatAuditRecordTypeZh(recordType: string): string | null {
+	return AUDIT_RECORD_TYPE_LABELS[recordType] ?? null;
+}
+
 const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 	{
 		id: "id",
@@ -24,7 +35,23 @@ const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
 		alwaysVisible: true,
 		sortable: true,
 		sortKey: "recordType",
-		render: (row) => <span className="font-data font-medium text-(--color-foreground)">{row.recordType}</span>,
+		render: (row) => {
+			const label = formatAuditRecordTypeZh(row.recordType);
+			return (
+				<span className="inline-flex flex-wrap items-baseline gap-1">
+					{label && <span className="font-medium text-(--color-foreground)">{label}</span>}
+					<span
+						className={
+							label
+								? "font-data text-xs text-(--color-foreground-tertiary)"
+								: "font-data font-medium text-(--color-foreground)"
+						}
+					>
+						{row.recordType}
+					</span>
+				</span>
+			);
+		},
 	},
 	{
 		id: "tradeDate",

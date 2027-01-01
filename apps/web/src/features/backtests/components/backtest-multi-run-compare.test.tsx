@@ -730,7 +730,8 @@ describe("BacktestMultiRunCompare", () => {
 		});
 		const legend = screen.getByTestId("multi-run-legend");
 		expect(legend.querySelector("[data-legend-id='run-a']")).toHaveAttribute("data-legend-visible", "true");
-		fireEvent.click(within(legend).getByText("run-a"));
+		expect(legend.querySelector("[data-legend-id='run-a']")).toHaveTextContent(/○.*v4.*run-a/);
+		fireEvent.click(within(legend).getByText(/run-a/));
 		await waitFor(() => {
 			expect(legend.querySelector("[data-legend-id='run-a']")).toHaveAttribute("data-legend-visible", "false");
 		});
@@ -760,10 +761,12 @@ describe("BacktestMultiRunCompare", () => {
 		cockpitProps.length = 0;
 		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
 
-		// 只剩一个可并入 run 时不构成对比：结构化解释替代单序列叠加
+		// 只剩一个可并入 run 时不构成对比：保留单侧留存曲线 + 补回按钮，结构化解释替代双序列叠加
 		const single = await screen.findByTestId("multi-run-caliber-single");
 		expect(single).toHaveTextContent("可并入同一叠加的 run 只有一个");
-		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
+		expect(within(single).getByTestId("compare-recover-run-btn")).toHaveTextContent("补回");
+		fireEvent.click(within(single).getByTestId("compare-recover-run-btn"));
+		expect(within(single).getByTestId("chart-cockpit-stub")).toHaveAttribute("data-chart-series-ids", "run-a");
 		const caliber = screen.getByTestId("multi-run-caliber");
 		const rowB = caliber.querySelector("tr[data-run-id='run-b']");
 		expect(rowB?.getAttribute("data-caliber-conclusion")).toContain("未并入");
@@ -830,7 +833,7 @@ describe("BacktestMultiRunCompare", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("chart-cockpit-stub")).toBeInTheDocument();
 		});
-		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText("run-a"));
+		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText(/run-a/));
 		await screen.findByText("当前可见回测均无净值序列；隐藏的回测中仍有数据，点击图例恢复。");
 		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
 	});
@@ -864,8 +867,10 @@ describe("BacktestMultiRunCompare", () => {
 		expect(await screen.findByTestId("full-period-decision")).toHaveTextContent("run-b − run-a");
 		expect(alert).toHaveAttribute("data-state", "fetch-error");
 		expect(alert).toHaveTextContent(/净值.*读取失败/u);
-		expect(screen.queryByTestId("chart-cockpit-stub")).not.toBeInTheDocument();
+		expect(screen.getByTestId("compare-recover-run-btn")).toHaveTextContent("补回");
+		expect(screen.getByTestId("chart-cockpit-stub")).toHaveAttribute("data-chart-series-ids", "run-a");
 
+		fireEvent.click(screen.getByTestId("compare-recover-run-btn"));
 		navBFailing = false;
 		reads.length = 0;
 		fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));
@@ -952,9 +957,9 @@ describe("BacktestMultiRunCompare", () => {
 			expect(screen.getByTestId("multi-run-legend")).toBeInTheDocument();
 		});
 		// 隐藏 run-a 后目录刷新令其消失：隐藏 id 不占守卫位，仍可隐藏 run-b（run-c 保留）
-		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText("run-a"));
+		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText(/run-a/));
 		view.rerender(<BacktestMultiRunCompare runs={[run("run-b"), run("run-c")]} />);
-		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText("run-b"));
+		fireEvent.click(within(screen.getByTestId("multi-run-legend")).getByText(/run-b/));
 		await waitFor(() => {
 			expect(screen.getByTestId("multi-run-legend").querySelector("[data-legend-id='run-b']")).toHaveAttribute(
 				"data-legend-visible",
@@ -1037,5 +1042,59 @@ describe("BacktestMultiRunCompare", () => {
 			anchorClick.mockRestore();
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("leads comparison header with baseline/variant names, first divergence date, raw fee delta, and unexplained_return_diff_pp", async () => {
+		const cost = { commission: 0, stamp_duty: 0, transfer_fee: 0, slippage: 0, total_cost: 0 };
+		server.use(
+			navHandler("run-a", [
+				{ trade_date: "2026-01-05", nav: 100 },
+				{ trade_date: "2026-01-06", nav: 101 },
+			]),
+			navHandler("run-b", [
+				{ trade_date: "2026-01-05", nav: 100 },
+				{ trade_date: "2026-01-06", nav: 102 },
+			]),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: reportDto(String(params["runId"])) }),
+			),
+			http.get("/api/v1/backtests/compare-divergence", () =>
+				HttpResponse.json({
+					data: {
+						baseline_run_id: "run-a",
+						variant_run_id: "run-b",
+						analysis: {
+							comparison_status: "divergent_short_window",
+							summary_sentence: "存在未解释残差",
+							is_coincident: false,
+							common_date_count: 2,
+							missing_trading_days: [],
+							first_divergence_date: "2026-01-06",
+							same_day_return_diff_pp: 0.99,
+							unexplained_return_diff_pp: 0.42,
+							post_window_observed_days: 0,
+							post_5d_window_dates: [],
+							post_5d_cumulative_diff_pp: null,
+							post_5d_impact_contributors: [],
+							aligned_series: [],
+							cost_breakdown: {
+								baseline: { ...cost, total_cost: 10.078 },
+								variant: { ...cost, total_cost: 10.0 },
+								delta: { ...cost, total_cost: -0.078 },
+							},
+						},
+					},
+				}),
+			),
+		);
+		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		const header = await screen.findByTestId("compare-headline-summary");
+		await waitFor(() => {
+			expect(header).toHaveTextContent("2026-01-06");
+			expect(screen.getByTestId("compare-header-fee-delta")).toHaveTextContent("−0.078 元");
+			expect(screen.getByTestId("compare-header-unexplained-pp")).toHaveTextContent("+0.42 pp");
+		});
+		expect(header).toHaveTextContent(/基线.*v4/);
+		expect(header).toHaveTextContent(/变体.*v4/);
 	});
 });

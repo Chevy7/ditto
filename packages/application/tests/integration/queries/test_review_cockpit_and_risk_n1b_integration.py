@@ -264,7 +264,15 @@ def _setup_stores(
     lake_root = tmp_path / "lake"
     control = ReferenceStore(state_root)
     cat_store = LakeCatalogStore(state_root)
-    control.upsert_trading_calendar("SSE", [(d, True) for d in trading_days])
+    trading_day_set = set(trading_days)
+    cal_rows: list[tuple[date, bool]] = []
+    if trading_days:
+        cur = min(trading_days) - timedelta(days=7)
+        end = max(trading_days)
+        while cur <= end:
+            cal_rows.append((cur, cur in trading_day_set))
+            cur += timedelta(days=1)
+    control.upsert_trading_calendar("SSE", cal_rows)
     control.upsert_instruments(
         [
             InstrumentMasterRow(

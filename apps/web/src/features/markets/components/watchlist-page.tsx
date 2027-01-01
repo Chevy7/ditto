@@ -48,6 +48,40 @@ const watchlistActions = [
 const SELECTED_ID_STORAGE_KEY = "ditto.watchlist-selected-id.v1";
 const MODE_STORAGE_KEY = "ditto.watchlist-mode.v1";
 
+function RecentVisitedInstruments() {
+	const frames = useNavigationTrailStore((s) => s.frames);
+	const recent = useMemo(() => {
+		const seen = new Set<string>();
+		const items: { readonly id: string; readonly label: string }[] = [];
+		for (let i = frames.length - 1; i >= 0 && items.length < 5; i -= 1) {
+			const frame = frames[i];
+			const match = /^\/instruments\/(\d+)$/.exec(frame?.destination ?? frame?.route ?? "");
+			const id = match?.[1];
+			if (!id || seen.has(id)) continue;
+			seen.add(id);
+			items.push({ id, label: frame?.label && frame.label !== "自选清单" ? frame.label : `标的 #${id}` });
+		}
+		return items;
+	}, [frames]);
+	if (recent.length === 0) return null;
+	return (
+		<div data-testid="watchlist-recent-visited" className="space-y-1.5 border-t border-(--border-subtle) pt-3">
+			<p className="text-xs font-medium text-(--text-secondary)">最近访问</p>
+			<div className="flex flex-wrap gap-1.5">
+				{recent.map((item) => (
+					<a
+						key={item.id}
+						href={`/instruments/${item.id}?tab=chart`}
+						className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-2 py-1 text-xs text-(--text-primary) hover:bg-(--surface-hover)"
+					>
+						{item.label}
+					</a>
+				))}
+			</div>
+		</div>
+	);
+}
+
 function readStoredMode(): WatchlistQuotesMode {
 	try {
 		return window.sessionStorage.getItem(MODE_STORAGE_KEY) === "common_date" ? "common_date" : "latest";
@@ -490,17 +524,19 @@ export function WatchlistPage({
 						正在读取自选清单
 					</p>
 				) : !listReady && ids.length === 0 ? null : ids.length === 0 ? (
-					<div className="p-12 text-center">
-						<p className="text-sm font-medium text-(--text-primary)">尚未添加标的</p>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							className="mt-2"
-							onClick={() => setActiveOverlay("add-instrument")}
-						>
-							按名称或代码添加
-						</Button>
+					<div data-testid="watchlist-empty-inline-search" className="mx-auto max-w-xl space-y-4 p-6">
+						<div className="space-y-1">
+							<p className="text-sm font-medium text-(--text-primary)">尚未添加标的</p>
+							<p className="text-xs text-(--text-secondary)">可直接按代码、名称或拼音搜索并加入混合自选。</p>
+						</div>
+						<fieldset disabled={!listWritable} className="m-0 border-0 p-0">
+							{activeOverlay !== "add-instrument" && !drawerAddOpen ? (
+								<WatchlistSearchForm savedIds={ids} searchCatalog={searchCatalog} onAdd={addInstrument} />
+							) : (
+								<p className="text-xs text-(--text-tertiary)">请在打开的搜索面板中输入代码或名称。</p>
+							)}
+						</fieldset>
+						<RecentVisitedInstruments />
 					</div>
 				) : (
 					<ul aria-label="自选标的列表" className="divide-y divide-(--border-subtle)">

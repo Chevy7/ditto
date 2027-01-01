@@ -58,6 +58,11 @@ class MarkdownReviewExportView:
     filename: str
     markdown: str
     sections_included: tuple[str, ...]
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    missing_quote_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True
 
 
 def _fmt_pct(val: float | None, *, signed: bool = True) -> str:
@@ -127,6 +132,38 @@ def _render_metadata(
             f"| 区间交易笔数 / 1R 有效样本 | "
             f"{cockpit.trade_count} / {cockpit.r_sample_count} |"
         ),
+        (
+            f"| 估值完整度 | "
+            f"{
+                '完整'
+                if (
+                    cockpit.opening_valuation_complete
+                    and cockpit.ending_valuation_complete
+                    and cockpit.daily_valuation_complete
+                )
+                else '缺价待核'
+            } "
+            f"(期初{'完整' if cockpit.opening_valuation_complete else '缺价'} · "
+            f"期末{'完整' if cockpit.ending_valuation_complete else '缺价'} · "
+            f"逐日{'完整' if cockpit.daily_valuation_complete else '有缺口'}) |"
+        ),
+        (
+            f"| 期初 / 期末有效估值日 | "
+            f"{
+                cockpit.opening_quote_date.isoformat()
+                if cockpit.opening_quote_date
+                else '缺失/空仓'
+            } / "
+            f"{
+                cockpit.ending_quote_date.isoformat()
+                if cockpit.ending_quote_date
+                else '缺失'
+            } |"
+        ),
+        (
+            f"| 期末已估值 / 应估值持仓 | "
+            f"{cockpit.valued_position_count} / {cockpit.required_position_count} |"
+        ),
         "",
     ]
     return lines
@@ -134,11 +171,29 @@ def _render_metadata(
 
 def _render_cash_identity(cockpit: ReviewCockpitView) -> list[str]:
     ci = cockpit.cash_identity
-    status = (
-        "已闭合"
-        if ci.reconciles
-        else f"存在偏差 ({_fmt_cny(ci.discrepancy, signed=True)})"
-    )
+    if not ci.opening_valuation_complete or not ci.ending_valuation_complete:
+        missing_parts: list[str] = []
+        if not ci.opening_valuation_complete:
+            missing_parts.append("期初缺价")
+        if not ci.ending_valuation_complete:
+            missing_parts.append("期末缺价")
+        cash_note = "是" if ci.cash_reconciled else "否"
+        status = f"缺价待核 ({'/'.join(missing_parts)}; 仅现金流水已核: {cash_note})"
+    elif not ci.daily_valuation_complete:
+        disc_text = f"{ci.discrepancy:.4f}" if ci.discrepancy is not None else "N/A"
+        status = (
+            f"端点已核 (中途存在缺价日, TWR 待核; 误差 {disc_text})"
+            if ci.reconciles
+            else f"存在偏差 ({_fmt_cny(ci.discrepancy, signed=True)}; 误差 {disc_text})"
+        )
+    elif ci.reconciles:
+        disc_text = f"{ci.discrepancy:.4f}" if ci.discrepancy is not None else "0.0000"
+        status = f"已闭合 (误差 {disc_text})"
+    else:
+        disc_text = f"{ci.discrepancy:.4f}" if ci.discrepancy is not None else "N/A"
+        status = (
+            f"存在偏差 ({_fmt_cny(ci.discrepancy, signed=True)}) (误差 {disc_text})"
+        )
     return [
         "## 1. 资金恒等式 (期初权益 + 净外部出入金 + 扣费净盈亏 = 期末权益)",
         "",
@@ -149,7 +204,7 @@ def _render_cash_identity(cockpit: ReviewCockpitView) -> list[str]:
         f"| 扣费净盈亏 | {_fmt_cny(ci.net_pnl_after_fees, signed=True)} |",
         f"| 期末权益 | {_fmt_cny(ci.ending_equity)} |",
         f"| 权益总变动 | {_fmt_cny(ci.total_change, signed=True)} |",
-        f"| 恒等式校验 | {status} (误差 {ci.discrepancy:.4f}) |",
+        f"| 恒等式校验 | {status} |",
         "",
     ]
 
@@ -429,7 +484,20 @@ def _render_checklist(
     lines = ["## 7. 未解复查清单与下周期行动项", ""]
     items: list[str] = []
 
-    if not cockpit.cash_identity.reconciles:
+    if (
+        not cockpit.opening_valuation_complete
+        or not cockpit.ending_valuation_complete
+        or not cockpit.daily_valuation_complete
+    ):
+        missing_ids = (
+            ", ".join(str(iid) for iid in cockpit.missing_quote_instruments)
+            or "中途交易日"
+        )
+        items.append(
+            f"- [ ] **行情估值缺失待核**: 缺价标的 `{missing_ids}`, "
+            "请核实对应开市日行情/停牌估值行后再评估完整区间损益与收益率。"
+        )
+    elif not cockpit.cash_identity.reconciles:
         disc = _fmt_cny(cockpit.cash_identity.discrepancy, signed=True)
         items.append(
             f"- [ ] **资金恒等式核对**: 期末权益存在 {disc} 偏差, "
@@ -519,6 +587,11 @@ def render_periodic_review_markdown(
         filename=filename,
         markdown="\n".join(lines).rstrip() + "\n",
         sections_included=sections,
+        opening_valuation_complete=cockpit.opening_valuation_complete,
+        ending_valuation_complete=cockpit.ending_valuation_complete,
+        daily_valuation_complete=cockpit.daily_valuation_complete,
+        missing_quote_instruments=cockpit.missing_quote_instruments,
+        cash_reconciled=cockpit.cash_reconciled,
     )
 
 

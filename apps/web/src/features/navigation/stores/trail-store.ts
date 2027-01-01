@@ -141,6 +141,11 @@ export function restoreTrailFrameDom(frame: TrailFrame, root?: ParentNode | null
 					selectionTarget.focus({ preventScroll: true });
 					focused = true;
 				}
+				useNavigationTrailStore.getState().setRestoreNotice(null);
+			} else if (!focused) {
+				useNavigationTrailStore
+					.getState()
+					.setRestoreNotice(`原查看行（${frame.selectionKey}）当前未在列表中显示（可能已筛选、虚拟化或被移除）。`);
 			}
 		} catch {
 			// Ignore malformed selection key.
@@ -165,9 +170,11 @@ interface NavigationTrailState {
 	readonly frames: readonly TrailFrame[];
 	readonly forwardFrames: readonly { origin: string; destination: string; frame: TrailFrame }[];
 	readonly pendingRestore: TrailFrame | null;
+	readonly lastRestoreNotice: string | null;
 	readonly pushFrame: (input: PushTrailFrameInput) => void;
 	readonly popFrame: () => TrailFrame | null;
 	readonly consumePendingRestore: () => TrailFrame | null;
+	readonly setRestoreNotice: (notice: string | null) => void;
 	readonly clearTrail: () => void;
 }
 
@@ -175,6 +182,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 	frames: loadPersistedFrames(),
 	forwardFrames: [],
 	pendingRestore: null,
+	lastRestoreNotice: null,
 
 	pushFrame: (input) => {
 		const frame: TrailFrame = {
@@ -195,7 +203,7 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 			const next = [...state.frames, frame];
 			const trimmed = next.length > MAX_TRAIL_DEPTH ? next.slice(next.length - MAX_TRAIL_DEPTH) : next;
 			savePersistedFrames(trimmed);
-			return { frames: trimmed, forwardFrames: [] };
+			return { frames: trimmed, forwardFrames: [], lastRestoreNotice: null };
 		});
 	},
 
@@ -220,9 +228,13 @@ export const useNavigationTrailStore = create<NavigationTrailState>((set, get) =
 		return pending;
 	},
 
+	setRestoreNotice: (notice) => {
+		set({ lastRestoreNotice: notice });
+	},
+
 	clearTrail: () => {
 		savePersistedFrames([]);
-		set({ frames: [], forwardFrames: [], pendingRestore: null });
+		set({ frames: [], forwardFrames: [], pendingRestore: null, lastRestoreNotice: null });
 	},
 }));
 

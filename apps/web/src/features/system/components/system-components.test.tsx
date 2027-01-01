@@ -326,11 +326,13 @@ describe("SystemPage v2", () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 		const overview = await screen.findByTestId("system-affected-banner");
 		expect(overview).not.toHaveTextContent("2026-12-28");
-		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("可用至 2026-12-25 · 待复核 eq_bar_daily");
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent(
+			"可用至 2026-12-25 · 待复核 A股日线 (eq_bar_daily)",
+		);
 		expect(screen.getByTestId("system-use-selection")).toHaveTextContent("可用至 2026-12-17");
 		const research = screen.getByTestId("system-use-factor_research");
-		expect(research).toHaveTextContent("截止待核 · 缺少 fin_statement_vintages");
-		expect(screen.getByText(/缺少 fin_statement_vintages/)).toHaveClass("w-full", "wrap-anywhere");
+		expect(research).toHaveTextContent("截止待核 · 缺少 财务报表快照 (fin_statement_vintages)");
+		expect(screen.getByText(/缺少 财务报表快照 \(fin_statement_vintages\)/)).toHaveClass("w-full", "wrap-anywhere");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("看盘、选股、研究");
 		expect(screen.getAllByRole("button", { name: /eq_bar_daily/ })).toHaveLength(1);
 		const receipts = screen.getByTestId("system-strategy-gate-decisions");
@@ -386,7 +388,7 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
-		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation (v5)");
+		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation v5");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("并发通道 4/4");
 		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("通道正常");
 		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("价量动量策略 A");

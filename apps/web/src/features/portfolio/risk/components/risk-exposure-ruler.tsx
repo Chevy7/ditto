@@ -8,11 +8,15 @@ import type {
 export interface RiskExposureRulerProps {
 	readonly title: string;
 	readonly items: readonly ExposureBarItemResponse[];
+	readonly unclassifiedCount?: number | undefined;
+	readonly unclassifiedWeight?: number | null | undefined;
 	readonly limitPct?: number;
 	readonly scaleMaxPct?: number;
 	readonly liquidityByIndustry?: readonly IndustryLiquidityItemResponse[] | undefined;
 	readonly holdingsLiquidity?: readonly HoldingLiquidityItemResponse[] | undefined;
 }
+
+const UNCLASSIFIED_LABELS = new Set(["Unclassified", "unclassified", "未分类"]);
 
 /**
  * V15 Horizontal Exposure Ruler (`0% – 50%`) with vertical 30% limit tick,
@@ -21,6 +25,8 @@ export interface RiskExposureRulerProps {
 export function RiskExposureRuler({
 	title,
 	items,
+	unclassifiedCount = 0,
+	unclassifiedWeight = null,
 	limitPct = 30,
 	scaleMaxPct = 50,
 	liquidityByIndustry,
@@ -29,6 +35,16 @@ export function RiskExposureRuler({
 	const [expandedSector, setExpandedSector] = useState<string | null>(null);
 	const liqMap = new Map((liquidityByIndustry ?? []).map((l) => [l.industry, l]));
 	const limitX = Math.min(100, (limitPct / scaleMaxPct) * 100);
+	const classifiedItems = items.filter((item) => !UNCLASSIFIED_LABELS.has(item.label));
+	const hiddenUnclassified = items.filter((item) => UNCLASSIFIED_LABELS.has(item.label));
+	const effectiveUnclassifiedCount =
+		unclassifiedCount > 0 ? unclassifiedCount : hiddenUnclassified.reduce((sum, item) => sum + item.position_count, 0);
+	const effectiveUnclassifiedWeight =
+		unclassifiedWeight != null
+			? unclassifiedWeight
+			: hiddenUnclassified.length > 0
+				? hiddenUnclassified.reduce((sum, item) => sum + item.weight, 0)
+				: null;
 
 	return (
 		<section aria-label={title} className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3.5 text-sm">
@@ -39,11 +55,25 @@ export function RiskExposureRuler({
 				</span>
 			</div>
 
-			{items.length === 0 ? (
-				<p className="py-2 text-(--text-tertiary)">当前评估日暂无持仓暴露。</p>
+			{effectiveUnclassifiedCount > 0 && (
+				<p
+					role="status"
+					data-testid="risk-unclassified-industry-note"
+					className="rounded-(--radius-2) border border-(--status-warn-fg)/40 bg-(--status-warn-bg) px-2.5 py-1.5 text-xs text-(--status-warn-fg)"
+				>
+					有 {effectiveUnclassifiedCount} 只持仓暂缺申万一级行业分类
+					{effectiveUnclassifiedWeight != null ? `（占比 ${(effectiveUnclassifiedWeight * 100).toFixed(1)}%）` : ""}
+					，不计入 30% 行业上限红线对比。
+				</p>
+			)}
+
+			{classifiedItems.length === 0 ? (
+				<p className="py-2 text-(--text-tertiary)">
+					{effectiveUnclassifiedCount > 0 ? "暂无已分类行业持仓。" : "当前评估日暂无持仓暴露。"}
+				</p>
 			) : (
 				<div className="space-y-2">
-					{items.map((item) => {
+					{classifiedItems.map((item) => {
 						const pct = Math.max(0, item.weight * 100);
 						const clampedPct = Math.min(scaleMaxPct, pct);
 						const basePct = Math.min(limitPct, clampedPct);

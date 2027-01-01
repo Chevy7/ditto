@@ -43,25 +43,48 @@ export function HomePage({
 			availableAccounts={availableAccounts}
 			readiness={
 				live && health.isSuccess && !health.isPaused && (health.data.use_readiness?.length || context) ? (
-					<details className="px-4 py-2 text-xs">
-						<summary className="cursor-pointer">
-							数据用途 · {health.data.current_clock.as_of_date}{" "}
-							{health.data.current_clock.phase === "POST_CLOSE" ? "盘后" : "盘前"}
-							{context && ` · 核对 ${context}`}
-						</summary>
-						{evidence && (
-							<WaveInspectionSummary
-								evidence={evidence}
-								refreshing={health.isFetching}
-								onRefresh={() => void health.refetch()}
-							/>
+					<div className="border-b border-(--border-subtle) px-4 py-1.5 text-xs">
+						{health.data.use_readiness && health.data.use_readiness.length > 0 && (
+							<div
+								data-testid="today-use-readiness-summary"
+								className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-(--text-secondary)"
+							>
+								{health.data.use_readiness.map((item) => (
+									<span
+										key={item.use_key}
+										data-testid={`today-use-${item.use_key}`}
+										className={
+											item.status === "lagging" || item.status === "blocked"
+												? "font-medium text-(--status-warn-fg)"
+												: undefined
+										}
+									>
+										{item.label}
+										{formatReadinessDetail(health.data.current_clock, item)}
+									</span>
+								))}
+							</div>
 						)}
-						{health.data.use_readiness?.map((item) => (
-							<p className="break-words py-1" key={item.use_key}>
-								{item.label} · {statusLabelZh(item.status)} · {formatReadinessDetail(health.data.current_clock, item)}
-							</p>
-						))}
-					</details>
+						<details className="text-xs">
+							<summary className="cursor-pointer">
+								数据用途 · {health.data.current_clock.as_of_date}{" "}
+								{health.data.current_clock.phase === "POST_CLOSE" ? "盘后" : "盘前"}
+								{context && ` · 核对 ${context}`}
+							</summary>
+							{evidence && (
+								<WaveInspectionSummary
+									evidence={evidence}
+									refreshing={health.isFetching}
+									onRefresh={() => void health.refetch()}
+								/>
+							)}
+							{health.data.use_readiness?.map((item) => (
+								<p className="break-words py-1" key={item.use_key}>
+									{item.label} · {statusLabelZh(item.status)} · {formatReadinessDetail(health.data.current_clock, item)}
+								</p>
+							))}
+						</details>
+					</div>
 				) : null
 			}
 			accountsDegraded={accountsDegraded}

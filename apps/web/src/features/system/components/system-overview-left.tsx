@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import type { SystemDataHealth, WaveHealthSummary } from "../api/system";
@@ -6,6 +7,7 @@ import {
 	buildBusinessStatusHero,
 	CLOCK_AXIS_SPAN_MIN,
 	CLOCK_AXIS_START_MIN,
+	formatDatasetKeyZh,
 	formatDurationMs,
 	formatIsoShort,
 	formatReadinessDetail,
@@ -23,8 +25,28 @@ function ProportionalWaveClockAxis({
 	readonly waves: readonly WaveHealthSummary[];
 	readonly selectedWaveKey: string | null;
 }) {
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [axisWidth, setAxisWidth] = useState(900);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const next = Math.round(el.getBoundingClientRect().width);
+			if (next >= 240) setAxisWidth(next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
+	// 1:1 ResizeObserver SVG coordinates guarantee every <text fontSize={12}> renders at >= 12 CSS px.
+	const padX = 24;
+	const usableW = Math.max(1, axisWidth - padX * 2);
 	const toX = (mins: number) =>
-		Math.max(24, Math.min(876, ((mins - CLOCK_AXIS_START_MIN) / CLOCK_AXIS_SPAN_MIN) * 900));
+		padX + Math.max(0, Math.min(1, (mins - CLOCK_AXIS_START_MIN) / CLOCK_AXIS_SPAN_MIN)) * usableW;
 	const morningStart = toX(9 * 60 + 30);
 	const morningEnd = toX(11 * 60 + 30);
 	const afternoonStart = toX(13 * 60);
@@ -34,11 +56,10 @@ function ProportionalWaveClockAxis({
 		{ label: "08:00", mins: 8 * 60, anchor: "start" as const },
 		{ label: "09:30", mins: 9 * 60 + 30, anchor: "middle" as const },
 		{ label: "11:30", mins: 11 * 60 + 30, anchor: "middle" as const },
-		{ label: "13:00", mins: 13 * 60, anchor: "middle" as const },
 		{ label: "15:00", mins: 15 * 60, anchor: "middle" as const },
 		{ label: "17:30", mins: 17 * 60 + 30, anchor: "middle" as const },
 		{ label: "20:15", mins: 20 * 60 + 15, anchor: "middle" as const },
-		{ label: "22:15", mins: 22 * 60 + 15, anchor: "end" as const },
+		{ label: "22:15", mins: 22 * 60 + 15, anchor: "middle" as const },
 		{ label: "23:00", mins: 23 * 60, anchor: "end" as const },
 	];
 
@@ -50,79 +71,84 @@ function ProportionalWaveClockAxis({
 					08:45 盘前 · 09:30–15:00 交易 · 17:30 / 20:15 / 22:15 盘后
 				</span>
 			</div>
-			<svg
-				viewBox="0 0 900 66"
-				role="img"
-				aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
-				className="h-12 w-full"
-			>
-				<rect x={0} y={28} width={900} height={3} rx={1.5} fill="var(--border-subtle)" />
-				<rect
-					x={morningStart}
-					y={22}
-					width={morningEnd - morningStart}
-					height={15}
-					rx={2}
-					fill="var(--brand-accent-subtle)"
-				/>
-				<rect
-					x={afternoonStart}
-					y={22}
-					width={afternoonEnd - afternoonStart}
-					height={15}
-					rx={2}
-					fill="var(--brand-accent-subtle)"
-				/>
-				{dailyWaves.map((wave) => {
-					const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
-					const cx = toX(mins);
-					const variant = statusBadgeVariant(wave.latest_status);
-					const isSelected = selectedWaveKey === wave.wave;
-					const fill =
-						variant === "healthy"
-							? "var(--status-ok-fg)"
-							: variant === "critical"
-								? "var(--status-danger-fg)"
-								: variant === "warning"
-									? "var(--status-warn-fg)"
-									: "var(--text-tertiary)";
-					return (
-						<g key={wave.wave}>
-							<line x1={cx} y1={14} x2={cx} y2={38} stroke={fill} strokeWidth={isSelected ? 2 : 1.5} />
-							<circle
-								cx={cx}
-								cy={30}
-								r={isSelected ? 6 : 4.5}
-								fill={fill}
-								stroke={isSelected ? "var(--surface-panel-base)" : "none"}
-								strokeWidth={isSelected ? 2 : 0}
-							/>
-							<text
-								x={cx}
-								y={11}
-								textAnchor="middle"
-								fill={isSelected ? "var(--text-primary)" : "var(--text-secondary)"}
-								fontSize={12}
-								fontWeight={isSelected ? 700 : 600}
-							>
-								{wave.wave.toUpperCase()}
-							</text>
-						</g>
-					);
-				})}
-				{axisTicks.map((tick) => {
-					const x = tick.label === "08:00" ? 2 : tick.label === "23:00" ? 898 : toX(tick.mins);
-					const labelX = tick.label === "22:15" ? x - 6 : x;
-					return (
-						<g key={tick.label}>
-							<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
-							<text x={labelX} y={58} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
-								{tick.label}
-							</text>
-						</g>
-					);
-				})}
-			</svg>
+			<div ref={containerRef} className="w-full">
+				<svg
+					width={axisWidth}
+					height={56}
+					viewBox={`0 0 ${axisWidth} 56`}
+					role="img"
+					aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
+					className="block max-w-full"
+					data-axis-width={axisWidth}
+				>
+					<rect x={0} y={24} width={axisWidth} height={3} rx={1.5} fill="var(--border-subtle)" />
+					<rect
+						x={morningStart}
+						y={18}
+						width={Math.max(1, morningEnd - morningStart)}
+						height={14}
+						rx={2}
+						fill="var(--brand-accent-subtle)"
+					/>
+					<rect
+						x={afternoonStart}
+						y={18}
+						width={Math.max(1, afternoonEnd - afternoonStart)}
+						height={14}
+						rx={2}
+						fill="var(--brand-accent-subtle)"
+					/>
+					{dailyWaves.map((wave) => {
+						const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
+						const cx = toX(mins);
+						const variant = statusBadgeVariant(wave.latest_status);
+						const isSelected = selectedWaveKey === wave.wave;
+						const fill =
+							variant === "healthy"
+								? "var(--status-ok-fg)"
+								: variant === "critical"
+									? "var(--status-danger-fg)"
+									: variant === "warning"
+										? "var(--status-warn-fg)"
+										: "var(--text-tertiary)";
+						return (
+							<g key={wave.wave}>
+								<line x1={cx} y1={15} x2={cx} y2={38} stroke={fill} strokeWidth={isSelected ? 2 : 1.5} />
+								<circle
+									cx={cx}
+									cy={30}
+									r={isSelected ? 6 : 4.5}
+									fill={fill}
+									stroke={isSelected ? "var(--surface-panel-base)" : "none"}
+									strokeWidth={isSelected ? 2 : 0}
+								/>
+								<text
+									x={cx}
+									y={12}
+									textAnchor="middle"
+									fill={isSelected ? "var(--text-primary)" : "var(--text-secondary)"}
+									fontSize={12}
+									fontWeight={isSelected ? 700 : 600}
+								>
+									{wave.wave.toUpperCase()}
+								</text>
+							</g>
+						);
+					})}
+					{axisTicks.map((tick) => {
+						const x = tick.label === "08:00" ? 2 : tick.label === "23:00" ? axisWidth - 2 : toX(tick.mins);
+						const labelX = tick.label === "22:15" ? x - 8 : x;
+						return (
+							<g key={tick.label}>
+								<line x1={x} y1={30} x2={x} y2={36} stroke="var(--border-strong)" strokeWidth={1} />
+								<text x={labelX} y={50} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
+									{tick.label}
+								</text>
+							</g>
+						);
+					})}
+				</svg>
+			</div>
 		</div>
 	);
 }
@@ -240,14 +266,17 @@ export function SystemOverviewLeft({
 							<div
 								key={useItem.use_key}
 								data-testid={`system-use-${useItem.use_key}`}
-								className="flex min-w-0 flex-col items-start gap-0.5 px-2.5 py-1.5"
+								className="flex min-w-0 flex-col items-start gap-0.5 px-2.5 py-1"
 							>
 								<div className="flex w-full items-center gap-1.5 whitespace-nowrap">
 									<span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
 									<span className="font-medium text-(--text-primary)">{useItem.label}</span>
 									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
 								</div>
-								<div className="w-full font-data tabular-nums wrap-anywhere text-(--text-tertiary)">
+								<div
+									title={formatReadinessDetail(health.current_clock, useItem)}
+									className="line-clamp-2 w-full wrap-anywhere font-data tabular-nums text-(--text-tertiary)"
+								>
 									{formatReadinessDetail(health.current_clock, useItem)}
 								</div>
 								{useRecovery && !useRecovery.buttonLabel && (
@@ -326,11 +355,35 @@ export function SystemOverviewLeft({
 												isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--interaction-hover-subtle-bg)"
 											}`}
 										>
-											<td className="py-1 pr-2 font-medium text-(--text-primary)">
-												<div className="leading-tight">{wave.label}</div>
+											<td className="py-0.5 pr-2 font-medium text-(--text-primary)">
+												<div className="flex items-center gap-1.5 leading-tight whitespace-nowrap">
+													<span className="max-w-[180px] truncate">{wave.label}</span>
+													{wave.target_date_executed === false && (
+														<span
+															data-testid={`system-wave-unexecuted-${wave.wave}`}
+															className="shrink-0 rounded-(--radius-2) border border-(--border-warning) bg-(--feedback-banner-warning-bg) px-1 text-xs font-medium text-(--text-warning)"
+														>
+															目标日未执行
+														</span>
+													)}
+												</div>
 												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
-													<div className="truncate font-data text-xs text-(--status-warn-fg)">
-														异常：{wave.failed_datasets.join(", ")}
+													<div
+														title={wave.failed_datasets.map(formatDatasetKeyZh).join("、")}
+														className="max-w-[240px] truncate font-data text-xs text-(--status-warn-fg)"
+													>
+														异常 {wave.failed_datasets.length} 表：
+														{wave.failed_datasets.map(formatDatasetKeyZh).join("、")}
+													</div>
+												)}
+												{wave.lagging_datasets && wave.lagging_datasets.length > 0 && (
+													<div
+														data-testid={`system-wave-lagging-${wave.wave}`}
+														title={wave.lagging_datasets.map(formatDatasetKeyZh).join("、")}
+														className="max-w-[240px] truncate font-data text-xs text-(--text-warning)"
+													>
+														滞后 {wave.lagging_datasets.length} 表：
+														{wave.lagging_datasets.map(formatDatasetKeyZh).join("、")}
 													</div>
 												)}
 											</td>

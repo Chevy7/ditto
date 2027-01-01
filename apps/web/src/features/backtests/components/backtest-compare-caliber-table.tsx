@@ -116,6 +116,7 @@ export interface BacktestCompareMetricsTableProps {
 		string,
 		{ readonly report: BacktestReport | undefined; readonly pending: boolean; readonly failed: boolean }
 	>;
+	readonly drawdownConflicts?: ReadonlyMap<string, { readonly reportedPct: number; readonly curvePct: number }>;
 	readonly selectedBaselineId: string | null;
 	readonly selectedVariantId: string | null;
 	readonly origin: ComparisonOrigin;
@@ -128,6 +129,7 @@ export function BacktestCompareMetricsTable({
 	runs,
 	rows,
 	reports,
+	drawdownConflicts,
 	selectedBaselineId,
 	selectedVariantId,
 	origin,
@@ -194,7 +196,22 @@ export function BacktestCompareMetricsTable({
 				id: "maxDrawdown",
 				header: "最大回撤",
 				numeric: true,
-				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.maxDrawdown}</span>,
+				render: (r) => {
+					const conflict = drawdownConflicts?.get(r.runId);
+					return (
+						<div className="space-y-0.5 text-right font-data tabular-nums">
+							<span className="block text-(--text-secondary)">{r.maxDrawdown}</span>
+							{conflict && (
+								<span
+									data-testid={`metrics-drawdown-conflict-${r.runId}`}
+									className="block font-sans text-xs text-(--status-warn-fg)"
+								>
+									曲线 {conflict.curvePct.toFixed(2)}% ≠ 摘要
+								</span>
+							)}
+						</div>
+					);
+				},
 			},
 			{
 				id: "sharpe",
@@ -203,7 +220,17 @@ export function BacktestCompareMetricsTable({
 				render: (r) => <span className="font-data tabular-nums text-(--text-secondary)">{r.sharpe}</span>,
 			},
 		],
-		[commonEnd, commonStart, selectedBaselineId, selectedVariantId, pinnedDate, reports, runIds, origin],
+		[
+			commonEnd,
+			commonStart,
+			drawdownConflicts,
+			selectedBaselineId,
+			selectedVariantId,
+			pinnedDate,
+			reports,
+			runIds,
+			origin,
+		],
 	);
 
 	return (

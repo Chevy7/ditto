@@ -1180,6 +1180,26 @@ def _write_dividend(
     )
 
 
+_TRADING_TO_ETF_CATEGORY: dict[str, str] = {
+    "bond": "bond",
+    "gold": "gold_commodity",
+    "cross_border": "cross_border_qdii",
+    "money": "money_market",
+    "commodity_futures": "gold_commodity",
+}
+_EQUITY_ETF_CATEGORIES: frozenset[str] = frozenset(
+    {"broad_index", "broad_equity", "sector_theme", "dividend"}
+)
+
+
+def _resolve_etf_category(raw_cat: str | None, existing: str | None) -> str | None:
+    if raw_cat is None:
+        return existing
+    if raw_cat == "equity":
+        return existing if existing in _EQUITY_ETF_CATEGORIES else "broad_equity"
+    return _TRADING_TO_ETF_CATEGORY.get(raw_cat, raw_cat)
+
+
 def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
     if frame.is_empty():
         return lake_version_id(state_root, "etf_bar_daily")
@@ -1246,7 +1266,7 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
                 if "price_limit_pct" in kv
                 else row.price_limit_rate
             )
-            cat = kv.get("trading_category", row.etf_category)
+            cat = _resolve_etf_category(kv.get("trading_category"), row.etf_category)
             updated.append(
                 InstrumentMasterRow(
                     instrument_id=row.instrument_id,

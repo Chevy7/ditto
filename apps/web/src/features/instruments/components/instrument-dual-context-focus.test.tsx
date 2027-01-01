@@ -326,9 +326,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 			expect(screen.getByTestId("mock-cockpit-instrument-candles-1000001")).toHaveAttribute("data-period", "weekly");
 		});
 
-		// Switcher "查看已有计划" is visible because has_both_objects === true
+		// Switcher "查看 12-15 已有计划" is visible because has_both_objects === true
 		const switchBtn = screen.getByTestId("chart-dual-object-switch-btn");
-		expect(switchBtn).toHaveTextContent("查看已有计划");
+		expect(switchBtn).toHaveTextContent("查看 12-15 已有计划");
 		await user.click(switchBtn);
 
 		// In-place switch: right rail switches to today_plan, referenceLines update, period stays "weekly"
@@ -538,12 +538,9 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 				window.history.replaceState(null, "", "/instruments/1000001?source=screener&observeDate=2026-12-15");
 				const link = screen.getByTestId("chart-review-plan");
 				fireEvent.click(link);
+				// B4 (local-240): do NOT overwrite chart URL with plan_id; trail frame retains plan identity
 				const query = new URL(window.location.href).searchParams;
-				expect([query.get("plan_id"), query.get("plan_version"), query.get("account_id")]).toEqual([
-					"chart-plan",
-					"1",
-					"manual-a",
-				]);
+				expect([query.get("plan_id"), query.get("plan_version"), query.get("account_id")]).toEqual([null, null, null]);
 				expect(query.get("observeDate")).toBe(date);
 				expect(useNavigationTrailStore.getState().popFrame()).toMatchObject({
 					planId: "chart-plan",

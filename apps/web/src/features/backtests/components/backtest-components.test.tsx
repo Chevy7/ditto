@@ -525,6 +525,142 @@ describe("BacktestOverview", () => {
 		expect(await screen.findByText("未找到冻结基准轨迹，无法复算")).toBeInTheDocument();
 	});
 
+	it("清晰区分基准四态：摘要0点待核 / 未配置基准 / 缺基准收盘价N日 / N点可复算", async () => {
+		const navPoints = [
+			{ trade_date: "2026-01-05", nav: 100 },
+			{ trade_date: "2026-01-06", nav: 102 },
+		];
+		// 1. Summary present + 0 curve points
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-b1/nav", () => HttpResponse.json({ data: navPoints })),
+			http.get("/api/v1/backtests/runs/bt-b1/report", () =>
+				HttpResponse.json({ data: { ...mockBacktestReport, run_id: "bt-b1", benchmark_status: null } }),
+			),
+			http.get("/api/v1/backtests/runs/bt-b1/benchmark", () =>
+				HttpResponse.json({ data: { run_id: "bt-b1", dates: [], navs: [], benchmark_return: 0.092 } }),
+			),
+		);
+		const v1 = render(<BacktestOverview jobId="bt-b1" />, { wrapper: createWrapper() });
+		await waitFor(() => {
+			expect(screen.getByTestId("overview-benchmark-state")).toHaveTextContent("摘要 9.20% · 0 点待核");
+		});
+		v1.unmount();
+
+		// 2. Unconfigured benchmark
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-b2/nav", () => HttpResponse.json({ data: navPoints })),
+			http.get("/api/v1/backtests/runs/bt-b2/report", () =>
+				HttpResponse.json({ data: { ...mockBacktestReport, run_id: "bt-b2", benchmark_status: "not_configured" } }),
+			),
+		);
+		const v2 = render(<BacktestOverview jobId="bt-b2" />, { wrapper: createWrapper() });
+		await waitFor(() => {
+			expect(screen.getByTestId("overview-benchmark-state")).toHaveTextContent("未配置基准");
+		});
+		v2.unmount();
+
+		// 3. Missing benchmark close dates
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-b3/nav", () => HttpResponse.json({ data: navPoints })),
+			http.get("/api/v1/backtests/runs/bt-b3/report", () =>
+				HttpResponse.json({
+					data: {
+						...mockBacktestReport,
+						run_id: "bt-b3",
+						benchmark_status: "unavailable",
+						benchmark_gap: {
+							benchmark_instrument_id: 2000001,
+							benchmark_code: "000300.SH",
+							missing_dates: ["2026-01-05", "2026-01-06"],
+							reason: "missing_benchmark_close",
+						},
+					},
+				}),
+			),
+		);
+		const v3 = render(<BacktestOverview jobId="bt-b3" />, { wrapper: createWrapper() });
+		await waitFor(() => {
+			expect(screen.getByTestId("overview-benchmark-state")).toHaveTextContent("缺基准收盘价 2 日");
+		});
+		v3.unmount();
+
+		// 4. Complete curve
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-b4/nav", () => HttpResponse.json({ data: navPoints })),
+			http.get("/api/v1/backtests/runs/bt-b4/report", () =>
+				HttpResponse.json({
+					data: {
+						...mockBacktestReport,
+						run_id: "bt-b4",
+						benchmark_status: "complete",
+						coverage: {
+							requested_start: "2026-01-05",
+							requested_end: "2026-01-06",
+							actual_start: "2026-01-05",
+							actual_end: "2026-01-06",
+							planned_sessions: ["2026-01-05", "2026-01-06"],
+							discarded_sessions: [],
+							data_version: "gen-1",
+							cutoff: "2026-01-06T15:00:00Z",
+						},
+					},
+				}),
+			),
+			http.get("/api/v1/backtests/runs/bt-b4/benchmark", () =>
+				HttpResponse.json({
+					data: { run_id: "bt-b4", dates: ["2026-01-05", "2026-01-06"], navs: [1.0, 1.05], benchmark_return: 0.05 },
+				}),
+			),
+		);
+		render(<BacktestOverview jobId="bt-b4" />, { wrapper: createWrapper() });
+		await waitFor(() => {
+			expect(screen.getByTestId("overview-benchmark-state")).toHaveTextContent("5.00% · 2 点可复算");
+		});
+	});
+
+	it("KPI 条在报告摘要回撤与真实净值曲线回撤冲突时显式告警", async () => {
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-dd-conflict/nav", () =>
+				HttpResponse.json({
+					data: [
+						{ trade_date: "2026-01-05", nav: 1_000_000 },
+						{ trade_date: "2026-01-06", nav: 999_200 },
+					],
+				}),
+			),
+			http.get("/api/v1/backtests/runs/bt-dd-conflict/report", () =>
+				HttpResponse.json({
+					data: {
+						...mockBacktestReport,
+						run_id: "bt-dd-conflict",
+						period: { start: "2026-01-05", end: "2026-01-06" },
+						initial_cash: 1_000_000,
+						final_nav: 999_200,
+						fee_statement: { currency: "CNY", policy: "standard", fills: [] },
+						coverage: {
+							requested_start: "2026-01-05",
+							requested_end: "2026-01-06",
+							actual_start: "2026-01-05",
+							actual_end: "2026-01-06",
+							planned_sessions: ["2026-01-05", "2026-01-06"],
+							discarded_sessions: [],
+							data_version: "gen-1",
+							cutoff: "2026-01-06T15:00:00Z",
+						},
+						alpha_stats: {
+							...mockBacktestReport.alpha_stats,
+							max_drawdown: 6.8,
+						},
+					},
+				}),
+			),
+		);
+		render(<BacktestKpiStrip jobId="bt-dd-conflict" />, { wrapper: createWrapper() });
+		const conflict = await screen.findByTestId("kpi-drawdown-conflict");
+		expect(conflict).toHaveTextContent("摘要 6.80%");
+		expect(conflict).toHaveTextContent("曲线 −0.08%");
+	});
+
 	it("不展示没有公共资源支撑的持仓", async () => {
 		render(<BacktestOverview jobId="bt-001" />, { wrapper: createWrapper() });
 		await screen.findByText("净值 vs 基准");

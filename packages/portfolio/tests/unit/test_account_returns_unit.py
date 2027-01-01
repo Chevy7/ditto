@@ -286,3 +286,126 @@ def test_netted_same_position_flows_on_one_date_use_one_leg() -> None:
     # base 100 + 70 = 170, end 180 => ~5.88%.
     assert series.points[1].period_return == D("180") / D("170") - D("1")
     assert series.segments[0].linked_return == series.points[1].period_return
+
+
+def test_reconcile_equity_snapshots_missing_quotes_zero_residual() -> None:
+    """R01: Cost-fallback residual==0.00 must NOT report is_reconciled=True."""
+    from datetime import UTC, datetime
+
+    from ditto_kernel.identity import InstrumentId
+    from ditto_portfolio.account_ledger import (
+        AccountDefinition,
+        AccountEventDraft,
+        AccountEventSource,
+        AccountEventType,
+        AccountKind,
+        create_account_event,
+    )
+    from ditto_portfolio.account_returns import compute_seven_term_equity_conservation
+
+    acct = AccountDefinition(
+        account_id="manual-jia",
+        kind=AccountKind.MANUAL,
+        name="Manual 甲",
+        opened_at=datetime(2026, 5, 29, tzinfo=UTC),
+        currency="CNY",
+    )
+    iid = InstrumentId(688981)
+    events = (
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="ev-in",
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-05-29",
+                settlement_date="2026-05-29",
+                recorded_at=datetime(2026, 5, 29, 1, 0, tzinfo=UTC),
+                idempotency_key="k-in",
+                actor="u",
+                source=AccountEventSource.MANUAL_ENTRY,
+                gross_amount=D("327868.00"),
+                net_cash=D("327868.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="ev-buy",
+                event_type=AccountEventType.BUY,
+                trade_date="2026-06-01",
+                settlement_date="2026-06-02",
+                recorded_at=datetime(2026, 6, 1, 6, 0, tzinfo=UTC),
+                idempotency_key="k-buy",
+                actor="u",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=iid,
+                quantity=D("700"),
+                price=D("106.90"),
+                gross_amount=D("74830.00"),
+                net_cash=D("-74830.00"),
+            ),
+        ),
+        create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id="ev-sell",
+                event_type=AccountEventType.SELL,
+                trade_date="2026-06-03",
+                settlement_date="2026-06-04",
+                recorded_at=datetime(2026, 6, 3, 6, 0, tzinfo=UTC),
+                idempotency_key="k-sell",
+                actor="u",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=iid,
+                quantity=D("300"),
+                price=D("106.90"),
+                gross_amount=D("32070.00"),
+                net_cash=D("32070.00"),
+            ),
+        ),
+    )
+    # Ending missing quote (06-16 cost 42,760 cancels -> residual 0.00)
+    end_missing = compute_seven_term_equity_conservation(
+        account=acct,
+        events=events,
+        opening_as_of="2026-05-28",
+        ending_as_of="2026-06-16",
+        opening_prices={},
+        ending_prices={},
+    )
+    assert end_missing.residual == D("0.00")
+    assert end_missing.opening_valuation_complete is True
+    assert end_missing.ending_valuation_complete is False
+    assert end_missing.cash_reconciled is True
+    assert end_missing.is_reconciled is False
+    assert any("ending_quote_missing" in s for s in end_missing.discrepancy_sources)
+
+    # Opening missing quote (06-01 buy 700, review 06-02..06-05)
+    open_missing = compute_seven_term_equity_conservation(
+        account=acct,
+        events=events,
+        opening_as_of="2026-06-01",
+        ending_as_of="2026-06-05",
+        opening_prices={},
+        ending_prices={iid: D("38.00")},
+    )
+    assert open_missing.opening_valuation_complete is False
+    assert open_missing.ending_valuation_complete is True
+    assert open_missing.is_reconciled is False
+    assert any("opening_quote_missing" in s for s in open_missing.discrepancy_sources)
+
+    # Complete valuation at 38.00 reconciles with real -27,560 unrealized loss
+    complete_loss = compute_seven_term_equity_conservation(
+        account=acct,
+        events=events,
+        opening_as_of="2026-05-28",
+        ending_as_of="2026-06-05",
+        opening_prices={},
+        ending_prices={iid: D("38.00")},
+    )
+    assert complete_loss.opening_valuation_complete is True
+    assert complete_loss.ending_valuation_complete is True
+    assert complete_loss.cash_reconciled is True
+    assert complete_loss.is_reconciled is True
+    assert complete_loss.ending_equity == D("300308.00")
+    assert complete_loss.unrealized_pnl_delta == D("-27560.00")

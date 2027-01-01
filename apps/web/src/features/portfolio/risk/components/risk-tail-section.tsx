@@ -30,17 +30,22 @@ export function RiskTailSection({ overview }: RiskTailSectionProps) {
 					现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算）
 				</h2>
 				<span className="font-tabular text-(--text-tertiary)">
-					共同收益 {sim.sample_days} / {sim.window_days} 日{sim.sample_days < sim.window_days && " · 窗口未满"}
+					共同收益 {sim.sample_days} / {sim.window_days} 段{sim.sample_days < sim.window_days && " · 窗口未满"}
 				</span>
 			</div>
 			{insufficient ? (
 				<p className="mt-1.5 text-(--text-tertiary)">
 					{overview.account_state === "missing_account"
-						? "无账户"
+						? "未建账"
 						: overview.account_state === "empty_positions"
 							? "空仓，无现仓回推"
-							: "样本不足"}
-					{sim.min_days != null && ` · 模拟回撤、波动与分位值至少 ${sim.min_days} 日`}
+							: overview.account_state === "missing_valuation"
+								? "持仓缺估值，尾险待核"
+								: "样本不足"}
+					{overview.account_state !== "missing_account" &&
+						overview.account_state !== "missing_valuation" &&
+						sim.min_days != null &&
+						` · 模拟回撤、波动与分位值至少 ${sim.min_days} 段`}
 				</p>
 			) : (
 				<div className="mt-1.5 space-y-2">

@@ -473,8 +473,11 @@ describe("BacktestListPage", () => {
 
 		render(<BacktestListPage />, { wrapper: invalidateWrapper });
 		await screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
-		// 目录已迁至语义 DittoTable，表头与行由原生 HTML <table> 保证严格列对齐
-		expect(screen.getByTestId("backtest-runs-table").tagName).toBe("TABLE");
+		// 目录已迁至语义 DittoTable，表头与行由原生 HTML <table> 保证严格列对齐；前 4 列固定为 对比/名称/版本/状态
+		const table = screen.getByTestId("backtest-runs-table");
+		expect(table.tagName).toBe("TABLE");
+		const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+		expect(headers.slice(0, 4)).toEqual(["对比", "名称", "版本", "状态"]);
 		for (let index = 1; index <= 8; index += 1) {
 			await user.click(screen.getByRole("checkbox", { name: `加入对比 bt-live-00${index}` }));
 		}
@@ -616,7 +619,7 @@ it("identifies same-version runs before selecting one, distinguishing missing an
 	const date = await screen.findByText("26-01-01 ~ 26-04-30");
 	const row = within(date.closest("tr")!);
 	expect(row.getByText(/v2.1/)).toBeVisible();
-	expect(row.getByText(/基准待核/)).toBeVisible();
+	expect(row.getByText(/基准缺价或未配置/)).toBeVisible();
 	expect(screen.getByText(/基准摘要.*0[.]00%$/)).toBeVisible();
 	await user.click(row.getByRole("button", { name: /…1111111c/ }));
 	expect(row.getByText(ids[2]!)).toBeVisible();
@@ -673,5 +676,26 @@ it("reopens page two and the chosen run from the same 47-row catalogue", async (
 	await user.selectOptions(screen.getByLabelText("按状态筛选回测"), "completed");
 	expect(await screen.findByRole("button", { name: "选择回测 r-1" })).toBeInTheDocument();
 	expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("r-25");
+	sessionStorage.clear();
+});
+
+it("recovers from a missing comparison pair by switching to the currently included runs", async () => {
+	sessionStorage.clear();
+	const runA = { ...LIVE_RUNS[1]!, run_id: "bt-a" };
+	const runB = { ...LIVE_RUNS[1]!, run_id: "bt-b" };
+	server.use(
+		http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: [runA, runB] })),
+		http.get("/api/v1/backtests/runs/:id/report", () => HttpResponse.json({ data: mockBacktestReport })),
+	);
+	act(() => {
+		useBacktestComparison.getState().setIncluded("bt-a", true);
+		useBacktestComparison.getState().setIncluded("bt-b", true);
+		useBacktestComparison.getState().selectPair("missing-a", "missing-b");
+	});
+	const user = userEvent.setup();
+	render(<BacktestListPage />, { wrapper });
+	const [recoverBtn] = await screen.findAllByRole("button", { name: "改用当前已选对比" });
+	await user.click(recoverBtn!);
+	expect(useBacktestComparison.getState().pair).toEqual(["bt-a", "bt-b"]);
 	sessionStorage.clear();
 });

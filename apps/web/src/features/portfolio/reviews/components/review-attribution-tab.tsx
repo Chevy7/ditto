@@ -34,6 +34,19 @@ import type { ReviewInstrumentLabel } from "../hooks/use-review-cockpit";
 import { reviewBenchmark } from "../model/review-benchmark";
 import { fmtReviewSignedMoney, MISSING_COMPARATOR_LABELS } from "../model/review-view-model";
 
+const VETO_REASON_LABELS: Readonly<Record<string, string>> = {
+	PA_Resistance_Rejection: "PA 关键阻力位受阻",
+	THESIS_INVALIDATED: "交易逻辑失效",
+	RISK_LIMIT_BREACH: "触发风控上限",
+	LIQUIDITY_CONCERN: "流动性不足",
+};
+
+function formatVetoReasonCode(code: string | null | undefined): string {
+	if (!code) return "未记录";
+	const label = VETO_REASON_LABELS[code];
+	return label ? `${label} (${code})` : code;
+}
+
 const STEP_FALLBACK_LABELS: Readonly<Record<ExecutionAlphaStepId, string>> = {
 	model: "Model 理论基准",
 	friction: "成交滑点与费用",
@@ -72,6 +85,8 @@ export interface ReviewAttributionTabProps {
 		readonly linked_veto_ids?: readonly string[];
 	} | null;
 	readonly evidenceRailTrades: readonly TradeReplayMetricsResponse[];
+	readonly activeTradeId: string | null;
+	readonly onActiveTradeChange: (tradeId: string | null) => void;
 	readonly onOpenTradeReplay: (tradeId: string, triggerEl: HTMLElement | null) => void;
 	readonly driftPaperAccountId: string;
 	readonly paperAccountsError: boolean;
@@ -120,6 +135,8 @@ export function ReviewAttributionTab({
 	onSelectStep,
 	activeWaterfallLeg,
 	evidenceRailTrades,
+	activeTradeId,
+	onActiveTradeChange,
 	onOpenTradeReplay,
 	driftPaperAccountId,
 	paperAccountsError,
@@ -168,28 +185,46 @@ export function ReviewAttributionTab({
 		});
 	}, [accountRef, trackRef, replayOpen]);
 	const navigateCase = (event: KeyboardEvent<HTMLElement>) => {
-		const tradeId = event.currentTarget.getAttribute("data-linked-case");
-		if (event.key === "ArrowDown" && tradeId) {
-			if (
-				event.defaultPrevented ||
-				event.nativeEvent.isComposing ||
-				event.nativeEvent.keyCode === 229 ||
-				event.ctrlKey ||
-				event.altKey ||
-				event.metaKey ||
-				event.shiftKey
-			)
-				return;
+		if (
+			event.defaultPrevented ||
+			event.nativeEvent.isComposing ||
+			event.nativeEvent.keyCode === 229 ||
+			event.ctrlKey ||
+			event.altKey ||
+			event.metaKey ||
+			event.shiftKey
+		) {
+			if (event.key === "Tab" && event.shiftKey && event.currentTarget === firstCase() && trackRef.current) {
+				event.preventDefault();
+				trackRef.current.focus();
+			}
+			return;
+		}
+		const caseButtons = Array.from(evidenceRef.current?.querySelectorAll<HTMLElement>("[data-linked-case]") ?? []);
+		const currentIdx = caseButtons.indexOf(event.currentTarget);
+		if (event.key === "ArrowDown" && currentIdx >= 0) {
 			event.preventDefault();
-			if (!tradeTableRef.current?.focusRow(tradeId)) {
+			const nextCase = caseButtons[currentIdx + 1];
+			if (nextCase) {
+				nextCase.focus();
+				return;
+			}
+			const tradeId = event.currentTarget.getAttribute("data-linked-case");
+			if (tradeId && !tradeTableRef.current?.focusRow(tradeId)) {
 				publishStatusHint("当前逐笔表中未找到这笔成交，请核对筛选条件");
 			}
 			return;
 		}
-		if (event.key !== "Tab" || !event.shiftKey || event.currentTarget !== firstCase()) return;
-		if (!trackRef.current) return;
-		event.preventDefault();
-		trackRef.current.focus();
+		if (event.key === "ArrowUp" && currentIdx >= 0) {
+			event.preventDefault();
+			const prevCase = caseButtons[currentIdx - 1];
+			if (prevCase) {
+				prevCase.focus();
+			} else {
+				trackRef.current?.focus();
+			}
+			return;
+		}
 	};
 	const vetoRecords = new Map((cockpit.veto_records ?? []).map((row) => [row.veto_id, row]));
 	const linkedVetoIds = activeWaterfallLeg?.linked_veto_ids ?? [];
@@ -197,8 +232,28 @@ export function ReviewAttributionTab({
 		.filter(Boolean)
 		.join(" · ");
 	const deltaPoints = activeWaterfallLeg ? activeWaterfallLeg.delta_return * 100 : null;
+	const wfStageSummary = (() => {
+		const wf = cockpit.alpha_waterfall;
+		if (!wf || deltaPoints === null || Math.abs(deltaPoints) > 0.005) return null;
+		const items = [
+			["摩擦", wf.delta_friction],
+			["择时", wf.delta_timing],
+			["否决", wf.delta_veto],
+			["覆盖/离场", wf.delta_override_exit],
+			["残差", wf.delta_unexplained_residual],
+		] as const;
+		const nonZero = items.filter(([, val]) => Math.abs(val * 100) > 0.005);
+		if (nonZero.length === 0) return null;
+		return nonZero
+			.map(([label, val]) => {
+				const pp = val * 100;
+				const sign = pp > 0 ? "+" : "−";
+				return `${label} ${sign}${Math.abs(pp).toFixed(2)} pp`;
+			})
+			.join(" · ");
+	})();
 	const maxContribAbs = Math.max(1, ...cockpit.top_contributors.map((item) => Math.abs(item.pnl_amount)));
-	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl)));
+	const maxEvidenceAbs = Math.max(1, ...evidenceRailTrades.map((item) => Math.abs(item.net_pnl ?? 0)));
 
 	const { chart, summary: benchmarkSummary } = reviewBenchmark(cockpit.brinson);
 	const brinsonBlock = chart ? (
@@ -264,12 +319,18 @@ export function ReviewAttributionTab({
 						<h2 className="text-sm font-semibold text-(--text-primary)">暂不展示三轨执行 Alpha 瀑布</h2>
 						{(cockpit.comparability?.missing_comparators ?? []).length > 0 && (
 							<div className="flex flex-wrap gap-1.5">
-								{cockpit.comparability.missing_comparators.map((item) => (
+								{[
+									...new Set(
+										cockpit.comparability.missing_comparators.map(
+											(item) => MISSING_COMPARATOR_LABELS[item] ?? "当前区间的对照数据不完整",
+										),
+									),
+								].map((label) => (
 									<span
-										key={item}
+										key={label}
 										className="rounded-(--radius-2) bg-(--risk-medium-bg) px-1.5 py-0.5 text-(--risk-medium-fg)"
 									>
-										{MISSING_COMPARATOR_LABELS[item] ?? "当前区间的对照数据不完整"}
+										{label}
 									</span>
 								))}
 							</div>
@@ -414,11 +475,16 @@ export function ReviewAttributionTab({
 			className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)"
 			onFocusCapture={({ target }) => {
 				if (target.hasAttribute("data-linked-case")) {
-					publishStatusHint(
-						`${caseActions}${target.getAttribute("data-linked-case") ? " · ↓ 定位逐笔表本笔" : ""} · 个案中 Esc 返回当前步骤`,
-					);
-				} else if (target.closest('tr[aria-keyshortcuts~="Enter"]')) {
-					publishStatusHint(`↑↓ 切换成交 · Enter 回放 · Esc ${isComparable ? "回图" : "回到账户选择"}`);
+					const caseId = target.getAttribute("data-linked-case");
+					if (caseId) onActiveTradeChange(caseId);
+					publishStatusHint(`${caseActions}${caseId ? " · ↑↓ 切换个案 / 定位逐笔表" : ""} · 个案中 Esc 返回当前步骤`);
+				} else {
+					const rowEl = target.closest<HTMLElement>("tr[data-row-key]");
+					if (rowEl && rightRef.current?.contains(rowEl)) {
+						const rowKey = rowEl.getAttribute("data-row-key");
+						if (rowKey) onActiveTradeChange(rowKey);
+						publishStatusHint(`↑↓ 切换成交 · Enter 回放 · Esc ${isComparable ? "回图" : "回到账户选择"}`);
+					}
 				}
 			}}
 			onBlurCapture={() => publishStatusHint(null)}
@@ -447,6 +513,11 @@ export function ReviewAttributionTab({
 						</span>
 					)}
 				</div>
+				{wfStageSummary && (
+					<p data-testid="waterfall-stage-deltas" className="font-tabular text-xs text-(--text-secondary)">
+						净差 0.00 pp · 阶段分项：{wfStageSummary}
+					</p>
+				)}
 				{activeWaterfallLeg?.detail_note && linkedVetoIds.length === 0 && (
 					<p className="text-(--text-secondary)">{activeWaterfallLeg.detail_note}</p>
 				)}
@@ -478,7 +549,7 @@ export function ReviewAttributionTab({
 											{row && (
 												<>
 													{" "}
-													· 信号 {row.signal_id} · 原因代码 {row.veto_reason_code || "未记录"}
+													· 信号 {row.signal_id} · 原因 {formatVetoReasonCode(row.veto_reason_code)}
 												</>
 											)}
 										</p>
@@ -506,43 +577,55 @@ export function ReviewAttributionTab({
 					)
 				) : (
 					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
-						{evidenceRailTrades.map((tr) => (
-							<li key={tr.trade_id}>
-								<button
-									type="button"
-									data-linked-case={tr.trade_id}
-									aria-keyshortcuts="ArrowDown"
-									onKeyDown={navigateCase}
-									data-testid={`waterfall-evidence-case-${tr.trade_id}`}
-									onClick={(event) => onOpenTradeReplay(tr.trade_id, event.currentTarget)}
-									className="flex w-full items-center justify-between gap-2 py-1 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-								>
-									<span className="min-w-0 font-data font-medium text-(--text-primary)">
-										{tr.ticker} {tr.name}
-										<span className="block text-(--text-secondary)">
-											入场 {tr.entry_date} · <span className="whitespace-nowrap">{tr.quantity} 股</span> ·{" "}
-											{tr.is_closed ? "已平仓" : "持仓"}
+						{evidenceRailTrades.map((tr) => {
+							const isCaseActive = activeTradeId === tr.trade_id;
+							return (
+								<li key={tr.trade_id}>
+									<button
+										type="button"
+										data-linked-case={tr.trade_id}
+										data-active={isCaseActive ? "true" : undefined}
+										aria-keyshortcuts="ArrowUp ArrowDown"
+										onKeyDown={navigateCase}
+										data-testid={`waterfall-evidence-case-${tr.trade_id}`}
+										onClick={(event) => {
+											onActiveTradeChange(tr.trade_id);
+											onOpenTradeReplay(tr.trade_id, event.currentTarget);
+										}}
+										className={`flex w-full items-center justify-between gap-2 px-1 py-1 text-left hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+											isCaseActive ? "bg-(--interaction-selected-bg)" : ""
+										}`}
+									>
+										<span className="min-w-0 font-data font-medium text-(--text-primary)">
+											<span className="inline-flex items-baseline gap-1.5">
+												<span>{tr.name}</span>
+												<span className="text-xs text-(--text-tertiary)">{tr.ticker}</span>
+											</span>
+											<span className="block font-tabular text-xs text-(--text-secondary)">
+												{tr.quantity} 股 · 买价 ¥{tr.entry_price} ·{" "}
+												{tr.is_closed
+													? tr.exit_price !== null && tr.exit_price > 0
+														? `卖价 ¥${tr.exit_price}`
+														: "卖价待核"
+													: "持仓未平"}
+											</span>
 										</span>
-										<span className="block text-sm text-(--text-secondary)">
-											买入 {tr.entry_price} ·{" "}
-											{tr.is_closed
-												? tr.exit_date && tr.exit_price > 0
-													? `${tr.exit_date} 卖出 ${tr.exit_price}`
-													: "退出价待核"
-												: "尚未卖出"}
+										<span className="inline-flex shrink-0 items-center gap-2">
+											{tr.net_pnl !== null ? (
+												<ZeroAxisContributionBar
+													value={tr.net_pnl}
+													maxAbs={maxEvidenceAbs}
+													label={fmtReviewSignedMoney(tr.net_pnl)}
+												/>
+											) : (
+												<span className="font-tabular text-xs text-(--status-warn-fg)">待核</span>
+											)}
+											<span className="text-(--text-link)">回放</span>
 										</span>
-									</span>
-									<span className="inline-flex shrink-0 items-center gap-2">
-										<ZeroAxisContributionBar
-											value={tr.net_pnl}
-											maxAbs={maxEvidenceAbs}
-											label={fmtReviewSignedMoney(tr.net_pnl)}
-										/>
-										<span className="text-(--text-link)">回放</span>
-									</span>
-								</button>
-							</li>
-						))}
+									</button>
+								</li>
+							);
+						})}
 					</ul>
 				)}
 				<div className="flex flex-wrap items-center justify-end gap-2 text-(--text-tertiary)">
@@ -588,7 +671,12 @@ export function ReviewAttributionTab({
 					rows={filteredTrades ?? []}
 					columns={tradeColumns}
 					getRowKey={(t) => t.trade_id}
-					onEnterRow={(trade, row) => onOpenTradeReplay(trade.trade_id, row)}
+					activeRowKey={activeTradeId}
+					onActiveRowChange={(trade) => onActiveTradeChange(trade.trade_id)}
+					onEnterRow={(trade, row) => {
+						onActiveTradeChange(trade.trade_id);
+						onOpenTradeReplay(trade.trade_id, row);
+					}}
 					getRowAttributes={() => ({ "aria-keyshortcuts": "Enter Escape" })}
 					getRowClassName={() =>
 						"focus-visible:-outline-offset-2! [&:focus-visible>td:first-child]:outline-2 [&:focus-visible>td:first-child]:-outline-offset-2 [&:focus-visible>td:first-child]:outline-(--border-focus)"

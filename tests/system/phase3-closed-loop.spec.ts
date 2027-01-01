@@ -263,6 +263,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByText("手动联想录单+标签+快照").first()).toBeVisible();
 
 		// CSV statement import parses & imports a real buy row cleanly via V15 drawer
+		await page.getByTestId("manual-account-actions-menu").click();
 		await page.getByTestId("open-manual-statement-import-drawer").click();
 		const csvSection = page.getByRole("region", { name: "对账单流水导入" });
 		await expect(csvSection).toBeVisible();

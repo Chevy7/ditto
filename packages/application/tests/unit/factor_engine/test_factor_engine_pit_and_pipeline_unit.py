@@ -72,7 +72,7 @@ def _seed_mini_lake(
                 asset_class="etf",
                 exchange="SSE",
                 list_date=date(2020, 1, 1),
-                etf_category="宽基",
+                etf_category="broad_equity",
                 settlement_cycle=1,
                 price_limit_rate=0.10,
                 nav_lag_days=0,

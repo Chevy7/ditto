@@ -6,6 +6,7 @@ import type { InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { WorkspaceSplitLayout } from "@/components/layout/workspace-split-layout";
 import { Button } from "@/components/ui/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { refreshManualAccount, useSignalPlansProgress } from "@/entities/account";
 import { useInstrumentLabels, useLiveQuotes } from "@/entities/instrument";
@@ -483,73 +484,38 @@ function AccountSession({
 
 	const leftPane = (
 		<div className="flex flex-col gap-1.5 px-4 py-1.5 text-sm">
-			<div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
+			<div className="flex min-w-0 flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
 				<AccountIdentityStrip kind="manual" accountId={account.account_id} accountName={account.name} />
-				<div className="flex shrink-0 flex-nowrap items-center gap-1">
-					{!readOnly && (
+				<div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+					{!readOnly && renamingAccount && (
 						<>
-							{renamingAccount ? (
-								<>
-									<input
-										aria-label="新账户名称"
-										data-testid="manual-rename-account-input"
-										type="text"
-										value={renameDraft}
-										onChange={(e) => setRenameDraft(e.currentTarget.value)}
-										className={INPUT_CLASS}
-									/>
-									<Button
-										type="button"
-										size="xs"
-										data-testid="manual-rename-account-save"
-										disabled={!renameDraft.trim() || renameBusy}
-										onClick={() => void handleRenameAccount()}
-									>
-										{renameBusy ? "保存中…" : "保存名称"}
-									</Button>
-									<Button
-										type="button"
-										size="xs"
-										variant="outline"
-										onClick={() => {
-											setRenamingAccount(false);
-											setRenameDraft(account.name);
-										}}
-									>
-										取消
-									</Button>
-								</>
-							) : (
-								<Button
-									type="button"
-									variant="outline"
-									size="xs"
-									data-testid="manual-rename-account-btn"
-									onClick={() => {
-										setRenameDraft(account.name);
-										setRenamingAccount(true);
-									}}
-								>
-									重命名账户
-								</Button>
-							)}
+							<input
+								aria-label="新账户名称"
+								data-testid="manual-rename-account-input"
+								type="text"
+								value={renameDraft}
+								onChange={(e) => setRenameDraft(e.currentTarget.value)}
+								className={INPUT_CLASS}
+							/>
 							<Button
 								type="button"
-								variant="outline"
 								size="xs"
-								data-testid="open-manual-reconcile-drawer"
-								onClick={() => setReconcileDrawerOpen(true)}
+								data-testid="manual-rename-account-save"
+								disabled={!renameDraft.trim() || renameBusy}
+								onClick={() => void handleRenameAccount()}
 							>
-								券商快照对账
+								{renameBusy ? "保存中…" : "保存名称"}
 							</Button>
 							<Button
 								type="button"
-								variant="outline"
 								size="xs"
-								data-testid="open-manual-statement-import-drawer"
-								onClick={() => setImportDrawerOpen(true)}
+								variant="outline"
+								onClick={() => {
+									setRenamingAccount(false);
+									setRenameDraft(account.name);
+								}}
 							>
-								交割单导入
+								取消
 							</Button>
 						</>
 					)}
@@ -561,7 +527,7 @@ function AccountSession({
 							data-testid="switch-to-all-manual-btn"
 							onClick={() => onAccountSelected(CONSOLIDATED_MANUAL_ACCOUNT_ID)}
 						>
-							全部实盘合并 (ALL_MANUAL)
+							合并视图
 						</Button>
 					)}
 					{onSwitchAccount && (
@@ -574,6 +540,33 @@ function AccountSession({
 						>
 							切换账户
 						</Button>
+					)}
+					{!readOnly && !renamingAccount && (
+						<Menu>
+							<MenuTrigger
+								data-testid="manual-account-actions-menu"
+								className="inline-flex h-6 items-center rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+							>
+								更多
+							</MenuTrigger>
+							<MenuContent align="end">
+								<MenuItem
+									data-testid="manual-rename-account-btn"
+									onClick={() => {
+										setRenameDraft(account.name);
+										setRenamingAccount(true);
+									}}
+								>
+									重命名账户
+								</MenuItem>
+								<MenuItem data-testid="open-manual-reconcile-drawer" onClick={() => setReconcileDrawerOpen(true)}>
+									券商快照对账
+								</MenuItem>
+								<MenuItem data-testid="open-manual-statement-import-drawer" onClick={() => setImportDrawerOpen(true)}>
+									交割单导入
+								</MenuItem>
+							</MenuContent>
+						</Menu>
 					)}
 				</div>
 			</div>

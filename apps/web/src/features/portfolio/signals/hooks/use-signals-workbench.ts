@@ -759,6 +759,7 @@ export function useSignalsWorkbench(
 		reviewError: basket.reviewError,
 		saveReview: basket.saveReview,
 		resetReview: () => {
+			setReceiptChecked(true);
 			setReviewGeneration(undefined);
 			basket.resetReview();
 			sizer.resetInputs();

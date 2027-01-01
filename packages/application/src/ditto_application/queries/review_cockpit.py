@@ -52,10 +52,8 @@ from ditto_analysis.review_cockpit.trade_replay import (
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_market_lookup import (
-    load_close_prices_on,
     load_industry_map,
     load_market_cap_cny_map,
-    load_raw_close_series,
 )
 from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_kernel.identity import InstrumentId
@@ -111,12 +109,19 @@ from ditto_application.queries._review_cockpit_attribution import (
 )
 from ditto_application.queries.account_period_returns import (
     PeriodReturnInputs,
-    period_returns,
+    PeriodReturnResult,
+    period_returns_with_status,
 )
 from ditto_application.queries.portfolio_risk import (
     ExposureBarItem,
     PortfolioRiskOverviewQueryService,
     PortfolioRiskOverviewView,
+)
+from ditto_application.queries.published_valuation import (
+    CalendarCloseSeries,
+    ValuationResolution,
+    load_calendar_close_series,
+    resolve_instrument_valuations,
 )
 
 __all__ = [
@@ -142,14 +147,19 @@ _CASH_RECONCILE_TOL: Final[float] = 0.05
 class CashIdentitySummary:
     """Weekly Review B / Capital Bar A identity (opening + inflow + pnl = ending)."""
 
-    opening_equity: float
+    opening_equity: float | None
     net_external_inflow: float
-    net_pnl_after_fees: float
-    ending_equity: float
-    total_change: float
-    discrepancy: float
+    net_pnl_after_fees: float | None
+    ending_equity: float | None
+    total_change: float | None
+    discrepancy: float | None
     reconciles: bool
     is_zero_change: bool
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    cash_reconciled: bool = True
+    missing_quote_instruments: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +271,15 @@ class ReviewCockpitView:
     equity_conservation: SevenTermEquityConservation | None = None
     mae_mfe_sample_count: int = 0
     veto_records: tuple[ReviewVetoItem, ...] = ()
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    opening_quote_date: date | None = None
+    ending_quote_date: date | None = None
+    required_position_count: int = 0
+    valued_position_count: int = 0
+    missing_quote_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,12 +417,31 @@ class ReviewCockpitQueryService:
         account, all_events, rebuilder = self._resolve_account_stream(account_id)
         prior_day = start_date - timedelta(days=1)
 
-        start_prices = load_close_prices_on(
-            self._lake_query, QueryClock.post_close(prior_day)
+        # PIT invariant: strictly truncate control events at trade_date <= end_date!
+        visible_events = _events_up_to(all_events, end_date)
+        acct_iids = sorted(
+            {
+                int(ev.instrument_id)
+                for ev in visible_events
+                if ev.instrument_id is not None
+            }
         )
-        end_prices = load_close_prices_on(
-            self._lake_query, QueryClock.post_close(end_date)
+        val_series = load_calendar_close_series(
+            self._lake_query,
+            self._reference_store,
+            clock=QueryClock.post_close(end_date),
+            start_date=prior_day,
+            end_date=end_date,
+            instrument_ids=acct_iids,
         )
+        start_res = val_series.prices_on(
+            prior_day, instrument_ids=acct_iids, include_reference=True
+        )
+        end_res = val_series.prices_on(
+            end_date, instrument_ids=acct_iids, include_reference=True
+        )
+        start_prices = start_res.priced_map
+        end_prices = end_res.priced_map
 
         opening_snap = rebuilder.rebuild(
             account=account,
@@ -417,8 +455,6 @@ class ReviewCockpitQueryService:
             as_of=end_date.isoformat(),
             valuation_prices=end_prices,
         )
-        # PIT invariant: strictly truncate control events at trade_date <= end_date!
-        visible_events = _events_up_to(all_events, end_date)
         effective_visible = dated_business_events(
             visible_events, through=end_date.isoformat()
         )
@@ -435,14 +471,12 @@ class ReviewCockpitQueryService:
         equity_conservation = reconcile_equity_snapshots(
             events=visible_events, open_snap=opening_snap, end_snap=ending_snap
         )
-        cash_identity, nav_basis = self._build_cash_identity(
-            changes=changes, conservation=equity_conservation
-        )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
             start_date=start_date,
             end_date=end_date,
             end_prices=end_prices,
+            end_resolution=end_res,
         )
         strategy_spec = (
             self._strategy_store.get(strategy_id)
@@ -452,7 +486,7 @@ class ReviewCockpitQueryService:
         resolved_benchmark = resolve_benchmark_index_code(
             benchmark_index_code, strategy_spec
         )
-        twr_rate, mwr_xirr_rate = self._period_returns(
+        period_res = self._period_returns(
             account=account,
             rebuilder=rebuilder,
             visible=visible_events,
@@ -461,6 +495,36 @@ class ReviewCockpitQueryService:
             opening=opening_snap,
             ending=ending_snap,
             changes=changes,
+            valuation_series=val_series,
+        )
+        missing_quote_iids = tuple(
+            sorted(
+                {
+                    int(iid)
+                    for iid in (
+                        *opening_snap.missing_price_instruments,
+                        *ending_snap.missing_price_instruments,
+                    )
+                }
+            )
+        )
+        cash_identity, nav_basis = self._build_cash_identity(
+            changes=changes,
+            conservation=equity_conservation,
+            daily_valuation_complete=period_res.daily_valuation_complete,
+            missing_quote_instruments=missing_quote_iids,
+        )
+        opening_quote_date = (
+            start_res.effective_quote_date if opening_snap.valuation_complete else None
+        )
+        ending_quote_date = (
+            end_res.effective_quote_date if ending_snap.valuation_complete else None
+        )
+        required_pos_count = len(ending_snap.positions)
+        valued_pos_count = sum(
+            1
+            for p in ending_snap.positions
+            if p.instrument_id not in ending_snap.missing_price_instruments
         )
         comparability, waterfall = self._build_alpha_waterfall(
             _WaterfallInputs(
@@ -474,9 +538,13 @@ class ReviewCockpitQueryService:
                 end_prices=end_prices,
                 period_events=period_events,
                 trades=trades,
-                manual_return=_comparison_return(twr_rate, cash_identity, nav_basis),
+                manual_return=_comparison_return(
+                    period_res.twr_rate, cash_identity, nav_basis
+                ),
                 nav_basis=nav_basis,
-            )
+            ),
+            opening_valuation_complete=opening_snap.valuation_complete,
+            ending_valuation_complete=ending_snap.valuation_complete,
         )
         brinson, top_contributors, segment_returns, style_attribution = (
             self._build_brinson_contributors_and_segments(
@@ -492,6 +560,7 @@ class ReviewCockpitQueryService:
                     benchmark_index_code=resolved_benchmark,
                 ),
                 rebuilder=rebuilder,
+                valuation_series=val_series,
             )
         )
         plan_deviations = self._build_plan_deviations(
@@ -523,11 +592,20 @@ class ReviewCockpitQueryService:
             trade_count=len(trades),
             r_sample_count=r_count,
             style_attribution=style_attribution,
-            twr_rate=twr_rate,
-            mwr_xirr_rate=mwr_xirr_rate,
+            twr_rate=period_res.twr_rate,
+            mwr_xirr_rate=period_res.mwr_xirr_rate,
             equity_conservation=equity_conservation,
             mae_mfe_sample_count=mae_mfe_count,
             veto_records=veto_records,
+            opening_valuation_complete=opening_snap.valuation_complete,
+            ending_valuation_complete=ending_snap.valuation_complete,
+            daily_valuation_complete=period_res.daily_valuation_complete,
+            opening_quote_date=opening_quote_date,
+            ending_quote_date=ending_quote_date,
+            required_position_count=required_pos_count,
+            valued_position_count=valued_pos_count,
+            missing_quote_instruments=missing_quote_iids,
+            cash_reconciled=equity_conservation.cash_reconciled,
         )
 
     def _list_period_veto_items(
@@ -603,33 +681,23 @@ class ReviewCockpitQueryService:
         opening: PortfolioSnapshot,
         ending: PortfolioSnapshot,
         changes: Sequence[CapitalChange],
-    ) -> tuple[float | None, float | None]:
-        prior_day = start_date - timedelta(days=1)
-        acct_iids = sorted(
-            {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
-        )
-        raw_closes = (
-            load_raw_close_series(
-                self._lake_query,
-                instrument_ids=acct_iids,
-                start_date=shift_date_clamped(prior_day, -15),
-                clock=QueryClock.post_close(end_date),
-            )
-            if acct_iids
-            else {}
-        )
-        return period_returns(
+        valuation_series: CalendarCloseSeries,
+    ) -> PeriodReturnResult:
+        return period_returns_with_status(
             self._reference_store,
             PeriodReturnInputs(
                 account=account,
                 rebuilder=rebuilder,
                 visible=visible,
                 changes=changes,
-                raw_closes=raw_closes,
+                raw_closes=valuation_series.raw_close_points(),
                 start_date=start_date,
                 end_date=end_date,
                 opening_equity=opening.total_value,
                 ending_equity=ending.total_value,
+                valuation_series=valuation_series,
+                opening_valuation_complete=opening.valuation_complete,
+                ending_valuation_complete=ending.valuation_complete,
             ),
         )
 
@@ -674,14 +742,27 @@ class ReviewCockpitQueryService:
         effective_visible = dated_business_events(
             all_events, through=end_date.isoformat()
         )
-        end_prices = load_close_prices_on(
-            self._lake_query, QueryClock.post_close(end_date)
+        acct_iids = sorted(
+            {
+                int(ev.instrument_id)
+                for _d, ev in effective_visible
+                if ev.instrument_id is not None
+            }
+        )
+        end_res = resolve_instrument_valuations(
+            self._lake_query,
+            self._reference_store,
+            clock=QueryClock.post_close(end_date),
+            target_date=end_date,
+            instrument_ids=acct_iids,
+            include_reference=True,
         )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
             start_date=start_date,
             end_date=end_date,
-            end_prices=end_prices,
+            end_prices=end_res.priced_map,
+            end_resolution=end_res,
         )
         if instrument_id is not None:
             trades = tuple(t for t in trades if t.instrument_id == instrument_id)
@@ -777,14 +858,27 @@ class ReviewCockpitQueryService:
         effective_visible = dated_business_events(
             all_events, through=end_date.isoformat()
         )
-        end_prices = load_close_prices_on(
-            self._lake_query, QueryClock.post_close(end_date)
+        acct_iids = sorted(
+            {
+                int(ev.instrument_id)
+                for _d, ev in effective_visible
+                if ev.instrument_id is not None
+            }
+        )
+        end_res = resolve_instrument_valuations(
+            self._lake_query,
+            self._reference_store,
+            clock=QueryClock.post_close(end_date),
+            target_date=end_date,
+            instrument_ids=acct_iids,
+            include_reference=True,
         )
         trades = self._extract_trade_metrics(
             effective_events=effective_visible,
             start_date=start_date,
             end_date=end_date,
-            end_prices=end_prices,
+            end_prices=end_res.priced_map,
+            end_resolution=end_res,
         )
         fills = [
             CalendarFillInput(
@@ -794,6 +888,7 @@ class ReviewCockpitQueryService:
                 tags=t.tags,
             )
             for t in trades
+            if t.net_pnl is not None
         ]
         target_ids = self._resolve_target_account_ids(account_id)
         plans = [
@@ -905,6 +1000,8 @@ class ReviewCockpitQueryService:
         *,
         changes: Sequence[CapitalChange],
         conservation: SevenTermEquityConservation,
+        daily_valuation_complete: bool = True,
+        missing_quote_instruments: tuple[int, ...] = (),
     ) -> tuple[CashIdentitySummary, float]:
         # Compare the independent daily movement stream to the difference
         # between the two cumulative cost replays. Corrections may remove
@@ -917,22 +1014,47 @@ class ReviewCockpitQueryService:
         )
         delta = conservation.ending_equity - conservation.opening_equity
         discrepancy = float(delta - net_capital - ledger_pnl)
-        net_pnl = float(delta - net_capital)
-        total_change = float(delta)
-        opening_eq = float(conservation.opening_equity)
-        ending_eq = float(conservation.ending_equity)
-        net_inflow = float(net_capital)
-        summary = CashIdentitySummary(
-            opening_equity=round(opening_eq, 2),
-            net_external_inflow=round(net_inflow, 2),
-            net_pnl_after_fees=round(net_pnl, 2),
-            ending_equity=round(ending_eq, 2),
-            total_change=round(total_change, 2),
-            discrepancy=round(discrepancy, 4),
-            reconciles=abs(discrepancy) <= _CASH_RECONCILE_TOL,
-            is_zero_change=abs(total_change) < _EPS,
+        cash_reconciled = (
+            abs(discrepancy) <= _CASH_RECONCILE_TOL and conservation.cash_reconciled
         )
-        nav_basis = opening_eq + max(net_inflow, 0.0)
+        open_ok = conservation.opening_valuation_complete
+        end_ok = conservation.ending_valuation_complete
+        net_inflow = float(net_capital)
+        opening_eq_val = float(conservation.opening_equity) if open_ok else None
+        ending_eq_val = float(conservation.ending_equity) if end_ok else None
+        if open_ok and end_ok:
+            net_pnl_val: float | None = round(float(delta - net_capital), 2)
+            total_change_val: float | None = round(float(delta), 2)
+            disc_val: float | None = round(discrepancy, 4)
+            is_zero = abs(float(delta)) < _EPS
+            reconciles = cash_reconciled
+            nav_basis = float(conservation.opening_equity) + max(net_inflow, 0.0)
+        else:
+            net_pnl_val = None
+            total_change_val = None
+            disc_val = None
+            is_zero = False
+            reconciles = False
+            nav_basis = 0.0
+        summary = CashIdentitySummary(
+            opening_equity=(
+                round(opening_eq_val, 2) if opening_eq_val is not None else None
+            ),
+            net_external_inflow=round(net_inflow, 2),
+            net_pnl_after_fees=net_pnl_val,
+            ending_equity=(
+                round(ending_eq_val, 2) if ending_eq_val is not None else None
+            ),
+            total_change=total_change_val,
+            discrepancy=disc_val,
+            reconciles=reconciles,
+            is_zero_change=is_zero,
+            opening_valuation_complete=open_ok,
+            ending_valuation_complete=end_ok,
+            daily_valuation_complete=daily_valuation_complete,
+            cash_reconciled=cash_reconciled,
+            missing_quote_instruments=missing_quote_instruments,
+        )
         return summary, nav_basis
 
     @staticmethod
@@ -990,6 +1112,8 @@ class ReviewCockpitQueryService:
         override_inputs: list[OverrideTradeInput] = []
         for trade in ctx.trades:
             if trade.signal_id is None:
+                if trade.net_pnl is None:
+                    continue
                 override_inputs.append(
                     OverrideTradeInput(
                         trade_id=trade.trade_id,
@@ -1106,8 +1230,15 @@ class ReviewCockpitQueryService:
     def _build_alpha_waterfall(
         self,
         ctx: _WaterfallInputs,
+        *,
+        opening_valuation_complete: bool = True,
+        ending_valuation_complete: bool = True,
     ) -> tuple[ReviewComparability, ExecutionAlphaWaterfall | None]:
         missing: list[str] = []
+        if not opening_valuation_complete:
+            missing.append("opening_quote_missing")
+        if not ending_valuation_complete:
+            missing.append("ending_quote_missing")
         manual_ret = ctx.manual_return
         if manual_ret is None:
             missing.append("manual_period_return_unavailable")
@@ -1203,12 +1334,24 @@ class ReviewCockpitQueryService:
         ctx: _BrinsonInputs,
         *,
         rebuilder: AccountLedgerRebuilder | None = None,
+        valuation_series: CalendarCloseSeries | None = None,
     ) -> tuple[
         BrinsonAttributionReport,
         tuple[ContributionItem, ...],
         tuple[SegmentReturnSummary, ...],
         StyleAttributionReport | None,
     ]:
+        if (
+            not ctx.opening_snap.valuation_complete
+            or not ctx.ending_snap.valuation_complete
+        ):
+            empty_brinson = replace(
+                compute_brinson_attribution(()),
+                benchmark_index_code=ctx.benchmark_index_code,
+                benchmark_caliber="equal_weight_fallback",
+                benchmark_fallback_reason="missing_valuation_quotes",
+            )
+            return empty_brinson, (), (), None
         ind_map = load_industry_map(
             self._lake_query, QueryClock.post_close(ctx.end_date)
         )
@@ -1269,6 +1412,7 @@ class ReviewCockpitQueryService:
             start_date=ctx.start_date,
             end_date=ctx.end_date,
             benchmark_index_code=ctx.benchmark_index_code,
+            valuation_series=valuation_series,
         )
         brinson_inputs = build_multi_period_brinson_inputs(assembly_ctx)
         raw_brinson = compute_brinson_attribution(brinson_inputs.periods)
@@ -1442,6 +1586,10 @@ class ReviewCockpitQueryService:
         entry_date: date,
         mtm_price: float,
         meta: InstrumentMasterRow | None,
+        mtm_valuation_complete: bool = True,
+        mtm_quote_date: date | None = None,
+        mtm_reference_price: float | None = None,
+        mtm_reference_quote_date: date | None = None,
     ) -> TradeReplayInput:
         entry_ev = lot.event
         rem_ratio = (
@@ -1483,6 +1631,10 @@ class ReviewCockpitQueryService:
             signal_id=entry_ev.signal_id,
             attachment_refs=entry_ev.attachment_refs,
             note=entry_ev.note.strip(),
+            mtm_valuation_complete=mtm_valuation_complete,
+            mtm_quote_date=mtm_quote_date,
+            mtm_reference_price=mtm_reference_price,
+            mtm_reference_quote_date=mtm_reference_quote_date,
         )
 
     @classmethod
@@ -1535,24 +1687,53 @@ class ReviewCockpitQueryService:
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
+        end_resolution: ValuationResolution | None = None,
     ) -> list[TradeReplayInput]:
         out: list[TradeReplayInput] = []
         for (_acct_id, iid), lots in sorted(open_lots.items()):
             meta = inst_meta.get(iid)
+            mark = end_resolution.marks.get(iid) if end_resolution is not None else None
+            px_dec = (
+                mark.valued_price
+                if mark is not None
+                else end_prices.get(InstrumentId(iid))
+            )
+            has_valid = px_dec is not None
             for lot in lots:
                 if lot.remaining_qty <= Decimal("0"):
                     continue
                 ent_d = lot.entry_day
                 if not (start_date <= ent_d <= end_date):
                     continue
-                mtm = float(end_prices.get(InstrumentId(iid), lot.event.price))
                 out.append(
                     cls._build_open_replay_input(
                         iid=iid,
                         lot=lot,
                         entry_date=ent_d,
-                        mtm_price=mtm,
+                        mtm_price=(
+                            float(px_dec) if has_valid and px_dec is not None else 0.0
+                        ),
                         meta=meta,
+                        mtm_valuation_complete=has_valid,
+                        mtm_quote_date=(
+                            mark.quote_date
+                            if (mark is not None and has_valid)
+                            else None
+                        ),
+                        mtm_reference_price=(
+                            float(mark.reference_price)
+                            if (
+                                mark is not None
+                                and not has_valid
+                                and mark.reference_price is not None
+                            )
+                            else None
+                        ),
+                        mtm_reference_quote_date=(
+                            mark.reference_quote_date
+                            if (mark is not None and not has_valid)
+                            else None
+                        ),
                     )
                 )
         return out
@@ -1564,6 +1745,7 @@ class ReviewCockpitQueryService:
         start_date: date,
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
+        end_resolution: ValuationResolution | None = None,
     ) -> tuple[TradeReplayMetrics, ...]:
         inst_meta = {
             r.instrument_id: r for r in self._reference_store.list_instruments()
@@ -1625,6 +1807,7 @@ class ReviewCockpitQueryService:
                 start_date=start_date,
                 end_date=end_date,
                 end_prices=end_prices,
+                end_resolution=end_resolution,
             )
         )
 
@@ -1665,6 +1848,17 @@ class ReviewCockpitQueryService:
         if not visible:
             return None
         prior_day = start_date - timedelta(days=1)
+        acct_iids = sorted(
+            {int(ev.instrument_id) for ev in visible if ev.instrument_id is not None}
+        )
+        val_series = load_calendar_close_series(
+            self._lake_query,
+            self._reference_store,
+            clock=QueryClock.post_close(end_date),
+            start_date=prior_day,
+            end_date=end_date,
+            instrument_ids=acct_iids,
+        )
         open_snap = self._rebuilder.rebuild(
             account=account,
             events=events,
@@ -1680,7 +1874,7 @@ class ReviewCockpitQueryService:
         changes = ledger_capital_changes(
             visible, start=start_date.isoformat(), end=end_date.isoformat()
         )
-        twr, _ = self._period_returns(
+        period_res = self._period_returns(
             account=account,
             rebuilder=self._rebuilder,
             visible=visible,
@@ -1689,14 +1883,16 @@ class ReviewCockpitQueryService:
             opening=open_snap,
             ending=end_snap,
             changes=changes,
+            valuation_series=val_series,
         )
         summary, nav_basis = self._build_cash_identity(
             changes=changes,
             conservation=reconcile_equity_snapshots(
                 events=visible, open_snap=open_snap, end_snap=end_snap
             ),
+            daily_valuation_complete=period_res.daily_valuation_complete,
         )
-        return _comparison_return(twr, summary, nav_basis)
+        return _comparison_return(period_res.twr_rate, summary, nav_basis)
 
     def _load_ohlc_bars(
         self,
@@ -1757,6 +1953,6 @@ def _comparison_return(
     """
     if twr is not None:
         return twr
-    if basis <= _EPS or not summary.reconciles:
+    if basis <= _EPS or not summary.reconciles or summary.net_pnl_after_fees is None:
         return None
     return summary.net_pnl_after_fees / basis

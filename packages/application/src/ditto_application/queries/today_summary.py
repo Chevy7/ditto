@@ -65,6 +65,9 @@ from ditto_application.queries.dividend_actions import (
     PendingCorporateActionItem,
 )
 from ditto_application.queries.market_yields import MarketYieldReader, YieldEvidence
+from ditto_application.queries.published_valuation import (
+    load_calendar_close_series,
+)
 
 __all__ = [
     "CORE_INDEX_DEFINITIONS",
@@ -96,7 +99,6 @@ _LARGE_MOVE_THRESHOLD: Final[float] = 0.05
 _LIMIT_PRICE_EPS: Final[float] = 1e-4
 _ETF_LIMIT_PRICE_EPS: Final[float] = 5e-4
 _WATCHLIST_MINEFIELD_DAYS: Final[int] = 30
-_PRICE_CARRY_FORWARD_LOOKBACK_DAYS: Final[int] = 90
 _ACTIVE_SIGNAL_MODES: Final[frozenset[str]] = frozenset(
     {"recommendation", "live", "paper", "signal"}
 )
@@ -357,10 +359,6 @@ def _latest_fred_point(
     val = safe_float(last_row["value"])
     unit = str(last_row["unit"]) if last_row.get("unit") is not None else None
     return (obs if isinstance(obs, date) else None), val, unit
-
-
-def _to_decimal_price(value: float) -> Decimal:
-    return Decimal(str(value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -737,35 +735,6 @@ class TodaySummaryQueryService:
         except LookupError:
             return None
 
-    @staticmethod
-    def _ingest_close_frame(
-        df: pl.DataFrame,
-        closes_by_id: dict[int, dict[date, float]],
-    ) -> None:
-        if df.is_empty():
-            return
-        for iid_raw, td_raw, close_raw in df.select(
-            ["instrument_id", "trade_date", "close"]
-        ).iter_rows():
-            if not isinstance(td_raw, date):
-                continue
-            close_v = safe_float(close_raw)
-            if close_v is not None and close_v > 0.0:
-                closes_by_id.setdefault(int(iid_raw), {})[td_raw] = close_v
-
-    @staticmethod
-    def _carry_forward_close(
-        ordered_points: Sequence[tuple[date, float]],
-        target_d: date,
-    ) -> float | None:
-        latest_close: float | None = None
-        for td, close_v in ordered_points:
-            if td <= target_d:
-                latest_close = close_v
-            else:
-                break
-        return latest_close
-
     def _load_close_prices_on_dates(
         self,
         *,
@@ -778,49 +747,21 @@ class TodaySummaryQueryService:
         }
         if not instrument_ids or not target_dates:
             return prices_by_date
-        min_d = min(target_dates)
-        max_d = max(target_dates)
-        recent_start = shift_date_clamped(min_d, -_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
-        closes_by_id: dict[int, dict[date, float]] = {}
-
-        for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
-            self._ingest_close_frame(
-                self._lake.query(
-                    dataset_key,
-                    clock=clock,
-                    start_date=recent_start,
-                    end_date=max_d,
-                    instrument_ids=instrument_ids,
-                    include_quarantined=True,
-                ),
-                closes_by_id,
+        val_series = load_calendar_close_series(
+            self._lake,
+            self._reference_store,
+            clock=clock,
+            start_date=min(target_dates),
+            end_date=max(target_dates),
+            instrument_ids=instrument_ids,
+        )
+        for target_d in target_dates:
+            res = val_series.prices_on(
+                target_d,
+                instrument_ids=instrument_ids,
+                include_reference=False,
             )
-
-        missing_for_min = [
-            iid
-            for iid in instrument_ids
-            if not any(td <= min_d for td in closes_by_id.get(iid, ()))
-        ]
-        if missing_for_min:
-            for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
-                self._ingest_close_frame(
-                    self._lake.query(
-                        dataset_key,
-                        clock=clock,
-                        end_date=max_d,
-                        instrument_ids=missing_for_min,
-                        include_quarantined=True,
-                    ),
-                    closes_by_id,
-                )
-
-        for iid, day_map in closes_by_id.items():
-            ordered = sorted(day_map.items())
-            inst_id = InstrumentId(iid)
-            for target_d in target_dates:
-                latest_close = self._carry_forward_close(ordered, target_d)
-                if latest_close is not None:
-                    prices_by_date[target_d][inst_id] = _to_decimal_price(latest_close)
+            prices_by_date[target_d] = res.priced_map
         return prices_by_date
 
     def _build_account_pnl(

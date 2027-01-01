@@ -79,6 +79,11 @@ describe("ScreenerPage Stage N3B — Dual-Temporal Separation, RankCrossingPlot 
 		expect(items[1]).toHaveTextContent("买入 200 股");
 		expect(items[1]).toHaveTextContent("依据 2026-10-14 收盘");
 		expect(items[1]).toHaveTextContent("最早执行 2026-10-15");
+		expect(inspector.getByText("已有计划按原依据日独立核对，与本次选股候选观察互不覆盖。")).toBeInTheDocument();
+		const jumpLinks = inspector.getAllByRole("link", { name: "去核对计划 →" });
+		expect(jumpLinks).toHaveLength(2);
+		expect(jumpLinks[0]).toHaveAttribute("href", expect.stringContaining("plan_id=first"));
+		expect(jumpLinks[0]).toHaveAttribute("href", expect.stringContaining("plan_version=2"));
 	});
 
 	it("历史切到盘前撤下收盘后才可见的计划，读取失败不能当作零笔", async () => {

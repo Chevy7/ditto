@@ -109,6 +109,8 @@ def _to_risk_profile_response(
                 proc=ev.proc,
                 vol=ev.vol,
                 amount=ev.amount,
+                event_key=ev.event_key,
+                disclosure_status=ev.disclosure_status,
             )
             for ev in view.repurchase_events
         ],

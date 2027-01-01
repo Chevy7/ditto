@@ -1238,6 +1238,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "沪深300ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="broad_equity",
                 settlement_cycle=1,
                 price_limit_rate=0.10,
@@ -1250,6 +1251,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "纳指ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
                 price_limit_rate=0.10,
@@ -1262,6 +1264,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "未报价",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="broad_equity",
             ),
             InstrumentMasterRow(
@@ -1271,6 +1274,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "仅旧报价国债ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
             ),
             InstrumentMasterRow(
                 200003,
@@ -1279,6 +1283,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "黄金ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="gold_commodity",
                 settlement_cycle=0,
                 price_limit_rate=0.10,
@@ -1402,6 +1407,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 f"同收益{i}",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="broad_equity",
             )
             for i in range(200004, 200011)
@@ -1426,32 +1432,47 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             clock=QueryClock.post_close(last_day), overview=True
         )
     assert [g.count for g in overview.groups] == [g.count for g in rot.groups]
-    assert next(g.count for g in overview.groups if g.asset_class_group == "bond") == 1
+    assert next(g.count for g in overview.groups if g.asset_class_group == "bond") == 0
     assert overview.lake_generation_id == rot.lake_generation_id
     all_items = [item for grp in rot.groups for item in grp.items]
+    # 7 tied leaders (200001 + 200004..200009), 200002 (1d), 200003 (quarantined);
+    # 200010/200014 (missing quote) and 200015 (category_unverified) are excluded.
+    assert rot.raw_candidate_count == 12
+    assert rot.category_eligible_count == 11
+    assert rot.target_date_eligible_count == 9
+    assert rot.raw_candidate_count == rot.target_date_eligible_count + sum(
+        rot.exclusion_counts.values()
+    )
+    assert rot.exclusion_counts["category_unverified"] == 1
+    assert rot.exclusion_counts["missing_quote"] == 2
+    assert len(all_items) == 9
+    assert rot.data_available is True
+    assert sum(group.count for group in rot.groups) == 9
+    assert rot.current_quote_count == overview.current_quote_count == 9
     top_items = sorted(
-        all_items,
-        key=lambda it: it.return_20d if it.return_20d is not None else -math.inf,
-        reverse=True,
+        (it for it in all_items if it.adj_status == "OK" and it.return_20d is not None),
+        key=lambda it: (
+            -(it.return_20d if it.return_20d is not None else -math.inf),
+            -(it.slope_r2_20d if it.slope_r2_20d is not None else -math.inf),
+            -(it.amount if it.amount is not None else -1.0),
+            it.ticker,
+        ),
     )[:6]
     winners = [it for group in overview.groups for it in group.items]
     assert {it.instrument_id: it for it in winners} == {
         it.instrument_id: it for it in top_items
     }
+    # Deterministic ticker tie-break puts 510004.SH..510009.SH before 510300.SH.
     assert [it.instrument_id for it in winners] == [
-        200001,
         200004,
         200005,
         200006,
         200007,
         200008,
+        200009,
     ]
-    assert len(all_items) == 12
-    assert rot.data_available is True
-    assert sum(group.count for group in rot.groups) == 12
-    assert rot.current_quote_count == overview.current_quote_count == 9
-    # Seven tied leaders are eligible. Stale quotes, missing quotes and the
-    # two lower-ranked ETFs count in their groups without building metrics.
+    # Seven tied leaders are eligible. Stale/missing/unverified rows count in
+    # exclusion breakdowns without building full rotation metrics.
     assessed = [call.kwargs["instrument_id"] for call in metrics.call_args_list]
     assert set(assessed) <= {200001, *range(200004, 200010)}
     assert len(assessed) <= 7 + len(winners)
@@ -1886,14 +1907,58 @@ def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
     summary = svc.get_summary(clock=QueryClock.post_close(d2), account_id="acct-susp")
     pnl = summary.account_pnl
     assert pnl is not None
-    assert pnl.valuation_complete is True
-    assert pnl.reconciles is True
-    assert pnl.missing_price_instruments == ()
-    # Prev (d1): 1000 cash + 100*14 + 100*30 = 5400
-    # Curr (d2): 1000 cash + 100*15 + 100*30 = 5500 -> +100 daily holding P&L!
-    assert pnl.prev_equity == Decimal("5400.00")
-    assert pnl.curr_equity == Decimal("5500.00")
-    assert pnl.gross_holding_pnl == Decimal("100.00")
+    # local-240 R01 / D01: open trading days exclude SUSPECT_JUMP rows and
+    # require explicit suspension valuation rows instead of silent carry-forward.
+    assert pnl.valuation_complete is False
+    assert pnl.reconciles is False
+    assert pnl.missing_price_instruments == (100001, 100002)
+
+    # Adding explicit suspension valuation rows for 100002 (and a normal bar for 100001)
+    # makes calendar-aware valuation complete again.
+    writer.write_partition(
+        "eq_bar_daily",
+        pl.DataFrame(
+            [
+                _eq_row(100001, d0, "000001.SZ", 14.0, 14.0),
+                _eq_row(100002, d0, "600519.SH", 30.0, 30.0),
+                _eq_row(100003, d0, "000002.SZ", 10.0, 10.0),
+                _eq_row(100001, d1, "000001.SZ", 14.0, 14.0),
+                _eq_row(
+                    100002,
+                    d1,
+                    "600519.SH",
+                    30.0,
+                    30.0,
+                    volume=0.0,
+                    is_suspended=True,
+                ),
+                _eq_row(100003, d1, "000002.SZ", 10.0, 10.0),
+                _eq_row(100001, d2, "000001.SZ", 15.0, 14.0),
+                _eq_row(
+                    100002,
+                    d2,
+                    "600519.SH",
+                    30.0,
+                    30.0,
+                    volume=0.0,
+                    is_suspended=True,
+                ),
+                _eq_row(100003, d2, "000002.SZ", 10.2, 10.0),
+            ]
+        ),
+        partition_key="2026",
+    )
+    summary_ok = svc.get_summary(
+        clock=QueryClock.post_close(d2), account_id="acct-susp"
+    )
+    pnl_ok = summary_ok.account_pnl
+    assert pnl_ok is not None
+    assert pnl_ok.valuation_complete is True
+    assert pnl_ok.reconciles is True
+    assert pnl_ok.missing_price_instruments == ()
+    assert pnl_ok.prev_equity == Decimal("5400.00")
+    assert pnl_ok.curr_equity == Decimal("5500.00")
+    assert pnl_ok.gross_holding_pnl == Decimal("100.00")
 
 
 @pytest.mark.unit
@@ -2154,6 +2219,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
                 "混合复权测试ETF",
                 "etf",
                 "SSE",
+                list_date=date(2020, 1, 1),
                 etf_category="broad_equity",
             ),
         ]
@@ -2366,8 +2432,16 @@ def test_alfred_future_obs_date_and_etf_rotation_dual_phase_pit_sentinels(
     )
     pre_rot = svc.get_etf_rotation(clock=QueryClock.pre_open(date(2026, 6, 3)))
     post_rot = svc.get_etf_rotation(clock=QueryClock.post_close(date(2026, 6, 3)))
-    assert svc.get_etf_rotation(clock=pre_rot.clock, overview=True) == pre_rot
-    assert svc.get_etf_rotation(clock=post_rot.clock, overview=True) == post_rot
+    pre_ov = svc.get_etf_rotation(clock=pre_rot.clock, overview=True)
+    post_ov = svc.get_etf_rotation(clock=post_rot.clock, overview=True)
+    # 1d-only rows stay in full eligible pool & change_rate denominator,
+    # NOT in 20d overview top-6 ranking.
+    assert pre_ov.groups[0].count == pre_rot.groups[0].count == 1
+    assert pre_ov.ranked_count == 0
+    assert pre_rot.metric_eligible_counts["change_rate"] == 1
+    assert pre_rot.metric_eligible_counts["return_20d"] == 0
+    assert post_ov.groups[0].count == post_rot.groups[0].count == 1
+    assert post_ov.ranked_count == 0
     assert pre_rot.trade_date == date(2026, 6, 2)
     assert post_rot.trade_date == date(2026, 6, 3)
     pre_item = next(

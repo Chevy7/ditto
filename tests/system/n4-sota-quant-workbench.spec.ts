@@ -171,6 +171,7 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		});
 		await expect(page.getByText("N4 同花顺副账户", { exact: true }).first()).toBeVisible();
 
+		await page.getByTestId("manual-account-actions-menu").click();
 		await page.getByTestId("open-manual-statement-import-drawer").click();
 		const importRegion = page.getByRole("region", { name: "对账单流水导入" });
 		await importRegion.getByTestId("statement-parser-format").selectOption("tonghuashun");

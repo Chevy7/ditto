@@ -18,7 +18,7 @@ export interface FundamentalIndicatorsOptions {
 
 // The chart and NAV endpoints otherwise default to the latest close in storage.
 // The next morning can see newly published NAV even though the last bar is unchanged.
-function instrumentReadClock(
+export function instrumentReadClock(
 	clock: QueryClockKey,
 	observeDate?: string,
 ): { readonly asOfDate: string; readonly phase: QueryClockPhase } | undefined {

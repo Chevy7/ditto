@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
 
 import numpy as np
@@ -190,6 +191,46 @@ class TestVectorizedEngineMicrostructure:
         )
         assert res_large.cost_drag_rate > res_small.cost_drag_rate
         assert res_large.total_return < res_small.total_return
+
+    def test_mid_window_listing_nan_prices_keep_cost_drag_and_nav_finite(self) -> None:
+        """Mid-window newly listed columns with NaN prices must never yield NaN fees."""
+        panel, signals = _make_panel(t_len=24, n_len=3, seed=7)
+        open_p = panel.open.copy()
+        close_p = panel.close.copy()
+        vwap_p = panel.vwap.copy()
+        adv_p = panel.adv_20d.copy()
+        open_p[:12, 2] = np.nan
+        close_p[:12, 2] = np.nan
+        vwap_p[:12, 2] = np.nan
+        adv_p[:12, 2] = np.nan
+        mid_list_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=open_p,
+            close=close_p,
+            vwap=vwap_p,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=panel.is_one_word_limit,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=adv_p,
+            volatility_20d=panel.volatility_20d,
+        )
+        res = VectorizedBacktestEngine().run(
+            mid_list_panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                initial_cash=500_000.0,
+                rebalance_freq="weekly",
+                top_k=2,
+                lot_size=100,
+                price_mode="next_open",
+            ),
+        )
+        assert math.isfinite(res.total_fees)
+        assert math.isfinite(res.total_slippage)
+        assert math.isfinite(res.cost_drag_rate)
+        assert all(math.isfinite(v) and v > 0 for v in res.nav)
 
     def test_adv_participation_cap_truncates_oversized_orders(self) -> None:
         panel, signals = _make_panel(t_len=15, n_len=4)

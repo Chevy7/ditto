@@ -77,6 +77,7 @@ export interface SignalPlanExecutionPanelProps {
 	readonly awaitingFacts?: boolean;
 	readonly manualLedgerEvents?: readonly ManualAccountEvent[] | undefined;
 	readonly ledgerCash?: { readonly day: string; readonly availableCents: bigint } | null;
+	readonly onDraftSharesChange?: ((shares: number | null) => void) | undefined;
 	readonly onOpenVeto: () => void;
 	readonly onOpen1RResize: () => void;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
@@ -130,6 +131,7 @@ export function SignalPlanExecutionPanel({
 	ledgerCash,
 	onOpenVeto,
 	onOpen1RResize,
+	onDraftSharesChange,
 	onFeedback: publishFeedback,
 }: SignalPlanExecutionPanelProps) {
 	// The page keys this panel by account, signal and date. Mutation callbacks can outlive it.
@@ -391,6 +393,11 @@ export function SignalPlanExecutionPanel({
 			: canEnterFill
 				? draftSharesNum
 				: 0;
+	useEffect(() => {
+		onDraftSharesChange?.(
+			!hasConfirmedPending && !quantityError && trialShares !== null && trialShares > 0 ? trialShares : null,
+		);
+	}, [onDraftSharesChange, hasConfirmedPending, quantityError, trialShares]);
 	const validNewBuy =
 		trialShares !== null && trialShares > 0 && floorSharesToLot(trialShares, minBuyQty, buyStepQty) === trialShares;
 
@@ -1036,24 +1043,51 @@ export function SignalPlanExecutionPanel({
 				</div>
 			)}
 			{blocked && (
-				<div role="alert" className="text-sm text-(--status-danger-fg)">
-					计划已冲突，未重发。本页输入 {conflict.input}。
-					<Button
-						type="button"
-						size="xs"
-						variant="secondary"
-						onClick={async () => {
-							await queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }, { throwOnError: true }).then(
-								() => {
+				<div
+					role="alert"
+					data-testid="signal-plan-ledger-conflict"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-2.5 py-1.5 text-sm text-(--status-danger-fg)"
+				>
+					<span>
+						账本或计划已冲突（{accountName || accountId} ·{" "}
+						{plan ? `${plan.plan_id} v${plan.plan_version}` : signal.signal_id}
+						），未写入动作。本页输入：{conflict.input}。
+					</span>
+					<span className="flex flex-wrap items-center gap-2">
+						{accountId &&
+							(router ? (
+								<Link
+									to="/portfolio/accounts"
+									search={{ tab: "manual", account_id: accountId, session_id: undefined }}
+									className="text-(--text-link) underline underline-offset-2"
+								>
+									查看新账
+								</Link>
+							) : (
+								<a
+									href={`/portfolio/accounts?tab=manual&account_id=${encodeURIComponent(accountId)}`}
+									className="text-(--text-link) underline underline-offset-2"
+								>
+									查看新账
+								</a>
+							))}
+						<Button
+							type="button"
+							size="xs"
+							variant="secondary"
+							onClick={async () => {
+								try {
+									await invalidateAll();
 									setConflict(null);
-									onFeedback({ kind: "ok", text: "计划已重读，请按最新股数与成交时刻核对。原操作未重发。" });
-								},
-								(err: unknown) => onFeedback({ kind: "error", text: `重读失败，${describeApiError(err)}` }),
-							);
-						}}
-					>
-						重新核对计划
-					</Button>
+									onFeedback({ kind: "ok", text: "已重读账本、计划与风险数据。请先核对并生成新预览，原操作未重发。" });
+								} catch (err: unknown) {
+									onFeedback({ kind: "error", text: `重读失败，${describeApiError(err)}` });
+								}
+							}}
+						>
+							重新核对计划
+						</Button>
+					</span>
 				</div>
 			)}
 			{draftWarning && (
@@ -1071,6 +1105,9 @@ export function SignalPlanExecutionPanel({
 				plannedShares={plannedShares}
 				bookedShares={bookedShares}
 				confirmedPendingShares={confirmedPendingShares}
+				draftShares={
+					!hasConfirmedPending && !quantityError && trialShares !== null && trialShares > 0 ? trialShares : 0
+				}
 				locked={signal.is_vetoed || plan?.status === "vetoed"}
 				stoppedShares={plan?.stopped_remaining_shares ?? 0}
 			/>
@@ -1316,28 +1353,40 @@ export function SignalPlanExecutionPanel({
 				</div>
 			)}
 			{comparisonMatrix && (
-				<div className="space-y-1.5 border-b border-(--border-subtle) pb-1">
+				<div className="space-y-0.5 border-b border-(--border-subtle) pb-0.5">
+					<p
+						className="truncate text-xs text-(--text-secondary)"
+						title={
+							ledgerCash
+								? `共同起点现金 ${formatCash(ledgerCash.availableCents)}（${ledgerCash.day} 账本可用）· 仅本笔与整笔互斥，不可相加`
+								: "仅本笔与整笔采用同一现金起点，互斥且不可相加"
+						}
+					>
+						{ledgerCash
+							? `起点现金 ${formatCash(ledgerCash.availableCents)}（${ledgerCash.day}）· 单笔与整笔互斥`
+							: "单笔与整笔共用现金起点，互斥不可相加"}
+					</p>
 					<div className="overflow-x-auto">
 						<table className="w-full border-collapse font-tabular text-sm [&_td]:py-0.5 [&_th]:py-0.5">
 							<thead>
 								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
-									<th className="py-1 pr-2 text-left font-normal">核对项</th>
-									<th className="px-1.5 py-1 font-normal">原计划</th>
+									<th className="pr-2 text-left font-normal">核对项</th>
+									<th className="px-1.5 font-normal">原计划</th>
 
-									<th className="px-1.5 py-1 font-medium text-(--text-primary)">
+									<th className="px-1.5 font-medium text-(--text-primary)">
 										{hasConfirmedPending ? "成交待登记" : "当前试算"}
 									</th>
-									<th className="px-1.5 py-1 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
+									<th className="px-1.5 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--border-subtle)/60">
 								{comparisonMatrix.rows.map((row) => (
 									<tr key={row.label} className="text-right">
-										<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
-										<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
+										<td className="pr-2 text-left text-(--text-secondary)">{row.label}</td>
+										<td className="px-1.5 text-(--text-tertiary)">{row.original}</td>
 
-										<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
-										<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
+										<td className="px-1.5 font-medium text-(--text-primary)">{row.currentTrial}</td>
+										<td className="px-1.5 text-(--text-secondary)">{row.vsOriginal}</td>
 									</tr>
 								))}
 							</tbody>
@@ -1391,7 +1440,7 @@ export function SignalPlanExecutionPanel({
 			{/* Muscle-Memory Keyboard Flow Strip:
 			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
 			    Zero stray focusable elements inserted between these three controls! */}
-			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1">
+			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) px-2 py-1.5 space-y-1">
 				{showBooking && (
 					<div id="booking-target" className="flex flex-wrap items-baseline justify-between gap-x-2 font-tabular">
 						<strong className="wrap-anywhere">

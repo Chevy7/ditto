@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export interface HoldingDecayBarItem {
 	readonly key: string;
@@ -25,13 +25,11 @@ export interface HoldingDecayZeroBarsProps {
 	readonly testId?: string | undefined;
 }
 
-const CHART_WIDTH = 420;
-const CHART_HEIGHT = 176;
-const PAD_LEFT = 22;
-const PAD_RIGHT = 22;
-const PAD_TOP = 36;
-const PAD_BOTTOM = 42;
-const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+const DEFAULT_CHART_WIDTH = 420;
+const PLOT_HEIGHT = 48;
+const PAD_LEFT = 24;
+const PAD_RIGHT = 24;
+const PAD_BOTTOM = 38;
 
 function resolveFillToken(item: HoldingDecayBarItem): string {
 	if (item.emphasis === "warn") return "var(--status-warn-fg)";
@@ -44,7 +42,8 @@ function resolveFillToken(item: HoldingDecayBarItem): string {
  * - All bars anchor strictly to the same horizontal zero baseline (`zeroY`)
  * - Bar heights scale strictly proportionally to signed values
  * - Value labels sit strictly outside bar rects (above positive bars, below negative bars)
- * - Optional difference bracket highlights Q4/Q5 inversion gap without overlapping bars
+ * - 1:1 ResizeObserver viewBox guarantees every SVG <text fontSize={12}> renders >= 12 CSS px
+ * - Dual-negative difference bracket anchors safely above zero line without overlapping bars/labels
  */
 export function HoldingDecayZeroBars({
 	title,
@@ -56,17 +55,40 @@ export function HoldingDecayZeroBars({
 	testId = "holding-decay-zero-bars",
 }: HoldingDecayZeroBarsProps) {
 	const headingId = useId();
+	const containerRef = useRef<HTMLElement | null>(null);
+	const [chartWidth, setChartWidth] = useState(DEFAULT_CHART_WIDTH);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.getBoundingClientRect().width;
+			// Subtract horizontal padding (~20px) so the SVG coordinate space matches rendered CSS px 1:1.
+			if (w > 120) setChartWidth(Math.max(240, Math.round(w - 20)));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
+	const hasBracket = differenceBracket !== null;
+	const padTop = hasBracket ? 38 : 22;
+	const chartHeight = padTop + PLOT_HEIGHT + PAD_BOTTOM;
+
 	const maxPos = Math.max(0, ...items.map((item) => (item.value > 0 ? item.value : 0)));
 	const maxNeg = Math.max(0, ...items.map((item) => (item.value < 0 ? Math.abs(item.value) : 0)));
 	const span = Math.max(0.001, maxPos + maxNeg);
-	const zeroY = PAD_TOP + (maxPos / span) * PLOT_HEIGHT;
+	const zeroY = padTop + (maxPos / span) * PLOT_HEIGHT;
 
-	const slotWidth = (CHART_WIDTH - PAD_LEFT - PAD_RIGHT) / Math.max(items.length, 1);
-	const barWidth = Math.min(44, slotWidth * 0.56);
+	const slotWidth = (chartWidth - PAD_LEFT - PAD_RIGHT) / Math.max(items.length, 1);
+	const barWidth = Math.min(48, Math.max(18, slotWidth * 0.56));
 
 	const geomByKey = new Map<
 		string,
 		{
+			readonly value: number;
 			readonly centerX: number;
 			readonly barX: number;
 			readonly barY: number;
@@ -82,9 +104,10 @@ export function HoldingDecayZeroBars({
 		const barHeight = Math.max(2, rawHeight);
 		const isPositive = item.value >= 0;
 		const barY = isPositive ? zeroY - barHeight : zeroY;
-		// Place value labels strictly outside the bar height region so they never obscure height
+		// Place value labels strictly outside the bar height region so they never obscure height or collide with x-axis labels
 		const labelY = isPositive ? barY - 6 : barY + barHeight + 13;
 		const geom = {
+			value: item.value,
 			centerX,
 			barX: centerX - barWidth / 2,
 			barY,
@@ -97,10 +120,25 @@ export function HoldingDecayZeroBars({
 
 	const bracketFrom = differenceBracket ? geomByKey.get(differenceBracket.fromKey) : undefined;
 	const bracketTo = differenceBracket ? geomByKey.get(differenceBracket.toKey) : undefined;
-	const bracketY = bracketFrom && bracketTo ? Math.max(12, Math.min(bracketFrom.barY, bracketTo.barY) - 18) : 14;
+	const bothNegative =
+		bracketFrom !== undefined && bracketTo !== undefined && bracketFrom.value < 0 && bracketTo.value < 0;
+	// For dual-negative bars (e.g. Q4/Q5 both below 0), place bracket strictly above the zero baseline
+	// so it never collides with downward bars or value labels sitting beneath the bars.
+	const bracketY =
+		bracketFrom && bracketTo
+			? bothNegative
+				? Math.max(22, zeroY - 12)
+				: Math.max(22, Math.min(bracketFrom.barY, bracketTo.barY) - 22)
+			: 22;
+	const bracketLabelY = Math.max(13, bracketY - 6);
+	const bracketLabelX =
+		bracketFrom && bracketTo
+			? Math.max(76, Math.min(chartWidth - 76, (bracketFrom.centerX + bracketTo.centerX) / 2))
+			: chartWidth / 2;
 
 	return (
 		<section
+			ref={containerRef}
 			aria-labelledby={headingId}
 			data-testid={testId}
 			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1.5"
@@ -116,10 +154,12 @@ export function HoldingDecayZeroBars({
 				<p className="py-4 text-center text-xs text-(--text-tertiary)">暂无可绘制的衰减样本。</p>
 			) : (
 				<svg
-					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+					viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+					width="100%"
+					height={chartHeight}
 					role={onSelect ? "group" : "img"}
 					aria-label={`${title}（共用零基线比例柱图）`}
-					className="h-28 w-full"
+					className="block w-full"
 				>
 					<title>{title}</title>
 
@@ -127,7 +167,7 @@ export function HoldingDecayZeroBars({
 					<line
 						data-testid="holding-decay-zero-line"
 						x1={PAD_LEFT}
-						x2={CHART_WIDTH - PAD_RIGHT}
+						x2={chartWidth - PAD_RIGHT}
 						y1={zeroY}
 						y2={zeroY}
 						stroke="var(--chart-zero-line)"
@@ -136,16 +176,16 @@ export function HoldingDecayZeroBars({
 
 					{/* Optional Q4/Q5 difference bracket */}
 					{differenceBracket && bracketFrom && bracketTo && (
-						<g data-testid="holding-decay-bracket">
+						<g data-testid="holding-decay-bracket" data-placement={bothNegative ? "above-zero" : "above-bars"}>
 							<path
-								d={`M ${bracketFrom.centerX} ${bracketY + 5} L ${bracketFrom.centerX} ${bracketY} L ${bracketTo.centerX} ${bracketY} L ${bracketTo.centerX} ${bracketY + 5}`}
+								d={`M ${bracketFrom.centerX} ${bracketY + 6} L ${bracketFrom.centerX} ${bracketY} L ${bracketTo.centerX} ${bracketY} L ${bracketTo.centerX} ${bracketY + 6}`}
 								fill="none"
 								stroke="var(--status-warn-fg)"
 								strokeWidth={1.25}
 							/>
 							<text
-								x={(bracketFrom.centerX + bracketTo.centerX) / 2}
-								y={Math.max(12, bracketY - 3)}
+								x={bracketLabelX}
+								y={bracketLabelY}
 								textAnchor="middle"
 								fill="var(--status-warn-fg)"
 								fontSize={12}
@@ -186,7 +226,7 @@ export function HoldingDecayZeroBars({
 								</text>
 								<text
 									x={centerX}
-									y={CHART_HEIGHT - 14}
+									y={chartHeight - 6}
 									textAnchor="middle"
 									fill={isActive ? "var(--text-primary)" : "var(--text-secondary)"}
 									fontSize={12}
@@ -196,7 +236,7 @@ export function HoldingDecayZeroBars({
 									{item.label}
 								</text>
 								{onSelect && (
-									<foreignObject x={slotX} y={0} width={slotWidth} height={CHART_HEIGHT}>
+									<foreignObject x={slotX} y={0} width={slotWidth} height={chartHeight}>
 										<button
 											type="button"
 											data-testid={`holding-decay-hit-${item.key}`}

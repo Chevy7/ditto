@@ -59,10 +59,15 @@ export function computeHistogramBins(values: readonly number[], thresholds = 18)
 	const lo = min(finite) ?? -0.05;
 	const hi = max(finite) ?? 0.05;
 	const domain: [number, number] = lo === hi ? [lo - 0.01, hi + 0.01] : [lo, hi];
-	const generator = bin<number, number>().domain(domain).thresholds(thresholds);
-	return generator(finite).map((bucket) => {
-		const x0 = bucket.x0 ?? domain[0];
-		const x1 = bucket.x1 ?? domain[1];
+	const count = Math.max(1, Math.round(thresholds));
+	const step = (domain[1] - domain[0]) / count;
+	// Pass explicit internal cutoffs so `d3.bin` returns strictly `count` equal-width buckets
+	// instead of snapping to a heuristic tick count via `d3.ticks`.
+	const cutoffs = Array.from({ length: count - 1 }, (_, i) => domain[0] + step * (i + 1));
+	const generator = bin<number, number>().domain(domain).thresholds(cutoffs);
+	return generator(finite).map((bucket, idx) => {
+		const x0 = idx === 0 ? domain[0] : (cutoffs[idx - 1] ?? bucket.x0 ?? domain[0]);
+		const x1 = idx === count - 1 ? domain[1] : (cutoffs[idx] ?? bucket.x1 ?? domain[1]);
 		return {
 			x0,
 			x1,

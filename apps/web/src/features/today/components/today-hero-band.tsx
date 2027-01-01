@@ -8,6 +8,7 @@ import type { TodaySignalQueue } from "../model/today-signal-queue";
 export interface TodayHeroBandProps {
 	readonly accountAction: "create" | "check" | null;
 	readonly accountPnl: TodayAccountPnlViewModel | null;
+	readonly activeClockDate?: string | null | undefined;
 	readonly csi300ChangeRate: number | null;
 	readonly onOpenQueue: () => void;
 	readonly queue: TodaySignalQueue;
@@ -19,9 +20,13 @@ export interface TodayHeroBandProps {
 	readonly onToggleReconcile: () => void;
 }
 
+function formatShortMmDd(isoDate: string): string {
+	return isoDate.length >= 10 ? isoDate.slice(5, 10) : isoDate;
+}
+
 /**
  * V15 102px 4-Cell Hairline Primary Figure Band (`1.25fr 1.15fr 1fr 0.7fr`):
- * Cell 1: Today Holding P&L (`34px .ditto-figure` with `.num-currency` & `.num-decimal`)
+ * Cell 1: Date-attributed Holding P&L (`34px .ditto-figure` with `.num-currency` & `.num-decimal`)
  * Cell 2: Account Total Equity (`25px .ditto-figure-md`)
  * Cell 3: Portfolio Risk & Alert Summary (`25px .ditto-figure-md`)
  * Cell 4: Direct links to Pending Signals & Cash Reconciliation
@@ -29,6 +34,7 @@ export interface TodayHeroBandProps {
 export function TodayHeroBand({
 	accountPnl,
 	accountAction,
+	activeClockDate = null,
 	csi300ChangeRate,
 	onOpenQueue,
 	queue,
@@ -72,9 +78,12 @@ export function TodayHeroBand({
 			</HairlineBand>
 		);
 	}
-	const pnlReturnRate = vm.prevEquity > 0 ? vm.dailyHoldingPnlAfterFees / vm.prevEquity : null;
+	const pnlReturnRate = vm.valuationComplete && vm.prevEquity > 0 ? vm.dailyHoldingPnlAfterFees / vm.prevEquity : null;
 	const ledgerTab = vm.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
 	const heroPnlParts = splitCurrencyParts(vm.dailyHoldingPnlAfterFees, { signed: true, digits: 2 });
+	const mmdd = formatShortMmDd(vm.asOf);
+	const isSameDayAsClock = activeClockDate != null && activeClockDate !== "" && vm.asOf === activeClockDate;
+	const pnlHeading = isSameDayAsClock ? `${mmdd} 收盘 · 今日持仓损益（费后）` : `${mmdd} 收盘 · 当日持仓损益（费后）`;
 
 	return (
 		<HairlineBand
@@ -85,7 +94,7 @@ export function TodayHeroBand({
 			<HairlineBandCell
 				label={
 					<span className="inline-flex items-center gap-1.5">
-						<span>今日估算浮动盈亏</span>
+						<span>{pnlHeading}</span>
 						<span className="text-(--text-secondary)">· {vm.accountName}</span>
 					</span>
 				}
@@ -102,23 +111,35 @@ export function TodayHeroBand({
 			>
 				<div className="space-y-1">
 					<div className="flex flex-wrap items-baseline gap-2.5">
-						<div
-							data-testid="today-account-pnl-primary"
-							className={`ditto-figure ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
-						>
-							<span className="sr-only">当日扣费后持仓损益</span>
-							<span className="num-currency">¥</span>
-							{heroPnlParts.sign}
-							{heroPnlParts.integer}
-							<span className="num-decimal">{heroPnlParts.decimal}</span>
-							<span className="ml-1 font-sans text-sm font-normal tracking-normal text-(--text-tertiary)">元</span>
-						</div>
+						{vm.valuationComplete ? (
+							<div
+								data-testid="today-account-pnl-primary"
+								className={`ditto-figure ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
+							>
+								<span className="sr-only">{mmdd} 扣费后持仓损益</span>
+								<span className="num-currency">¥</span>
+								{heroPnlParts.sign}
+								{heroPnlParts.integer}
+								<span className="num-decimal">{heroPnlParts.decimal}</span>
+								<span className="ml-1 font-sans text-sm font-normal tracking-normal text-(--text-tertiary)">元</span>
+							</div>
+						) : (
+							<div data-testid="today-account-pnl-primary" className="ditto-figure text-(--text-warning)">
+								待核
+								<span className="ml-2 font-sans text-sm font-normal tracking-normal text-(--text-secondary)">
+									缺 {vm.missingPriceInstruments.length} 只收盘价
+								</span>
+							</div>
+						)}
 						{pnlReturnRate !== null && (
 							<span className={`font-tabular text-sm font-semibold ${pctDirectionClass(pnlReturnRate)}`}>
 								{formatSignedPct(pnlReturnRate)}
 							</span>
 						)}
 					</div>
+					{liveQuotesActive && (
+						<p className="text-xs text-(--text-tertiary)">含盘中参考价估算；收盘复盘按已结算收盘价计</p>
+					)}
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-(--text-tertiary)">
 						<span>
 							基准{" "}

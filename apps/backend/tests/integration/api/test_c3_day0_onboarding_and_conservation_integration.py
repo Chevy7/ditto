@@ -662,14 +662,39 @@ def test_c3_onboarding_http_routes_roundtrip(tmp_path: Path) -> None:
         clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
         symbol_resolver=_resolve,
     )
+    from datetime import timedelta
     from types import SimpleNamespace
 
+    from ditto_application.queries.published_valuation import CloseQuoteRow
+    from ditto_data.reference.store import ReferenceStore
+    from ditto_kernel.reference import InstrumentMasterRow
+
+    ref_store = ReferenceStore(tmp_path / "state")
+    ref_store.upsert_trading_calendar(
+        "SSE",
+        [
+            (day, day.weekday() < 5)
+            for i in range(25)
+            if (day := date(2026, 12, 1) + timedelta(days=i))
+        ],
+    )
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                vendor_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+            )
+        ]
+    )
     trust_query = AccountTrustQueryService(
         journal=journal,
         lake_query=cast(Any, SimpleNamespace(latest_generation_id=lambda: 1)),
-        reference_store=cast(
-            Any, SimpleNamespace(list_trading_days=lambda *_args, **_kw: ())
-        ),
+        reference_store=ref_store,
     )
 
     class _Provider(Provider):
@@ -741,8 +766,33 @@ def test_c3_onboarding_http_routes_roundtrip(tmp_path: Path) -> None:
             assert replay_resp.json()["data"]["replayed"] is True
 
             with patch(
-                "ditto_application.queries.dividend_actions._load_raw_closes_by_date",
+                "ditto_application.queries.published_valuation._load_quote_rows",
                 return_value={},
+            ):
+                perf_missing = client.get(
+                    "/api/v1/portfolio/accounts/manual-http-day0/performance-summary",
+                    params={"end_date": "2026-12-16", "phase": "POST_CLOSE"},
+                )
+            assert perf_missing.status_code == 200, perf_missing.text
+            assert perf_missing.json()["data"]["conservation"]["is_reconciled"] is False
+            assert perf_missing.json()["data"]["cash_reconciled"] is True
+
+            with patch(
+                "ditto_application.queries.published_valuation._load_quote_rows",
+                return_value={
+                    1: (
+                        CloseQuoteRow(
+                            trade_date=date(2026, 12, 15),
+                            close=Decimal("10.00"),
+                            suspended=False,
+                        ),
+                        CloseQuoteRow(
+                            trade_date=date(2026, 12, 16),
+                            close=Decimal("10.00"),
+                            suspended=False,
+                        ),
+                    )
+                },
             ):
                 perf_resp = client.get(
                     "/api/v1/portfolio/accounts/manual-http-day0/performance-summary",

@@ -3,6 +3,7 @@ import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { returnThroughHistory } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { shortIdentity } from "@/lib/short-identity";
@@ -57,6 +58,7 @@ export interface InstrumentChartStatusBannersProps {
 	readonly intradayError: unknown;
 	readonly onRetryIntraday: () => void;
 	readonly usingIntraday: boolean;
+	readonly onReturnOrigin?: (() => void) | undefined;
 }
 
 export function InstrumentChartStatusBanners({
@@ -81,7 +83,17 @@ export function InstrumentChartStatusBanners({
 	intradayError,
 	onRetryIntraday,
 	usingIntraday,
+	onReturnOrigin,
 }: InstrumentChartStatusBannersProps) {
+	const handleReturnOrigin = () => {
+		if (onReturnOrigin) {
+			onReturnOrigin();
+			return;
+		}
+		if (!returnThroughHistory()) {
+			window.history.back();
+		}
+	};
 	// 下钻状态条挂载即滚入最近滚动祖先（block:"nearest"）：已完整可见时是
 	// no-op；跨界（任意边缘）时最小滚动到完整可见——落地瞬间不呈现半裁形态。
 	const drillBannerRef = useRef<HTMLDivElement | null>(null);
@@ -99,20 +111,14 @@ export function InstrumentChartStatusBanners({
 	const stale = queryData?.stale_reason != null;
 	const missingSessions = queryData?.missing_sessions ?? [];
 	const partial = queryData?.bars.some((bar) => bar.partial) ?? false;
+	const showPartialBadge = partial && (!latestWeek || Boolean(queryData?.bars.slice(0, -1).some((bar) => bar.partial)));
 
 	const hasActionableDiagnostic = hasActionableChartDiagnostic({
 		queryData,
 		hasEffectiveAnswer,
 		navUnavailable,
 	});
-	const autoOpenDiagnostic = Boolean(
-		partial ||
-			navUnavailable ||
-			missingSessions.length > 0 ||
-			queryData?.provisional_adjustment ||
-			queryData?.missing_adjustment_sessions?.length ||
-			(!hasEffectiveAnswer && Boolean(queryData && stale)),
-	);
+	const autoOpenDiagnostic = Boolean(!hasEffectiveAnswer && queryData && queryData.bars.length === 0 && stale);
 
 	return (
 		<>
@@ -152,7 +158,13 @@ export function InstrumentChartStatusBanners({
 						口径与溯源
 						{missingSessions.length > 0 ? ` · 缺失 ${missingSessions.length} 个交易日` : ""}
 						{stale ? " · 行情待补齐" : ""}
-						{navUnavailable ? " · 净值不可得" : ""}
+						{navUnavailable && (
+							<span data-state="nav-unavailable" title={navUnavailableTitle}>
+								{" · 净值数据不可得"}
+								{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
+							</span>
+						)}
+						{showPartialBadge && <span data-state="bars-partial"> · 部分周期不完整</span>}
 						{queryData?.provisional_adjustment ? " · 前复权暂锚" : ""}
 						{queryData?.missing_adjustment_sessions?.length
 							? ` · 复权待证 ${queryData.missing_adjustment_sessions.length} 日`
@@ -203,9 +215,6 @@ export function InstrumentChartStatusBanners({
 								)}
 							</details>
 						)}
-						{partial && (!latestWeek || queryData?.bars.slice(0, -1).some((bar) => bar.partial)) && (
-							<span data-state="bars-partial">部分周期不完整</span>
-						)}
 						{emptyWeek && (
 							<span>
 								请求末周
@@ -231,12 +240,6 @@ export function InstrumentChartStatusBanners({
 								<p className="break-words">{queryData.missing_adjustment_sessions.join("、")}</p>
 							</details>
 						) : null}
-						{navUnavailable && (
-							<span data-state="nav-unavailable" title={navUnavailableTitle}>
-								净值数据不可得
-								{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
-							</span>
-						)}
 						{overlayShown && <span>CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例</span>}
 					</div>
 				</details>
@@ -277,11 +280,33 @@ export function InstrumentChartStatusBanners({
 				</div>
 			)}
 			{!intradaySelected && queryIsError && (
-				<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />
+				<div className="space-y-3 p-4">
+					<ErrorState description={describeApiError(queryError)} onRetry={onRetryChart} />
+					<div className="flex justify-center">
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="chart-return-origin-btn"
+							onClick={handleReturnOrigin}
+						>
+							返回原榜单
+						</Button>
+					</div>
+				</div>
 			)}
 			{!usingIntraday && queryData?.bars.length === 0 && (
-				<div className="p-10 text-center text-sm text-(--text-tertiary)">
-					所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。
+				<div className="space-y-3 p-10 text-center text-sm text-(--text-tertiary)">
+					<p>所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。</p>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						data-testid="chart-return-origin-btn"
+						onClick={handleReturnOrigin}
+					>
+						返回原榜单
+					</Button>
 				</div>
 			)}
 		</>

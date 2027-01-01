@@ -1,8 +1,9 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { TreemapColorMode, TreemapNode } from "@/components/data/treemap";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
@@ -181,6 +182,21 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 		[drilledIndustry, industries],
 	);
 
+	const pushIndustryTrail = useCallback(
+		(row: IndustryHeatmapConstituentResponse) => {
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/markets",
+				destination: `/instruments/${row.instrument_id}`,
+				search: { view: "industry" },
+				label: drilledIndustry ? drilledIndustry.industry_name : "申万热力图",
+				selectionKey: String(row.instrument_id),
+				groupKey: drilledIndustry?.industry_code,
+				focusSelector: `[data-row-key="${row.instrument_id}"]`,
+			});
+		},
+		[drilledIndustry],
+	);
+
 	const constituentColumns = useMemo<readonly DittoTableColumn<IndustryHeatmapConstituentResponse>[]>(
 		() => [
 			{
@@ -194,12 +210,18 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						<Link
 							to="/instruments/$id"
 							params={{ id: String(row.instrument_id) }}
-							search={{ tab: "chart" }}
+							search={{
+								tab: "chart",
+								...(data?.trade_date ? { observeDate: data.trade_date } : {}),
+							}}
+							onClick={() => pushIndustryTrail(row)}
 							className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 						>
 							{row.name}
 						</Link>
-						<span className="font-data text-(--color-foreground-tertiary)">{row.ticker}</span>
+						<span className="shrink-0 whitespace-nowrap font-data text-(--color-foreground-tertiary)">
+							{row.ticker}
+						</span>
 					</div>
 				),
 			},
@@ -269,7 +291,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 					),
 			},
 		],
-		[],
+		[data?.trade_date, pushIndustryTrail],
 	);
 
 	if (!query.isEnabled) return <p role="status">等待业务时钟 · 暂停读取行业热力图</p>;
@@ -514,6 +536,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						})
 					}
 					onEnterRow={(row) => {
+						pushIndustryTrail(row);
 						void navigate({
 							to: "/instruments/$id",
 							params: { id: String(row.instrument_id) },

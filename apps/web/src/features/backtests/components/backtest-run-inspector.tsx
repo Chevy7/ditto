@@ -236,18 +236,18 @@ export function BacktestRunInspector({
 						) : divergenceQuery.isError ? (
 							<p className="text-(--text-secondary)">分歧归因暂不可用（{describeApiError(divergenceQuery.error)}）</p>
 						) : divergenceQuery.data ? (
-							<dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1.5 font-data tabular-nums">
-								<dt className="text-(--text-secondary)">首次分歧日</dt>
+							<dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1.5 font-data tabular-nums">
+								<dt className="whitespace-nowrap text-(--text-secondary)">首次分歧日</dt>
 								<dd className="text-(--text-primary)">
 									{divergenceQuery.data.firstDivergenceDate ?? divergenceQuery.data.reading}
 								</dd>
-								<dt className="text-(--text-secondary)">分歧当日差</dt>
+								<dt className="whitespace-nowrap text-(--text-secondary)">分歧当日差</dt>
 								<dd className="text-(--text-primary)">
 									{divergenceQuery.data.sameDayDiffPp !== null
 										? `${divergenceQuery.data.sameDayDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.sameDayDiffPp).toFixed(2)} pp`
 										: "—"}
 								</dd>
-								<dt className="text-(--text-secondary)">后 5 日收益差</dt>
+								<dt className="whitespace-nowrap text-(--text-secondary)">后 5 日收益差</dt>
 								<dd className="text-(--text-primary)">
 									{divergenceQuery.data.post5dDiffPp !== null
 										? `${divergenceQuery.data.post5dDiffPp >= 0 ? "+" : "−"}${Math.abs(divergenceQuery.data.post5dDiffPp).toFixed(2)} pp`
@@ -255,7 +255,7 @@ export function BacktestRunInspector({
 											? divergenceQuery.data.reading
 											: "不适用"}
 								</dd>
-								<dt className="text-(--text-secondary)">首要归因</dt>
+								<dt className="whitespace-nowrap text-(--text-secondary)">首要归因</dt>
 								<dd className="font-sans text-(--text-primary)">{divergenceQuery.data.summarySentence}</dd>
 							</dl>
 						) : null}

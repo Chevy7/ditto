@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -13,6 +13,7 @@ import {
 	pctDirectionClass,
 	splitCurrencyParts,
 } from "@/lib/format-market";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
 import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import {
@@ -29,12 +30,64 @@ type RiskDetailCategory = "share_float" | "holder_trade" | "earnings" | null;
 
 import { type InstrumentPlanSource, useInstrumentPlan } from "../hooks/use-instrument-plan";
 
+interface AnomalyGroup {
+	readonly key: string;
+	readonly ruleCode: string;
+	readonly reason: string;
+	readonly minDate: string | null;
+	readonly maxDate: string | null;
+	readonly count: number;
+}
+
+function groupOpenAnomalies(
+	anomalies: readonly {
+		readonly rule_code: string;
+		readonly reason: string;
+		readonly trade_date?: string | null | undefined;
+	}[],
+): readonly AnomalyGroup[] {
+	const map = new Map<
+		string,
+		{ ruleCode: string; reason: string; minDate: string | null; maxDate: string | null; count: number }
+	>();
+	for (const item of anomalies) {
+		const key = `${item.rule_code}||${item.reason}`;
+		const date = item.trade_date?.slice(0, 10) ?? null;
+		const existing = map.get(key);
+		if (!existing) {
+			map.set(key, { ruleCode: item.rule_code, reason: item.reason, minDate: date, maxDate: date, count: 1 });
+			continue;
+		}
+		existing.count += 1;
+		if (date) {
+			if (!existing.minDate || date < existing.minDate) existing.minDate = date;
+			if (!existing.maxDate || date > existing.maxDate) existing.maxDate = date;
+		}
+	}
+	return [...map.entries()].map(([key, value]) => ({ key, ...value })).sort((a, b) => b.count - a.count);
+}
+
+function shortMd(iso: string | null | undefined): string {
+	if (!iso) return "—";
+	const m = /^\d{4}-(\d{2}-\d{2})/.exec(iso.trim());
+	return m?.[1] ?? iso.slice(0, 10);
+}
+
 interface InstrumentMetaStripProps extends InstrumentPlanSource {
 	readonly id: string;
 	readonly trailingActions?: ReactNode | undefined;
+	readonly activeObjectMode?: "tomorrow_candidate" | "today_plan" | undefined;
+	readonly hideBareQuote?: boolean | undefined;
 }
 
-export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...source }: InstrumentMetaStripProps) {
+export function InstrumentMetaStrip({
+	id,
+	observeDate,
+	trailingActions,
+	activeObjectMode,
+	hideBareQuote = false,
+	...source
+}: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
 	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
 	const { mode: clockMode, asOfDate: clockAsOfDate } = useActiveQueryClockKey();
@@ -49,13 +102,37 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 	const liveQuote = validNumericId ? liveQuotes.quoteByInstrumentId.get(numericId) : undefined;
 	const { syncedPlan } = useInstrumentPlan(numericId, { ...source, observeDate });
 	const [expandedCategory, setExpandedCategory] = useState<RiskDetailCategory>(null);
+	const [anomalyDrawerOpen, setAnomalyDrawerOpen] = useState(false);
+	const [anomalySearch, setAnomalySearch] = useState("");
 
 	// Reset expanded risk drawer whenever route $id or observeDate changes.
 	useEffect(() => {
 		void id;
 		void observeDate;
 		setExpandedCategory(null);
+		setAnomalyDrawerOpen(false);
+		setAnomalySearch("");
 	}, [id, observeDate]);
+
+	// Escape closes the open anomaly disclosure BEFORE popping the route (local-240 M03).
+	useEffect(() => {
+		if (!anomalyDrawerOpen) return;
+		return attachGlobalShortcuts({
+			priority: "default",
+			onEscape: () => {
+				setAnomalyDrawerOpen(false);
+				return true;
+			},
+		});
+	}, [anomalyDrawerOpen]);
+
+	const rawOpenAnomalies = riskQuery.data?.open_dq_anomalies ?? [];
+	const groupedAnomalies = useMemo(() => groupOpenAnomalies(rawOpenAnomalies), [rawOpenAnomalies]);
+	const filteredAnomalies = useMemo(() => {
+		const q = anomalySearch.trim().toLowerCase();
+		if (!q) return rawOpenAnomalies;
+		return rawOpenAnomalies.filter((a) => `${a.trade_date ?? ""} ${a.rule_code} ${a.reason}`.toLowerCase().includes(q));
+	}, [anomalySearch, rawOpenAnomalies]);
 
 	if (query.isLoading) {
 		return (
@@ -114,6 +191,13 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 	});
 	const displayPriceParts =
 		displayPrice !== null ? splitCurrencyParts(displayPrice, { digits: pricePrecision.precision }) : null;
+	const hidePlanProgressInB2 =
+		activeObjectMode === "tomorrow_candidate" ||
+		(source.source === "screener" && !source.planId && activeObjectMode !== "today_plan");
+	const priceDateLabel =
+		livePrice !== null ? "盘中参考" : risk?.latest_trade_date ? `${shortMd(risk.latest_trade_date)} 收盘` : "收盘";
+	const showPriceBadge =
+		Boolean(displayPriceParts) && (!hideBareQuote || Boolean(risk?.latest_trade_date) || livePrice !== null);
 
 	return (
 		<div className="flex flex-col">
@@ -126,12 +210,12 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 					</span>
 				</div>
 
-				{displayPriceParts && (
+				{showPriceBadge && displayPriceParts && (
 					<div
 						data-testid="instrument-meta-price"
 						className={`flex shrink-0 items-baseline gap-1.5 font-data tabular-nums ${pctDirectionClass(displayChangePct)}`}
 					>
-						{livePrice === null && <span className="text-sm text-(--text-secondary)">收盘</span>}
+						{livePrice === null && <span className="text-xs text-(--text-secondary)">{priceDateLabel}</span>}
 						<span className="text-lg font-semibold leading-none">
 							<span className="num-currency">¥</span>
 							{displayPriceParts.integer}
@@ -159,7 +243,7 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 					}
 					size="sm"
 				/>
-				{syncedPlan && (
+				{syncedPlan && !hidePlanProgressInB2 && (
 					<span
 						data-testid="instrument-meta-plan-progress"
 						className="shrink-0 rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-data text-xs font-medium text-(--brand-accent-stamp-fg)"
@@ -391,33 +475,88 @@ export function InstrumentMetaStrip({ id, observeDate, trailingActions, ...sourc
 				</div>
 			)}
 
-			{/* Non-Blocking Adjustment Quarantine Disclosure Banner */}
+			{/* Compact Single-Line Collapsible Adjustment Quarantine Banner (local-240 M03) */}
 			{isQuarantined && (
 				<div
 					role="status"
 					data-testid="instrument-quarantine-banner"
-					className="flex flex-wrap items-center justify-between gap-3 border-t border-(--border-warning) bg-(--feedback-banner-warning-bg) px-4 py-2 text-xs"
+					className="border-t border-(--border-warning) bg-(--feedback-banner-warning-bg) px-3 py-1.5 text-xs"
 				>
-					<div className="space-y-0.5">
-						<p className="font-medium text-(--text-warning)">
-							复权异常已隔离
-							{risk?.adj_status && risk.adj_status !== "OK" ? (
-								<span className="ml-1.5 font-normal text-(--color-foreground-secondary)">（待复核）</span>
-							) : null}
-						</p>
-						<p className="text-(--color-foreground-secondary)">
-							{openAnomalies.length > 0
-								? openAnomalies.map((a) => `${a.trade_date ?? "—"} [${a.rule_code}] ${a.reason}`).join("；")
-								: (risk?.quarantine_reasons ?? []).join("；") ||
-									"检测到复权因子异常，默认因子与回测查询已自动隔离该标的。"}
-						</p>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+							<span className="shrink-0 font-medium text-(--text-warning)">
+								复权异常已隔离
+								{openAnomalies.length > 0 ? `（${openAnomalies.length} 条）` : ""}
+							</span>
+							<span className="truncate text-(--color-foreground-secondary)" data-testid="quarantine-compact-summary">
+								{groupedAnomalies.length > 0
+									? groupedAnomalies
+											.slice(0, 2)
+											.map((g) => {
+												const range =
+													g.minDate && g.maxDate
+														? g.minDate === g.maxDate
+															? shortMd(g.minDate)
+															: `${shortMd(g.minDate)}–${shortMd(g.maxDate)}`
+														: "日期待核";
+												return `[${g.ruleCode}] ${g.reason} · ${range} · ${g.count}条`;
+											})
+											.join("；") +
+										(groupedAnomalies.length > 2 ? ` 等 ${groupedAnomalies.length} 组` : "") +
+										" · 默认因子/回测已隔离，仍可核对原始价 K 线"
+									: (risk?.quarantine_reasons ?? []).join("；") ||
+										"默认因子与回测查询已自动隔离该标的，仍可核对原始价 K 线。"}
+							</span>
+						</div>
+						<div className="flex shrink-0 items-center gap-2">
+							{openAnomalies.length > 0 && (
+								<button
+									type="button"
+									aria-expanded={anomalyDrawerOpen}
+									data-testid="quarantine-anomaly-toggle"
+									onClick={() => setAnomalyDrawerOpen((open) => !open)}
+									className="rounded-(--radius-sm) border border-(--border-warning) bg-(--color-surface-1) px-2 py-0.5 font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+								>
+									{anomalyDrawerOpen ? "收起异常明细 (Esc)" : `展开原文 (${openAnomalies.length})`}
+								</button>
+							)}
+							<Link
+								to="/system"
+								className="shrink-0 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+							>
+								查看系统隔离表 →
+							</Link>
+						</div>
 					</div>
-					<Link
-						to="/system"
-						className="shrink-0 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2.5 py-1 font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
-					>
-						查看系统隔离表 →
-					</Link>
+
+					{anomalyDrawerOpen && openAnomalies.length > 0 && (
+						<div
+							data-testid="quarantine-anomaly-drawer"
+							className="mt-2 space-y-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<input
+									type="search"
+									aria-label="检索异常原文"
+									data-testid="quarantine-anomaly-search"
+									placeholder="按日期、规则码或原因检索…"
+									value={anomalySearch}
+									onChange={(e) => setAnomalySearch(e.currentTarget.value)}
+									className="h-7 min-w-56 flex-1 rounded-(--radius-2) border border-(--color-border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								/>
+								<span className="font-data text-(--color-foreground-tertiary)">
+									显示 {filteredAnomalies.length} / {openAnomalies.length} 条
+								</span>
+							</div>
+							<ul className="max-h-48 divide-y divide-(--border-subtle) overflow-y-auto font-data text-(--color-foreground-secondary)">
+								{filteredAnomalies.map((a) => (
+									<li key={a.anomaly_id} className="py-1">
+										<span className="text-(--text-primary)">{a.trade_date ?? "—"}</span> [{a.rule_code}] {a.reason}
+									</li>
+								))}
+							</ul>
+						</div>
+					)}
 				</div>
 			)}
 		</div>

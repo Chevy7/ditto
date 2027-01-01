@@ -164,7 +164,7 @@ async function recordDecisionState(page: Page, name: string) {
 					const selectors: Record<string, string> = {
 						confirmed: '[data-testid="signal-quantity-headline"]',
 						c4: '[data-testid="study-scope-row-2026-09"] td:nth-child(3)',
-						c3: '[data-testid="study-scope-row-2026-09"] td:first-child',
+						c3: '[data-testid="study-target-month-2026-09"] span',
 					};
 					const selector = selectors[name];
 					if (selector && test.info().project.name === "chromium") await recordRenderedType(page, name, selector);
@@ -305,7 +305,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 				const orderCheck=page.getByTestId("signals-order-check");
 				await expect(orderCheck).toContainText("账户估值不完整");
 				await expect(orderCheck).toContainText("本次核验未通过");
-				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*少 ¥42,760.00/);
+				await expect(page.getByTestId("signals-batch-panel")).toContainText(/当前范围 ¥72,520.00.*−¥42,760.00/);
 				await expect(orderCheck).not.toContainText(/超行业上限|单票风险超预算/);
 				await expect(page.getByTestId("signals-basket-export-csv-btn")).toBeDisabled();
 				await expect(page.getByTestId("batch-headline")).toContainText("未应用预览 · 试算可用 ¥29,760");
@@ -323,15 +323,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await expect(batch).toContainText("可用 ¥72,520.00");
 			if (without === null) await expect(batch).toContainText("无可移除余量");
 			else await expect(batch).toContainText(`预览暂不计入余 ${700 - qty} 股`);
-			const whole = axis.getByTestId("shared-zero-row-focus-whole");
-            await expect(whole).toContainText("韦尔");
-            await expect(whole).toContainText("327,868.00");
-            await expect(axis.getByTestId("shared-zero-row-buys-first")).toContainText(fmt(first));
-            await expect(axis.getByTestId("shared-zero-row-full-batch")).toContainText("72,520.00");
-            if (qty === 300 && !book) {
-                await expect(batch).toContainText("32,070.00");
-                await expect(axis.getByTestId("shared-zero-row-focus-leg")).toContainText("285,108.00");
-            }
+			const singleFill = page.getByTestId("batch-single-fill-strip");
+			const whole = singleFill.getByTestId("batch-single-focus-whole");
+			await expect(whole).toContainText("韦尔");
+			await expect(whole).toContainText("327,868.00");
+			await expect(axis.getByTestId("shared-zero-row-buys-first")).toContainText(fmt(first));
+			await expect(axis.getByTestId("shared-zero-row-full-batch")).toContainText("72,520.00");
+			if (qty === 300 && !book) {
+				await expect(batch).toContainText("32,070.00");
+				await expect(singleFill.getByTestId("batch-single-focus-leg")).toContainText("285,108.00");
+			}
 			const zero = await axis
 				.locator("[data-zero-x]")
 				.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
@@ -1251,7 +1252,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await expect(page.getByTestId("screener-expanded-100001")).toBeVisible();
         await page.getByTestId(`screener-open-chart-${MAOTAI_ID}`).click();
 		await expect(page).toHaveURL(new RegExp(`/instruments/${MAOTAI_ID}.*source=screener`));
-		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toHaveCount(0);
+		await expect(page.getByTestId("chart-active-object-header")).toContainText("明日候选");
 
 		const rail = page.getByTestId("chart-decision-rail");
 		await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
@@ -1267,9 +1269,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 
 		const switchBtn = page.getByTestId("chart-dual-object-switch-btn");
-		await expect(switchBtn).toContainText("查看已有计划");
+		await expect(switchBtn).toContainText(/查看 .*已有计划/);
 		await switchBtn.click();
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
+		await expect(page.getByTestId("instrument-meta-plan-progress")).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(weeklyBtn).toHaveAttribute("aria-pressed", "true");
 		await expect(switchBtn).toContainText("切回明日候选");
@@ -1287,12 +1290,23 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             const before=await chart.getAttribute("data-chart-visible-range");
             await chart.press("+");
             await expect.poll(()=>chart.getAttribute("data-chart-visible-range")).not.toBe(before);
+            const toolsTrigger=page.getByTestId(`chart-tools-export-trigger-${chartId}`);
+            const setToolsOpen=async(wantOpen:boolean)=>{
+                const isOpen=(await toolsTrigger.getAttribute("aria-expanded"))==="true";
+                if(isOpen!==wantOpen){
+                    await toolsTrigger.click();
+                    await expect(toolsTrigger).toHaveAttribute("aria-expanded",String(wantOpen));
+                }
+            };
             const tool=page.getByTestId(`chart-draw-horizontal-${chartId}`);
+            await setToolsOpen(true);
             await tool.click();
             await chart.click({position:{x:135,y:90}});
             const clear=page.getByTestId(`chart-draw-clear-${chartId}`);
+            await setToolsOpen(true);
             await expect(clear).toContainText("清除(1)");
             if(await tool.getAttribute("aria-pressed")==="true")await tool.click();
+            await setToolsOpen(false);
             await chart.press("Enter");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",/.+/);
             const pinned=await chart.getAttribute("data-chart-pinned-time");
@@ -1321,12 +1335,16 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
             await expect(bar).toHaveAttribute("aria-pressed","true");
             await expect(chart).toHaveAttribute("data-chart-visible-range",zoom??"");
             await expect(chart).toHaveAttribute("data-chart-pinned-time",pinned??"");
+            await setToolsOpen(true);
             await expect(clear).toContainText("清除(1)");
             expect(await drawing()).toBe(line);
+            await setToolsOpen(false);
             await testInfo.attach(`dual-${period}`,{body:JSON.stringify({mode,period,pinned,zoom,line}),contentType:"application/json"});
             await chart.press("Escape");
             await expect(chart).not.toHaveAttribute("data-chart-pinned-time",/.+/);
+            await setToolsOpen(true);
             await clear.click();
+            await setToolsOpen(false);
         }
 
 		const reviewLink = page.getByTestId("chart-review-plan");
@@ -1338,9 +1356,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(rail).toHaveAttribute("data-object-mode", "today_plan");
 		await expect(rail).toContainText("已登记 400 / 700 股 · 余 300 股");
 		await expect(page.getByRole("button", { name: "15m", exact: true })).toHaveAttribute("aria-pressed", "true");
+		const returnedReviewHref = new URL((await reviewLink.getAttribute("href")) ?? "", page.url());
 		for (const key of ["plan_id", "plan_version", "account_id"]) {
 			expect(verification.searchParams.get(key)).toBeTruthy();
-			expect(new URL(page.url()).searchParams.get(key)).toBe(verification.searchParams.get(key));
+			expect(returnedReviewHref.searchParams.get(key)).toBe(verification.searchParams.get(key));
 		}
 		await expect(reviewLink).toBeFocused();
 
@@ -1352,6 +1371,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
         await expect(page).toHaveURL(/instruments\/100001/);
         await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",isComposing:true,bubbles:true})));
         await expect(page).toHaveURL(/instruments\/100001/);
+        await page.keyboard.press("Escape");
+        // B4 layered Esc unwind: B3 (today_plan) -> B2 (tomorrow_candidate) -> B1 (Screener).
+        await expect(page).toHaveURL(/instruments\/100001/);
+        await expect(rail).toHaveAttribute("data-object-mode", "tomorrow_candidate");
         await page.keyboard.press("Escape");
         const originalRow=page.locator('[data-row-key="100001"]').first();
         await expect(originalRow).toBeFocused();
@@ -1457,7 +1480,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		test.setTimeout(75000);
 		const reports = [
 			["n3-bt-base", "按初始资金逐日复算", "本运行未配置基准"],
-			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 复算"],
+			["n3-bt-matched", "按初始资金逐日复算", "2.60% · 40 点可复算"],
 			["n3-bt-gap", "按初始资金逐日复算", "000300.SH"],
 			["n3-bt-units", "末值或净值单位不一致", "未找到冻结基准轨迹"],
 		] as const;
@@ -1600,8 +1623,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		// Decouple Axis 1 (Regime Highlight), Axis 2 (Observation Month), Axis 3 (Validation Scope)
 		const lastMonth = monthly.at(-1);
 		const lastKey = `${lastMonth.year}-${String(lastMonth.month).padStart(2, "0")}`;
-		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText(`末月预览 ${lastKey}`);
-		await expect(page.getByTestId("factor-research-questions")).toContainText(`末月预览 ${lastKey}`);
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText(`预览 ${lastKey}`);
+		await expect(page.getByTestId("factor-research-questions")).toContainText(`预览 ${lastKey}`);
 		const initialMonthText = (await icSlider.getAttribute("aria-valuetext")) ?? "";
 		const regimeBtn = page.locator("[data-testid^='factor-axis-regime-']").nth(1);
 		await regimeBtn.click();
@@ -1757,7 +1780,10 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
         const verifySavedStudy = async (via: string) => {
             const table=page.getByRole("region",{name:"保存的研究月表"});
-            await expect(table).toContainText("观察 2026-03 · 原固定 2026-05 · 高亮 上行");
+            await expect(table.getByTestId("study-saved-month-badge")).toHaveText("保存时 2025-11");
+            await expect(table.getByTestId("study-preview-month-badge")).toHaveText("预览 2026-03");
+            await expect(table).toContainText("原固定 2026-05");
+            await expect(table).toContainText("高亮 上行");
             await expect(table.locator("tbody tr")).toHaveCount(7);
             await expect(page.getByTestId("saved-observation-2026-03").getByRole("button")).toBeFocused();
             for(const [i,point] of longer.monthly.entries()) {
@@ -1856,7 +1882,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		expect(poolResult.request().postDataJSON().instrument_ids.sort()).toEqual(ids);
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toContainText(pool.name);
 		await expect(page.getByTestId("factor-collapsed-summary-bar")).toHaveCSS("height", "56px");
-		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText("末月预览");
+		await expect(page.getByTestId("factor-monthly-ic-readout")).toContainText("预览");
 		await expect(page.getByTestId("factor-horizon-decay-zero-bars")).toBeInViewport({ ratio: 1 });
 		await expect(page.getByTestId("factor-save-study-draft")).toBeInViewport({ ratio: 1 });
 		await test.info().attach("isolated-csi800-selection", { body: await page.screenshot({animations:"disabled"}), contentType:"image/png" });
@@ -2006,7 +2032,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const executions = rail.locator('[data-testid^="waterfall-evidence-case-"]');
 		await expect(executions).toHaveCount(2);
 		for (const execution of await executions.all()) {
-			await expect(execution).toContainText(/入场 \d{4}-\d{2}-\d{2} · \d+ 股 · (已平仓|持仓).*回放/);
+			await expect(execution).toContainText(/\d+ 股 · 买价 ¥[\d.,]+ · (卖价 (¥[\d.,]+|待核)|持仓未平).*回放/);
 			await expect(execution).toBeInViewport({ ratio: 1 });
 		}
 		// A visible replay button alone can hide the bottom of the second trade behind the status bar.
@@ -2223,7 +2249,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(page.getByTestId(/^saved-observation-\d{4}-\d\d$/)).toHaveCount(18);
 		await recordDecisionState(page, "c1");
 		const savedTable = page.getByRole("region", { name: "保存的研究月表" });
-		await expect(savedTable).toContainText(/保存时.*观察 2026-09.*定位配对月 2025-09.*-0.020 → \+0.010.*当前观察 2026-03/);
+		await expect(savedTable).toContainText(/保存时.*观察 2026-09.*定位配对月 2025-09.*-0.020 → \+0.010.*预览 2026-03/);
 		await savedTable.getByRole("button",{name:"定位配对月 2025-09"}).click();
 		await expect(page.getByTestId("saved-observation-2025-09")).toBeFocused();
 		await expect(page.getByTestId("saved-observation-2026-03")).toHaveAttribute("aria-selected","true");
@@ -2235,15 +2261,20 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		const panel = page.getByTestId("strategy-study-draft-panel");
 		const badge = panel.getByTestId("study-scope-ratio-badge");
 		const row = panel.getByTestId("study-scope-row-2026-09");
-		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		const fullTimeline = panel.getByTestId("study-full-timeline-disclosure");
+		const ensureFullTimelineOpen = async () => {
+			if ((await fullTimeline.count()) > 0 && (await fullTimeline.getAttribute("open")) === null) {
+				await fullTimeline.locator("summary").click();
+			}
+		};
 		await expect(panel.getByTestId("study-scope-coverage-badge")).toContainText("3 / 18");
 		await expect(badge).toContainText("3 / 3");
-		await expect(row).toHaveAttribute("data-included", "true");
-		await expect(row).toHaveAttribute("aria-selected", "true");
-		await expect(row).toContainText("+0.100");
-		await expect(row).toBeInViewport({ ratio: 1 });
+		await expect(panel.getByTestId("study-target-month-2026-09")).toBeVisible();
+		await expect(panel.getByTestId("study-target-month-2026-09")).toContainText("+0.100");
+		const upfrontSept = panel.getByTestId("study-target-month-2026-09");
+		await expect(upfrontSept).toBeInViewport({ ratio: 1 });
 		await page.emulateMedia({ reducedMotion: "reduce" });
-		const first = await row.boundingBox();
+		const first = await upfrontSept.boundingBox();
 		await recordDecisionState(page, "c3");
 		await expect(panel).toContainText("保存时 2026-09");
 		await panel.getByTestId("study-scope-toggle-failed_only").click();
@@ -2251,15 +2282,21 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(panel.getByTestId("study-scope-paired-badge")).toContainText("1 / 2");
 		await expect(panel).toContainText("同月配对 IC 变化 +0.030");
 		await expect(panel).toContainText("缺同月对照 2026-03");
+		await expect(upfrontSept).toBeInViewport({ ratio: 1 });
+		const second = await upfrontSept.boundingBox();
+		expect(first && second && Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
+		await ensureFullTimelineOpen();
+		await expect(panel.getByTestId(/^study-scope-row-/)).toHaveCount(18);
+		await row.scrollIntoViewIfNeeded();
 		await expect(row).toHaveAttribute("data-included", "false");
+		await expect(row).toHaveAttribute("aria-selected", "true");
 		await expect(row).toContainText("+0.100");
 		await expect(row).toContainText("本次未纳入");
 		await expect(row).toBeInViewport({ ratio: 1 });
-		const second = await row.boundingBox();
-		expect(first && second && Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
 		await recordDecisionState(page, "c4");
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(badge).toContainText("2 / 3");
+		await ensureFullTimelineOpen();
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await panel.getByTestId("study-scope-toggle-all_target_regime").click();
 		await expect(badge).toContainText("3 / 3");

@@ -452,6 +452,16 @@ describe("Stage N3C Strategy Studio 3/3 vs 2/3 study drafts & Strategy Library t
 		const panel = screen.getByTestId("strategy-study-draft-panel");
 		expect(panel).toHaveTextContent("原策略 strat-n3c v2");
 		expect(panel).toHaveTextContent("工作室版本与保存时不同");
+		expect(screen.getByTestId("study-paired-verdict")).toHaveTextContent("0/3 可配对，无法计算同月改善差值");
+		expect(screen.getByTestId("study-paired-verdict")).not.toHaveTextContent("+0.000");
+		expect(screen.getByTestId("study-target-months-summary").children).toHaveLength(3);
+		expect(screen.getByTestId("study-full-timeline-disclosure").querySelector("summary")).toHaveTextContent(
+			"展开全部 18 个月时间轴",
+		);
+		expect(screen.getByTestId("study-full-timeline-disclosure")).not.toHaveAttribute("open");
+		expect(screen.getByTestId("study-saved-month-badge")).toHaveTextContent("保存时 2026-09");
+		expect(screen.getByTestId("study-preview-month-badge")).toHaveTextContent("预览 2026-03");
+		expect(screen.getByTestId("study-binding-partition-badge")).toHaveTextContent("已绑定历史版本");
 		for (const [scope, label] of [
 			["all_target_regime", "0 / 3"],
 			["failed_only", "0 / 2"],

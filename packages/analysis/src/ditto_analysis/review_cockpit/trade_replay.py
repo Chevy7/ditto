@@ -56,6 +56,10 @@ class TradeReplayInput:
     signal_id: str | None = None
     attachment_refs: tuple[str, ...] = ()
     note: str = ""
+    mtm_valuation_complete: bool = True
+    mtm_quote_date: date | None = None
+    mtm_reference_price: float | None = None
+    mtm_reference_quote_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,10 +74,10 @@ class TradeReplayMetrics:
     exit_date: date | None
     is_closed: bool
     entry_price: float
-    exit_price: float
+    exit_price: float | None
     quantity: float
-    net_pnl: float
-    return_rate: float
+    net_pnl: float | None
+    return_rate: float | None
     mae_price: float | None
     mfe_price: float | None
     mae_rate: float | None
@@ -88,6 +92,10 @@ class TradeReplayMetrics:
     signal_id: str | None
     attachment_refs: tuple[str, ...]
     note: str = ""
+    mtm_valuation_complete: bool = True
+    mtm_quote_date: date | None = None
+    mtm_reference_price: float | None = None
+    mtm_reference_quote_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +129,33 @@ class RelativeVolumePoint:
     relative_volume: float | None
 
 
+def _resolve_exit_mark(
+    trade: TradeReplayInput,
+    holding_bars: Sequence[OhlcBar],
+    *,
+    is_closed: bool,
+    cutoff: date,
+) -> tuple[bool, float | None, date | None, float | None, date | None]:
+    ref_price = trade.mtm_reference_price
+    ref_date = trade.mtm_reference_quote_date
+    if is_closed:
+        return True, trade.exit_price, trade.exit_date, ref_price, ref_date
+    if not trade.mtm_valuation_complete:
+        if ref_price is None and holding_bars:
+            ref_price = holding_bars[-1].close
+            ref_date = holding_bars[-1].trade_date
+        return False, None, None, ref_price, ref_date
+    if trade.mtm_quote_date is not None:
+        return True, trade.exit_price, trade.mtm_quote_date, ref_price, ref_date
+    if holding_bars and holding_bars[-1].trade_date == cutoff:
+        return True, holding_bars[-1].close, cutoff, ref_price, ref_date
+    # Never silently fall back to a stale bar or entry_price on an open lot.
+    if ref_price is None and holding_bars:
+        ref_price = holding_bars[-1].close
+        ref_date = holding_bars[-1].trade_date
+    return False, None, None, ref_price, ref_date
+
+
 def compute_trade_replay_metrics(
     trade: TradeReplayInput,
     bars: Sequence[OhlcBar],
@@ -147,21 +182,23 @@ def compute_trade_replay_metrics(
     )
     # PIT invariant: when trade.exit_date > as_of_date, never leak future exit_price!
     effective_exit_date = trade.exit_date if is_closed else None
-    if is_closed:
-        effective_exit_price = trade.exit_price
-    elif holding_bars:
-        effective_exit_price = holding_bars[-1].close
-    else:
-        effective_exit_price = trade.entry_price
+    (
+        mtm_valuation_complete,
+        effective_exit_price,
+        mtm_quote_date,
+        mtm_reference_price,
+        mtm_reference_quote_date,
+    ) = _resolve_exit_mark(trade, holding_bars, is_closed=is_closed, cutoff=cutoff)
 
     has_bars = len(holding_bars) > 0
     if has_bars:
-        min_low = min(
-            [trade.entry_price, effective_exit_price, *(b.low for b in holding_bars)]
-        )
-        max_high = max(
-            [trade.entry_price, effective_exit_price, *(b.high for b in holding_bars)]
-        )
+        price_points = [trade.entry_price, *(b.low for b in holding_bars)]
+        high_points = [trade.entry_price, *(b.high for b in holding_bars)]
+        if effective_exit_price is not None:
+            price_points.append(effective_exit_price)
+            high_points.append(effective_exit_price)
+        min_low = min(price_points)
+        max_high = max(high_points)
         mae_price: float | None = min(min_low, trade.entry_price)
         mfe_price: float | None = max(max_high, trade.entry_price)
         mae_rate: float | None = (mae_price - trade.entry_price) / trade.entry_price
@@ -172,11 +209,15 @@ def compute_trade_replay_metrics(
         mae_rate = None
         mfe_rate = None
 
-    gross_pnl = (effective_exit_price - trade.entry_price) * trade.quantity
     effective_tax = trade.tax if is_closed else 0.0
-    net_pnl = gross_pnl - trade.fees - effective_tax
     cost_basis = trade.entry_price * trade.quantity + trade.fees
-    return_rate = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
+    if effective_exit_price is not None:
+        gross_pnl = (effective_exit_price - trade.entry_price) * trade.quantity
+        net_pnl: float | None = gross_pnl - trade.fees - effective_tax
+        return_rate: float | None = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
+    else:
+        net_pnl = None
+        return_rate = None
 
     valid_1r = (
         trade.risk_1r if (trade.risk_1r is not None and trade.risk_1r > 0.0) else None
@@ -192,7 +233,7 @@ def compute_trade_replay_metrics(
             if mfe_price is not None
             else None
         )
-        realized_r: float | None = net_pnl / valid_1r
+        realized_r: float | None = (net_pnl / valid_1r) if net_pnl is not None else None
     else:
         mae_r = None
         mfe_r = None
@@ -225,6 +266,10 @@ def compute_trade_replay_metrics(
         signal_id=trade.signal_id,
         attachment_refs=trade.attachment_refs,
         note=trade.note,
+        mtm_valuation_complete=mtm_valuation_complete,
+        mtm_quote_date=mtm_quote_date,
+        mtm_reference_price=mtm_reference_price,
+        mtm_reference_quote_date=mtm_reference_quote_date,
     )
 
 

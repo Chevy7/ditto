@@ -57,10 +57,10 @@ export function FactorFalsifiedArchiveDrawer({
 		<Sheet open={open} onOpenChange={onOpenChange}>
 			<SheetContent
 				side="right"
-				className="w-full max-w-lg overflow-y-auto"
+				className="w-full max-w-lg overflow-y-auto p-4"
 				data-testid="factor-falsified-archive-panel"
 			>
-				<SheetHeader>
+				<SheetHeader className="pr-8">
 					<SheetTitle>已证伪假设档案库</SheetTitle>
 					<SheetDescription>记录已被证伪的因子公式与反例证据（保存在本机并纳入热备）。</SheetDescription>
 				</SheetHeader>

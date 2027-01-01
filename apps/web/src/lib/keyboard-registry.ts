@@ -85,12 +85,20 @@ function asTargetElement(target: EventTarget | null): TargetElementLike | null {
 	return target as TargetElementLike;
 }
 
-// Native auto popovers consume one Escape before chart pins and route history.
+// Native auto popovers and open Base UI floating surfaces consume Escape before chart pins and route history.
 export function nativePopoverOwnsEscape(): boolean {
-	return (
+	if (typeof document === "undefined") return false;
+	if (
 		typeof HTMLElement !== "undefined" &&
 		typeof HTMLElement.prototype.showPopover === "function" &&
 		document.querySelector('[popover="auto"]:popover-open') !== null
+	) {
+		return true;
+	}
+	return (
+		document.querySelector(
+			'[data-slot="popover-content"][data-open], [data-slot="menu-content"][data-open], [data-slot="dialog-content"][data-open]',
+		) !== null
 	);
 }
 

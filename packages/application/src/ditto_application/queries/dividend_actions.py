@@ -14,7 +14,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from math import isfinite
 from typing import Literal
 
 from ditto_data.lake.dividends import (
@@ -25,7 +24,6 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
-from ditto_platform.foundation import logger
 from ditto_portfolio.account_ledger import (
     DIVIDEND_TAX_IDEMPOTENCY_PREFIX,
     AccountDefinition,
@@ -70,8 +68,10 @@ from ditto_application.contracts.lake_generation import require_lake_generation
 from ditto_application.exceptions import AppNotFoundError, AppQueryError
 from ditto_application.queries.account_period_returns import (
     PeriodReturnInputs,
-    period_returns,
-    prices_on_day,
+    period_returns_with_status,
+)
+from ditto_application.queries.published_valuation import (
+    load_calendar_close_series,
 )
 
 __all__ = [
@@ -141,12 +141,16 @@ class PendingCorporateActionItem:
 
 @dataclass(frozen=True, slots=True)
 class EndingPositionValuation:
-    """Actual closing quote, or a cost placeholder when both quote fields are null."""
+    """Actual closing quote, or separate cost/reference fields when missing."""
 
     instrument_id: int
     close_date: date | None
     close_price: Decimal | None
-    market_value: Decimal
+    market_value: Decimal | None
+    valuation_status: str = "missing_quote"
+    reference_price: Decimal | None = None
+    reference_quote_date: date | None = None
+    cost_basis_value: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +169,13 @@ class AccountPerformanceSummary:
     twr_rate: float | None
     mwr_xirr_rate: float | None
     conservation: SevenTermEquityConservation
+    opening_valuation_complete: bool = True
+    ending_valuation_complete: bool = True
+    daily_valuation_complete: bool = True
+    missing_opening_instruments: tuple[int, ...] = ()
+    missing_ending_instruments: tuple[int, ...] = ()
+    cash_reconciled: bool = True
+    valuation_status: str = "complete"
 
 
 @dataclass(slots=True)
@@ -216,56 +227,27 @@ class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
         return consolidate_portfolio_snapshots(snaps, as_of=as_of)
 
 
-def _load_raw_closes_by_date(
-    lake_query: LakeQueryService,
+def _classify_summary_valuation_status(
     *,
-    instrument_ids: Sequence[int],
-    start_date: date,
-    end_date: date,
-) -> dict[int, list[tuple[date, Decimal]]]:
-    """Load PIT-visible raw unadjusted closes across stock, ETF, and CB daily bars."""
-    if not instrument_ids:
-        return {}
-    clock = QueryClock.post_close(end_date)
-    series: dict[int, dict[date, Decimal]] = {}
-    for ds in ("eq_bar_daily", "etf_bar_daily", "cb_bar_daily"):
-        try:
-            df = lake_query.query(
-                ds,
-                clock=clock,
-                start_date=start_date,
-                end_date=end_date,
-                instrument_ids=instrument_ids,
-                columns=("instrument_id", "trade_date", "close"),
-            )
-        except FileNotFoundError as exc:
-            logger.debug(
-                "Skipping uninitialized raw close dataset in performance summary",
-                dataset=ds,
-                error=str(exc),
-            )
-            continue
-        if df.is_empty() or "close" not in df.columns:
-            continue
-        for row in df.iter_rows(named=True):
-            td = row.get("trade_date")
-            px = row.get("close")
-            iid_raw = row.get("instrument_id")
-            if (
-                not isinstance(td, date)
-                or not start_date <= td <= end_date
-                or iid_raw is None
-                or not isinstance(px, (int, float))
-                or isinstance(px, bool)
-                or not isfinite(px)
-                or px <= 0.0
-            ):
-                continue
-            series.setdefault(int(iid_raw), {})[td] = Decimal(f"{px:.4f}")
-    return {
-        iid: sorted(day_map.items(), key=lambda pair: pair[0])
-        for iid, day_map in series.items()
-    }
+    has_positions: bool,
+    calendar_unknown: bool,
+    missing_open: bool,
+    missing_end: bool,
+    daily_complete: bool,
+) -> str:
+    if not has_positions:
+        return "empty_positions"
+    if calendar_unknown:
+        return "calendar_unknown"
+    if missing_open and missing_end:
+        return "missing_quotes"
+    if missing_open:
+        return "opening_missing"
+    if missing_end:
+        return "ending_missing"
+    if not daily_complete:
+        return "partial_missing"
+    return "complete"
 
 
 def _asset_tax_class(raw: str | None) -> AssetTaxClass:
@@ -1003,42 +985,65 @@ class AccountTrustQueryService:
         )
         generation = self._lake_query.latest_generation_id()
         valuation_end = min(valuation_end_date or end_date, end_date)
-        raw_closes = _load_raw_closes_by_date(
+        val_clock = QueryClock.post_close(valuation_end)
+        val_series = load_calendar_close_series(
             self._lake_query,
-            instrument_ids=held_iids,
-            start_date=prior_day - timedelta(days=15),
+            self._reference_store,
+            clock=val_clock,
+            start_date=prior_day,
             end_date=valuation_end,
+            instrument_ids=held_iids,
         )
-        # Closes are sorted, and bounded by the earlier of the ledger and market
-        # clocks. Use the same point for valuation and its displayed evidence.
-        quotes = {InstrumentId(iid): series[-1] for iid, series in raw_closes.items()}
+        opening_res = val_series.prices_on(
+            prior_day,
+            instrument_ids=held_iids,
+            include_reference=True,
+        )
+        ending_res = val_series.prices_on(
+            valuation_end,
+            instrument_ids=held_iids,
+            include_reference=True,
+        )
         opening = rebuilder.rebuild(
             account=acct,
             events=visible,
             as_of=prior_day.isoformat(),
-            valuation_prices=prices_on_day(raw_closes, prior_day),
+            valuation_prices=opening_res.priced_map,
         )
         ending = rebuilder.rebuild(
             account=acct,
             events=visible,
             as_of=end_date.isoformat(),
-            valuation_prices={iid: point[1] for iid, point in quotes.items()},
+            valuation_prices=ending_res.priced_map,
         )
         conservation = reconcile_equity_snapshots(
             events=visible, open_snap=opening, end_snap=ending
         )
         valuations = []
         for position in ending.positions:
-            quote = quotes.get(position.instrument_id)
+            iid = int(position.instrument_id)
+            mark = ending_res.marks.get(iid)
+            has_valid = mark is not None and mark.valued_price is not None
+            cost_basis = (position.average_cost * position.quantity).quantize(
+                Decimal("0.01")
+            )
             valuations.append(
                 EndingPositionValuation(
-                    instrument_id=int(position.instrument_id),
-                    close_date=quote[0] if quote else None,
-                    close_price=quote[1] if quote else None,
-                    market_value=position.market_value,
+                    instrument_id=iid,
+                    close_date=mark.quote_date if (mark and has_valid) else None,
+                    close_price=mark.valued_price if (mark and has_valid) else None,
+                    market_value=position.market_value if has_valid else None,
+                    valuation_status=(
+                        mark.valuation_status if mark is not None else "missing_quote"
+                    ),
+                    reference_price=mark.reference_price if mark is not None else None,
+                    reference_quote_date=(
+                        mark.reference_quote_date if mark is not None else None
+                    ),
+                    cost_basis_value=cost_basis,
                 )
             )
-        twr_rate, mwr_xirr_rate = period_returns(
+        ret = period_returns_with_status(
             self._reference_store,
             PeriodReturnInputs(
                 account=acct,
@@ -1046,13 +1051,29 @@ class AccountTrustQueryService:
                 changes=ledger_capital_changes(
                     visible, start=eff_start.isoformat(), end=end_date.isoformat()
                 ),
-                raw_closes=raw_closes,
+                raw_closes=val_series.raw_close_points(),
                 start_date=eff_start,
                 end_date=end_date,
                 opening_equity=conservation.opening_equity,
                 ending_equity=conservation.ending_equity,
                 rebuilder=rebuilder,
+                valuation_series=val_series,
+                valuation_end_date=valuation_end,
+                opening_valuation_complete=opening.valuation_complete,
+                ending_valuation_complete=ending.valuation_complete,
             ),
+        )
+        missing_open = tuple(int(iid) for iid in opening.missing_price_instruments)
+        missing_end = tuple(int(iid) for iid in ending.missing_price_instruments)
+        val_status = _classify_summary_valuation_status(
+            has_positions=bool(ending.positions or opening.positions),
+            calendar_unknown=(
+                opening_res.day_status == "calendar_unknown"
+                or ending_res.day_status == "calendar_unknown"
+            ),
+            missing_open=bool(missing_open),
+            missing_end=bool(missing_end),
+            daily_complete=ret.daily_valuation_complete,
         )
         require_lake_generation(self._lake_query.latest_generation_id(), generation)
         return AccountPerformanceSummary(
@@ -1065,7 +1086,14 @@ class AccountTrustQueryService:
             account_kind=acct.kind.value,
             start_date=eff_start,
             end_date=end_date,
-            twr_rate=twr_rate,
-            mwr_xirr_rate=mwr_xirr_rate,
+            twr_rate=ret.twr_rate,
+            mwr_xirr_rate=ret.mwr_xirr_rate,
             conservation=conservation,
+            opening_valuation_complete=opening.valuation_complete,
+            ending_valuation_complete=ending.valuation_complete,
+            daily_valuation_complete=ret.daily_valuation_complete,
+            missing_opening_instruments=missing_open,
+            missing_ending_instruments=missing_end,
+            cash_reconciled=conservation.cash_reconciled,
+            valuation_status=val_status,
         )

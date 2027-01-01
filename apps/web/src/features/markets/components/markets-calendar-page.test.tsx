@@ -141,8 +141,10 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		expect(within(list).getAllByText("已登记 300 / 700 股 · 余 400 股")).toHaveLength(1);
 		expect(list).not.toHaveTextContent("已否决");
 		const first = screen.getByTestId("calendar-grid-day-2027-01-01");
-		expect(first).toHaveTextContent("甲股解禁");
-		expect(first).toHaveTextContent("甲股业绩");
+		expect(first).toHaveTextContent("持仓 解禁");
+		expect(first).toHaveTextContent("持仓 业绩");
+		expect(within(first).getByTitle("甲股解禁")).toBeInTheDocument();
+		expect(within(first).getByTitle("甲股业绩")).toBeInTheDocument();
 		expect(first).toHaveTextContent("持仓冲突待核");
 		expect(screen.getByTestId("calendar-selected-day-detail")).toHaveTextContent("同一持仓 2 项");
 		expect(within(list).getAllByRole("listitem")[0]).toHaveAttribute("data-holding-alert-active", "true");
@@ -488,7 +490,7 @@ describe("calendar source boundaries and navigation", () => {
 		expect(day).toHaveTextContent(sorted.at(-1)?.title ?? "missing");
 		fireEvent.keyDown(document.activeElement ?? last, { key: "Home" });
 		expect(within(month).getByRole("button", { name: "本月第 1 项" })).toHaveFocus();
-		fireEvent.click(screen.getByText("解禁"));
+		fireEvent.click(within(screen.getByRole("group", { name: "事件类别筛选" })).getByRole("button", { name: "解禁" }));
 		expect(await within(month).findByText("共 242 项")).toBeVisible();
 	});
 	it("only requests the full visible publication on demand and rejects a changed generation", async () => {

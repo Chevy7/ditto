@@ -467,7 +467,9 @@ def test_etf_shortlist_counts_every_current_quote_and_keeps_all_cutoff_ties() ->
     # 4 and 5 have current quotes but an unusable trend. 6 and 7 lack quotes.
     assert etf_ranking_candidates(ranked, day, limit=2) == (6, {1, 3, 8})
     assert etf_ranking_candidates(ranked, day, limit=4) == (6, {1, 2, 3, 8})
-    assert etf_ranking_candidates(ranked, day, limit=5) == (6, {1, 2, 3, 4, 5, 8})
+    # M02: 4 and 5 lack a valid 20D trend (`adj_factor` gap / `SUSPECT_JUMP`), so they
+    # still count in `current_quote_count` (6) but never enter the 20D shortlist.
+    assert etf_ranking_candidates(ranked, day, limit=5) == (6, {1, 2, 3, 8})
     assert etf_ranking_candidates(ranked, day + timedelta(days=1), limit=2) == (
         0,
         set(),

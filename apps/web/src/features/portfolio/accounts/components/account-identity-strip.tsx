@@ -1,22 +1,18 @@
+import { useState } from "react";
+
 type AccountIdentityKind = "model" | "paper" | "manual";
 
-const KIND_COPY: Record<
-	AccountIdentityKind,
-	{ readonly label: string; readonly boundary: string; readonly tone: string }
-> = {
+const KIND_COPY: Record<AccountIdentityKind, { readonly label: string; readonly tone: string }> = {
 	model: {
-		label: "MODEL 目标组合",
-		boundary: "版本化目标，不接受成交或现金流水",
+		label: "MODEL",
 		tone: "border-(--chart-combo-model) text-(--chart-combo-model)",
 	},
 	paper: {
-		label: "PAPER 模拟账户",
-		boundary: "由 Ditto 模拟撮合，不连接券商下单",
+		label: "PAPER",
 		tone: "border-(--chart-combo-paper) text-(--chart-combo-paper)",
 	},
 	manual: {
-		label: "MANUAL 手工实际账户",
-		boundary: "只记录用户确认的实际账户事实",
+		label: "MANUAL",
 		tone: "border-(--chart-combo-manual) text-(--chart-combo-manual)",
 	},
 };
@@ -31,18 +27,43 @@ export function AccountIdentityStrip({
 	readonly accountName?: string;
 }) {
 	const copy = KIND_COPY[kind];
+	const [copied, setCopied] = useState(false);
+
+	const handleCopy = () => {
+		if (!accountId || !navigator.clipboard?.writeText) return;
+		void navigator.clipboard.writeText(accountId).then(() => {
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1500);
+		});
+	};
+
 	return (
 		<section
 			aria-label="组合身份"
 			data-account-kind={kind}
-			className="flex min-h-7 flex-nowrap items-center gap-x-2 whitespace-nowrap px-1 py-0.5"
+			className="flex min-h-7 min-w-0 flex-nowrap items-center gap-x-2 whitespace-nowrap px-1 py-0.5"
 		>
-			<span className={`rounded-full border px-2 py-0.5 font-data text-xs font-semibold tracking-wide ${copy.tone}`}>
+			<span
+				className={`shrink-0 rounded-full border px-2 py-0.5 font-data text-xs font-semibold tracking-wide ${copy.tone}`}
+			>
 				{copy.label}
 			</span>
-			{accountId && <span className="font-data text-sm text-(--color-foreground)">{accountId}</span>}
-			{accountName && <span className="text-sm text-(--color-foreground-secondary)">{accountName}</span>}
-			<span className="hidden text-xs text-(--color-foreground-tertiary) xl:inline">{copy.boundary}</span>
+			{accountName && (
+				<span className="min-w-0 truncate text-sm font-semibold text-(--color-foreground)" title={accountName}>
+					{accountName}
+				</span>
+			)}
+			{accountId && (
+				<button
+					type="button"
+					onClick={handleCopy}
+					title={`复制账户 ID：${accountId}`}
+					aria-label={`复制账户 ID ${accountId}`}
+					className="shrink-0 font-data text-xs text-(--color-foreground-tertiary) hover:text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+				>
+					{copied ? "已复制" : accountId}
+				</button>
+			)}
 		</section>
 	);
 }

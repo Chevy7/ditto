@@ -38,7 +38,7 @@ function InstrumentCell({
 	const single = plans?.length === 1 ? plans[0] : undefined;
 	return (
 		<div className="flex flex-col gap-0.5">
-			<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
+			<span className="shrink-0 whitespace-nowrap font-data font-medium text-(--color-foreground)">{row.ticker}</span>
 			<span className="max-w-40 whitespace-normal break-all text-sm text-(--color-foreground-secondary)">
 				{row.name}
 			</span>
@@ -81,6 +81,13 @@ export interface ScreenerResultsPaneProps {
 	readonly changesIsLoading: boolean;
 	readonly changesIsError: boolean;
 	readonly changesError: unknown;
+	readonly changesStatus?: string | null | undefined;
+	readonly watchedIsError?: boolean | undefined;
+	readonly watchedError?: unknown;
+	readonly onRetryWatched?: (() => void) | undefined;
+	readonly onRunOnceWithoutWatch?: (() => void) | undefined;
+	readonly onAddDailyWatch?: (() => void) | undefined;
+	readonly watchPending?: boolean | undefined;
 	readonly filteredChangeItems: readonly ScreenerChangeItemResponse[];
 	readonly runPending: boolean;
 	readonly runCandidates: readonly ScreenerCandidateResponse[];
@@ -111,6 +118,13 @@ export function ScreenerResultsPane({
 	changesIsLoading,
 	changesIsError,
 	changesError,
+	changesStatus,
+	watchedIsError = false,
+	watchedError,
+	onRetryWatched,
+	onRunOnceWithoutWatch,
+	onAddDailyWatch,
+	watchPending = false,
 	filteredChangeItems,
 	runPending,
 	runCandidates,
@@ -435,6 +449,21 @@ export function ScreenerResultsPane({
 				</div>
 			)}
 
+			{watchedIsError && (
+				<div
+					role="alert"
+					data-testid="screener-watched-error"
+					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--status-danger-fg)/40 bg-(--status-danger-bg) px-4 py-1.5 text-sm text-(--status-danger-fg)"
+				>
+					<span>跟踪规则读取失败，无法确认规则数量（不视为 0 条）：{describeApiError(watchedError)}</span>
+					{onRetryWatched && (
+						<Button type="button" size="xs" variant="outline" onClick={onRetryWatched}>
+							重试读取规则
+						</Button>
+					)}
+				</div>
+			)}
+
 			{activeTab === "changes" ? (
 				<section aria-label="每日新增退出变化清单" className="min-h-0 flex-1">
 					{changesIsLoading ? (
@@ -442,6 +471,44 @@ export function ScreenerResultsPane({
 					) : changesIsError ? (
 						<div role="alert" className="p-(--density-panel-padding) text-sm text-(--risk-critical-fg)">
 							读取变化清单失败：{describeApiError(changesError)}
+						</div>
+					) : changesStatus === "no_watched_rules" && filteredChangeItems.length === 0 ? (
+						<div
+							data-testid="screener-no-watched-rules"
+							className="flex flex-col items-start gap-3 p-6 text-sm text-(--text-secondary)"
+						>
+							<div className="space-y-1">
+								<h2 className="text-base font-semibold text-(--text-primary)">尚未配置每日跟踪规则（0 条）</h2>
+								<p>
+									当前不是“等待收盘数据”，而是还没有加入每日跟踪的筛选条件。你可以先运行一次即时筛选（不会增加跟踪规则），或将当前规则加入每日收盘自动跟踪。
+								</p>
+							</div>
+							<div className="flex flex-wrap items-center gap-2">
+								{onRunOnceWithoutWatch && (
+									<Button
+										type="button"
+										size="sm"
+										variant="default"
+										disabled={runPending}
+										data-testid="screener-run-once-btn"
+										onClick={onRunOnceWithoutWatch}
+									>
+										{runPending ? "运行中…" : "运行一次（不增加跟踪）"}
+									</Button>
+								)}
+								{onAddDailyWatch && (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={isHistoricalReadOnly || watchPending}
+										data-testid="screener-add-watch-empty-btn"
+										onClick={onAddDailyWatch}
+									>
+										{watchPending ? "保存中…" : "加入每日跟踪"}
+									</Button>
+								)}
+							</div>
 						</div>
 					) : (
 						<DittoTable

@@ -2,6 +2,7 @@ export type {
 	MarketContext,
 	MarketContextScope,
 } from "./api/market-evidence";
+export type { ETFBucketKey } from "./api/markets";
 export {
 	type NextDayPlan,
 	type NextDayPlanCandidateNote,

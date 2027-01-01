@@ -12,7 +12,7 @@ import type {
 	InstrumentDualContextResponse,
 	InstrumentObservationResponse,
 } from "../api/dual-context";
-import { useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
+import { instrumentReadClock, useActiveQueryClockKey } from "../hooks/use-instrument-workspace";
 import { tradeLevelAction } from "../lib/chart-dual-object-overlays";
 
 export interface InstrumentChartDecisionRailProps {
@@ -113,8 +113,9 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	const clock = useActiveQueryClockKey();
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string>("");
 	const [hypotheticalCapitalStr, setHypotheticalCapitalStr] = useState("1000000");
-	const valuationDay = clock.asOfDate ?? anchoredEndDate;
-	const valuationPhase = clock.phase;
+	const effectiveReadClock = instrumentReadClock(clock, anchoredEndDate ?? undefined);
+	const valuationDay = effectiveReadClock?.asOfDate ?? clock.asOfDate ?? anchoredEndDate;
+	const valuationPhase = effectiveReadClock?.phase ?? clock.phase;
 	const capitalBasisQuery = useQuery(
 		signalPlanQueries.sizingCapitalBasis(
 			{
@@ -124,7 +125,11 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 				selectedMode: sizingMode,
 				selectedPaperAccountId: selectedPaperAccountId || undefined,
 			},
-			{ enabled: trialEntry !== null && trialStop !== null && trialEntry > trialStop },
+			{
+				enabled:
+					(trialEntry !== null && trialStop !== null && trialEntry > trialStop) ||
+					Boolean(activeTodayPlanMeta?.account_id),
+			},
 		),
 	);
 	const capitalBasis = capitalBasisQuery.isError || capitalBasisQuery.isFetching ? undefined : capitalBasisQuery.data;
@@ -132,7 +137,7 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 	const planVersion = activeTodayPlanMeta?.plan_version;
 	const planDay = fmtMd(activeTodayPlanMeta?.signal_date ?? anchoredEndDate);
 	const ownerName =
-		clockMode === "live" && capitalBasis?.status === "manual" && capitalBasis.accountId === planOwner
+		(capitalBasis?.status === "manual" || capitalBasis?.status === "paper") && capitalBasis.accountId === planOwner
 			? capitalBasis.accountName
 			: null;
 	const parsedHypothetical = Number(hypotheticalCapitalStr);
@@ -156,7 +161,9 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 							? "请选择 Paper 账户后试算"
 							: "暂无可供试算的 Paper 账户"
 						: capitalBasisQuery.isError
-							? "权益读取失败，请重新核对账户"
+							? capitalBasisQuery.error instanceof Error && capitalBasisQuery.error.message.includes("完整权益无法核对")
+								? "账户持仓缺收盘价，完整权益待核对（可切假设本金试算）"
+								: "权益读取失败，请重新核对账户"
 							: !capitalBasis
 								? "正在核对账户权益…"
 								: hypotheticalCapital > 0
@@ -361,7 +368,11 @@ export function InstrumentChartDecisionRail(props: InstrumentChartDecisionRailPr
 						{reviewHref ? (
 							<Button asChild size="sm" className="w-full">
 								<a data-testid="chart-review-plan" href={reviewHref} onClick={props.onReviewPlan}>
-									{planError ? "返回原信号核对" : "核对原计划"}
+									{planError
+										? "返回原信号核对"
+										: fmtMd(activeTodayPlanMeta?.signal_date)
+											? `核对 ${fmtMd(activeTodayPlanMeta?.signal_date)} 计划`
+											: "核对原计划"}
 								</a>
 							</Button>
 						) : (
