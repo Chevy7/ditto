@@ -239,7 +239,7 @@ export function SignalBatchSimulationPanel({
 		<section
 			aria-label="批量现金试算与逐笔留一比较"
 			data-testid="signals-batch-panel"
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-2 text-sm space-y-1.5"
+			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-1.5 text-sm space-y-1"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-2">

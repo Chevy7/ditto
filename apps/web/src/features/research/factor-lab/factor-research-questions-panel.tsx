@@ -469,7 +469,7 @@ export function FactorResearchQuestionsPanel({
 					{q4Q5Inset ? (
 						<HoldingDecayZeroBars
 							title={q4Q5Inset.gapPp > 0 ? "Q4 / Q5 倒挂" : "Q4 / Q5 同月收益"}
-							subtitle={`${pinned ? "固定月" : "窗口"} ${q4Q5Inset.month}`}
+							subtitle={`${pinned ? "固定月" : "窗口"} ${q4Q5Inset.month} · 差值按未舍入值`}
 							items={[
 								{
 									key: "Q4",

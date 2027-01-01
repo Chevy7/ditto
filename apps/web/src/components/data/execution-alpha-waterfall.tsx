@@ -65,8 +65,42 @@ const SHORT_AXIS_LABELS: Readonly<Record<string, string>> = {
 	manual: "Manual",
 };
 
+const PILL_SHORT_LABELS: Readonly<Record<string, string>> = {
+	friction: "执行摩擦",
+	timing: "择时价差",
+	veto: "主动否决",
+	override_exit: "主观覆盖",
+	unexplained_residual: "未解释残差",
+};
+
 function shortAxisLabel(id: string, fullLabel: string): string {
 	return SHORT_AXIS_LABELS[id] ?? (fullLabel.length > 4 ? `${fullLabel.slice(0, 3)}…` : fullLabel);
+}
+
+export function formatVetoCounterfactualRuleZh(rule: string): string {
+	if (rule === "next_open_to_hold_horizon") return "按次日开盘至持有期末重算";
+	const match = /^T\+(\d+)\s+trading_days\s+close\s*\(clamped to end_date\);\s*paper_parity_costs\(([^)]+)\)/i.exec(
+		rule.trim(),
+	);
+	if (!match) return rule;
+	const horizon = match[1];
+	const paramsRaw = match[2] ?? "";
+	const kv = new Map<string, string>();
+	for (const part of paramsRaw.split(",")) {
+		const [k, v] = part.split("=").map((s) => s.trim());
+		if (k && v !== undefined) kv.set(k, v);
+	}
+	const costParts: string[] = [];
+	const slip = kv.get("slippage_bps");
+	if (slip !== undefined) costParts.push(`滑点 ${slip} bps`);
+	const comm = kv.get("commission");
+	if (comm !== undefined) costParts.push(`佣金 ${comm}`);
+	const stamp = kv.get("stamp_duty");
+	if (stamp !== undefined) costParts.push(`印花税 ${stamp}`);
+	const transfer = kv.get("transfer_fee");
+	if (transfer !== undefined) costParts.push(`过户费 ${transfer}`);
+	if (kv.get("etf_tax_exempt")?.toLowerCase() === "true") costParts.push("ETF 免印花税");
+	return `按 T+${horizon} 交易日收盘重算（受复盘截止日截断）；模拟盘同口径计费（${costParts.join("、")}）`;
 }
 
 function isInteractiveLegId(id: string): id is ExecutionAlphaLegId {
@@ -139,6 +173,7 @@ export function ExecutionAlphaWaterfall({
 	testId = "execution-alpha-waterfall",
 }: ExecutionAlphaWaterfallProps) {
 	const headingId = useId();
+	const internalTrackRef = useRef<HTMLDivElement | null>(null);
 	const svgHostRef = useRef<HTMLDivElement | null>(null);
 	const [containerWidth, setContainerWidth] = useState(CHART_WIDTH);
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -303,6 +338,8 @@ export function ExecutionAlphaWaterfall({
 	const moveStepTo = (nextIdx: number) => {
 		if (bridgeBars.length === 0) return;
 		const clamped = Math.max(0, Math.min(bridgeBars.length - 1, nextIdx));
+		// Clear resting hover/focus preview so keyboard stepping always updates the bottom summary immediately.
+		setHoveredId(null);
 		setInternalStepIndex(clamped);
 		const target = bridgeBars[clamped];
 		if (!target) return;
@@ -369,7 +406,14 @@ export function ExecutionAlphaWaterfall({
 			</div>
 
 			<div
-				ref={trackRef}
+				ref={(node) => {
+					internalTrackRef.current = node;
+					if (typeof trackRef === "function") {
+						trackRef(node);
+					} else if (trackRef) {
+						(trackRef as { current: HTMLDivElement | null }).current = node;
+					}
+				}}
 				role="slider"
 				tabIndex={0}
 				data-testid={`${testId}-kbd-track`}
@@ -566,17 +610,17 @@ export function ExecutionAlphaWaterfall({
 						<span>否决反事实口径与覆盖（展开查看）</span>
 						{vetoCoverageText && <span className="font-data">{vetoCoverageText}</span>}
 					</summary>
-					<p className="mt-1 font-data text-(--color-foreground)">
-						{vetoCounterfactualRule === "next_open_to_hold_horizon"
-							? "按次日开盘至持有期末重算"
-							: vetoCounterfactualRule}
+					<p className="mt-1 font-data text-(--color-foreground)" title={vetoCounterfactualRule}>
+						{formatVetoCounterfactualRuleZh(vetoCounterfactualRule)}
 					</p>
 				</details>
 			)}
 
-			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
+			<div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-5">
 				{legs.map((leg) => {
 					const isSelected = selectedLegId === leg.legId;
+					const pillLabel = PILL_SHORT_LABELS[leg.legId] ?? leg.label;
+					const deltaLabel = formatSignedPct(leg.deltaReturn, " pp");
 					const handleToggle = () => {
 						if (!onSelectLeg) return;
 						onSelectStep?.(leg.legId);
@@ -589,6 +633,8 @@ export function ExecutionAlphaWaterfall({
 							tabIndex={-1}
 							data-testid={`${testId}-bar-${leg.legId}`}
 							aria-pressed={isSelected}
+							aria-label={`${leg.label} ${deltaLabel}`}
+							title={`${leg.label} ${deltaLabel}`}
 							onClick={handleToggle}
 							onMouseEnter={() => setHoveredId(leg.legId)}
 							onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
@@ -598,18 +644,36 @@ export function ExecutionAlphaWaterfall({
 								if (event.key === "Enter" || event.key === " ") {
 									event.preventDefault();
 									handleToggle();
+								} else if (
+									event.key === "ArrowLeft" ||
+									event.key === "ArrowRight" ||
+									event.key === "Home" ||
+									event.key === "End"
+								) {
+									event.preventDefault();
+									event.stopPropagation();
+									const baseIdx = bridgeBars.findIndex((b) => b.id === leg.legId);
+									const cur = baseIdx >= 0 ? baseIdx : resolvedStepIndex;
+									const nextIdx =
+										event.key === "Home"
+											? 0
+											: event.key === "End"
+												? bridgeBars.length - 1
+												: event.key === "ArrowLeft"
+													? cur - 1
+													: cur + 1;
+									moveStepTo(nextIdx);
+									internalTrackRef.current?.focus({ preventScroll: true });
 								}
 							}}
-							className={`flex items-center justify-between gap-2 rounded-(--radius-sm) border px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+							className={`flex min-w-0 items-center justify-between gap-1 rounded-(--radius-sm) border px-1.5 py-1 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 								isSelected
 									? "border-(--border-focus) bg-(--color-interaction-active-bg) text-(--color-foreground)"
 									: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
 							}`}
 						>
-							<span className="min-w-0 truncate font-medium text-(--color-foreground)">{leg.label}</span>
-							<span className="shrink-0 whitespace-nowrap font-data tabular-nums">
-								{formatSignedPct(leg.deltaReturn, " pp")}
-							</span>
+							<span className="whitespace-nowrap font-medium text-(--color-foreground)">{pillLabel}</span>
+							<span className="shrink-0 whitespace-nowrap font-data tabular-nums">{deltaLabel}</span>
 						</button>
 					);
 				})}
@@ -640,6 +704,14 @@ export function ExecutionAlphaWaterfall({
 							</button>
 						)}
 					</>
+				) : focusedBar ? (
+					<div className="flex flex-wrap items-center gap-2 text-(--color-foreground)">
+						<span className="font-semibold">{focusedBar.fullLabel}</span>
+						<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+							{formatSignedPct(focusedBar.displayValue, focusedBar.isAnchor ? "%" : " 个百分点")}
+						</span>
+						<span className="text-(--color-foreground-secondary)">· 锚点快照（使用左右方向键切换归因步骤）</span>
+					</div>
 				) : (
 					<span className="text-(--color-foreground-secondary)">
 						悬停或点击摩擦 / 择时 / 否决 / 主观覆盖 / 残差柱体，可展开完整名称并交叉过滤成交表。

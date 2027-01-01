@@ -137,6 +137,9 @@ export function TodayHeroBand({
 							</span>
 						)}
 					</div>
+					{liveQuotesActive && (
+						<p className="text-xs text-(--text-tertiary)">含盘中参考价估算；收盘复盘按已结算收盘价计</p>
+					)}
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-(--text-tertiary)">
 						<span>
 							基准{" "}

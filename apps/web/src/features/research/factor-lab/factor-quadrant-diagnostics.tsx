@@ -608,7 +608,7 @@ export function FactorQuadrantDiagnostics({
 				/>
 				<section
 					aria-label="因子核心诊断指标"
-					className="flex flex-wrap items-center gap-x-4 gap-y-1 font-data text-xs tabular-nums text-(--color-foreground-secondary)"
+					className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-2 font-data text-xs tabular-nums text-(--color-foreground-secondary)"
 				>
 					<span>
 						Rank IC <strong className="text-(--color-foreground)">{formatSigned(result.meanRankIc, 4)}</strong> (t=

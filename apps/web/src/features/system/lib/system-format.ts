@@ -22,15 +22,38 @@ export function formatReadinessCutoff(
 		: "截止待核";
 }
 
+const DATASET_KEY_ZH_MAP: Readonly<Record<string, string>> = {
+	eq_bar_daily: "A股日线",
+	eq_valuation_daily: "A股估值",
+	eq_fin_indicator: "A股财务指标",
+	etf_bar_daily: "ETF日线",
+	etf_nav_daily: "ETF净值",
+	etf_share_daily: "ETF份额",
+	fin_metric_vintages: "财务指标快照",
+	fin_statement_vintages: "财务报表快照",
+	macro_cn_indicator_vintages: "国内宏观指标",
+	macro_us_indicator_vintages: "海外宏观与美债",
+	idx_bar_daily: "指数日线",
+	idx_valuation_daily: "指数估值",
+	corp_share_unlock_events: "限售解禁",
+	corp_dividend_events: "分红派息",
+	corp_repurchase_events: "股份回购",
+};
+
+export function formatDatasetKeyZh(key: string): string {
+	const zh = DATASET_KEY_ZH_MAP[key];
+	return zh ? `${zh} (${key})` : key;
+}
+
 export function formatReadinessDetail(
 	clock: SystemDataHealth["current_clock"],
 	item: NonNullable<SystemDataHealth["use_readiness"]>[number],
 ) {
 	return [
 		formatReadinessCutoff(clock, item),
-		item.lagging_datasets?.length ? `滞后 ${item.lagging_datasets.join("、")}` : null,
-		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.join("、")}` : null,
-		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.join("、")}` : null,
+		item.lagging_datasets?.length ? `滞后 ${item.lagging_datasets.map(formatDatasetKeyZh).join("、")}` : null,
+		item.missing_datasets?.length ? `缺少 ${item.missing_datasets.map(formatDatasetKeyZh).join("、")}` : null,
+		item.degraded_datasets?.length ? `待复核 ${item.degraded_datasets.map(formatDatasetKeyZh).join("、")}` : null,
 	]
 		.filter(Boolean)
 		.join(" · ");

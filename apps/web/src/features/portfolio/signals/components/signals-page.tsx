@@ -1105,7 +1105,10 @@ function SignalsPageSession({
 				</div>
 			)}
 
-			<section aria-label="今日策略目标信号列表" className="@container/queue min-h-0 flex-1">
+			<section
+				aria-label="今日策略目标信号列表"
+				className={`@container/queue flex-1 ${showBatchBar ? "min-h-60" : "min-h-0"}`}
+			>
 				{signalsQuery.isPending && signalsQuery.fetchStatus === "paused" ? (
 					<p className="p-3 text-sm">{signalDate} · 信号包尚未读取</p>
 				) : signalsQuery.isLoading ? (

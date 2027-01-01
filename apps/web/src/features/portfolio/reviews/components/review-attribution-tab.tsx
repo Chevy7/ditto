@@ -34,6 +34,19 @@ import type { ReviewInstrumentLabel } from "../hooks/use-review-cockpit";
 import { reviewBenchmark } from "../model/review-benchmark";
 import { fmtReviewSignedMoney, MISSING_COMPARATOR_LABELS } from "../model/review-view-model";
 
+const VETO_REASON_LABELS: Readonly<Record<string, string>> = {
+	PA_Resistance_Rejection: "PA 关键阻力位受阻",
+	THESIS_INVALIDATED: "交易逻辑失效",
+	RISK_LIMIT_BREACH: "触发风控上限",
+	LIQUIDITY_CONCERN: "流动性不足",
+};
+
+function formatVetoReasonCode(code: string | null | undefined): string {
+	if (!code) return "未记录";
+	const label = VETO_REASON_LABELS[code];
+	return label ? `${label} (${code})` : code;
+}
+
 const STEP_FALLBACK_LABELS: Readonly<Record<ExecutionAlphaStepId, string>> = {
 	model: "Model 理论基准",
 	friction: "成交滑点与费用",
@@ -536,7 +549,7 @@ export function ReviewAttributionTab({
 											{row && (
 												<>
 													{" "}
-													· 信号 {row.signal_id} · 原因代码 {row.veto_reason_code || "未记录"}
+													· 信号 {row.signal_id} · 原因 {formatVetoReasonCode(row.veto_reason_code)}
 												</>
 											)}
 										</p>

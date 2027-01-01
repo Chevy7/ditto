@@ -240,6 +240,20 @@ function BacktestDirectory({
 						<>
 							指定对照 <IdentityText value={pair[0]} /> → <IdentityText value={pair[1]} />{" "}
 							尚不可用，请在回测对比中重新选择。
+							{compareRuns.length >= 2 && (
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									className="ml-2"
+									onClick={() => {
+										const [nextBase, nextVar] = compareRuns;
+										if (nextBase && nextVar) selectPair(nextBase.runId, nextVar.runId, pinnedDate);
+									}}
+								>
+									改用当前已选对比
+								</Button>
+							)}
 						</>
 					),
 				}

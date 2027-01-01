@@ -289,10 +289,13 @@ export function SystemSettingsPage({
 										source.status !== "degraded" &&
 										source.status !== "standby";
 									const showActiveBadge = source.active && (source.status === "ready" || source.status === "degraded");
-									const detailText =
-										isFredUnconfigured && !source.detail.includes("macro_us_indicator_vintages")
-											? `${source.detail}${source.detail ? " · " : ""}仅影响 macro_us_indicator_vintages`
-											: source.detail;
+									const detailText = isFredUnconfigured
+										? source.detail.includes("FRED API key not configured")
+											? "FRED 密钥未配置（仅影响海外宏观与美债 macro_us_indicator_vintages，不影响 A 股与 ETF）"
+											: !source.detail.includes("macro_us_indicator_vintages")
+												? `${source.detail}${source.detail ? " · " : ""}仅影响海外宏观与美债 macro_us_indicator_vintages`
+												: source.detail
+										: source.detail;
 									return (
 										<div
 											key={source.provider}

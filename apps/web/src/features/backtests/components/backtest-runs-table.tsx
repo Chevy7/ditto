@@ -168,7 +168,7 @@ export function BacktestRunsTable({
 						<span>{formatRunWindow(run)}</span>
 						{run.status === "completed" && (
 							<span className="block text-(--text-tertiary)">
-								{run.benchmarkReturn === null ? "基准待核" : `基准摘要 ${run.benchmarkReturn.toFixed(2)}%`}
+								{run.benchmarkReturn === null ? "基准缺价或未配置" : `基准摘要 ${run.benchmarkReturn.toFixed(2)}%`}
 							</span>
 						)}
 					</div>

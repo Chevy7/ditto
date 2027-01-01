@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "@/test/setup-msw";
 import type { SystemDataHealth } from "../api/system";
-import { formatReadinessDetail, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
+import { formatDatasetKeyZh, formatReadinessDetail, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
 import { waveEvidence } from "../model/wave-evidence";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemOverviewLeft } from "./system-overview-left";
@@ -86,7 +86,9 @@ describe("local-240 System V03 / D03", () => {
 		expect(statusBadgeVariant("lagging")).toBe("warning");
 		const detail = formatReadinessDetail(baseHealth.current_clock, baseHealth.use_readiness![0]!);
 		expect(detail).toContain("可用至 12-17 · 12-31 样本未齐");
-		expect(detail).toContain("eq_fin_indicator");
+		expect(detail).toContain("A股财务指标 (eq_fin_indicator)");
+		expect(formatDatasetKeyZh("macro_us_indicator_vintages")).toBe("海外宏观与美债 (macro_us_indicator_vintages)");
+		expect(formatDatasetKeyZh("custom_unknown_table")).toBe("custom_unknown_table");
 
 		const ev = waveEvidence(baseHealth, baseHealth.waves[0]!);
 		expect(ev.executionStatus).toBe("目标日尚未执行");

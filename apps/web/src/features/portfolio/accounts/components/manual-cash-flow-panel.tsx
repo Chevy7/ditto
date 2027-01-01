@@ -61,7 +61,8 @@ export function ManualCashFlowPanel({
 				<div>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">资金构成与来源</h2>
 					<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-						外部资金流、费用与投资损益分开解释；入金与分红不重复计作投资收益
+						自建账起全周期现金来源（顶部 7
+						项核账按所选区间切片，建账首笔资金在区间内记为净入金）；入金与分红不重复计作投资收益
 					</p>
 				</div>
 				<span

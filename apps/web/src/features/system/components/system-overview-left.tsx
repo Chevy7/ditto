@@ -7,6 +7,7 @@ import {
 	buildBusinessStatusHero,
 	CLOCK_AXIS_SPAN_MIN,
 	CLOCK_AXIS_START_MIN,
+	formatDatasetKeyZh,
 	formatDurationMs,
 	formatIsoShort,
 	formatReadinessDetail,
@@ -368,19 +369,21 @@ export function SystemOverviewLeft({
 												</div>
 												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
 													<div
-														title={wave.failed_datasets.join(", ")}
+														title={wave.failed_datasets.map(formatDatasetKeyZh).join("、")}
 														className="max-w-[240px] truncate font-data text-xs text-(--status-warn-fg)"
 													>
-														异常 {wave.failed_datasets.length} 表：{wave.failed_datasets.join(", ")}
+														异常 {wave.failed_datasets.length} 表：
+														{wave.failed_datasets.map(formatDatasetKeyZh).join("、")}
 													</div>
 												)}
 												{wave.lagging_datasets && wave.lagging_datasets.length > 0 && (
 													<div
 														data-testid={`system-wave-lagging-${wave.wave}`}
-														title={wave.lagging_datasets.join(", ")}
+														title={wave.lagging_datasets.map(formatDatasetKeyZh).join("、")}
 														className="max-w-[240px] truncate font-data text-xs text-(--text-warning)"
 													>
-														滞后 {wave.lagging_datasets.length} 表：{wave.lagging_datasets.join(", ")}
+														滞后 {wave.lagging_datasets.length} 表：
+														{wave.lagging_datasets.map(formatDatasetKeyZh).join("、")}
 													</div>
 												)}
 											</td>

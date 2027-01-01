@@ -619,7 +619,7 @@ it("identifies same-version runs before selecting one, distinguishing missing an
 	const date = await screen.findByText("26-01-01 ~ 26-04-30");
 	const row = within(date.closest("tr")!);
 	expect(row.getByText(/v2.1/)).toBeVisible();
-	expect(row.getByText(/基准待核/)).toBeVisible();
+	expect(row.getByText(/基准缺价或未配置/)).toBeVisible();
 	expect(screen.getByText(/基准摘要.*0[.]00%$/)).toBeVisible();
 	await user.click(row.getByRole("button", { name: /…1111111c/ }));
 	expect(row.getByText(ids[2]!)).toBeVisible();

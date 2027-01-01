@@ -705,8 +705,8 @@ function ReportWorkspace({
 										<div className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
 											<p>
 												当前对比集仅含 {activeCompareIds.length} 笔运行
-												{activeCompareIds.length > 0 ? `（${activeCompareIds.join(" · ")}）` : ""}。请前往{" "}
-												<CatalogLink /> 勾选 2–8 笔运行，或点击顶栏「加入对比」。
+												{activeCompareIds.length > 0 ? `（${activeCompareIds.join(" · ")}）` : ""}
+												，需至少 2 笔方可对照差值。请前往 <CatalogLink /> 勾选 2–8 笔运行，或点击顶栏「加入对比」。
 											</p>
 										</div>
 									) : failedCompareRunIds.length > 0 ? (

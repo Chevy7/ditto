@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BrinsonAttributionChart } from "./brinson-attribution-chart";
-import { ExecutionAlphaWaterfall } from "./execution-alpha-waterfall";
+import { ExecutionAlphaWaterfall, formatVetoCounterfactualRuleZh } from "./execution-alpha-waterfall";
 import { InstrumentAutocomplete } from "./instrument-autocomplete";
 import { MonthlyPnlCalendarHeatmap } from "./monthly-pnl-calendar-heatmap";
 import { computeLocalPreTrade1R, PreTrade1RCalculator } from "./pre-trade-1r-calculator";
@@ -80,6 +80,61 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(screen.getByTestId("execution-alpha-waterfall-reconcile")).toHaveTextContent("误差");
 		fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
 		expect(onSelectLeg).toHaveBeenCalledWith(null);
+	});
+
+	it("clears resting pill hover on ArrowRight, steps from clicked pill, and localizes veto counterfactual rule", () => {
+		const onSelectLeg = vi.fn();
+		const onSelectStep = vi.fn();
+		const legs = [
+			{
+				legId: "friction" as const,
+				label: "执行摩擦",
+				deltaReturn: -0.004,
+				linkedTradeIds: [],
+				linkedVetoIds: [],
+				detailNote: "缺少逐笔映射",
+			},
+			{
+				legId: "timing" as const,
+				label: "择时价差",
+				deltaReturn: 0.002,
+				linkedTradeIds: ["t2"],
+				linkedVetoIds: [],
+				detailNote: "入场价偏离",
+			},
+		];
+		render(
+			<ExecutionAlphaWaterfall
+				modelReturn={0.05}
+				paperReturn={0.046}
+				manualReturn={0.048}
+				legs={legs}
+				identityError={0}
+				selectedLegId={null}
+				onSelectLeg={onSelectLeg}
+				onSelectStep={onSelectStep}
+				vetoCounterfactualRule="T+5 trading_days close (clamped to end_date); paper_parity_costs(slippage_bps=2, commission=0.0003, stamp_duty=0.0005, transfer_fee=1e-05, etf_tax_exempt=true)"
+			/>,
+		);
+
+		expect(
+			formatVetoCounterfactualRuleZh(
+				"T+5 trading_days close (clamped to end_date); paper_parity_costs(slippage_bps=2, commission=0.0003, stamp_duty=0.0005, transfer_fee=1e-05, etf_tax_exempt=true)",
+			),
+		).toBe(
+			"按 T+5 交易日收盘重算（受复盘截止日截断）；模拟盘同口径计费（滑点 2 bps、佣金 0.0003、印花税 0.0005、过户费 1e-05、ETF 免印花税）",
+		);
+		expect(screen.getByTestId("execution-alpha-waterfall-veto-rule")).toHaveTextContent("按 T+5 交易日收盘重算");
+
+		const frictionPill = screen.getByTestId("execution-alpha-waterfall-bar-friction");
+		fireEvent.mouseEnter(frictionPill);
+		expect(screen.getByText(/缺少逐笔映射/)).toBeInTheDocument();
+
+		// Stepping from the clicked pill itself must advance to the next bar (paper) and clear resting friction hover
+		fireEvent.keyDown(frictionPill, { key: "ArrowRight" });
+		expect(onSelectStep).toHaveBeenCalledWith("paper");
+		expect(screen.queryByText(/缺少逐笔映射/)).not.toBeInTheDocument();
+		expect(screen.getByText(/锚点快照/)).toBeInTheDocument();
 	});
 
 	it("renders BrinsonAttributionChart with identity badge and empty state", () => {

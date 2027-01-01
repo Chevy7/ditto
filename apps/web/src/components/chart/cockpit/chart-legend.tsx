@@ -64,7 +64,7 @@ export function ChartLegend({
 								style={{ borderColor: item.color }}
 							/>
 						)}
-						<span className="max-w-56 truncate text-(--color-foreground-secondary)">
+						<span className="max-w-none wrap-anywhere text-(--color-foreground-secondary)">
 							{item.visible ? item.label : <s className="decoration-1">{item.label}</s>}
 						</span>
 					</button>

@@ -719,7 +719,10 @@ export function BacktestMultiRunCompare({
 					`| #${idx + 1} (${runLineStyle(idx)}) | ${r.runId} ${r.strategyName ?? r.strategyId}（修订 ${r.strategyVersion || "—"}） | ${r.period} | ${r.annualizedReturn} | ${r.maxDrawdown} | ${r.sharpe} |`,
 			),
 			"",
-			`> PIT 脚注：${identity.dataSourceName}`,
+			...identity.dataSourceName
+				.split(/\s*(?:·|;)\s*/)
+				.filter(Boolean)
+				.map((part, idx) => (idx === 0 ? `> PIT 脚注：${part}` : `>   - ${part}`)),
 		];
 		downloadTextBlob(lines.join("\n"), "backtest-compare.md", "text/markdown;charset=utf-8;");
 	}, [

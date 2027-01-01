@@ -320,10 +320,7 @@ export function ReviewHeader({
 							直达归因图
 						</Button>
 					)}
-					<span
-						id={comparisonHelp}
-						className="text-sm text-(--text-secondary) sr-only group-focus-within/compare:not-sr-only"
-					>
+					<span id={comparisonHelp} className="sr-only">
 						↑↓ 切换账户或策略{onFocusWaterfall && activeTab === "attribution" && " · ←→ 逐步读图"}
 					</span>
 				</div>
