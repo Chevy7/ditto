@@ -1353,33 +1353,40 @@ export function SignalPlanExecutionPanel({
 				</div>
 			)}
 			{comparisonMatrix && (
-				<div className="space-y-1.5 border-b border-(--border-subtle) pb-1">
-					<p className="text-xs text-(--text-secondary)">
+				<div className="space-y-0.5 border-b border-(--border-subtle) pb-0.5">
+					<p
+						className="truncate text-xs text-(--text-secondary)"
+						title={
+							ledgerCash
+								? `共同起点现金 ${formatCash(ledgerCash.availableCents)}（${ledgerCash.day} 账本可用）· 仅本笔与整笔互斥，不可相加`
+								: "仅本笔与整笔采用同一现金起点，互斥且不可相加"
+						}
+					>
 						{ledgerCash
-							? `共同起点现金 ${formatCash(ledgerCash.availableCents)}（${ledgerCash.day} 账本可用）· 仅本笔与整笔互斥，不可相加`
-							: "仅本笔与整笔采用同一现金起点，互斥且不可相加"}
+							? `起点现金 ${formatCash(ledgerCash.availableCents)}（${ledgerCash.day}）· 单笔与整笔互斥`
+							: "单笔与整笔共用现金起点，互斥不可相加"}
 					</p>
 					<div className="overflow-x-auto">
 						<table className="w-full border-collapse font-tabular text-sm [&_td]:py-0.5 [&_th]:py-0.5">
 							<thead>
 								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
-									<th className="py-1 pr-2 text-left font-normal">核对项</th>
-									<th className="px-1.5 py-1 font-normal">原计划</th>
+									<th className="pr-2 text-left font-normal">核对项</th>
+									<th className="px-1.5 font-normal">原计划</th>
 
-									<th className="px-1.5 py-1 font-medium text-(--text-primary)">
+									<th className="px-1.5 font-medium text-(--text-primary)">
 										{hasConfirmedPending ? "成交待登记" : "当前试算"}
 									</th>
-									<th className="px-1.5 py-1 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
+									<th className="px-1.5 font-normal">{hasConfirmedPending ? "与整笔之差" : "较原计划"}</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-(--border-subtle)/60">
 								{comparisonMatrix.rows.map((row) => (
 									<tr key={row.label} className="text-right">
-										<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
-										<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
+										<td className="pr-2 text-left text-(--text-secondary)">{row.label}</td>
+										<td className="px-1.5 text-(--text-tertiary)">{row.original}</td>
 
-										<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
-										<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
+										<td className="px-1.5 font-medium text-(--text-primary)">{row.currentTrial}</td>
+										<td className="px-1.5 text-(--text-secondary)">{row.vsOriginal}</td>
 									</tr>
 								))}
 							</tbody>
@@ -1433,7 +1440,7 @@ export function SignalPlanExecutionPanel({
 			{/* Muscle-Memory Keyboard Flow Strip:
 			    [1. 已成交 checkbox] --1x Tab--> [2. 成交时刻 executed_at] --1x Tab--> [3. Primary "登记本笔..." button]
 			    Zero stray focusable elements inserted between these three controls! */}
-			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2 space-y-1">
+			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) px-2 py-1.5 space-y-1">
 				{showBooking && (
 					<div id="booking-target" className="flex flex-wrap items-baseline justify-between gap-x-2 font-tabular">
 						<strong className="wrap-anywhere">

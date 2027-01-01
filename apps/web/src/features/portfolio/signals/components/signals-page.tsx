@@ -1329,7 +1329,7 @@ function SignalsPageSession({
 				</div>
 
 				{!wb.factsPending && !wb.factsError && preTradeCalculatorNode && (
-					<details ref={calcSectionRef} key={selectedSignal.signal_id} className="px-4 py-1.5">
+					<details ref={calcSectionRef} key={selectedSignal.signal_id} className="px-4 py-1">
 						<summary className="cursor-pointer select-none text-sm font-medium text-(--text-secondary) hover:text-(--text-primary)">
 							展开 1R 头寸试算器
 						</summary>
@@ -1338,7 +1338,7 @@ function SignalsPageSession({
 				)}
 
 				{/* Auction & 5-level Order Book Accordion (collapsed by default in verify stage per C4.2) */}
-				<div className="px-4 py-1">
+				<div className="px-4 py-0.5">
 					<Accordion>
 						<AccordionItem value="auction-microstructure">
 							<AccordionTrigger>
