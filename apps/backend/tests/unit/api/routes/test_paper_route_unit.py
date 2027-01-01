@@ -28,6 +28,10 @@ from ditto_application.processes.execution.reconcile_paper_account import (
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.paper_session import GetPaperSessionQuery
 from ditto_application.queries.portfolio_history import GetPaperHistoryQuery
+from ditto_application.queries.published_valuation import (
+    InstrumentValuationMark,
+    ValuationResolution,
+)
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestion,
     StrategySignalSuggestions,
@@ -61,7 +65,6 @@ from ditto_apps.models.paper import (
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
     AccountEventDraft,
@@ -299,10 +302,31 @@ def test_paper_routes_complete_local_workflow(
         )
         if reason is None:
             lake = Mock(spec=LakeQueryService)
-            with patch(
-                "ditto_data.services.lake_market_lookup.load_close_prices_on",
-                return_value={InstrumentId(600519): Decimal("12.34")},
-            ) as close:
+            lake.latest_generation_id.return_value = 1
+            lake.reference_store = Mock()
+            resolution = ValuationResolution(
+                target_date=date(2026, 8, 31),
+                effective_quote_date=date(2026, 8, 31),
+                day_status="open_day",
+                marks={
+                    600519: InstrumentValuationMark(
+                        instrument_id=600519,
+                        valuation_status="exact_close",
+                        valued_price=Decimal("12.34"),
+                        quote_date=date(2026, 8, 31),
+                    )
+                },
+            )
+            with (
+                patch(
+                    "ditto_application.queries.account_ledger.resolve_calendar_valuation_date",
+                    return_value=date(2026, 8, 31),
+                ),
+                patch(
+                    "ditto_application.queries.account_ledger.resolve_instrument_valuations",
+                    return_value=resolution,
+                ) as close,
+            ):
                 marked = asyncio.run(
                     _original(get_paper_account_ledger)(
                         account_id="paper-account-1",
@@ -312,7 +336,12 @@ def test_paper_routes_complete_local_workflow(
                     )
                 )
             close.assert_called_once_with(
-                lake, QueryClock.post_close(date(2026, 8, 31))
+                lake,
+                lake.reference_store,
+                clock=QueryClock.post_close(date(2026, 8, 31)),
+                target_date=date(2026, 8, 31),
+                instrument_ids=[600519],
+                include_reference=True,
             )
             assert not ledger.data.snapshot.valuation_complete
             assert marked.data.snapshot.valuation_complete
