@@ -765,6 +765,7 @@ describe("BacktestMultiRunCompare", () => {
 		const single = await screen.findByTestId("multi-run-caliber-single");
 		expect(single).toHaveTextContent("可并入同一叠加的 run 只有一个");
 		expect(within(single).getByTestId("compare-recover-run-btn")).toHaveTextContent("补回");
+		fireEvent.click(within(single).getByTestId("compare-recover-run-btn"));
 		expect(within(single).getByTestId("chart-cockpit-stub")).toHaveAttribute("data-chart-series-ids", "run-a");
 		const caliber = screen.getByTestId("multi-run-caliber");
 		const rowB = caliber.querySelector("tr[data-run-id='run-b']");
@@ -869,6 +870,7 @@ describe("BacktestMultiRunCompare", () => {
 		expect(screen.getByTestId("compare-recover-run-btn")).toHaveTextContent("补回");
 		expect(screen.getByTestId("chart-cockpit-stub")).toHaveAttribute("data-chart-series-ids", "run-a");
 
+		fireEvent.click(screen.getByTestId("compare-recover-run-btn"));
 		navBFailing = false;
 		reads.length = 0;
 		fireEvent.click(screen.getByRole("button", { name: "重试读取所选 run 证据" }));

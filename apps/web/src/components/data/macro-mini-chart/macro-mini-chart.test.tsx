@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MacroMiniChart } from "./index";
 import { spreadEndLabels } from "./macro-mini-chart";
 
@@ -120,5 +120,43 @@ describe("MacroMiniChart", () => {
 			/>,
 		);
 		expect(screen.getByText("当前时点无可用宏观序列")).toBeInTheDocument();
+	});
+
+	it("tracks container resizes via ResizeObserver and disconnects on unmount", () => {
+		const originalRO = globalThis.ResizeObserver;
+		const disconnect = vi.fn();
+		globalThis.ResizeObserver = class MockRO {
+			observe() {}
+			unobserve() {}
+			disconnect() {
+				disconnect();
+			}
+		} as unknown as typeof ResizeObserver;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 420,
+			height: 160,
+			top: 0,
+			left: 0,
+			bottom: 160,
+			right: 420,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			const { unmount } = render(
+				<MacroMiniChart
+					title="响应式"
+					ariaLabel="响应式宏观图"
+					dates={["2026-11-02", "2026-11-03"]}
+					series={[{ id: "s1", label: "S1", values: [1, 2], color: "var(--chart-run-1)" }]}
+				/>,
+			);
+			unmount();
+			expect(disconnect).toHaveBeenCalledTimes(1);
+		} finally {
+			rectSpy.mockRestore();
+			globalThis.ResizeObserver = originalRO;
+		}
 	});
 });

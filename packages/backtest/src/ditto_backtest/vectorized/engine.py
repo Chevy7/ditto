@@ -1386,11 +1386,12 @@ class VectorizedBacktestEngine:
         target_w = np.where(np.isfinite(target_w), target_w, 0.0)
         if cfg.lot_size > 0:
             lot = float(cfg.lot_size)
+            safe_exec_p = np.where(valid_exec, exec_p, 1.0)
             target_shares = np.where(
                 valid_exec,
                 np.floor(
                     (np.maximum(target_w, 0.0) * (equity + _lot_roundoff(equity)))
-                    / (exec_p * lot)
+                    / (safe_exec_p * lot)
                 )
                 * lot,
                 state.shares,
@@ -1462,14 +1463,15 @@ class VectorizedBacktestEngine:
             impact_model=cfg.impact_model,
             impact_y=cfg.impact_y,
         )
+        safe_exec_p = np.where(day.valid_exec, day.exec_p, 1.0)
         sell_shares = np.where(
-            day.valid_exec & (sell_val > _ZERO_TOL), sell_val / day.exec_p, 0.0
+            day.valid_exec & (sell_val > _ZERO_TOL), sell_val / safe_exec_p, 0.0
         )
         if cfg.lot_size > 0:
             lot = float(cfg.lot_size)
             sell_shares = np.floor((sell_shares * (1.0 + _ZERO_TOL)) / lot) * lot
         sell_shares = np.minimum(sell_shares, state.shares)
-        actual_val = sell_shares * day.exec_p
+        actual_val = np.where(day.valid_exec, sell_shares * safe_exec_p, 0.0)
         fee_rate_vec = state.comm_rate + state.stamp_rate_vec + state.transfer_rate_vec
         # Sell execution price cannot fall below zero: cap sell slippage so net
         # sell proceeds (actual_val - fees - slip_cost) are strictly non-negative.
@@ -1514,13 +1516,14 @@ class VectorizedBacktestEngine:
                 impact_y=cfg.impact_y,
             )
 
+        safe_exec_p = np.where(day.valid_exec, day.exec_p, 1.0)
         buy_shares = np.where(
-            day.valid_exec & (buy_val > _ZERO_TOL), buy_val / day.exec_p, 0.0
+            day.valid_exec & (buy_val > _ZERO_TOL), buy_val / safe_exec_p, 0.0
         )
         if cfg.lot_size > 0:
             lot = float(cfg.lot_size)
             buy_shares = np.floor((buy_shares * (1.0 + _ZERO_TOL)) / lot) * lot
-        actual_val = buy_shares * day.exec_p
+        actual_val = np.where(day.valid_exec, buy_shares * safe_exec_p, 0.0)
         fees = float(np.sum(actual_val * fee_rate_vec))
         slip_cost = float(np.sum(actual_val * buy_slip))
         outflow = float(np.sum(actual_val)) + fees + slip_cost
@@ -1533,7 +1536,7 @@ class VectorizedBacktestEngine:
             if cfg.lot_size > 0:
                 lot = float(cfg.lot_size)
                 buy_shares = np.floor(buy_shares / lot) * lot
-            actual_val = buy_shares * day.exec_p
+            actual_val = np.where(day.valid_exec, buy_shares * safe_exec_p, 0.0)
             fees = float(np.sum(actual_val * fee_rate_vec))
             slip_cost = float(np.sum(actual_val * buy_slip))
             outflow = float(np.sum(actual_val)) + fees + slip_cost

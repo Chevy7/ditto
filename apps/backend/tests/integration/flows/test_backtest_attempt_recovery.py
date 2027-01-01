@@ -109,6 +109,7 @@ def _seed_lake_backtest_inputs() -> str:
                         name=name,
                         asset_class="etf",
                         exchange="SSE",
+                        etf_category="broad_equity",
                         list_date=list_dt,
                         is_active=True,
                     )

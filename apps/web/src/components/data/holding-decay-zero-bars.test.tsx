@@ -106,4 +106,41 @@ describe("HoldingDecayZeroBars shared zero-baseline primitive", () => {
 		expect(Number(categoryLabel?.getAttribute("y")) - valueLabelY).toBeGreaterThanOrEqual(18);
 		expect(container.querySelector("[style]")).toBeNull();
 	});
+
+	it("tracks container resizes via ResizeObserver and disconnects on unmount", () => {
+		const originalRO = globalThis.ResizeObserver;
+		const disconnect = vi.fn();
+		globalThis.ResizeObserver = class MockRO {
+			observe() {}
+			unobserve() {}
+			disconnect() {
+				disconnect();
+			}
+		} as unknown as typeof ResizeObserver;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 420,
+			height: 220,
+			top: 0,
+			left: 0,
+			bottom: 220,
+			right: 420,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			const { container, unmount } = render(
+				<HoldingDecayZeroBars
+					title="自适应宽度"
+					items={[{ key: "Q1", label: "Q1", value: 1.5, formattedValue: "+1.50%" }]}
+				/>,
+			);
+			expect(container.querySelector("svg")).toHaveAttribute("viewBox", expect.stringContaining("400 "));
+			unmount();
+			expect(disconnect).toHaveBeenCalledTimes(1);
+		} finally {
+			rectSpy.mockRestore();
+			globalThis.ResizeObserver = originalRO;
+		}
+	});
 });

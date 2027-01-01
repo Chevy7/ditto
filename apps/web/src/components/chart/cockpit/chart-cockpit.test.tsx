@@ -2098,4 +2098,34 @@ describe("ChartCockpit 导出", () => {
 		attached.updateAllViews();
 		expect(entryBtn.style.top).toBe("90px");
 	});
+
+	it("zooms visible logical range on ctrl/meta/alt wheel while ignoring unmodified wheel events", () => {
+		setVisibleLogicalRange.mockClear();
+		const { container } = renderCockpit();
+		const host = container.querySelector('[data-chart-interaction-contract="spec-close"]');
+		expect(host).not.toBeNull();
+		const chartHost = host as HTMLElement;
+
+		// Unmodified wheel event must be ignored
+		const plainWheel = new WheelEvent("wheel", { deltaY: 120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(plainWheel);
+		expect(plainWheel.defaultPrevented).toBe(false);
+		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
+
+		// ctrl+wheel zooms out (1.15x span around center 50)
+		const zoomOut = new WheelEvent("wheel", { ctrlKey: true, deltaY: 120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(zoomOut);
+		expect(zoomOut.defaultPrevented).toBe(true);
+		const outRange = setVisibleLogicalRange.mock.calls.at(-1)?.[0];
+		expect(outRange?.from).toBeCloseTo(-7.5, 6);
+		expect(outRange?.to).toBeCloseTo(107.5, 6);
+
+		// meta+wheel zooms in (0.87x span around center 50)
+		const zoomIn = new WheelEvent("wheel", { metaKey: true, deltaY: -120, cancelable: true, bubbles: true });
+		chartHost.dispatchEvent(zoomIn);
+		expect(zoomIn.defaultPrevented).toBe(true);
+		const inRange = setVisibleLogicalRange.mock.calls.at(-1)?.[0];
+		expect(inRange?.from).toBeCloseTo(6.5, 6);
+		expect(inRange?.to).toBeCloseTo(93.5, 6);
+	});
 });

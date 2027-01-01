@@ -1107,7 +1107,7 @@ function SignalsPageSession({
 
 			<section
 				aria-label="今日策略目标信号列表"
-				className={`@container/queue flex-1 ${showBatchBar ? "min-h-60" : "min-h-0"}`}
+				className={`@container/queue flex-1 ${showBatchBar ? "min-h-48" : "min-h-0"}`}
 			>
 				{signalsQuery.isPending && signalsQuery.fetchStatus === "paused" ? (
 					<p className="p-3 text-sm">{signalDate} · 信号包尚未读取</p>

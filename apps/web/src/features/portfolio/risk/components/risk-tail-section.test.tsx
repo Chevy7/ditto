@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@/test/setup-msw";
 import { server } from "@/test/setup-msw";
 import type { PortfolioRiskOverviewResponse } from "../../api/risk";
@@ -130,11 +130,44 @@ describe("RiskTailSection", () => {
 		expect(group).toHaveTextContent("修正 VaR 至少 20 日");
 	});
 	it("renders real FatTailHistogram when backend provides >= 5 daily_return_rates", () => {
-		const returns = [-0.035, -0.022, -0.014, -0.008, -0.002, 0.003, 0.007, 0.012, 0.018, 0.025];
-		render(<RiskTailSection overview={buildOverview(Array.from({ length: 12 }, () => returns).flat(), 120)} />);
-		expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("120 / 120 段");
-		expect(screen.getByTestId("fat-tail-histogram")).toBeInTheDocument();
-		expect(screen.getByTestId("risk-crowding-alerts")).toHaveTextContent("高相关性集中");
+		const originalRO = globalThis.ResizeObserver;
+		const disconnect = vi.fn();
+		globalThis.ResizeObserver = class MockRO {
+			observe() {}
+			unobserve() {}
+			disconnect() {
+				disconnect();
+			}
+		} as unknown as typeof ResizeObserver;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 420,
+			height: 200,
+			top: 0,
+			left: 0,
+			bottom: 200,
+			right: 420,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			const returns = [-0.035, -0.022, -0.014, -0.008, -0.002, 0.003, 0.007, 0.012, 0.018, 0.025];
+			const { unmount } = render(
+				<RiskTailSection overview={buildOverview(Array.from({ length: 12 }, () => returns).flat(), 120)} />,
+			);
+			expect(screen.getByTestId("risk-simulated-120d")).toHaveTextContent("120 / 120 段");
+			expect(screen.getByTestId("fat-tail-histogram")).toBeInTheDocument();
+			const bin0 = screen.getByTestId("fat-tail-bin-0");
+			fireEvent.click(bin0);
+			fireEvent.keyDown(bin0, { key: "ArrowRight" });
+			expect(screen.getByTestId("fat-tail-bin-1")).toHaveAttribute("aria-selected", "true");
+			expect(screen.getByTestId("risk-crowding-alerts")).toHaveTextContent("高相关性集中");
+			unmount();
+			expect(disconnect).toHaveBeenCalledTimes(1);
+		} finally {
+			rectSpy.mockRestore();
+			globalThis.ResizeObserver = originalRO;
+		}
 	});
 
 	it("omits FatTailHistogram when sample_days is 0 and never synthesizes fake returns", () => {

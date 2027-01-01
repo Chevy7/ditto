@@ -678,3 +678,24 @@ it("reopens page two and the chosen run from the same 47-row catalogue", async (
 	expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("r-25");
 	sessionStorage.clear();
 });
+
+it("recovers from a missing comparison pair by switching to the currently included runs", async () => {
+	sessionStorage.clear();
+	const runA = { ...LIVE_RUNS[1]!, run_id: "bt-a" };
+	const runB = { ...LIVE_RUNS[1]!, run_id: "bt-b" };
+	server.use(
+		http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: [runA, runB] })),
+		http.get("/api/v1/backtests/runs/:id/report", () => HttpResponse.json({ data: mockBacktestReport })),
+	);
+	act(() => {
+		useBacktestComparison.getState().setIncluded("bt-a", true);
+		useBacktestComparison.getState().setIncluded("bt-b", true);
+		useBacktestComparison.getState().selectPair("missing-a", "missing-b");
+	});
+	const user = userEvent.setup();
+	render(<BacktestListPage />, { wrapper });
+	const [recoverBtn] = await screen.findAllByRole("button", { name: "改用当前已选对比" });
+	await user.click(recoverBtn!);
+	expect(useBacktestComparison.getState().pair).toEqual(["bt-a", "bt-b"]);
+	sessionStorage.clear();
+});

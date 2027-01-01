@@ -5,6 +5,7 @@ import { ExecutionAlphaWaterfall, formatVetoCounterfactualRuleZh } from "./execu
 import { InstrumentAutocomplete } from "./instrument-autocomplete";
 import { MonthlyPnlCalendarHeatmap } from "./monthly-pnl-calendar-heatmap";
 import { computeLocalPreTrade1R, PreTrade1RCalculator } from "./pre-trade-1r-calculator";
+import { MaeMfeScatterPlot } from "./vis-primitives/mae-mfe-scatter";
 
 describe("Phase 3 semantic data components (B1)", () => {
 	it("renders ExecutionAlphaWaterfall, supports click & keyboard cross-filtering, and reports reconciliation", () => {
@@ -124,9 +125,14 @@ describe("Phase 3 semantic data components (B1)", () => {
 		).toBe(
 			"按 T+5 交易日收盘重算（受复盘截止日截断）；模拟盘同口径计费（滑点 2 bps、佣金 0.0003、印花税 0.0005、过户费 1e-05、ETF 免印花税）",
 		);
+		expect(formatVetoCounterfactualRuleZh("next_open_to_hold_horizon")).toBe("按次日开盘至持有期末重算");
+		expect(formatVetoCounterfactualRuleZh("custom_rule")).toBe("custom_rule");
 		expect(screen.getByTestId("execution-alpha-waterfall-veto-rule")).toHaveTextContent("按 T+5 交易日收盘重算");
 
 		const frictionPill = screen.getByTestId("execution-alpha-waterfall-bar-friction");
+		fireEvent.focus(frictionPill);
+		expect(screen.getByText(/缺少逐笔映射/)).toBeInTheDocument();
+		fireEvent.blur(frictionPill);
 		fireEvent.mouseEnter(frictionPill);
 		expect(screen.getByText(/缺少逐笔映射/)).toBeInTheDocument();
 
@@ -135,6 +141,97 @@ describe("Phase 3 semantic data components (B1)", () => {
 		expect(onSelectStep).toHaveBeenCalledWith("paper");
 		expect(screen.queryByText(/缺少逐笔映射/)).not.toBeInTheDocument();
 		expect(screen.getByText(/锚点快照/)).toBeInTheDocument();
+
+		fireEvent.keyDown(frictionPill, { key: "ArrowLeft" });
+		expect(onSelectStep).toHaveBeenCalledWith("model");
+		fireEvent.keyDown(frictionPill, { key: "Home" });
+		expect(onSelectStep).toHaveBeenCalledWith("model");
+		fireEvent.keyDown(frictionPill, { key: "End" });
+		expect(onSelectStep).toHaveBeenCalledWith("manual");
+	});
+
+	it("observes container resizes and cleans up ResizeObserver on waterfall and MaeMfeScatterPlot", () => {
+		const originalRO = globalThis.ResizeObserver;
+		const disconnectSpy = vi.fn();
+		const observeSpy = vi.fn();
+		globalThis.ResizeObserver = class MockRO {
+			private readonly cb: ResizeObserverCallback;
+			constructor(cb: ResizeObserverCallback) {
+				this.cb = cb;
+			}
+			observe(target: Element) {
+				observeSpy(target);
+				this.cb([], this as unknown as ResizeObserver);
+			}
+			unobserve() {}
+			disconnect() {
+				disconnectSpy();
+			}
+		} as unknown as typeof ResizeObserver;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 480,
+			height: 240,
+			top: 0,
+			left: 0,
+			bottom: 240,
+			right: 480,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			const wf = render(
+				<ExecutionAlphaWaterfall
+					modelReturn={0.05}
+					paperReturn={0.045}
+					manualReturn={0.048}
+					legs={[]}
+					steps={[
+						{
+							stepIndex: 0,
+							stepId: "model",
+							stepKind: "anchor",
+							label: "模型",
+							deltaReturn: 0.05,
+							startValue: 0,
+							endValue: 0.05,
+							linkedTradeIds: [],
+							linkedVetoIds: [],
+							detailNote: "基准",
+						},
+						{
+							stepIndex: 1,
+							stepId: "friction",
+							stepKind: "delta",
+							label: "执行摩擦",
+							deltaReturn: -0.005,
+							startValue: 0.05,
+							endValue: 0.045,
+							linkedTradeIds: [],
+							linkedVetoIds: [],
+							detailNote: "滑点",
+						},
+					]}
+					identityError={0}
+				/>,
+			);
+			wf.unmount();
+
+			const scatter = render(
+				<MaeMfeScatterPlot
+					points={[
+						{ id: "p1", label: "600519.SH", maePct: -1.2, mfePct: 3.4, rMultiple: 1.5, tradeDate: "2026-10-14" },
+					]}
+				/>,
+			);
+			scatter.unmount();
+
+			expect(observeSpy).toHaveBeenCalledTimes(2);
+			expect(disconnectSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			rectSpy.mockRestore();
+			globalThis.ResizeObserver = originalRO;
+		}
 	});
 
 	it("renders BrinsonAttributionChart with identity badge and empty state", () => {

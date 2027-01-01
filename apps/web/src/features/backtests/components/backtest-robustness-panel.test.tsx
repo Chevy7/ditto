@@ -264,48 +264,75 @@ describe("Stage N4 Backtest Robustness 3-Pack (Rebalance Luck, Cost Sensitivity 
 			.spyOn(robustnessApi, "runBlockBootstrap")
 			.mockRejectedValueOnce(new Error("bootstrap engine error"));
 
-		renderWithQuery(
-			<BacktestRobustnessPanel
-				runId="bt-001"
-				strategyId="strat-x"
-				defaultStartDate="2024-01-01"
-				defaultEndDate="2025-12-31"
-				defaultRebalanceFreq="daily"
-			/>,
-		);
+		const originalRO = globalThis.ResizeObserver;
+		const disconnect = vi.fn();
+		globalThis.ResizeObserver = class MockRO {
+			observe() {}
+			unobserve() {}
+			disconnect() {
+				disconnect();
+			}
+		} as unknown as typeof ResizeObserver;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 420,
+			height: 200,
+			top: 0,
+			left: 0,
+			bottom: 200,
+			right: 420,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			const rendered = renderWithQuery(
+				<BacktestRobustnessPanel
+					runId="bt-001"
+					strategyId="strat-x"
+					defaultStartDate="2024-01-01"
+					defaultEndDate="2025-12-31"
+					defaultRebalanceFreq="daily"
+				/>,
+			);
 
-		fireEvent.change(screen.getByLabelText("策略 ID"), { target: { value: "" } });
-		fireEvent.change(screen.getByLabelText("开始日"), { target: { value: "2024-06-01" } });
-		fireEvent.change(screen.getByLabelText("结束日"), { target: { value: "2025-11-30" } });
-		fireEvent.change(screen.getByLabelText("资产类别"), { target: { value: "etf" } });
-		fireEvent.change(screen.getByLabelText("调仓频率"), { target: { value: "monthly" } });
-		fireEvent.change(screen.getByLabelText("成交价口径"), { target: { value: "next_vwap" } });
-		fireEvent.change(screen.getByLabelText(/可选覆盖 DSL 表达式/), {
-			target: { value: "ts_slope(etf.close, 20)" },
-		});
-		fireEvent.change(screen.getByLabelText("块长 (日)"), { target: { value: "15" } });
-		fireEvent.change(screen.getByLabelText("重采样次数"), { target: { value: "500" } });
+			fireEvent.change(screen.getByLabelText("策略 ID"), { target: { value: "" } });
+			fireEvent.change(screen.getByLabelText("开始日"), { target: { value: "2024-06-01" } });
+			fireEvent.change(screen.getByLabelText("结束日"), { target: { value: "2025-11-30" } });
+			fireEvent.change(screen.getByLabelText("资产类别"), { target: { value: "etf" } });
+			fireEvent.change(screen.getByLabelText("调仓频率"), { target: { value: "monthly" } });
+			fireEvent.change(screen.getByLabelText("成交价口径"), { target: { value: "next_vwap" } });
+			fireEvent.change(screen.getByLabelText(/可选覆盖 DSL 表达式/), {
+				target: { value: "ts_slope(etf.close, 20)" },
+			});
+			fireEvent.change(screen.getByLabelText("块长 (日)"), { target: { value: "15" } });
+			fireEvent.change(screen.getByLabelText("重采样次数"), { target: { value: "500" } });
 
-		fireEvent.click(screen.getByTestId("robustness-run-all"));
-		await waitFor(() => {
-			expect(timingSpy).toHaveBeenCalledTimes(1);
-			expect(costSpy).toHaveBeenCalledTimes(1);
-			expect(bootstrapSpy).toHaveBeenCalledTimes(1);
-		});
+			fireEvent.click(screen.getByTestId("robustness-run-all"));
+			await waitFor(() => {
+				expect(timingSpy).toHaveBeenCalledTimes(1);
+				expect(costSpy).toHaveBeenCalledTimes(1);
+				expect(bootstrapSpy).toHaveBeenCalledTimes(1);
+			});
 
-		expect(timingSpy.mock.calls[0]?.[0]).toMatchObject({
-			expression: "ts_slope(etf.close, 20)",
-			assetClass: "etf",
-			rebalanceFreq: "monthly",
-			priceMode: "next_vwap",
-		});
-		expect(await screen.findByTestId("robustness-timing-grade-badge")).toHaveTextContent("运气敏感");
-		expect(await screen.findByTestId("robustness-cost-result")).toHaveTextContent("2.10×");
-		expect(screen.getByTestId("robustness-cost-result")).toHaveTextContent("区间内盈亏平衡");
-		expect(await screen.findByTestId("robustness-bootstrap-error")).toHaveTextContent("bootstrap engine error");
+			expect(timingSpy.mock.calls[0]?.[0]).toMatchObject({
+				expression: "ts_slope(etf.close, 20)",
+				assetClass: "etf",
+				rebalanceFreq: "monthly",
+				priceMode: "next_vwap",
+			});
+			expect(await screen.findByTestId("robustness-timing-grade-badge")).toHaveTextContent("运气敏感");
+			expect(await screen.findByTestId("robustness-cost-result")).toHaveTextContent("2.10×");
+			expect(screen.getByTestId("robustness-cost-result")).toHaveTextContent("区间内盈亏平衡");
+			expect(await screen.findByTestId("robustness-bootstrap-error")).toHaveTextContent("bootstrap engine error");
 
-		// Trigger cost error on second click
-		fireEvent.click(screen.getByTestId("robustness-run-cost"));
-		expect(await screen.findByTestId("robustness-cost-error")).toHaveTextContent("cost engine error");
+			// Trigger cost error on second click
+			fireEvent.click(screen.getByTestId("robustness-run-cost"));
+			expect(await screen.findByTestId("robustness-cost-error")).toHaveTextContent("cost engine error");
+			rendered.unmount();
+			expect(disconnect).toHaveBeenCalled();
+		} finally {
+			rectSpy.mockRestore();
+			globalThis.ResizeObserver = originalRO;
+		}
 	});
 });

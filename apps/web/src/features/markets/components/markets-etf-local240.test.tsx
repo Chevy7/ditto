@@ -228,4 +228,65 @@ describe("local-240 Markets M01/M02/V01/D04", () => {
 		rerender(<WatchlistPage {...props} />);
 		expect(await screen.findByTestId("watchlist-recent-visited")).toHaveTextContent("贵州茅台");
 	});
+
+	it("reads and writes bucket filter query param, dismisses restore notice, and pushes trail on ETF click", async () => {
+		window.history.replaceState(null, "", "/markets/etf?bucket=broad_index");
+		useNavigationTrailStore.getState().setRestoreNotice("已恢复选股路径");
+		server.use(
+			http.get("*/api/v1/markets/etf-rotation", () =>
+				HttpResponse.json({
+					success: true,
+					data: {
+						projection: "full",
+						clock: { as_of_date: "2026-12-31", phase: "POST_CLOSE" },
+						target_date: "2026-12-31",
+						trade_date: "2026-12-31",
+						data_available: true,
+						current_quote_count: 1,
+						raw_candidate_count: 1,
+						category_eligible_count: 1,
+						target_date_eligible_count: 1,
+						ranked_count: 1,
+						metric_eligible_counts: { return_20d: 1 },
+						exclusion_counts: {},
+						groups: [
+							{
+								asset_class_group: "broad_index",
+								count: 1,
+								items: [
+									{
+										instrument_id: 2001,
+										ticker: "562920.SH",
+										name: "适格ETF",
+										asset_class_group: "broad_index",
+										trade_date: "2026-12-31",
+										close: 1.25,
+										change_rate: 0.012,
+										return_20d: 0.114,
+										slope_r2_20d: 0.8,
+										nav_lag_days: 0,
+									},
+								],
+							},
+						],
+						excluded_items: [],
+					},
+				}),
+			),
+		);
+		render(<MarketsETFView />, { wrapper: wrapper() });
+		const notice = await screen.findByTestId("trail-restore-notice");
+		fireEvent.click(within(notice).getByRole("button", { name: "知道了" }));
+		expect(screen.queryByTestId("trail-restore-notice")).toBeNull();
+
+		expect(window.location.search).toBe("?bucket=broad_index");
+		fireEvent.click(screen.getByTestId("etf-bucket-sector_theme"));
+		expect(window.location.search).toBe("?bucket=sector_theme");
+		fireEvent.click(screen.getByTestId("etf-bucket-all"));
+		expect(window.location.search).toBe("");
+
+		const table = await screen.findByRole("table", { name: "ETF 全景轮动矩阵" });
+		fireEvent.click(within(table).getByRole("link", { name: "适格ETF" }));
+		expect(useNavigationTrailStore.getState().frames.length).toBeGreaterThanOrEqual(1);
+	});
 });
